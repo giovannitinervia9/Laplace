@@ -18,7 +18,12 @@ namespace lm = laplace::model;
 namespace lt = laplace::model::detail_tables;
 using texts = std::vector<std::string>;
 
-const std::vector<std::int64_t> eight_rows{0, 1, 2, 3, 4, 5, 6, 7};
+// every row, and no smooth with its free part on the criterion
+const lm::model_plan eight_rows = [] {
+  lm::model_plan p;
+  p.rows = {0, 1, 2, 3, 4, 5, 6, 7};
+  return p;
+}();
 
 texts column_names(const lm::result_table& table) {
   texts out;
@@ -75,7 +80,7 @@ TEST_CASE("coefficient_names: smooth_of_predictor without range") {
   CHECK(t0.columns() == t1.columns());
   CHECK(t0.columns() == t2.columns());
 
-  CHECK(model_description_test::refusal([&] { lm::lower_plain_model(without_range, data, eight_rows); }) ==
+  CHECK(model_description_test::refusal([&] { lm::lower_plain_model(without_range, data, eight_rows.rows); }) ==
         lm::model_error_code::missing_statement);
 }
 #endif

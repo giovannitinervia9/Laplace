@@ -201,7 +201,7 @@ result_table plan_links_table(const std::vector<planned_link>& links) {
 result_table plan_terms_table(const std::vector<planned_term>& terms) {
   texts equations, term_names, coefficient_names, roles, reasons;
   for (const planned_term& item : terms) {
-    const auto& [equation, term, coefficients, role, reason] = item;
+    const auto& [equation, term, coefficients, role, reason, free_on_criterion] = item;
     const std::string role_name = role ? enum_name(*role) : "held";
     if (coefficients.empty()) {
       equations.push_back(equation);
@@ -439,10 +439,11 @@ std::vector<named_result_table> likelihood_tables(const fitted_likelihood& likel
     kinds.push_back(enum_name(likelihood_kind::conditional));
     values.push_back(conditional);
   }
-  const auto& [kind, value, options] = criterion;
+  const auto& [kind, value, free_part_constant, options] = criterion;
   summary_builder summary;
   summary.add_text("kind", enum_name(kind));
   summary.add_number("value", value);
+  summary.add_number("free_part_constant", free_part_constant);
   add_options(summary, options);
 
   std::vector<named_result_table> out;

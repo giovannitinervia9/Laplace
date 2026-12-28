@@ -53,6 +53,7 @@ struct fit_setup {
   numbers second_hyper_start;                         // tried when the criterion has no value at the first one
   std::vector<centred_intercept> centred;
   std::vector<numbers> smooth_products;               // as in fitted_model_data
+  double free_part_constant = 0.0;                    // as in fitted_criterion
   std::vector<certificate_event> events;
   std::vector<engine::design_entries> change_equations;  // common places: the design before write_change_columns()
   std::vector<char> user_places;                         // by break-point term: the user gives the start of its places

@@ -169,6 +169,9 @@ enum class criterion_kind {
 struct fitted_criterion {
   criterion_kind kind = criterion_kind::laplace_marginal;   ///< which function
   double value = std::numeric_limits<double>::quiet_NaN();  ///< its value: a smaller one is better
+  /// What the logarithm of the restricted likelihood has more than minus `value`: the part of a smooth without a penalty, when it is
+  /// integrated, is then measured by its curve over the rows and not by the coefficients of the basis. Zero without such a part.
+  double free_part_constant = 0.0;
   planned_options options;                                  ///< the options; what the library chose is written in them
 };
 

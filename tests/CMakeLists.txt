@@ -948,7 +948,7 @@ laplace_kokkos_sources(model/test_plan_law.cpp model/test_plan_tables.cpp model/
   model/test_coefficient_names.cpp model/test_catalogue_types.cpp model/test_catalogue_links.cpp
   model/test_catalogue_vector_types.cpp model/test_validate_limits.cpp
   model/test_lower_models.cpp model/test_lower_terms.cpp model/test_lower_smooths.cpp model/test_lower_shared_constant.cpp
-  model/test_lower_smooth_options.cpp model/test_lower_smooth_ends.cpp
+  model/test_lower_smooth_options.cpp model/test_lower_smooth_ends.cpp model/test_lower_smooth_free_part.cpp
   model/test_lower_groupings.cpp model/test_lower_formulas.cpp model/test_lower_curves.cpp
   model/test_lower_value_smooths.cpp model/test_lower_recursion_models.cpp model/test_lower_recursion_terms.cpp
   model/test_lower_recursion_nodes.cpp
@@ -987,7 +987,7 @@ add_executable(laplace_tests_model main.cpp
   model/test_validate_definitions.cpp model/test_validate_data.cpp model/test_validate_limits.cpp
   model/test_validate_refusals.cpp model/test_lower_models.cpp model/test_lower_terms.cpp
   model/test_lower_shared_constant.cpp
-  model/test_lower_smooths.cpp model/test_lower_smooth_options.cpp model/test_lower_smooth_ends.cpp
+  model/test_lower_smooths.cpp model/test_lower_smooth_options.cpp model/test_lower_smooth_ends.cpp model/test_lower_smooth_free_part.cpp
   model/test_lower_groupings.cpp
   model/test_lower_formulas.cpp model/test_lower_curves.cpp
   model/test_lower_value_smooths.cpp model/test_link_value.cpp
@@ -1095,7 +1095,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     model/test_fit_component_own_start.cpp
     model/test_fit_factor_boundary.cpp
     model/test_after_fit_covariance.cpp model/test_after_fit_prediction.cpp model/test_after_fit_scales.cpp
-    model/test_fit_smooth_options.cpp model/test_fit_smooth_by_factor.cpp
+    model/test_fit_smooth_options.cpp model/test_fit_smooth_by_factor.cpp model/test_fit_smooth_free_part.cpp
     model/test_two_coordinate_correlations.cpp
     model/test_after_fit_term_curve.cpp model/test_after_fit_effects.cpp model/test_after_fit_correlations.cpp
     model/test_inference_degrees.cpp model/test_inference_group_degrees.cpp

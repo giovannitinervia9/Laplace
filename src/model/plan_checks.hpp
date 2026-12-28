@@ -107,6 +107,7 @@ class plan_check : public detail_validate::model_check {
   std::int64_t levels_used(const std::string& factor);
   // the coefficients of a term outside groupings; those of a smooth once count() has said whether it keeps the constant
   std::int64_t coefficients_of(const placed& t);
+  std::int64_t free_functions_of(const placed& t);  // of a smooth, one curve: those that its penalty leaves free; 0 for another term
   // how many of them have a shared name, and their coordinate in a term met before
   std::int64_t shared_elsewhere(const placed& t);
   void count_in_level(const std::string& factor, const std::string& column, std::int64_t coefficients);

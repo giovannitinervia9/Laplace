@@ -152,15 +152,32 @@ TEST_CASE("fit: a constant on the criterion is found beside a curve in the weigh
   };
   const auto constant = [] { return lm::intercept_term().role(lm::on_criterion); };
   const auto curve = [] { return lm::smooth_term("x", {.dimension = 6}); };
-  {
+  const auto mixture = [&](lm::term_sum weight, lm::term_sum v) {
     lm::model_description m;
     m.response("count", lm::named_distrib("poisson").mixture(2));
     m.parameter("mu").per_component() = lm::intercept_term();
-    const auto v = m.value("v", curve());
-    m.component_weight() = constant() + v;
-    CHECK(because(m, "v").find("share a part") != std::string::npos);
-    m.component_weight() = lm::intercept_term().role(lm::integrated) + v;
-    CHECK(because(m, "v").empty());
+    m.component_weight() = std::move(weight) + m.value("v", std::move(v));
+    return m;
+  };
+  CHECK(because(mixture(constant(), curve().role(lm::integrated)), "v").find("share a part") != std::string::npos);
+  const auto integrated = mixture(lm::intercept_term().role(lm::integrated), curve().role(lm::integrated));
+  CHECK(because(integrated, "v").empty());
+  {  // the straight line of the curve on the criterion too, as by default: the curve has mean zero over the rows, shares
+     // nothing with the constant, and its error has the uncertainty of the line
+    const auto by_default = mixture(constant(), curve());
+    CHECK(because(by_default, "v").empty());
+    const auto errors = [&](const lm::model_description& m, lm::covariance_kind kind) {
+      return lm::fit(m, d.table).term_table("v", "smooth(x)", d.table, kind).numbers("standard_error");
+    };
+    const auto rms = [](const numbers& e) {
+      double sum = 0.0;
+      for (const double one : e) sum += one * one;
+      return std::sqrt(sum / static_cast<double>(e.size()));
+    };
+    const auto whole = lm::covariance_kind::with_criterion_uncertainty;
+    const numbers known = errors(by_default, lm::covariance_kind::conditional);
+    CHECK(known == errors(by_default, whole));
+    check_close("error of the curve", rms(known), rms(errors(integrated, whole)), 0.01);  // 0.0045
   }
   {  // the curve in the equation, the constant in the value
     auto m = gaussian(one, one);

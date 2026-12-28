@@ -150,8 +150,9 @@ result_table detail_fit::information_criteria(const fitted_model_data& d, std::o
     add("conditional_bic", l, total(k.given_u) + places, bic);
   }
   if (d.criterion.kind != criterion_kind::penalized_likelihood) {
-    add("marginal_aic", -d.criterion.value, marginal_count(d) + places, 2.0);
-    add("marginal_bic", -d.criterion.value, marginal_count(d) + places, bic);
+    const double l = d.criterion.free_part_constant - d.criterion.value;
+    add("marginal_aic", l, marginal_count(d) + places, 2.0);
+    add("marginal_bic", l, marginal_count(d) + places, bic);
   }
   return result_table({{"criterion", name}, {"log_likelihood", likelihood}, {"degrees_of_freedom", count}, {"value", value}});
 }

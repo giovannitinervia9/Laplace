@@ -20,7 +20,8 @@ TEST_CASE("fit: an additive model gives the numbers of the engine run by hand, a
   lm::data_table t;
   t.add_column("accel", y);
   t.add_column("times", x);
-  const lm::model_description m = model_description_test::additive();
+  lm::model_description m = model_description_test::additive();
+  m.content().parameters.at("phi").equation.terms->terms.at(1).assigned_role = lm::integrated;  // the straight line of the smooth too
   const auto low = lm::lower_plain_model(m, t, lm::validate(m, t, lm::missing_rule::refuse));
   REQUIRE(low.smooths.size() == 2);
   REQUIRE(low.coordinates.size() == 30);

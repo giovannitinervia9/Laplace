@@ -51,12 +51,15 @@ void check_smooth(const lowered_smooth& s, std::size_t n) {
     need(m.basis == smooth_basis::legendre ? m.dimension == m.degree + 1 : m.degree <= detail_validate::spline_degree_limit, what);
     functions *= m.dimension;
   }
+  need(s.free_columns >= -1 && s.free_columns < s.columns, what);
   if (s.transform.empty()) {
+    need(s.free_columns <= 0, what);
     need(s.dropped_column >= -1 && s.dropped_column < functions && s.columns == functions - (s.dropped_column >= 0), what);
     // the functions after the one left out keep their numbers
     need(s.dropped_column == -1 || s.dropped_column == functions - 1, what);
   } else {
-    need(s.dropped_column == -1 && s.transform.size() == static_cast<std::size_t>(functions) * static_cast<std::size_t>(s.columns), what);
+    const auto one = static_cast<std::size_t>(functions) * static_cast<std::size_t>(s.columns);
+    need(s.dropped_column == -1 && s.transform.size() == (s.free_columns > 0 ? static_cast<std::size_t>(s.curves) : 1) * one, what);
   }
 }
 

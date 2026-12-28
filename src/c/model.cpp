@@ -42,7 +42,7 @@ int laplace_check(const char* description, const laplace_data* data, const char*
       const computing hold(f);
       const lm::model_plan plan = lm::check(model, data->table, chosen);
       for (const auto& [name, table] : lm::detail_tables::plan_tables(plan)) tables.push_back(table_of(name, table));
-      tables.push_back(table_of("coefficients", lm::detail_tables::coefficient_names(model, data->table, plan.rows)));
+      tables.push_back(table_of("coefficients", lm::detail_tables::coefficient_names(model, data->table, plan)));
     }
     answer = finish_tables(std::move(tables));
   });

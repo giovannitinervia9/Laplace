@@ -311,6 +311,7 @@ const lm::result_table s = lm::simulate(
 - With the default `simulated_effects::drawn`, new effects of the levels are drawn and need no value, while their law needs all of its hyperparameters; with `simulated_effects::fitted`, the effects are those given in `values`.
 - `data` needs no response, except the factor whose labels are the categories, and the columns of `entry` and `exit` are read when they are there.
 - The draws are before censoring.
+- The numbers of a smooth multiply functions that are made from the rows of `data`: their knots, their mean of zero and, where the smooth has labels `free[k]`, its free part. The numbers of a fit therefore mean the same curve only with the rows of the fit; for other rows use `simulate()` of the fit.
 - A smooth of a value needs its `range`.
 - `data` has at least as many rows, or trials in all, as categories.
 - Break-points and hyperparameters with candidate values are refused.

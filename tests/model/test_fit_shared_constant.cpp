@@ -135,7 +135,8 @@ TEST_CASE("fit: the correlation of two responses reads the predictor of a mean b
 
 // A curve has a straight line without a penalty, so the line of the mean only moves it: the model is that of a scale
 // without the predictor of the mean, with the same fitted values and the same criterion. This asks that the constant of
-// the scale is integrated as m0 is: on the criterion, a and a + m0 are held fixed in two different integrals.
+// the scale and the line of the curve are integrated as m0 and m1 are: on the criterion, a and a + m0 are held fixed in two
+// different integrals.
 TEST_CASE("fit: the scale reads the predictor of the mean beside a smooth of the same column") {
   const shared_data d(0.5);
   const auto fitted = [&](bool with_predictor) {
@@ -143,7 +144,8 @@ TEST_CASE("fit: the scale reads the predictor of the mean beside a smooth of the
     const auto eta = m.value("eta", line());
     m.response("y", lm::named_distrib("gaussian1"));
     m.parameter("mu") = eta;
-    const lm::term_sum scale = lm::intercept_term().role(lm::integrated) + lm::smooth_term("x", {.dimension = 6});
+    const lm::term_sum scale = lm::intercept_term().role(lm::integrated) +
+                                lm::smooth_term("x", {.dimension = 6}).role(lm::integrated);
     m.parameter("sigma") = with_predictor ? scale + eta : scale;
     return lm::fit(m, d.table, {.inner_tolerance = 1e-12});
   };

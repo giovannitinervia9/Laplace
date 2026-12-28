@@ -240,7 +240,7 @@ TEST_CASE("term_table: no conditional error for a curve whose constant is on the
   lm::model_description m;
   m.response("y", lm::named_distrib("gaussian1"));
   m.parameter("mu") = lm::intercept_term() + lm::smooth_term("x", {.dimension = 8});
-  m.parameter("sigma") = lm::intercept_term() + lm::smooth_term("x", {.dimension = 6});
+  m.parameter("sigma") = lm::intercept_term() + lm::smooth_term("x", {.dimension = 6}).role(lm::integrated);
   const lm::fitted_model f = lm::fit(m, t);
   REQUIRE(f.certificate().state != lm::certificate_state::not_converged);
   const lm::result_table known = f.term_table("sigma", term_with(f, "sigma", "basis[1]"), t, lm::covariance_kind::conditional);

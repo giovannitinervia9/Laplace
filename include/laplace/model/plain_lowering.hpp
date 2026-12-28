@@ -12,7 +12,9 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace laplace::model {
@@ -101,7 +103,8 @@ struct lowered_margin {
 ///
 /// The curve `c` of `curves`, counted from zero, has the coordinates `first + c * columns` to
 /// `first + (c + 1) * columns - 1`, and its penalty is a sum over `penalty` of a positive factor times
-/// \f$\beta^\top S \beta\f$. Matrices are column-major.
+/// \f$\beta^\top S \beta\f$. Matrices are column-major. When `free_columns` is not negative, the first `free_columns` rows and columns
+/// of every matrix are zero, and the other functions are orthogonal to the first ones over the rows of the curve.
 struct lowered_smooth {
   std::string equation;                      ///< as in lowered_coordinate
   std::string term;                          ///< as in lowered_coordinate
@@ -111,12 +114,19 @@ struct lowered_smooth {
   int first = 0;                             ///< the first coordinate
   int columns = 0;                           ///< the coefficients of a curve
   int curves = 1;                            ///< the number of curves
+  int free_columns = -1;                     ///< the first coefficients of a curve, those that no penalty reaches, on the criterion; -1: not apart
   int dropped_column = -1;                   ///< the basis function left out, counted from zero; -1: none
-  std::vector<double> transform;             ///< \f$T\f$, functions by `columns`: the rows are \f$b(x)^\top T\f$; empty: none
+  /// \f$T\f$, functions by `columns`: the rows are \f$b(x)^\top T\f$; empty: none. With `free_columns` positive and several curves,
+  /// one for each curve, in their order.
+  std::vector<double> transform;
   /// One matrix `columns` by `columns` per direction, or their sum when they have one smoothing parameter.
   std::vector<std::vector<double>> penalty;
   bool operator==(const lowered_smooth&) const = default;
 };
+
+/// \ingroup model_lowering
+/// \brief Smooths of a model, each by its equation and its term as in lowered_coordinate.
+using smooth_places = std::set<std::pair<std::string, std::string>>;
 
 /// \ingroup model_lowering
 /// \brief A factor of a `linear_term()` and the levels that have coefficients.

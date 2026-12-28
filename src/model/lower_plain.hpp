@@ -16,9 +16,9 @@ using argument_ranges = std::map<std::pair<std::string, std::string>, value_rang
 
 // As lower_plain_model(), with the intervals of `ranges` for the smooths of a value that the description leaves without one.
 // A smooth without an interval in either place is refused, or has any interval with the end that its option gives, and that
-// option is entered in `assumed`, if given.
+// option is entered in `assumed`, if given. The smooths in `free_on_criterion` have the coefficients of their free part apart.
 lowered_model lower_with_ranges(const model_description& model, const data_table& data, const std::vector<std::int64_t>& rows,
-                                const argument_ranges& ranges, argument_ranges* assumed);
+                                const argument_ranges& ranges, argument_ranges* assumed, const smooth_places& free_on_criterion = {});
 
 // lower_new_rows() for rows of which only the law of the effects is read: a level that the fit does not have reads the
 // coordinates of the first one, which have the same law.

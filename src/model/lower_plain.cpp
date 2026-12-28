@@ -92,6 +92,12 @@ class plain_lowering {
     return *this;
   }
 
+  // the smooths whose free part is on the criterion
+  plain_lowering& with_free_parts(const smooth_places& places) {
+    free_parts_ = &places;
+    return *this;
+  }
+
   lowered_model run() {
     refuse_what_is_not_plain();
     if (fitted_) detail_lowering::check_new_columns(*fitted_, data_, rows_);
@@ -981,17 +987,21 @@ class plain_lowering {
                    const std::string& by, const placed_term& t, bool common_to_margins = false) {
     std::vector<numbers> x;
     for (const std::string& name : names) x.push_back(column(name));
+    const bool by_factor = !by.empty() && is_factor(by);
+    const bool apart = !fitted_ && free_parts_ && free_parts_->contains({t.equation, term_identifier(*t.term)});
+    used_levels u;
     detail_lowering::smooth_rows r;
     if (fitted_) {
       const auto at = std::ranges::find_if(fitted_->smooths, [&](const lowered_smooth& s) {
         return s.equation == t.equation && s.term == identifier(t);
       });
       if (at == fitted_->smooths.end() || at->margins.size() != x.size()) another_model();
-      r = {*at, detail_lowering::smooth_rows_at(*at, x)};
+      if (by_factor) u = levels_with_rows(by, t, &at->levels);
+      r = {*at, detail_lowering::smooth_rows_at(*at, x, u.code)};
     } else {
       try {
         r = detail_lowering::make_smooth_rows(margins, x, constrained_.contains(t), common_to_margins,
-                                              !by.empty() && is_factor(by));
+                                              by_factor || apart);
       } catch (const model_error& e) {
         refuse(e.code(), t.equation, identifier(t), e.sentence(), e.remedy());
       } catch (const std::invalid_argument& e) {
@@ -1004,22 +1014,44 @@ class plain_lowering {
 
     std::vector<std::string> labels;
     const auto add_labels = [&](const std::string& level) {
-      for (int k = 1; k <= s.columns; ++k) labels.push_back(level + "basis[" + std::to_string(k) + "]");
+      const int free = std::max(s.free_columns, 0);
+      for (int k = 1; k <= s.columns; ++k)
+        labels.push_back(level + (k <= free ? "free[" + std::to_string(k) : "basis[" + std::to_string(k - free)) + "]");
     };
-    const std::size_t width = static_cast<std::size_t>(r.rows.width);
-    if (!by.empty() && is_factor(by)) {
-      const used_levels u = levels_with_rows(by, t, fitted_ ? &s.levels : nullptr);
+    const auto width = [&] { return static_cast<std::size_t>(r.rows.width); };
+    if (by_factor) {
+      if (!fitted_) u = levels_with_rows(by, t, nullptr);
       s.levels = u.labels, s.curves = static_cast<int>(u.labels.size());
+    }
+    const auto multiply = [&] {
+      if (!by.empty() && !by_factor)
+        for (std::size_t e = 0; e < r.rows.value.size(); ++e) r.rows.value[e] *= column(by)[e / width()];
+    };
+    multiply();
+    if (apart) {
+      if (const int curve = detail_lowering::separate_free_part(s, r.rows, u.code, s.curves); curve >= 0)
+        refuse(model_error_code::not_identified, t.equation, identifier(t),
+               "the rows" + (by_factor ? " of the level " + quoted(s.levels[static_cast<std::size_t>(curve)]) : std::string{}) +
+                   " do not tell apart the functions that the penalty leaves free",
+               by_factor ? "Give a penalty of a lower order, or leave out the rows of this level" : "Give a penalty of a lower order");
+      r.rows = detail_lowering::smooth_rows_at(s, x, u.code);  // to the last bit those that new rows have
+      multiply();
+    }
+    if (by_factor) {
       for (const std::string& level : u.labels) add_labels(by + "[" + level + "], ");
       for (std::size_t e = 0; e < r.rows.coefficient.size(); ++e)
-        if (r.rows.coefficient[e] >= 0) r.rows.coefficient[e] += u.code[e / width] * s.columns;
+        if (r.rows.coefficient[e] >= 0) r.rows.coefficient[e] += u.code[e / width()] * s.columns;
     } else {
       add_labels("");
-      if (!by.empty())
-        for (std::size_t e = 0; e < r.rows.value.size(); ++e) r.rows.value[e] *= column(by)[e / width];
     }
     report_margins(s);
     report_constraint(s);
+    if (apart && s.free_columns > 0) {
+      const bool one = s.free_columns == 1;
+      decide(s.equation, s.term, "Its penalty leaves " + (one ? "one function" : std::to_string(s.free_columns) + " functions") + " free: " +
+                                     (one ? "its coefficient is" : "their coefficients are") + " on the criterion, and the other functions are "
+                                     "orthogonal to " + (one ? "it" : "them") + " over the rows" + (by_factor ? " of each level." : "."));
+    }
     term_rows out = numbered({{std::move(r.rows)}, std::move(labels)}, t);
     s.first = out_.terms.back().first;
     out_.smooths.push_back(std::move(s));
@@ -1676,6 +1708,7 @@ class plain_lowering {
   bool any_level_ = false;
   const detail_lowering::argument_ranges* ranges_;
   detail_lowering::argument_ranges* assumed_;
+  const smooth_places* free_parts_ = nullptr;
   lowered_model out_;
   std::vector<std::vector<placed_term>> equations_;  // one per linear predictor
   std::map<std::vector<placed_term>, int> values_;
@@ -1724,8 +1757,10 @@ lowered_model lower_plain_model(const model_description& model, const data_table
 
 lowered_model detail_lowering::lower_with_ranges(const model_description& model, const data_table& data,
                                                  const std::vector<std::int64_t>& rows, const argument_ranges& ranges,
-                                                 argument_ranges* assumed) {
-  return plain_lowering(model.content(), data, rows, nullptr, new_level_rule::refuse, &ranges, assumed).run();
+                                                 argument_ranges* assumed, const smooth_places& free_on_criterion) {
+  return plain_lowering(model.content(), data, rows, nullptr, new_level_rule::refuse, &ranges, assumed)
+      .with_free_parts(free_on_criterion)
+      .run();
 }
 
 lowered_model detail_lowering::lower_rows_at_any_level(const model_description& model, const lowered_model& fitted,

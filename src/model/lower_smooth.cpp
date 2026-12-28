@@ -116,24 +116,32 @@ engine::design_entries unconstrained_rows(const std::vector<any_basis>& bases, c
   return all;
 }
 
-// from the rows of all the functions to those of the coefficients of `s`
-void constrain_rows(const lowered_smooth& s, engine::design_entries& rows) {
+std::size_t functions_of(const lowered_smooth& s) {
+  std::size_t K = 1;
+  for (const lowered_margin& m : s.margins) K *= static_cast<std::size_t>(m.dimension);
+  return K;
+}
+
+// from the rows of all the functions to those of the coefficients of `s`; `curve` as in smooth_rows_at()
+void constrain_rows(const lowered_smooth& s, engine::design_entries& rows, const std::vector<int>& curve = {}) {
   if (s.dropped_column >= 0)
     for (int& c : rows.coefficient)
       if (c == s.dropped_column) c = -1;
   if (s.transform.empty()) return;
   const std::size_t width = static_cast<std::size_t>(rows.width), n = rows.value.size() / width;
-  const std::size_t K = s.transform.size() / static_cast<std::size_t>(s.columns);
+  const std::size_t K = functions_of(s), one = K * static_cast<std::size_t>(s.columns);
   engine::design_entries kept;
   kept.width = s.columns;
-  for (std::size_t i = 0; i < n; ++i)
+  for (std::size_t i = 0; i < n; ++i) {
+    const double* const T = s.transform.data() + (curve.empty() || s.transform.size() == one ? 0 : static_cast<std::size_t>(curve[i]) * one);
     for (int c = 0; c < s.columns; ++c) {
       double v = 0.0;
       for (std::size_t e = i * width; e < (i + 1) * width; ++e)
-        v += rows.value[e] * s.transform[static_cast<std::size_t>(c) * K + static_cast<std::size_t>(rows.coefficient[e])];
+        v += rows.value[e] * T[static_cast<std::size_t>(c) * K + static_cast<std::size_t>(rows.coefficient[e])];
       kept.value.push_back(v);
       kept.coefficient.push_back(c);
     }
+  }
   rows = std::move(kept);
 }
 
@@ -232,6 +240,115 @@ void centre_spline(smooth_rows& out, int K) {
   }
 }
 
+using numbers = std::vector<double>;
+
+double dot(const numbers& a, const numbers& b) {
+  double s = 0.0;
+  for (std::size_t i = 0; i < a.size(); ++i) s += a[i] * b[i];
+  return s;
+}
+void subtract(numbers& a, double f, const numbers& b) {
+  for (std::size_t i = 0; i < a.size(); ++i) a[i] -= f * b[i];
+}
+void scale(numbers& a, double f) {
+  for (double& v : a) v *= f;
+}
+
+// The coefficients of a curve that no penalty reaches, as orthonormal vectors, and for each of them a function of the basis such that
+// the free curves and the functions without one of these span all the curves.
+struct free_coefficients {
+  std::vector<numbers> vector;
+  std::vector<int> pivot;
+};
+
+// They are what the rows of the factors of the penalties leave. The rule of the penalties says how many there are, but for an
+// oscillator, one of whose waves can go with the constant.
+free_coefficients free_coefficients_of(const lowered_smooth& s) {
+  std::vector<detail_shared::chosen_basis> margins;
+  numbers period;
+  for (const lowered_margin& m : s.margins) {
+    margins.push_back({m.basis, m.dimension, m.degree, m.penalty});
+    period.push_back(m.basis == smooth_basis::cyclic || m.basis == smooth_basis::fourier ? m.upper - m.lower : 0.0);
+  }
+  const int limit = detail_shared::free_function_count(margins, period, s.dropped_column >= 0 || !s.transform.empty());
+  free_coefficients out;
+  if (limit <= 0) return out;
+  const auto k = static_cast<std::size_t>(s.columns);
+  std::vector<numbers> rows;
+  for (const numbers& factor : smooth_penalty_factors(s)) {
+    double largest = 0.0;
+    for (const double v : factor) largest = std::max(largest, std::fabs(v));
+    if (largest == 0.0) continue;
+    for (std::size_t a = 0; a < factor.size(); a += k) {
+      rows.emplace_back(factor.begin() + static_cast<std::ptrdiff_t>(a), factor.begin() + static_cast<std::ptrdiff_t>(a + k));
+      scale(rows.back(), 1.0 / largest);
+    }
+  }
+  std::vector<numbers> basis;  // of the span of the rows, the longest that is left first
+  const auto orthogonal = [&](numbers& v) {
+    for (int twice = 0; twice < 2; ++twice)
+      for (const numbers& b : basis) subtract(v, dot(b, v), b);
+    scale(v, 1.0 / std::sqrt(dot(v, v)));
+  };
+  double first = 0.0;
+  while (!rows.empty() && basis.size() < k) {
+    const auto at = std::ranges::max_element(rows, {}, [](const numbers& r) { return dot(r, r); });
+    const double length = std::sqrt(dot(*at, *at));
+    if (basis.empty()) first = length;
+    if (length <= (basis.size() + static_cast<std::size_t>(limit) >= k ? 1e-6 : 1e-12) * first) break;
+    numbers v = std::move(*at);
+    rows.erase(at);
+    orthogonal(v);
+    for (numbers& r : rows) subtract(r, dot(v, r), v);
+    basis.push_back(std::move(v));
+  }
+  const std::size_t penalized = basis.size();
+  while (basis.size() < k) {
+    int best = -1;
+    double most = 0.0;
+    for (std::size_t j = 0; j < k; ++j) {
+      if (std::ranges::find(out.pivot, static_cast<int>(j)) != out.pivot.end()) continue;
+      double left = 1.0;
+      for (const numbers& b : basis) left -= b[j] * b[j];
+      if (left >= (1.0 - 1e-6) * most) best = static_cast<int>(j), most = std::max(most, left);  // of equal ones the last
+    }
+    numbers v(k, 0.0);
+    v[static_cast<std::size_t>(best)] = 1.0;
+    orthogonal(v);
+    basis.push_back(std::move(v)), out.pivot.push_back(best);
+  }
+  out.vector.assign(basis.begin() + static_cast<std::ptrdiff_t>(penalized), basis.end());
+  return out;
+}
+
+// The values of these functions on the rows listed; `shift` is the first coefficient of the curve.
+std::vector<numbers> on_rows(const std::vector<numbers>& vectors, const engine::design_entries& rows, const std::vector<std::size_t>& of_curve,
+                             int shift) {
+  const auto width = static_cast<std::size_t>(rows.width);
+  std::vector<numbers> F;
+  for (const numbers& u : vectors) {
+    numbers f(of_curve.size(), 0.0);
+    for (std::size_t i = 0; i < f.size(); ++i)
+      for (std::size_t e = of_curve[i] * width; e < (of_curve[i] + 1) * width; ++e)
+        if (rows.coefficient[e] >= 0) f[i] += rows.value[e] * u[static_cast<std::size_t>(rows.coefficient[e] - shift)];
+    F.push_back(std::move(f));
+  }
+  return F;
+}
+
+// Makes f orthogonal to the functions before it; `also` is told the multiples taken away. False when nothing is left.
+template <class Also>
+bool orthogonal_to_earlier(numbers& f, const std::vector<numbers>& earlier, std::size_t count, Also&& also) {
+  const double before = dot(f, f);
+  for (int twice = 0; twice < 2; ++twice)
+    for (std::size_t b = 0; b < count; ++b) {
+      const double m = dot(earlier[b], f) / dot(earlier[b], earlier[b]);
+      subtract(f, m, earlier[b]);
+      also(b, m);
+    }
+  return dot(f, f) > 1e-16 * before;
+}
+
 }  // namespace
 
 // The splines of a margin that is not periodic. The differences of the coefficients leave polynomials free only when the
@@ -313,12 +430,100 @@ smooth_rows make_smooth_rows(const std::vector<smooth_margin>& margins, const st
   return out;
 }
 
-engine::design_entries smooth_rows_at(const lowered_smooth& smooth, const std::vector<std::vector<double>>& x) {
+engine::design_entries smooth_rows_at(const lowered_smooth& smooth, const std::vector<std::vector<double>>& x,
+                                      const std::vector<int>& curve) {
   std::vector<any_basis> bases;
   for (const lowered_margin& m : smooth.margins) bases.push_back(basis_of(m));
   engine::design_entries rows = unconstrained_rows(bases, smooth.margins, x);
-  constrain_rows(smooth, rows);
+  constrain_rows(smooth, rows, curve);
   return rows;
+}
+
+int separate_free_part(lowered_smooth& s, const engine::design_entries& rows, const std::vector<int>& curve, int curves) {
+  const free_coefficients free = free_coefficients_of(s);
+  const std::size_t q = free.vector.size(), k = static_cast<std::size_t>(s.columns), K = functions_of(s);
+  s.free_columns = static_cast<int>(q);
+  if (q == 0) return -1;
+  const auto width = static_cast<std::size_t>(rows.width);
+  const std::size_t n = rows.value.size() / width;
+  std::vector<std::size_t> kept;
+  for (std::size_t j = 0; j < k; ++j)
+    if (std::ranges::find(free.pivot, static_cast<int>(j)) == free.pivot.end()) kept.push_back(j);
+
+  const numbers before = std::exchange(s.transform, {});  // of every curve; empty: the identity
+  for (int g = 0; g < curves; ++g) {
+    std::vector<std::size_t> own;
+    for (std::size_t i = 0; i < n; ++i)
+      if (curve.empty() || curve[i] == g) own.push_back(i);
+    if (own.empty()) return g;
+    std::vector<numbers> split = free.vector, F = on_rows(split, rows, own, 0);
+    const auto count = static_cast<double>(own.size());
+    for (std::size_t a = 0; a < q; ++a) {
+      if (!orthogonal_to_earlier(F[a], F, a, [&](std::size_t b, double m) { subtract(split[a], m, split[b]); })) return g;
+      double slope = 0.0;  // of its coefficients in the whole basis along their place: the curve goes up
+      for (std::size_t j = 0; j < K; ++j) {
+        double w = before.empty() ? split[a][j] : 0.0;
+        for (std::size_t c = 0; !before.empty() && c < k; ++c) w += before[c * K + j] * split[a][c];
+        slope += (static_cast<double>(j) - 0.5 * static_cast<double>(K - 1)) * w;
+      }
+      const double unit = std::copysign(std::sqrt(count / dot(F[a], F[a])), slope);
+      scale(F[a], unit), scale(split[a], unit);
+    }
+    // the mean over the rows of each free function times each function of the basis
+    std::vector<numbers> h(q, numbers(k, 0.0));
+    for (std::size_t i = 0; i < own.size(); ++i)
+      for (std::size_t e = own[i] * width; e < (own[i] + 1) * width; ++e)
+        for (std::size_t a = 0; a < q; ++a) h[a][static_cast<std::size_t>(rows.coefficient[e])] += rows.value[e] * F[a][i] / count;
+    for (const std::size_t j : kept) {
+      numbers v(k, 0.0);
+      v[j] = 1.0;
+      for (std::size_t a = 0; a < q; ++a) subtract(v, h[a][j], split[a]);
+      split.push_back(std::move(v));
+    }
+    for (const numbers& v : split)
+      for (std::size_t j = 0; j < K; ++j) {
+        double w = before.empty() ? v[j] : 0.0;
+        for (std::size_t c = 0; !before.empty() && c < k; ++c) w += before[c * K + j] * v[c];
+        s.transform.push_back(w);
+      }
+  }
+  // no penalty sees the free functions that were taken away
+  for (numbers& p : s.penalty) {
+    numbers rest(k * k, 0.0);
+    for (std::size_t a = 0; a < kept.size(); ++a)
+      for (std::size_t b = 0; b < kept.size(); ++b) rest[(q + a) + (q + b) * k] = p[kept[a] + kept[b] * k];
+    p = std::move(rest);
+  }
+  return -1;
+}
+
+double free_part_constant(const lowered_smooth& smooth, const engine::design_entries& rows, const std::vector<double>& lost) {
+  const std::vector<numbers> free = free_coefficients_of(smooth).vector;
+  if (free.empty()) return 0.0;
+  const auto width = static_cast<std::size_t>(rows.width);
+  std::vector<std::vector<std::size_t>> of_curve(static_cast<std::size_t>(smooth.curves));
+  for (std::size_t e = 0; e < rows.coefficient.size(); e += width) {
+    const auto row = rows.coefficient.begin() + static_cast<std::ptrdiff_t>(e);
+    const auto at = std::find_if(row, row + rows.width, [](int c) { return c >= 0; });
+    if (at != row + rows.width) of_curve[static_cast<std::size_t>(*at / smooth.columns)].push_back(e / width);
+  }
+  double sum = 0.0;
+  for (int g = 0; g < smooth.curves; ++g) {
+    const std::vector<std::size_t>& own = of_curve[static_cast<std::size_t>(g)];
+    if (own.empty()) continue;
+    std::vector<numbers> F = on_rows(free, rows, own, g * smooth.columns);
+    std::size_t first = 0;
+    if (!lost.empty()) {
+      numbers l;
+      for (const std::size_t i : own) l.push_back(lost[i]);
+      if (dot(l, l) > 0.0) F.insert(F.begin(), std::move(l)), first = 1;
+    }
+    for (std::size_t a = first; a < F.size(); ++a) {
+      if (!orthogonal_to_earlier(F[a], F, a, [](std::size_t, double) {})) return 0.0;
+      sum += 0.5 * std::log(dot(F[a], F[a]) / static_cast<double>(own.size()));
+    }
+  }
+  return sum;
 }
 
 std::vector<std::vector<double>> smooth_penalty_factors(const lowered_smooth& smooth) {
@@ -340,12 +545,12 @@ std::vector<std::vector<double>> smooth_penalty_factors(const lowered_smooth& sm
             for (std::size_t j = 0; j < size; ++j) product.push_back(r[a + i] * next[b + j]);
       r = std::move(product), K *= size;
     }
-    std::vector<double> kept;  // of the coefficients of `smooth`
+    std::vector<double> kept;  // of the coefficients of `smooth`; where each curve has its transform, the same for all of them
     for (std::size_t a = 0; a < r.size(); a += K)
       if (!smooth.transform.empty()) {
         for (std::size_t c = 0; c < q; ++c) {
           double v = 0.0;
-          for (std::size_t i = 0; i < K; ++i) v += r[a + i] * smooth.transform[c * K + i];
+          for (std::size_t i = 0; i < K && static_cast<int>(c) >= smooth.free_columns; ++i) v += r[a + i] * smooth.transform[c * K + i];
           kept.push_back(v);
         }
       } else {

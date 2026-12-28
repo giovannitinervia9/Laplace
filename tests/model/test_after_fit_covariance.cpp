@@ -334,7 +334,7 @@ TEST_CASE("criterion_covariance: a constant beside a smooth is the one that is s
   lm::model_description both;
   both.response("y", lm::named_distrib("gaussian1"));
   both.parameter("mu") = mean();
-  both.parameter("sigma") = lm::intercept_term() + lm::smooth_term("x", {.dimension = 6});
+  both.parameter("sigma") = lm::intercept_term() + lm::smooth_term("x", {.dimension = 6}).role(lm::integrated);
 
   int k = 0;
   for (const lm::model_description& m : {known, both}) {

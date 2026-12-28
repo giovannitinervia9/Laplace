@@ -482,8 +482,14 @@ void model_check::check_term_statements(const model_term& t, const check_place& 
   for (const auto& [label, v] : t.held_coefficients) finite = finite && std::isfinite(v);
   if (!finite) refuse(model_error_code::invalid_number, at, "a held value is not a finite number");
 
-  // a coefficient with a law is integrated: on the criterion its law would be maximized together with it
-  const bool on_the_criterion = t.assigned_role == on_criterion ||
+  // a coefficient with a law is integrated: on the criterion its law would be maximized together with it. The role of a smooth is
+  // that of the part without a penalty.
+  const bool curve = is<smooth_content>(t) || is<tensor_smooth_content>(t);
+  if (curve && t.assigned_role == on_criterion && !t.held_coefficients.empty())
+    refuse(model_error_code::contradictory_statement, at,
+           "some of its coefficients are held by their labels, which name the functions of the whole basis, and its role puts the "
+           "part without a penalty on the criterion");
+  const bool on_the_criterion = (!curve && t.assigned_role == on_criterion) ||
                                 std::ranges::any_of(t.coefficient_roles, [](const auto& r) { return r.second == on_criterion; });
   if (on_the_criterion && (is<smooth_content>(t) || is<tensor_smooth_content>(t) || is<random_content>(t) ||
                            is<penalized_content>(t) || is<smooth_of_content>(t)))

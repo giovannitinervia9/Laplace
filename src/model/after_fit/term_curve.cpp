@@ -165,10 +165,10 @@ struct term_rows_builder {
     check(names);
     std::vector<numbers> x;
     for (std::size_t m = 0; m < margins; ++m) x.push_back(column(names[m]));
-    const engine::design_entries d = detail_lowering::smooth_rows_at(s, x);
     std::vector<int> curve(count(), 0);
     if (!s.levels.empty()) curve = places(s.by, s.levels);
     else if (!s.by.empty()) multiplier = column(s.by);
+    const engine::design_entries d = detail_lowering::smooth_rows_at(s, x, curve);
     std::vector<weights> out(count());
     const auto width = static_cast<std::size_t>(d.width);
     for (std::size_t e = 0; e < d.value.size(); ++e)

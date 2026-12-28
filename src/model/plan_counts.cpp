@@ -538,6 +538,20 @@ std::int64_t plan_check::coefficients_of(const placed& one) {
   return 0;
 }
 
+std::int64_t plan_check::free_functions_of(const placed& one) {
+  std::vector<smooth_margin> margins;
+  if (const auto* c = std::get_if<smooth_content>(&one.term->content))
+    margins = {{c->options.basis, c->options.dimension, c->options.degree, c->options.penalty, c->options.period}};
+  else if (const auto* s = std::get_if<tensor_smooth_content>(&one.term->content))
+    margins = s->options.margins, margins.resize(s->columns.size());
+  else
+    return 0;
+  std::vector<detail_shared::chosen_basis> basis;
+  std::vector<double> period;
+  for (const smooth_margin& m : margins) basis.push_back(detail_shared::choose_basis(m, margins.size() > 1)), period.push_back(m.period.value_or(0.0));
+  return detail_shared::free_function_count(basis, period, std::ranges::find(without_constant_, one) != without_constant_.end());
+}
+
 std::int64_t plan_check::shared_elsewhere(const placed& t) {
   return std::ranges::count_if(t.term->shared_coefficients, [&](const auto& s) { return !shared_counted_.insert(s.second).second; });
 }

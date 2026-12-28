@@ -38,11 +38,33 @@ TEST_CASE("plan route: the default roles") {
   const model_plan p = plan_of(m);
   CHECK(roles(p) == lines{"mu: intercept -> integrated", "mu: linear(x) -> integrated", "mu: random(g) -> integrated",
                           "sigma: intercept -> criterion", "sigma: linear(z) -> criterion",
-                          "sigma: smooth(x) -> integrated"});
+                          "sigma: smooth(x) [free[1]] -> criterion", "sigma: smooth(x) -> integrated"});
   CHECK(p.terms[0].reason == "it feeds a location");
   CHECK(p.terms[2].reason == "its coefficients have a law");
   CHECK(p.terms[4].reason == "it feeds `sigma`, which is not a location");
-  CHECK(p.route_reason == "2 estimated hyperparameters and 2 coefficients on the criterion");
+  CHECK(p.terms[5].reason == "it feeds `sigma`, which is not a location");
+  CHECK(p.terms[6].free_on_criterion);
+  CHECK(p.route_reason == "2 estimated hyperparameters and 3 coefficients on the criterion");
+}
+
+TEST_CASE("plan route: the part of a smooth without a penalty") {
+  using namespace lm;
+  const auto of = [](model_term t) { return roles(plan_of(gaussian(intercept_term() + std::move(t)))); };
+  CHECK(of(smooth_term("x")).at(1) == "mu: smooth(x) -> integrated");
+  CHECK(of(smooth_term("x", {.penalty = derivative_penalty(3)}).role(on_criterion)) ==
+        lines{"mu: intercept -> integrated", "mu: smooth(x) [free[1], free[2]] -> criterion", "mu: smooth(x) -> integrated",
+              "sigma: intercept -> criterion"});
+  // nothing is left free
+  CHECK(of(smooth_term("x", {.penalty = difference_penalty(1)}).role(on_criterion)).at(1) == "mu: smooth(x) -> integrated");
+  // the penalized likelihood has no criterion
+  model_description held = gaussian(intercept_term());
+  held.parameter("sigma") = intercept_term() + smooth_term("x", {.hyper = {{"lambda", hold_value(1.0)}}});
+  CHECK(roles(plan_of(held, small_table(), likelihood)) ==
+        lines{"mu: intercept -> integrated", "sigma: intercept -> integrated", "sigma: smooth(x) -> integrated"});
+  // the coefficients are counted over the curves, and the labels are those of one
+  const model_plan p = plan_of(gaussian(intercept_term() + linear_term("h") + smooth_term("x", {.dimension = 5, .by = "h"}).role(on_criterion)));
+  CHECK(roles(p).at(2) == "mu: smooth(x, by = h) [free[1]] -> criterion");
+  CHECK(p.route_reason == "2 estimated hyperparameters and 3 coefficients on the criterion");
 }
 
 TEST_CASE("plan route: a value has one role for all that read it") {

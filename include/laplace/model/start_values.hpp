@@ -56,9 +56,12 @@ std::vector<std::vector<double>> lowered_start_values(const lowered_model& lower
 /// \param data As in lower_plain_model().
 /// \param rows As in lower_plain_model().
 /// \param build Builds a model for the engine.
+/// \param free_on_criterion The smooths whose part without a penalty is on the criterion: its coefficients are apart from the others, as
+///   lowered_smooth::free_columns says.
 /// \throw laplace::model::model_error As lower_plain_model() and lowered_start_values(), and with code `missing_statement` for
 ///   an argument that has the same value in every row at the start.
 lowered_model lower_model_with_ranges(const model_description& model, const data_table& data,
-                                      const std::vector<std::int64_t>& rows, const row_model_builder& build);
+                                      const std::vector<std::int64_t>& rows, const row_model_builder& build,
+                                      const smooth_places& free_on_criterion = {});
 
 }  // namespace laplace::model

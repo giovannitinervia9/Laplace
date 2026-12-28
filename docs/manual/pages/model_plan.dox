@@ -63,10 +63,12 @@ A coefficient is integrated by the Laplace approximation or is on the marginal c
 |---|---|
 | is held at a value | none |
 | has a role given by the user | that one |
-| has a law, as those of smooths, random effects, penalized terms and blocks | integrated |
+| has a law, as those of random effects, penalized terms, blocks and the penalized coefficients of a smooth | integrated |
 | is in a fit by penalized likelihood | integrated |
 | feeds a location, directly or through a named value | integrated |
 | any other: a scale, a shape, a point of mass, a weight, a transition, a coefficient of a recursion | on the criterion |
+
+A smooth \f$f = \sum_k \beta_k B_k\f$ with basis functions \f$B_k\f$, coefficients \f$\beta_k\f$ and penalty \f$\lambda \beta^\top S \beta\f$, where \f$\lambda\f$ is the smoothing parameter and \f$S\f$ the penalty matrix, has a free part that the penalty does not reach. With `derivative_penalty(m)` or `difference_penalty(m)` this is the polynomials of degree below \f$m\f$, without the constant when one function of the basis is left out. A periodic basis has only the constant, `harmonic_penalty()` leaves the waves free, and a tensor smooth has the products of the free functions of its margins. The role `on_criterion` of a smooth or tensor smooth is that of its free part; the other coefficients have a law and stay integrated. Without a role given, the free part of a smooth that feeds a location is integrated. That of a smooth that feeds another parameter, such as a scale, is on the criterion like the coefficients of a linear term. With the penalized likelihood the two parts are not separated. In `model_plan::terms` a smooth whose free part is on the criterion has two entries: one with the labels `free[1]`, `free[2]`, ... and the role `on_criterion`, and one for the other coefficients with `free_on_criterion` true.
 
 A coefficient of a block with \ref laplace::model::flat_law "flat_law()" is integrated when it feeds a location in one of its equations, and on the criterion otherwise, unless `role()` says it. The same holds for coefficients that `share()` makes one number. Each term that has it lists it in `coefficients`, with the shared name in `reason`, and the counts have it once.
 

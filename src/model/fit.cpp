@@ -687,7 +687,7 @@ fitted_model fit(const model_description& model, const data_table& data, const f
       else o.coefficient_search.status = status_text(optimizers::optimizer_status::stopped_by_request);
     }
     d->criterion.kind = marginal ? criterion_kind::laplace_marginal : criterion_kind::penalized_likelihood;
-    d->criterion.value = o.value;
+    d->criterion.value = o.value, d->criterion.free_part_constant = s->free_part_constant;
     d->conditional_log_likelihood = o.conditional;
     const criterion_covariance w = invert_criterion_hessian(o);
     d->certificate = make_certificate(*s, o, w);

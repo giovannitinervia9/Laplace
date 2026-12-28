@@ -57,6 +57,35 @@ chosen_basis choose_basis(const smooth_margin& said, bool surface) {
   return m;
 }
 
+int free_function_count(const std::vector<chosen_basis>& margins, const std::vector<double>& period, bool without_constant) {
+  int count = 1;
+  bool constant = true;  // it is one of them
+  for (std::size_t m = 0; m < margins.size(); ++m) {
+    const chosen_basis& b = margins[m];
+    const bool periodic = b.basis == smooth_basis::cyclic || b.basis == smooth_basis::fourier;
+    int own = periodic ? 1 : std::min(b.penalty.order, b.dimension);
+    if (b.penalty.kind == smooth_penalty_kind::harmonic || b.penalty.kind == smooth_penalty_kind::oscillator) {
+      own = b.penalty.kind == smooth_penalty_kind::harmonic;
+      constant = constant && own == 1;
+      // a wave is in a Fourier basis when a whole number of its periods makes one of the basis; splines only approach it
+      if (b.basis == smooth_basis::fourier && period[m] > 0.0)
+        for (int j = 1; j <= b.penalty.harmonics; ++j) {
+          const double turns = j * period[m] / b.penalty.period;
+          if (std::fabs(turns - std::round(turns)) < 1e-9 && turns > 0.5 && turns < 0.5 * b.dimension) own += 2;
+        }
+    }
+    count *= own;
+  }
+  return count - (without_constant && constant);
+}
+
+std::set<std::pair<std::string, std::string>> free_parts_of(const std::vector<planned_term>& terms) {
+  std::set<std::pair<std::string, std::string>> out;
+  for (const planned_term& t : terms)
+    if (t.free_on_criterion) out.insert({t.equation, t.term});
+  return out;
+}
+
 chosen_basis choose_value_basis(const smooth_of_term_options& said) {
   const smooth_basis kind = said.basis.value_or(smooth_basis::bspline);
   if (kind != smooth_basis::bspline && kind != smooth_basis::legendre)

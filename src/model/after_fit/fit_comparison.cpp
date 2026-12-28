@@ -133,6 +133,16 @@ texts different_integrated(const coefficient_map& a, const coefficient_map& b) {
   return out;
 }
 
+// the smooths of both fits whose part without a penalty is on the criterion in one of them only; empty: none
+texts different_free_parts(const fitted_model_data& a, const fitted_model_data& b) {
+  texts out;
+  for (const lowered_smooth& s : a.lowered.smooths)
+    for (const lowered_smooth& t : b.lowered.smooths)
+      if (s.equation == t.equation && s.term == t.term && (s.free_columns < 0) != (t.free_columns < 0))
+        out.push_back("the part without a penalty of " + quoted(s.term) + (s.equation.empty() ? "" : " in the equation of " + quoted(s.equation)));
+  return out;
+}
+
 // why the values of the two criteria cannot be compared; empty: they can
 std::string different_criteria(const fitted_model_data& a, const fitted_model_data& b) {
   const auto kind = [](const fitted_model_data& d) { return has_no_integral(d) ? criterion_kind::laplace_marginal : d.criterion.kind; };
@@ -288,9 +298,11 @@ result_table information_criterion_comparison(const std::vector<named_fitted_mod
     need_same_rows(first, d, "the fits " + quoted(fits[0].name) + " and " + quoted(name));
     const bool plain = has_no_integral(d);
     std::string reason = different_criteria(*with_options, d);
-    if (reason.empty() && (plain || d.criterion.kind != criterion_kind::penalized_likelihood))
-      if (const texts other = different_integrated(of_first.coefficients, parts_of(d).coefficients); !other.empty())
-        reason = "only one of the two fits integrates " + listed(other);
+    if (reason.empty() && (plain || d.criterion.kind != criterion_kind::penalized_likelihood)) {
+      texts other = different_integrated(of_first.coefficients, parts_of(d).coefficients);
+      for (std::string& part : different_free_parts(first, d)) other.push_back(std::move(part));
+      if (!other.empty()) reason = "only one of the two fits integrates " + listed(other);
+    }
     if (reason.empty() && has_no_integral(*with_options)) with_options = &d;
     const result_table t = fit.information_criterion_table(observations);
     // of a fit without an integral, whose own table has no marginal rows
@@ -360,7 +372,8 @@ result_table likelihood_ratio_test(const fitted_model& smaller, const fitted_mod
   if (const texts other = different_integrated(of_s.coefficients, of_l.coefficients); !other.empty())
     throw not_comparable("the fits are by restricted likelihood, which compares only models with the same integrated coefficients without a law, "
                          "and only one of the two integrates " + listed(other),
-                         "Compare them by maximum likelihood: give every coefficient without a law the role `on_criterion` in both models");
+                         "Compare them by maximum likelihood: give every coefficient without a law, and every smooth, the role `on_criterion` in both "
+                         "models");
 
   const added_places places = compare_places(s.lowered.break_points, l.lowered.break_points);
   if (unknown.empty()) unknown = places.unknown;
@@ -382,7 +395,8 @@ result_table likelihood_ratio_test(const fitted_model& smaller, const fitted_mod
   if (s.selection || l.selection) unknown = "a value of a model was chosen among candidates";
 
   // a search ends within its tolerance of the minimum, and a variance that goes to zero gets there only in the limit
-  const double statistic = 2.0 * (s.criterion.value - l.criterion.value);
+  const double statistic = 2.0 * ((s.criterion.value - s.criterion.free_part_constant) -
+                                  (l.criterion.value - l.criterion.free_part_constant));
   const double rounding = 1e-4 * std::max(1.0, 1e-3 * std::fabs(l.criterion.value));
   if (statistic < -rounding)
     throw not_comparable("the larger model has a worse criterion than the smaller one, by " +

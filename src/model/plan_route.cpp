@@ -147,6 +147,21 @@ void plan_check::assign_term(const placed& t, bool location, const std::string& 
   }
   if ((is<intercept_content>(term) || is<linear_content>(term)) && others <= 0) return;  // each was named
   if (!term.held_values.empty()) return add_role(t.equation, name, {}, "held", others);
+  // what the penalty of a smooth leaves free is like a coefficient without a law
+  const bool curve = is<smooth_content>(term) || is<tensor_smooth_content>(term);
+  if (curve && !likelihood && !by_subject_ && term.held_coefficients.empty() && term.coefficient_roles.empty() &&
+      (term.assigned_role ? term.assigned_role == on_criterion : !location)) {
+    std::vector<std::string> labels;
+    const std::int64_t of_curve = free_functions_of(t);
+    for (std::int64_t k = 1; k <= of_curve; ++k) labels.push_back("free[" + std::to_string(k) + "]");
+    const std::string& by = is<smooth_content>(term) ? std::get<smooth_content>(term.content).options.by
+                                                     : std::get<tensor_smooth_content>(term.content).options.by;
+    const std::int64_t free = of_curve * (!by.empty() && data_->kind(by) == column_kind::factor ? levels_used(by) : 1);
+    if (free > 0) add_role(t.equation, name, on_criterion, term.assigned_role ? by_user : why, free, std::move(labels));
+    add_role(t.equation, name, integrated, has_law, others - free);
+    plan_.terms.back().free_on_criterion = true;
+    return;
+  }
   if (term.assigned_role) return add_role(t.equation, name, term.assigned_role, by_user, others);
   if (penalized) return add_role(t.equation, name, integrated, has_law, others);
   if (by_subject_ && !restricted()) return add_role(t.equation, name, on_criterion, of_likelihood, others);
@@ -488,6 +503,13 @@ void plan_check::choose_likelihood() {
   // a hyperparameter with an equation is estimated through its coefficients
   const auto estimated = [](const planned_hyperparameter& h) { return h.state == hyper_state::estimate; };
   if (std::ranges::any_of(plan_.hyperparameters, estimated)) return;
+  for (std::size_t k = plan_.terms.size(); k-- > 0;) {  // the free part of a smooth is then one with the rest
+    if (!plan_.terms[k].free_on_criterion) continue;
+    plan_.terms[k].free_on_criterion = false;
+    if (k > 0 && plan_.terms[k - 1].role == on_criterion && plan_.terms[k - 1].equation == plan_.terms[k].equation &&
+        plan_.terms[k - 1].term == plan_.terms[k].term)
+      plan_.terms.erase(plan_.terms.begin() + static_cast<std::ptrdiff_t>(--k));
+  }
   for (planned_term& t : plan_.terms)
     if (t.role == on_criterion) t.role = integrated, t.reason = "a law with components is fitted by maximum likelihood";
   on_criterion_ = 0;

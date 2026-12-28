@@ -37,10 +37,15 @@ TEST_CASE("validate terms: roles and held values") {
               "parameter `mu`, term `intercept`: a held value is not a finite number");
   check_error(gaussian(lm::offset_term("x").hold(1.0)), code::not_applicable,
               "parameter `mu`, term `offset(x)`: it has no coefficients of its own, so it takes no role and no held value");
-  check_error(gaussian(intercept_term() + smooth_term("x").role(lm::on_criterion)), code::not_applicable,
-              "parameter `mu`, term `smooth(x)`: its coefficients have a law and are always integrated: they cannot be on "
+  check_error(gaussian(intercept_term() + lm::random_term("g").role(lm::on_criterion)), code::not_applicable,
+              "parameter `mu`, term `random(g)`: its coefficients have a law and are always integrated: they cannot be on "
               "the criterion");
   check_valid(gaussian(intercept_term() + linear_term("x").role(lm::on_criterion)));
+  // of a smooth: the part without a penalty
+  check_valid(gaussian(intercept_term() + smooth_term("x").role(lm::on_criterion)));
+  check_error(gaussian(intercept_term() + smooth_term("x").role(lm::on_criterion).hold("basis[1]", 0.0)), code::contradictory_statement,
+              "parameter `mu`, term `smooth(x)`: some of its coefficients are held by their labels, which name the functions of the whole "
+              "basis, and its role puts the part without a penalty on the criterion");
 }
 
 TEST_CASE("validate terms: linear terms and offsets") {

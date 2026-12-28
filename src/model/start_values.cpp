@@ -417,9 +417,10 @@ std::vector<numbers> lowered_start_values(const lowered_model& lowered, const lo
 }
 
 lowered_model lower_model_with_ranges(const model_description& model, const data_table& data,
-                                      const std::vector<std::int64_t>& rows, const row_model_builder& build) {
+                                      const std::vector<std::int64_t>& rows, const row_model_builder& build,
+                                      const smooth_places& free_on_criterion) {
   detail_lowering::argument_ranges ranges;
-  lowered_model low = detail_lowering::lower_with_ranges(model, data, rows, {}, &ranges);
+  lowered_model low = detail_lowering::lower_with_ranges(model, data, rows, {}, &ranges, free_on_criterion);
   if (ranges.empty()) return low;
 
   const auto refuse = [](const std::string& equation, const std::string& term, const std::string& why) {
@@ -461,7 +462,7 @@ lowered_model lower_model_with_ranges(const model_description& model, const data
   } catch (const std::invalid_argument& e) {
     refuse(first, second, "no starting values give it (" + reason_of(e.what()) + ")");
   }
-  low = detail_lowering::lower_with_ranges(model, data, rows, ranges, nullptr);
+  low = detail_lowering::lower_with_ranges(model, data, rows, ranges, nullptr, free_on_criterion);
   std::ranges::move(decisions, std::back_inserter(low.decisions));
   return low;
 }

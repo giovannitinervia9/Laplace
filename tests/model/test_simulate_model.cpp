@@ -182,6 +182,58 @@ TEST_CASE("simulate without a fit: the numbers of a fit give its draws") {
   }
 }
 
+TEST_CASE("simulate without a fit: the numbers of a smooth whose free part is on the criterion") {
+  et::rng r(29);
+  numbers x, y;
+  std::vector<int> level;
+  for (int i = 0; i < 160; ++i) {
+    x.push_back(r.unif()), level.push_back(i % 2);
+    y.push_back((level.back() ? 1.0 : -1.0) + std::sin(3.0 * x.back()) + std::exp(-1.0 + x.back()) * r.norm());
+  }
+  lm::data_table t;
+  t.add_column("y", std::move(y));
+  t.add_column("x", std::move(x));
+  t.add_factor("h", std::move(level), {"a", "b"});
+  const auto free_values = [](const lm::fitted_model& f) {
+    int n = 0;
+    for (const lm::start_value& v : lm::start_from(f)) n += v.label.find("free[") != std::string::npos;
+    return n;
+  };
+  const auto model = [](lm::term_sum mean, lm::term_sum log_sigma) {
+    lm::model_description m;
+    m.response("y", lm::named_distrib("gaussian1"));
+    m.parameter("mu") = std::move(mean);
+    m.parameter("sigma") = std::move(log_sigma);
+    return m;
+  };
+  const auto one = [] { return lm::intercept_term(); };
+  {  // maximum likelihood, in the location
+    const lm::fitted_model f =
+        lm::fit(model(one().role(lm::on_criterion) + lm::smooth_term("x", {.dimension = 6}).role(lm::on_criterion), one()), t);
+    CHECK(free_values(f) == 1);
+    as_the_fit(f, t, 1e-9);
+  }
+  {  // the same with a curve for each level
+    const lm::fitted_model f = lm::fit(
+        model(one().role(lm::on_criterion) + lm::linear_term("h").role(lm::on_criterion) +
+                  lm::smooth_term("x", {.dimension = 5, .by = "h"}).role(lm::on_criterion), one()), t);
+    CHECK(free_values(f) == 2);
+    as_the_fit(f, t, 1e-9);
+  }
+  {  // restricted likelihood, in the scale
+    const lm::fitted_model f = lm::fit(model(one() + lm::linear_term("h"), one() + lm::smooth_term("x", {.dimension = 6})), t);
+    CHECK(free_values(f) == 1);
+    as_the_fit(f, t, 1e-9);
+  }
+  {  // a method that keeps the free part with the rest, which the description does not say
+    const lm::fitted_model f = lm::fit(
+        model(one() + lm::linear_term("h"), one() + lm::smooth_term("x", {.dimension = 6, .hyper = {{"lambda", lm::hold_value(1.0)}}})), t,
+        {.method = lm::fit_method::penalized_likelihood});
+    CHECK(free_values(f) == 0);
+    as_the_fit(f, t, 1e-9);
+  }
+}
+
 TEST_CASE("simulate without a fit: moments from numbers given by hand") {
   const lm::model_description m = random_intercept_model();
   const lm::data_table t = six_levels_table();

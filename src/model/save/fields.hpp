@@ -145,8 +145,8 @@ void fields(A& a, selection_summary& v) {
 
 template <class A>
 void fields(A& a, fitted_criterion& v) {
-  auto& [kind, value, options] = v;
-  a("kind", kind), a("value", value), a("options", options);
+  auto& [kind, value, free_part_constant, options] = v;
+  a("kind", kind), a("value", value), a("free_part_constant", free_part_constant), a("options", options);
 }
 
 // ---------------------------------------------------------------- model_plan.hpp
@@ -166,8 +166,9 @@ void fields(A& a, planned_link& v) {
 
 template <class A>
 void fields(A& a, planned_term& v) {
-  auto& [equation, term, coefficients, role, reason] = v;
+  auto& [equation, term, coefficients, role, reason, free_on_criterion] = v;
   a("equation", equation), a("term", term), a("coefficients", coefficients), a("role", role), a("reason", reason);
+  a("free_on_criterion", free_on_criterion);
 }
 
 template <class A>
@@ -259,9 +260,10 @@ void fields(A& a, lowered_margin& v) {
 
 template <class A>
 void fields(A& a, lowered_smooth& v) {
-  auto& [equation, term, margins, by, levels, first, columns, curves, dropped_column, transform, penalty] = v;
+  auto& [equation, term, margins, by, levels, first, columns, curves, free_columns, dropped_column, transform, penalty] = v;
   a("equation", equation), a("term", term), a("margins", margins), a("by", by), a("levels", levels);
-  a("first", first), a("columns", columns), a("curves", curves), a("dropped_column", dropped_column);
+  a("first", first), a("columns", columns), a("curves", curves), a("free_columns", free_columns);
+  a("dropped_column", dropped_column);
   a("transform", transform), a("penalty", penalty);
 }
 

@@ -2,8 +2,10 @@
 #include "fit_setup.hpp"
 
 #include "break_point_values.hpp"
+#include "lower_plain.hpp"
 #include "lower_smooth.hpp"
 #include "name_list.hpp"
+#include "shared_rules.hpp"
 #include "selection.hpp"
 #include "ordinal_response.hpp"
 
@@ -93,7 +95,8 @@ std::vector<centred_intercept> centred_intercepts(const fit_setup& s, const data
   for (std::size_t c = 0; c < term.size(); ++c)
     if (is_intercept(term[c]) && s.roles[c] && term[c]->source->shared_coefficients.empty()) own.insert(static_cast<int>(c));
   std::vector<std::set<int>> of_readers;  // by smooth
-  for (const lowered_smooth& m : low.smooths) of_readers.push_back(constants_of_readers(low, term, m, own));
+  for (const lowered_smooth& m : low.smooths)
+    of_readers.push_back(m.free_columns >= 0 ? std::set<int>{} : constants_of_readers(low, term, m, own));
   std::vector<centred_intercept> out;
   for (std::size_t c = 0; c < low.coordinates.size(); ++c) {
     if (!term[c] || !term[c]->source || !s.roles[c]) continue;
@@ -107,6 +110,7 @@ std::vector<centred_intercept> centred_intercepts(const fit_setup& s, const data
     centred_intercept one{static_cast<int>(c), {}};
     for (std::size_t k = 0; k < low.smooths.size(); ++k) {
       const lowered_smooth& m = low.smooths[k];
+      if (m.free_columns >= 0) continue;  // each of its functions has mean zero already
       if (m.equation != low.coordinates[c].equation && !of_readers[k].contains(one.coordinate)) continue;
       if (m.by != (number ? label : std::string{}) || !m.levels.empty()) continue;
       if (m.margins.front().column.empty()) continue;  // a smooth of a value moves with the coefficients
@@ -123,13 +127,43 @@ std::vector<centred_intercept> centred_intercepts(const fit_setup& s, const data
   return out;
 }
 
+// the rows of the design that have the coefficients of a smooth; the end: those of a smooth of a value
+auto rows_of(const lowered_model& low, const lowered_smooth& s) {
+  return std::ranges::find_if(low.spec.design, [&](const engine::design_entries& d) {
+    return std::ranges::any_of(d.coefficient, [&](int c) { return c >= s.first && c < s.first + s.columns * s.curves; });
+  });
+}
+
+// As fitted_criterion::free_part_constant. A smooth with a coefficient held may have its free part held, and adds nothing.
+double constant_of_free_parts(const fit_setup& s, const data_table& data, const std::vector<std::int64_t>& used) {
+  double sum = 0.0;
+  for (const lowered_smooth& m : s.lowered.smooths) {
+    const auto block = rows_of(s.lowered, m);
+    const auto first = s.roles.begin() + m.first;
+    if (m.free_columns >= 0 || block == s.lowered.spec.design.end() ||
+        !std::all_of(first, first + m.columns * m.curves, [](const auto& role) { return role.has_value(); }))
+      continue;
+    engine::design_entries rows = *block;
+    for (int& c : rows.coefficient) c = c >= m.first && c < m.first + m.columns * m.curves ? c - m.first : -1;  // no other term's
+    numbers lost;  // what the smooth gave up for another term
+    if (m.dropped_column >= 0 || !m.transform.empty()) {
+      lost.assign(used.size(), 1.0);
+      if (!m.by.empty() && m.levels.empty()) {
+        numbers all(static_cast<std::size_t>(data.rows()));
+        data.read_column(m.by, all);
+        for (std::size_t i = 0; i < used.size(); ++i) lost[i] = all[static_cast<std::size_t>(used[i])];
+      }
+    }
+    sum += detail_lowering::free_part_constant(m, rows, lost);
+  }
+  return sum;
+}
+
 // as fitted_model_data::smooth_products
 numbers products_of_columns(const lowered_model& low, const lowered_smooth& s) {
   const auto k = static_cast<std::size_t>(s.columns), curves = static_cast<std::size_t>(s.curves);
   const auto place = [&](int coefficient) { return static_cast<std::size_t>(coefficient - s.first); };
-  const auto block = std::ranges::find_if(low.spec.design, [&](const engine::design_entries& d) {
-    return std::ranges::any_of(d.coefficient, [&](int c) { return c >= s.first && place(c) < k * curves; });
-  });
+  const auto block = rows_of(low, s);
   if (block == low.spec.design.end()) return {};
   const auto width = static_cast<std::size_t>(block->width);
   numbers out(curves * k * k, 0.0), sum(curves * k, 0.0), rows(curves, 0.0);
@@ -542,12 +576,15 @@ std::string hyperparameter_label(const penalized_block& b, std::size_t k) {
 std::vector<std::optional<coordinate_role>> coordinate_roles(const model_description& model, const lowered_model& low,
                                                              const lowered_penalties& penalties, bool likelihood) {
   const std::size_t n = low.coordinates.size();
-  std::vector<char> held(n, 0), with_law(n, 0);
+  std::vector<char> held(n, 0), with_law(n, 0), apart(n, 0);
   for (const std::vector<held_coordinate>* list : {&low.held, &penalties.held})
     for (const held_coordinate& h : *list) held[static_cast<std::size_t>(h.coordinate)] = 1;
   for (const penalized_block& b : penalties.blocks)
     for (const std::vector<int>& r : b.replicates)
       for (const int c : r) with_law[static_cast<std::size_t>(c)] = 1;
+  for (const lowered_smooth& s : low.smooths)
+    for (int c = 0; c < s.curves; ++c)
+      for (int j = 0; j < s.free_columns; ++j) apart[static_cast<std::size_t>(s.first + c * s.columns + j)] = 1;
 
   // which parameters are locations; those held and the exponent of a transform are not in the table, and are none
   const model_content& m = model.content();
@@ -562,6 +599,10 @@ std::vector<std::optional<coordinate_role>> coordinate_roles(const model_descrip
   std::vector<std::optional<coordinate_role>> roles(n);
   for (std::size_t c = 0; c < n; ++c) {
     if (held[c]) continue;
+    if (with_law[c] || apart[c]) {
+      roles[c] = with_law[c] ? integrated : on_criterion;
+      continue;
+    }
     const lowered_coordinate& at = low.coordinates[c];
     if (term[c] && term[c]->source) {
       const model_term& t = *term[c]->source;
@@ -582,7 +623,7 @@ std::vector<std::optional<coordinate_role>> coordinate_roles(const model_descrip
     const bool location = !dynamics.contains(at.equation) && std::ranges::any_of(at.parameters, [&](int p) {
       return locations.contains(low.parameters[static_cast<std::size_t>(p)].name);
     });
-    roles[c] = with_law[c] || likelihood || location ? integrated : on_criterion;
+    roles[c] = likelihood || location ? integrated : on_criterion;
   }
   return roles;
 }
@@ -607,7 +648,7 @@ fit_setup prepare_fit(const model_description& model, const data_table& data, co
     engine::attach_law(m, *form->form.operations);
     return m;
   };
-  s.lowered = lower_model_with_ranges(model, data, plan.rows, build);
+  s.lowered = lower_model_with_ranges(model, data, plan.rows, build, detail_shared::free_parts_of(plan.terms));
   s.penalties = lower_penalties(model, data, s.lowered);
   for (const penalized_block& b : s.penalties.blocks)
     for (std::size_t k = 0; k < b.sources.size(); ++k)
@@ -642,6 +683,7 @@ fit_setup prepare_fit(const model_description& model, const data_table& data, co
     throw std::logic_error("the plan and the fit disagree on what is on the criterion");
   s.centred = centred_intercepts(s, data, plan.rows);
   for (const lowered_smooth& m : s.lowered.smooths) s.smooth_products.push_back(products_of_columns(s.lowered, m));
+  if (plan.route == fit_route::marginal_criterion) s.free_part_constant = constant_of_free_parts(s, data, plan.rows);
   find_starts(s, model, data, plan, coefficients, build);
   return s;
 }
@@ -649,7 +691,13 @@ fit_setup prepare_fit(const model_description& model, const data_table& data, co
 fit_setup prepare_simulation(const model_description& model, const data_table& data, const model_plan& plan,
                              const std::vector<start_value>& values, bool drawn_effects) {
   fit_setup s;
-  s.lowered = lower_plain_model(model, data, plan.rows);
+  // the smooths whose free part is apart, as in the plan; the numbers of a fit by another method say by their labels what it had
+  smooth_places apart = detail_shared::free_parts_of(plan.terms);
+  for (const start_value& v : values)
+    if (v.label.find("basis[") != std::string::npos) apart.erase({v.parameter, v.term});
+  for (const start_value& v : values)
+    if (v.label.find("free[") != std::string::npos) apart.insert({v.parameter, v.term});
+  s.lowered = detail_lowering::lower_with_ranges(model, data, plan.rows, {}, nullptr, apart);
   if (!s.lowered.break_points.empty())
     throw model_error(code::not_applicable, {.parameter = s.lowered.break_points.front().equation, .term = s.lowered.break_points.front().term},
                       "a model with break-points is simulated only from a fit in this version");

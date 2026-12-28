@@ -54,7 +54,8 @@ struct planned_link {
 /// \brief The role of the coefficients of a term, or of some of them.
 ///
 /// A term whose coefficients have different roles has an entry for each: first those that name their coefficients, last the
-/// one for all the others, whose list `coefficients` is empty.
+/// one for all the others, whose list `coefficients` is empty. Of a smooth whose free part is on the criterion, the entry before the
+/// last has the labels `free[1]`, `free[2]`, ..., which each of its curves has.
 struct planned_term {
   /// The equation: a parameter, a named value, or the place of an equation inside a term, such as `mu.Asym`. Empty for a
   /// block of coefficients and for penalized terms with a joint law.
@@ -63,6 +64,7 @@ struct planned_term {
   std::vector<std::string> coefficients;  ///< the labels, as the user wrote them; empty: all those not named elsewhere
   std::optional<coordinate_role> role;    ///< the role; not set: held
   std::string reason;                     ///< why
+  bool free_on_criterion = false;         ///< of a smooth: what its penalty leaves free is on the criterion, and this entry has the rest
   bool operator==(const planned_term&) const = default;
 };
 

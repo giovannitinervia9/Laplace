@@ -30,7 +30,7 @@ TEST_CASE("plan: the models that are fitted, with what they use") {
   // and of recursions, and the hyperparameters that are estimated.
   const std::vector<expected_plan> plans = {
       {"linear_regression", "plain", 2, 1, 2, 1, 0},
-      {"additive", "plain", 2, 2, 2, 3, 2},
+      {"additive", "plain", 2, 2, 2, 4, 2},
       {"crossed_effects", "plain", 2, 1, 2, 3, 2},
       {"lasso_held", "plain", 2, 1, 2, 1, 1},
       {"lasso_candidates", "plain", 2, 1, 2, 1, 1},

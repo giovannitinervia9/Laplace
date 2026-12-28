@@ -4,6 +4,7 @@
 
 #include <laplace/model/data_table.hpp>
 #include <laplace/model/description.hpp>
+#include <laplace/model/model_plan.hpp>
 
 #include <cmath>
 #include <cstddef>
@@ -13,6 +14,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace laplace::model::detail_shared {
@@ -52,6 +54,13 @@ struct chosen_basis {
 chosen_basis choose_basis(const smooth_margin& said, bool surface);
 // The same for a smooth of a value of the model, of which the engine takes fewer.
 chosen_basis choose_value_basis(const smooth_of_term_options& said);
+
+// How many functions of a smooth its penalty leaves free, `period` being that of each margin (0: none). `without_constant`: the
+// curve lost its constant. With an oscillator whose waves do not sum to zero over the rows it is one more than there are.
+int free_function_count(const std::vector<chosen_basis>& margins, const std::vector<double>& period, bool without_constant);
+
+// The smooths whose free part is on the criterion, by equation and term.
+std::set<std::pair<std::string, std::string>> free_parts_of(const std::vector<planned_term>& terms);
 
 // The settings of one curve of a smooth under the names of the law `quadratic`. A smooth with one matrix has `lambda`, and
 // `lambda[<level>]` is that of one level. A surface with one matrix per variable has `lambda[1]`, `lambda[2]`, also written

@@ -175,9 +175,16 @@ class penalty_lowering {
     });
     std::vector<block_matrix> matrices;  // symmetric, so by rows and by columns are the same
     const std::vector<numbers> factors = detail_lowering::smooth_penalty_factors(*s);
-    for (std::size_t k = 0; k < s->penalty.size(); ++k) matrices.push_back({s->columns, s->penalty[k], factors[k]});
+    const int free = std::max(s->free_columns, 0), size = s->columns - free;  // the law is that of the last `size` coefficients
+    const auto last = [&](const numbers& m, int skipped) {
+      numbers kept;
+      for (std::size_t j = static_cast<std::size_t>(skipped) * static_cast<std::size_t>(s->columns); j < m.size(); j += static_cast<std::size_t>(s->columns))
+        kept.insert(kept.end(), m.begin() + static_cast<std::ptrdiff_t>(j) + free, m.begin() + static_cast<std::ptrdiff_t>(j) + s->columns);
+      return kept;
+    };
+    for (std::size_t k = 0; k < s->penalty.size(); ++k) matrices.push_back({size, last(s->penalty[k], free), last(factors[k], 0)});
     names_list names, variables;
-    for (int k = 1; k <= s->columns; ++k) names.push_back("basis[" + std::to_string(k) + "]");
+    for (int k = 1; k <= size; ++k) names.push_back("basis[" + std::to_string(k) + "]");
     if (matrices.size() > 1)
       for (const lowered_margin& m : s->margins) variables.push_back(m.column);
     const auto described = [&](const names_list& levels, const std::string& level) {
@@ -186,7 +193,7 @@ class penalty_lowering {
                                .matrices = static_cast<int>(matrices.size())};
     };
     std::vector<std::vector<int>> curves;
-    for (int c = 0; c < s->curves; ++c) curves.push_back(consecutive(s->first + c * s->columns, s->columns));
+    for (int c = 0; c < s->curves; ++c) curves.push_back(consecutive(s->first + c * s->columns + free, size));
     if (common_to_levels) {
       add(at, described({}, {}), curves, s->levels, matrices);
       if (s->curves > 1) decide(at, "The " + std::to_string(s->curves) + " curves have one smoothing parameter.");

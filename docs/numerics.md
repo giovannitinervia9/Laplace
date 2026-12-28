@@ -25258,3 +25258,32 @@ The restricted likelihood itself is finite there; its approximation has no maxim
 | not converged, estimates of maximum likelihood | 1 | 9 |
 
 Of the six searches that had not settled, two converge and four end where the approximation is off by more than 0.5. The other four that changed had ended above the limit already, two of them at -0.53 and -0.52. In the 51 that had converged the error of the approximation is the same to four digits, but for three where it moves by 1e-5.
+## The part of a smooth without a penalty (2026-12-27)
+
+**What.** The penalty of a smooth leaves some functions free: with second differences or second derivatives, a constant and a straight line. Which coefficients the marginal criterion integrates was decided by coefficient, so with maximum likelihood the free functions were integrated together with the others, over coefficients whose scale depends on how the basis is written: the log-likelihood of a smooth of z differed from that of the same smooth of 1 - z. Now the free functions of a smooth can be on the criterion (`src/model/lower_smooth.cpp`): they are written apart, orthogonal over the rows of each curve and with mean square one there, and the other functions are orthogonal to them. The restricted likelihood still integrates them, and `free_part_constant` brings its log-likelihood to the coefficients of the functions with mean square one.
+
+**Reference.** `tools/reference/model_smooth_free_part.py` (mpmath, 200 bits) minimizes the criterion written from its definition, on 60 rows, a Gaussian law and 7 cubic B-splines: maximum likelihood with differences of order 1, 2 and 3, with a curve for each of two levels, and with a curve multiplied by a number; restricted likelihood of order 2 and 3, and with two levels.
+
+**Accuracy** (gcc, the largest over the cases, with the variable and with it mirrored).
+
+| quantity | error |
+|---|---|
+| log-likelihood, absolute | 3.9e-11 |
+| sigma, relative | 8.7e-7 |
+| logarithm of the weight, absolute | 1.03e-6 |
+| mean of a row, absolute | 1.55e-6 |
+
+The errors of the estimates are those of the tolerance of the search. The columns of the other functions are orthogonal to the free ones within 7.8e-16 of their length, and the rows of new data are those of the fit to the last bit.
+
+**What it changes** (400 rows, the default basis, z and 1 - z).
+
+| model | before, z | before, 1 - z | now, both |
+|---|---|---|---|
+| maximum likelihood, one smooth | -94.82015 | -94.88234 | -91.62627 |
+| maximum likelihood, a surface | -143.21748 | -143.21748 | -139.54507 |
+| restricted likelihood, one smooth | -96.27232 | -96.27232 | -98.21538 |
+| restricted likelihood, a second smooth in log sigma | -67.22725 | -67.24659 | -67.43620 |
+
+A restricted likelihood whose smooths are all in the mean changes by a number that does not depend on the hyperparameters, so its estimates do not change.
+
+**Limits.** The knots of a periodic smooth start at the smallest value of the column unless `origin` is given, so mirroring the variable moves them and the log-likelihood changes (-92.913 and -93.161 in the same data); with an origin the two agree. The constant is not computed for a smooth of a value of the model, nor for a smooth with a coefficient held. CUDA was not run.
