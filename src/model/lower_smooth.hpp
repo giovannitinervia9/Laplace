@@ -43,6 +43,9 @@ std::vector<std::vector<double>> smooth_penalty_factors(const lowered_smooth& sm
 // Returns a curve whose rows do not tell its free functions apart, and -1 when there is none.
 int separate_free_part(lowered_smooth& smooth, const engine::design_entries& rows, const std::vector<int>& curve, int curves);
 
+// How many functions of a curve no penalty reaches, such as its line.
+int free_function_count(const lowered_smooth& smooth);
+
 // The sum over the curves of 1/2 log det(F'F / n), F the free functions of `smooth` on the n rows of a curve: orthonormal in the
 // coefficients of the basis. `rows` has the coefficients counted from zero over all the curves. What `lost` (by row; empty: nothing)
 // gives with some multiple is taken out of the free functions first.

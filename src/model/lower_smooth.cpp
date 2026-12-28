@@ -497,6 +497,8 @@ int separate_free_part(lowered_smooth& s, const engine::design_entries& rows, co
   return -1;
 }
 
+int free_function_count(const lowered_smooth& smooth) { return static_cast<int>(free_coefficients_of(smooth).vector.size()); }
+
 double free_part_constant(const lowered_smooth& smooth, const engine::design_entries& rows, const std::vector<double>& lost) {
   const std::vector<numbers> free = free_coefficients_of(smooth).vector;
   if (free.empty()) return 0.0;

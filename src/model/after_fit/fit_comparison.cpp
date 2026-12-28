@@ -9,12 +9,14 @@
 #include "../break_point_values.hpp"
 #include "../fitted_model_data.hpp"
 #include "../fit_setup.hpp"
+#include "../lower_smooth.hpp"
 #include "../name_list.hpp"
 
 #include <laplace/math/incomplete_gamma.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <map>
 #include <set>
 #include <utility>
@@ -133,13 +135,22 @@ texts different_integrated(const coefficient_map& a, const coefficient_map& b) {
   return out;
 }
 
-// the smooths of both fits whose part without a penalty is on the criterion in one of them only; empty: none
+// the smooths whose part without a penalty is integrated: no law governs it, as with a linear term
+std::set<std::string> integrated_free_parts(const fitted_model_data& d) {
+  std::set<std::string> out;
+  if (has_no_integral(d)) return out;
+  for (const lowered_smooth& s : d.lowered.smooths) {
+    const auto first = d.roles.begin() + s.first;
+    if (s.free_columns < 0 && std::count(first, first + s.columns * s.curves, integrated) > 0 && detail_lowering::free_function_count(s) > 0)
+      out.insert("the part without a penalty of " + quoted(s.term) + (s.equation.empty() ? "" : " in the equation of " + quoted(s.equation)));
+  }
+  return out;
+}
+
+// the smooths of which only one of the two fits integrates the part without a penalty; empty: none
 texts different_free_parts(const fitted_model_data& a, const fitted_model_data& b) {
   texts out;
-  for (const lowered_smooth& s : a.lowered.smooths)
-    for (const lowered_smooth& t : b.lowered.smooths)
-      if (s.equation == t.equation && s.term == t.term && (s.free_columns < 0) != (t.free_columns < 0))
-        out.push_back("the part without a penalty of " + quoted(s.term) + (s.equation.empty() ? "" : " in the equation of " + quoted(s.equation)));
+  std::ranges::set_symmetric_difference(integrated_free_parts(a), integrated_free_parts(b), std::back_inserter(out));
   return out;
 }
 
@@ -369,7 +380,9 @@ result_table likelihood_ratio_test(const fitted_model& smaller, const fitted_mod
     if (std::holds_alternative<offset_content>(t.content)) throw not_comparable("the models differ by the offset " + text);
     unknown = "the law of the statistic is not known for " + text;
   }
-  if (const texts other = different_integrated(of_s.coefficients, of_l.coefficients); !other.empty())
+  texts other = different_integrated(of_s.coefficients, of_l.coefficients);
+  for (std::string& part : different_free_parts(s, l)) other.push_back(std::move(part));
+  if (!other.empty())
     throw not_comparable("the fits are by restricted likelihood, which compares only models with the same integrated coefficients without a law, "
                          "and only one of the two integrates " + listed(other),
                          "Compare them by maximum likelihood: give every coefficient without a law, and every smooth, the role `on_criterion` in both "

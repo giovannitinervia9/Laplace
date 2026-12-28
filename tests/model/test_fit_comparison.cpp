@@ -297,7 +297,26 @@ TEST_CASE("fit comparison: a coefficient on the criterion, a smooth, and a fit t
   const lm::fitted_model line = usual(one() + lm::linear_term("x") + lm::random_term("g")),
                          curve = usual(one() + lm::smooth_term("x") + lm::random_term("g"));
   const lm::result_table u = lm::information_criterion_comparison({{"line", line}, {"curve", curve}});
-  CHECK(std::isnan(u.numbers("marginal_aic")[1]) == !u.text("no_marginal_because")[1].empty());
+  const std::string only_one = "only one of the two fits integrates ", part = "the part without a penalty of `smooth(x)` in the equation of `mu`";
+  CHECK(u.text("no_marginal_because") == labels{"", only_one + "`x` in the equation of `mu`, " + part});
+  // a smooth against no term of its column: the coefficients without a law of the linear terms are the same
+  const lm::fitted_model none = usual(one() + lm::random_term("g"));
+  const lm::result_table v = lm::information_criterion_comparison({{"none", none}, {"curve", curve}, {"curve too", curve}});
+  CHECK(v.text("no_marginal_because") == labels{"", only_one + part, only_one + part});
+  CHECK_FALSE(std::isnan(v.numbers("marginal_aic")[0]));
+  for (const char* criterion : {"marginal_aic", "marginal_bic"}) CHECK(std::isnan(v.numbers(criterion)[1]));
+  CHECK_FALSE(std::isnan(v.numbers("conditional_aic")[1]));
+  refused("a smooth whose line is integrated", none, curve, part);
+  const lm::result_table w = lm::information_criterion_comparison({{"curve", curve}, {"curve too", curve}});
+  CHECK(w.text("no_marginal_because") == labels{"", ""});
+  // on the criterion the smooth can be compared with a model without it
+  const auto ml = [&](lm::plain_term t) { return t.role(lm::on_criterion); };
+  const lm::fitted_model none_ml = usual(ml(lm::intercept_term()) + lm::random_term("g")),
+                         curve_ml = usual(ml(lm::intercept_term()) + ml(lm::smooth_term("x")) + lm::random_term("g"));
+  CHECK(lm::information_criterion_comparison({{"none", none_ml}, {"curve", curve_ml}}).text("no_marginal_because") == labels{"", ""});
+  const test_row known = test_of(none_ml, curve_ml);
+  CHECK(known.estimation == "ml");
+  CHECK(known.reason.find("which only the larger model has") != std::string::npos);
 }
 
 #ifdef LAPLACE_TEST_HAS_FORMULA

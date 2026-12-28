@@ -24,7 +24,7 @@ struct named_fitted_model {
 /// `marginal_bic`, the values of fitted_model::information_criterion_table(); and `no_marginal_because`. A fit without a
 /// criterion has NaN in its column. The two marginal criteria are those of the first fit and of the ones that can be
 /// compared with it. The others have NaN, with the reason in `no_marginal_because`: another kind of criterion, other options
-/// of the criterion, or other coefficients that are integrated without a law. A fit by penalized likelihood without a
+/// of the criterion, or other coefficients, or free parts of smooths, that are integrated without a law. A fit by penalized likelihood without a
 /// penalty counts as one by the marginal criterion that integrates nothing: its marginal criteria read its likelihood and
 /// count its coefficients.
 /// \param fits The fits.
