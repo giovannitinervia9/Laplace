@@ -77,22 +77,19 @@ void check_limit(const component_description& c, const std::string& what, int ne
   if (needed <= limit) return;
   throw model_error(model_error_code::capacity_exceeded, {},
                     what + " " + std::to_string(needed) + " " + things + ", " + std::to_string(c.count - 1) +
-                        " of them for the probabilities of the " +
-                        (c.kind == component_kind::hidden_states ? "states" : "classes") + ", and with " + counted(c) +
+                        " of them for the probabilities of the states, and with " + counted(c) +
                         " the engine holds " + std::to_string(limit) + " in this version",
                     remedy);
 }
 
 }  // namespace
 
-void check_latent_law(const component_description& c, int law) {
+void check_chain_law(const component_description& c, int law) {
   check_limit(c, "the law has", law, "parameters", 8, "Use fewer components, or a law with fewer parameters");
 }
 
-void check_latent_predictors(const component_description& c, int predictors) {
-  // the limits of build_row_model() for each kind; a chain of two states holds 4
-  const bool wide = c.kind == component_kind::hidden_states && c.count > 2;
-  check_limit(c, "the model needs", predictors, "linear predictors", wide ? 8 : 4,
+void check_chain_predictors(const component_description& c, int predictors) {
+  check_limit(c, "the model needs", predictors, "linear predictors", c.count > 2 ? 8 : 4,  // as in build_row_model()
               "Share a parameter between the components, or use fewer of them");
 }
 

@@ -543,11 +543,7 @@ void plan_check::choose_route() {
            "the marginal criterion integrates the coefficients of a jump at a place common to all the rows and those of a penalty "
            "with kinks, which is not in this version",
            "Give the change the role `on_criterion`; or hold the hyperparameters and use `method = penalized_likelihood`");
-  add_count("numbers on the criterion", estimated_ + on_criterion_,
-            classes_ ? std::optional<std::int64_t>(class_criterion_limit) : std::nullopt);
-  if (classes_ && estimated_ + on_criterion_ > class_criterion_limit)
-    refuse(code::capacity_exceeded, {},
-           "latent classes hold " + std::to_string(class_criterion_limit) + " numbers on the criterion, and here " + criterion);
+  add_count("numbers on the criterion", estimated_ + on_criterion_, {});
   // the pass of a chain with constant moves; every limit of the criterion on such a chain is here
   if (plan_.step == recursion_step_choice::several_states && estimated_ + on_criterion_ > long_chain_criterion_limit)
     refuse(code::capacity_exceeded, {},

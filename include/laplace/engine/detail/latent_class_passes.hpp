@@ -12,6 +12,7 @@
 // sum_k p_k (-hess A_k) in the same way. The posterior comes from the A_k shifted by the largest one, so a nearly
 // certain class loses nothing.
 
+#include <laplace/engine/detail/recursion_passes.hpp>
 #include <laplace/engine/row_kernels.hpp>
 #include <laplace/math/log_sum_exp_tensor.hpp>
 
@@ -41,10 +42,8 @@ LAPLACE_HD double log_weight_d2(int j, int m, const double* pi) { return -((j ==
 template <class D, row_quantity Q>
 struct latent_sizes {
   static constexpr int P = D::n_params, KC = D::n_components, QC = latent_component_t<D>::n_params, A0 = KC * QC;
-  static constexpr int LC = row_stack_local_capacity;
   static constexpr bool want_g = Q != row_quantity::value;
   static constexpr bool want_h = Q == row_quantity::observed_information || Q == row_quantity::complete_data_information;
-  static constexpr int NH = want_h ? LC * (LC + 1) / 2 : 1;
 };
 
 // the values of class k's predictors and nodes at unit i, with their derivatives to order O in the class's U directions;
@@ -94,7 +93,8 @@ LAPLACE_HD_NOINLINE void add_class_gradient(const row_model_view& M, int i, int 
 // H += c * hess(l), l the class's term at unit i with derivatives f1, f2 (packed) in its parameters; H is packed lower
 template <int U, int Q>
 LAPLACE_HD void add_class_hessian_at(const row_model_view& M, int i, int k, const int* dir, unsigned mask,
-                                     const double* v, const double* f1, const double* f2, double c, double* H) {
+                                     const double* v, const double* f1, const double* f2, double c, double* H,
+                                     const latent_entries& E) {
   using V2 = predictor_value<U, detail_rows::value_order<2>>;
   alignas(double) unsigned char vb[row_value_capacity * sizeof(V2)];
   V2* const val = reinterpret_cast<V2*>(vb);
@@ -104,8 +104,9 @@ LAPLACE_HD void add_class_hessian_at(const row_model_view& M, int i, int k, cons
   V2 o;
   chain_rule_d1<U, Q>(pin, f1, o);
   chain_rule_d2<U, Q>(pin, f1, f2, o);
-  int es[latent_entry_capacity], ea[latent_entry_capacity];
-  double ev[latent_entry_capacity];
+  int* const es = E.slot;
+  int* const ea = E.direction;
+  double* const ev = E.value;
   int ne = 0;
   for (int e = 0; e < M.width; ++e) {
     const int s = M.design_slot(i, e);
@@ -126,12 +127,12 @@ LAPLACE_HD void add_class_hessian_at(const row_model_view& M, int i, int k, cons
 template <int Q>
 LAPLACE_HD_NOINLINE void add_class_hessian(const row_model_view& M, int i, int k, int U, const int* dir,
                                            unsigned mask, const double* v, const double* f1, const double* f2,
-                                           double c, double* H) {
+                                           double c, double* H, const latent_entries& E) {
   switch (U) {
-    case 1: add_class_hessian_at<1, Q>(M, i, k, dir, mask, v, f1, f2, c, H); break;
-    case 2: add_class_hessian_at<2, Q>(M, i, k, dir, mask, v, f1, f2, c, H); break;
-    case 3: add_class_hessian_at<3, Q>(M, i, k, dir, mask, v, f1, f2, c, H); break;
-    default: add_class_hessian_at<4, Q>(M, i, k, dir, mask, v, f1, f2, c, H); break;
+    case 1: add_class_hessian_at<1, Q>(M, i, k, dir, mask, v, f1, f2, c, H, E); break;
+    case 2: add_class_hessian_at<2, Q>(M, i, k, dir, mask, v, f1, f2, c, H, E); break;
+    case 3: add_class_hessian_at<3, Q>(M, i, k, dir, mask, v, f1, f2, c, H, E); break;
+    default: add_class_hessian_at<4, Q>(M, i, k, dir, mask, v, f1, f2, c, H, E); break;
   }
 }
 
@@ -151,10 +152,12 @@ LAPLACE_HD void add_weight_gradient(const row_model_view& M, int i, int A0, int 
 
 // H += c * sum_{j, m} d2 log pi / du_j du_m X_j X_m'   (the same for every class)
 template <int KC>
-LAPLACE_HD void add_weight_hessian(const row_model_view& M, int i, int A0, const double* pi, double c, double* H) {
+LAPLACE_HD void add_weight_hessian(const row_model_view& M, int i, int A0, const double* pi, double c, double* H,
+                                   const latent_entries& E) {
   constexpr int W = KC - 1;
-  int es[latent_entry_capacity * W], ej[latent_entry_capacity * W];
-  double ev[latent_entry_capacity * W];
+  int* const es = E.slot;
+  int* const ej = E.direction;
+  double* const ev = E.value;
   int ne = 0;
   for (int e = 0; e < M.width; ++e) {
     const int s = M.design_slot(i, e);
@@ -183,24 +186,76 @@ void assemble_latent_rows(const row_model& m, const D& instance,
   const int U = m.latent.n_directions;
   const int N = M.n_coordinates();
   SV sv(acc);
-  Kokkos::parallel_for(
-      "laplace::engine::assemble_latent_rows", Kokkos::RangePolicy<exec>(0, m.latent.n_groups),
-      KOKKOS_LAMBDA(const int g) {
-        const int b0 = gb(g), b1 = gb(g + 1);
-        if (b0 == b1) return;
-        auto a = sv.access();
-        (void)N, (void)instance, (void)direction, (void)node_mask, (void)U;
-        const int L = M.n_local();
-        const int first = M.block_begin(b0);
-        double xl[S::LC];
-        for (int s = 0; s < L; ++s) xl[s] = x(M.global_index(s, b0));
-        double A[S::KC], pi[S::KC], p[S::KC];
-        double G[S::KC][S::want_g ? S::LC : 1];
-        if constexpr (S::want_g) {
-          for (int k = 0; k < S::KC; ++k)
-            for (int s = 0; s < L; ++s) G[k][s] = 0.0;
+  const auto body = KOKKOS_LAMBDA(const int g, double* ws) {
+    const int b0 = gb(g), b1 = gb(g + 1);
+    if (b0 == b1) return;
+    auto a = sv.access();
+    (void)N, (void)instance, (void)direction, (void)node_mask, (void)U;
+    const int L = M.n_local();
+    const int first = M.block_begin(b0);
+    double* p_ws = ws;
+    double* const xl = p_ws;
+    p_ws += L;
+    double* const G = S::want_g ? p_ws : nullptr;
+    if constexpr (S::want_g) {
+      p_ws += S::KC * L;
+    }
+    double* const gl = S::want_g ? p_ws : nullptr;
+    if constexpr (S::want_g) {
+      p_ws += L;
+    }
+    double* const Hl = S::want_h ? p_ws : nullptr;
+    if constexpr (S::want_h) {
+      p_ws += L * (L + 1) / 2;
+    }
+    const latent_entries E =
+        S::want_h ? latent_entry_space(p_ws, S::KC, M.width) : latent_entries{nullptr, nullptr, nullptr};
+    (void)p_ws, (void)G, (void)gl, (void)Hl, (void)E;
+    for (int s = 0; s < L; ++s) xl[s] = x(M.global_index(s, b0));
+    double A[S::KC], pi[S::KC], p[S::KC];
+    if constexpr (S::want_g) {
+      for (int k = 0; k < S::KC; ++k)
+        for (int s = 0; s < L; ++s) G[k * L + s] = 0.0;
+    }
+    // sweep 1: A_k and G_k
+    for (int b = b0; b < b1; ++b)
+      for (int i = M.block_begin(b); i < M.block_end(b); ++i) {
+        const double* rec = &M.unit_record(i, 0);
+        const double wi = M.has_weight ? M.weight(i) : 1.0;
+        double v[row_value_capacity];
+        detail_layer::forward_all_values<false>(M, i, xl, v);
+        double th[S::P];
+        for (int j = 0; j < S::P; ++j) th[j] = v[M.param_value[j]];
+        const D d = distrib::distrib_at_unit(instance, th, rec + 1);
+        const double y = rec[0];
+        if (i == first) {
+          d.log_weights(A);
+          for (int k = 0; k < S::KC; ++k) pi[k] = Kokkos::exp(A[k]);
         }
-        // sweep 1: A_k and G_k
+        for (int k = 0; k < S::KC; ++k) {
+          A[k] += wi * detail_rows::log_density(d.component[k], y);
+          if constexpr (S::want_g) {
+            const auto c1 = detail_rows::log_density_d1(d.component[k], y);
+            double f1[S::QC];
+            for (int j = 0; j < S::QC; ++j) f1[j] = c1.v[j];
+            add_class_gradient<S::QC>(M, i, k, U, &direction(k, 0), node_mask(k), v, f1, -wi, G + k * L);
+            if (i == first) add_weight_gradient<S::KC>(M, i, S::A0, k, pi, -1.0, G + k * L);
+          }
+        }
+      }
+    int c;
+    const double F = math::log_sum_exp_value(S::KC, A, c, p);
+    a(0) += -F;
+    if constexpr (S::want_g) {
+      for (int s = 0; s < L; ++s) {
+        double t = 0.0;
+        for (int k = 0; k < S::KC; ++k) t += p[k] * G[k * L + s];
+        gl[s] = t;
+        a(1 + M.global_index(s, b0)) += t;
+      }
+      if constexpr (S::want_h) {
+        for (int s = 0; s < L * (L + 1) / 2; ++s) Hl[s] = 0.0;
+        // sweep 2: sum_k p_k (-hess A_k)
         for (int b = b0; b < b1; ++b)
           for (int i = M.block_begin(b); i < M.block_end(b); ++i) {
             const double* rec = &M.unit_record(i, 0);
@@ -211,74 +266,40 @@ void assemble_latent_rows(const row_model& m, const D& instance,
             for (int j = 0; j < S::P; ++j) th[j] = v[M.param_value[j]];
             const D d = distrib::distrib_at_unit(instance, th, rec + 1);
             const double y = rec[0];
-            if (i == first) {
-              d.log_weights(A);
-              for (int k = 0; k < S::KC; ++k) pi[k] = Kokkos::exp(A[k]);
-            }
             for (int k = 0; k < S::KC; ++k) {
-              A[k] += wi * detail_rows::log_density(d.component[k], y);
-              if constexpr (S::want_g) {
-                const auto c1 = detail_rows::log_density_d1(d.component[k], y);
-                double f1[S::QC];
-                for (int j = 0; j < S::QC; ++j) f1[j] = c1.v[j];
-                add_class_gradient<S::QC>(M, i, k, U, &direction(k, 0), node_mask(k), v, f1, -wi, G[k]);
-                if (i == first) add_weight_gradient<S::KC>(M, i, S::A0, k, pi, -1.0, G[k]);
-              }
+              const auto c1 = detail_rows::log_density_d1(d.component[k], y);
+              const auto c2 = detail_rows::log_density_d2(d.component[k], y);
+              double f1[S::QC], f2[distrib::sym_tensor_size(S::QC, 2)];
+              for (int j = 0; j < S::QC; ++j) f1[j] = c1.v[j];
+              for (int j = 0; j < distrib::sym_tensor_size(S::QC, 2); ++j) f2[j] = c2.v[j];
+              add_class_hessian<S::QC>(M, i, k, U, &direction(k, 0), node_mask(k), v, f1, f2, -p[k] * wi, Hl, E);
             }
+            if (i == first) add_weight_hessian<S::KC>(M, i, S::A0, pi, -1.0, Hl, E);
           }
-        int c;
-        const double F = math::log_sum_exp_value(S::KC, A, c, p);
-        a(0) += -F;
-        if constexpr (S::want_g) {
-          double gl[S::LC];
-          for (int s = 0; s < L; ++s) {
-            double t = 0.0;
-            for (int k = 0; k < S::KC; ++k) t += p[k] * G[k][s];
-            gl[s] = t;
-            a(1 + M.global_index(s, b0)) += t;
-          }
-          if constexpr (S::want_h) {
-            double Hl[S::NH];
-            for (int s = 0; s < L * (L + 1) / 2; ++s) Hl[s] = 0.0;
-            // sweep 2: sum_k p_k (-hess A_k)
-            for (int b = b0; b < b1; ++b)
-              for (int i = M.block_begin(b); i < M.block_end(b); ++i) {
-                const double* rec = &M.unit_record(i, 0);
-                const double wi = M.has_weight ? M.weight(i) : 1.0;
-                double v[row_value_capacity];
-                detail_layer::forward_all_values<false>(M, i, xl, v);
-                double th[S::P];
-                for (int j = 0; j < S::P; ++j) th[j] = v[M.param_value[j]];
-                const D d = distrib::distrib_at_unit(instance, th, rec + 1);
-                const double y = rec[0];
-                for (int k = 0; k < S::KC; ++k) {
-                  const auto c1 = detail_rows::log_density_d1(d.component[k], y);
-                  const auto c2 = detail_rows::log_density_d2(d.component[k], y);
-                  double f1[S::QC], f2[distrib::sym_tensor_size(S::QC, 2)];
-                  for (int j = 0; j < S::QC; ++j) f1[j] = c1.v[j];
-                  for (int j = 0; j < distrib::sym_tensor_size(S::QC, 2); ++j) f2[j] = c2.v[j];
-                  add_class_hessian<S::QC>(M, i, k, U, &direction(k, 0), node_mask(k), v, f1, f2, -p[k] * wi, Hl);
-                }
-                if (i == first) add_weight_hessian<S::KC>(M, i, S::A0, pi, -1.0, Hl);
-              }
-            // the dense part of the observed information: - sum_k p_k (G_k - Gbar)(G_k - Gbar)'; the complete-data
-            // information is sweep 2 alone
-            if constexpr (Q == row_quantity::observed_information) {
-              for (int r = 0; r < L; ++r)
-                for (int s = 0; s <= r; ++s) {
-                  double t = 0.0;
-                  for (int k = 0; k < S::KC; ++k) t += p[k] * (G[k][r] - gl[r]) * (G[k][s] - gl[s]);
-                  Hl[detail_rows::lower_index(r, s)] -= t;
-                }
+        // the dense part of the observed information: - sum_k p_k (G_k - Gbar)(G_k - Gbar)'; the complete-data
+        // information is sweep 2 alone
+        if constexpr (Q == row_quantity::observed_information) {
+          for (int r = 0; r < L; ++r)
+            for (int s = 0; s <= r; ++s) {
+              double t = 0.0;
+              for (int k = 0; k < S::KC; ++k) t += p[k] * (G[k * L + r] - gl[r]) * (G[k * L + s] - gl[s]);
+              Hl[detail_rows::lower_index(r, s)] -= t;
             }
-            for (int r = 0; r < L; ++r)
-              for (int s = 0; s <= r; ++s) {
-                const int pos = M.information_position(b0, r, s);
-                if (pos >= 0) a(1 + N + pos) += Hl[detail_rows::lower_index(r, s)];
-              }
-          }
         }
-      });
+        for (int r = 0; r < L; ++r)
+          for (int s = 0; s <= r; ++s) {
+            const int pos = M.information_position(b0, r, s);
+            if (pos >= 0) a(1 + N + pos) += Hl[detail_rows::lower_index(r, s)];
+          }
+      }
+    }
+  };
+  constexpr int StackDoubles = static_cast<int>(
+      latent_inner_doubles(S::KC, row_stack_local_capacity, latent_entry_capacity, S::want_g, S::want_h));
+  (void)detail_recursion::recursion_outer_launch<StackDoubles>(
+      "laplace::engine::assemble_latent_rows", M, m.latent.n_groups,
+      latent_inner_doubles(S::KC, M.n_local(), M.width, S::want_g, S::want_h),
+      M.n_local() <= row_stack_local_capacity && M.width <= latent_entry_capacity, N, body, "assemble_row_model");
   Kokkos::Experimental::contribute(acc, sv);
 }
 

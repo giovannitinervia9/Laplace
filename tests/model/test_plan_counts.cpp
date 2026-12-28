@@ -63,16 +63,15 @@ TEST_CASE("plan counts: the nodes of links, formulas, curves and sums") {
   CHECK(nodes(m) == 2);
 }
 
-TEST_CASE("plan counts: predictors at the limit of latent classes and one above") {
+TEST_CASE("plan counts: predictors of latent classes") {
   using namespace lm;
   model_description m = with_law("count", named_distrib("poisson").latent_classes(2, {.by = "g"}));
   m.parameter("mu").per_component() = intercept_term();
   CHECK(predictors(m) == 3);
   m = with_law("count", named_distrib("poisson").latent_classes(3, {.by = "g"}));
   m.parameter("mu").per_component() = intercept_term();
-  check_refusal(m, code::capacity_exceeded,
-                "the model needs 5 linear predictors and latent classes hold 4: 3 for `mu`, 2 for the weights. Share a "
-                "parameter between the components, or use fewer of them");
+  CHECK(predictors(m) == 5);
+  CHECK(accepted(m) == "");
 }
 
 TEST_CASE("plan counts: predictors of a chain of 2 and of 3 states") {
@@ -139,10 +138,8 @@ TEST_CASE("plan counts: the coefficients of latent classes") {
     m.parameter("mu").component(2) = intercept_term() + smooth_term("x", {.dimension = dimension});
     return m;
   };
-  CHECK(accepted(with_smooth(30)) == "");  // 29 of the smooth, 2 constants, 1 weight
-  check_refusal(with_smooth(31), code::capacity_exceeded,
-                "latent classes hold 32 coefficients in a block, and here there are 33: those outside groupings and those of "
-                "one level");
+  CHECK(accepted(with_smooth(31)) == "");  // 30 of the smooth, 2 constants, 1 weight
+  CHECK(count_of(plan_of(with_smooth(31)), "coefficients outside groupings") == 33);
 }
 
 TEST_CASE("plan counts: memory") {
@@ -166,8 +163,6 @@ TEST_CASE("plan counts: the limits are those of the engine") {
   namespace plan = laplace::model::detail_plan;
   CHECK(plan::joint_coefficient_limit == laplace::engine::gas_joint_step_type::max_terms);
   CHECK(plan::joint_state_limit == laplace::engine::gas_joint_step_type::max_states);
-  CHECK(plan::class_coefficient_limit == laplace::engine::row_stack_local_capacity);
-  CHECK(plan::class_criterion_limit == laplace::engine::detail_latent::latent_direction_capacity);
   CHECK(plan::long_chain_criterion_limit == laplace::engine::row_outer_stack_direction_capacity);
   CHECK(plan::vector_value_limit == laplace::engine::detail_vector::vector_unit_direction_capacity);
 }

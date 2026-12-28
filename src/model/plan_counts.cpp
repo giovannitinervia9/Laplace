@@ -668,7 +668,6 @@ void plan_check::count() {
   std::string holder = "the engine holds ";
   int limit = vector_ ? detail_validate::vector_predictor_limit : detail_validate::predictor_limit;
   if (recursion_) holder = "a score-driven recursion holds ", limit = structured_predictor_limit;
-  if (classes_) holder = "latent classes hold ", limit = structured_predictor_limit;
   if (chain_) {
     holder = "a chain of " + text(component_count()) + " states holds ";
     limit = component_count() > 2 ? long_chain_predictor_limit : structured_predictor_limit;
@@ -706,7 +705,7 @@ void plan_check::count() {
   std::int64_t parameters = std::max(component_count() - 1, 0);
   for (const described_parameter& p : table_)
     parameters += p.role == described_parameter_role::law || p.role == described_parameter_role::atom_mass;
-  const bool structured = recursion_ || chain_ || classes_;
+  const bool structured = recursion_ || chain_;
   limit = structured ? structured_parameter_limit
           : vector_ ? detail_validate::vector_predictor_limit : detail_validate::law_parameter_limit;
   add_count("parameters of the law", parameters, limit, component_count() ? "the weights of the components included" : "");
@@ -763,10 +762,6 @@ void plan_check::check_memory() {
   std::int64_t block = ordinary_;
   for (const auto& [factor, coefficients] : in_level_)  // each grouping reads all those of a level
     block += coefficients * static_cast<std::int64_t>(level_columns_.at(factor).size());
-  if (classes_ && block > class_coefficient_limit)
-    refuse(code::capacity_exceeded, {},
-           "latent classes hold " + text(class_coefficient_limit) + " coefficients in a block, and here there are " + text(block) +
-               ": those outside groupings and those of one level");
   // as in row_block_scratch_bytes(): two vectors and one triangle of numbers for each thread
   const double n = static_cast<double>(block), bytes = 8.0 * (2.0 * n + n * (n + 1.0) / 2.0);
   const int threads = std::max(1, options_.threads.value_or(static_cast<int>(std::thread::hardware_concurrency())));

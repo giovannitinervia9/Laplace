@@ -128,12 +128,9 @@ TEST_CASE("lowering: what mixtures and latent classes do not hold is refused") {
     m.parameter("mu").per_component() = lm::intercept_term();
     return m;
   };
-  check_refused(classes("poisson", 3), code::capacity_exceeded,
-                "the model needs 5 linear predictors, 2 of them for the probabilities of the classes, and with 3 latent classes "
-                "the engine holds 4 in this version. Share a parameter between the components, or use fewer of them");
-  check_refused(classes("gaussian1", 4), code::capacity_exceeded,
-                "the law has 11 parameters, 3 of them for the probabilities of the classes, and with 4 latent classes the engine "
-                "holds 8 in this version. Use fewer components, or a law with fewer parameters");
+  // each class has predictors of its own, and all of them together no limit but the engine's 32
+  CHECK_NOTHROW(le::build_row_model(lowered(classes("poisson", 3)).spec, 5));
+  CHECK_NOTHROW(le::build_row_model(lowered(classes("gaussian1", 4)).spec, 11));
 
   lm::model_description m = classes("poisson", 2);
   // a value alone is refused as the sum is, which needs the component for formulas

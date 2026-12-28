@@ -32,9 +32,9 @@ struct chain_plan {
 chain_plan plan_chain(const model_content& m);
 void write_chain(const chain_plan& c, std::vector<int> series, std::vector<double> order, engine::row_model_spec& s);
 
-// The limits of build_row_model() for latent classes and hidden states: `law` counts the parameters of the law with the
-// weights, and `predictors` the linear predictors.
-void check_latent_law(const component_description& c, int law);
-void check_latent_predictors(const component_description& c, int predictors);
+// The limits of build_row_model() for hidden states: `law` counts the parameters of the law with the weights, and
+// `predictors` the linear predictors.
+void check_chain_law(const component_description& c, int law);
+void check_chain_predictors(const component_description& c, int predictors);
 
 }  // namespace laplace::model::detail_lowering

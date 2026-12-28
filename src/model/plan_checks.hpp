@@ -29,12 +29,10 @@ inline std::string number_of(std::int64_t n, const char* what) {
 
 // What the engine holds beside the numbers of validate_checks.hpp (laplace/engine/); those that it names are compared with
 // its constants by a test.
-inline constexpr int structured_predictor_limit = 4;  // a recursion, a chain of 2 states, latent classes
+inline constexpr int structured_predictor_limit = 4;  // a recursion, a chain of 2 states
 inline constexpr int long_chain_predictor_limit = 8;  // a chain of 3 or 4 states
 inline constexpr int structured_parameter_limit = 8;  // the parameters of the law in these models
 inline constexpr int vector_value_limit = 12;         // predictors under one parameter of a vector law
-inline constexpr int class_coefficient_limit = 32;    // latent classes: coefficients in a block
-inline constexpr int class_criterion_limit = 8;       // latent classes: hyperparameters and coefficients on the criterion
 inline constexpr int long_chain_criterion_limit = 4;  // a chain with constant moves, of 2 states too: the same, on the criterion
 inline constexpr int break_point_start_limit = 100;   // starts of a break-point fit
 inline constexpr int joint_coefficient_limit = 16;    // several levels: coefficients of the step, and columns inside it

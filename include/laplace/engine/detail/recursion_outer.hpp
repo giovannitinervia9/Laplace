@@ -87,65 +87,6 @@ LAPLACE_HD constexpr int recursion_outer_final_doubles(int NQ, int S, int L, int
   return NQ * L + L * L + S * L + A * (NQ * (NQ + 1) / 2) + A * S * L + A * NQ + NQ * L;
 }
 
-// Runs body(item, ws) for item in [0, n_items): on the stack route ws is an array of StackDoubles doubles on the
-// thread's stack; on the scratch route a slot of `doubles` doubles of M.scratch_buffer (one thread per item, teams
-// of row_scratch_team_size(sizeof(double) * doubles), a scratch_token when the items outnumber the slots). The stack
-// route is taken when `fits_stack` (the widths within the stack capacities) and detail_scratch::force_scratch_route
-// is false, and on CUDA when the kernel's frame fits row_model_spec::device_stack_memory_share of the device. Returns
-// the route taken. Throws std::runtime_error when the device refuses to launch the kernel.
-template <int StackDoubles, class Body>
-row_accumulator_route recursion_outer_launch(const char* name, const row_model_view& M, int n_items, int doubles,
-                                             bool fits_stack, int n_coordinates, const Body& body) {
-  bool stack = fits_stack && !detail_scratch::force_scratch_route;
-  auto kernel = KOKKOS_LAMBDA(const int item) {
-    double ws[StackDoubles];
-    body(item, ws);
-  };
-#if defined(KOKKOS_ENABLE_CUDA)
-  if constexpr (std::is_same_v<exec, Kokkos::Cuda>) {
-    if (stack) {
-      const std::size_t own = detail_scratch::cuda_range_kernel_local_bytes<std::decay_t<decltype(kernel)>>();
-      const std::size_t need = detail_scratch::power_of_two_above(
-          std::max(own, sizeof(double) * static_cast<std::size_t>(StackDoubles)));
-      stack = own > 0 && detail_scratch::device_stack_fits(need, M.device_stack_memory_share);
-      if (stack) detail_device_stack::raise_device_stack(need);
-    }
-  }
-#endif
-  if (stack) {
-    detail_device_stack::clear_device_launch_error();
-    Kokkos::parallel_for(name, Kokkos::RangePolicy<exec>(0, n_items), kernel);
-    detail_device_stack::check_device_launch(name);
-    return row_accumulator_route::stack;
-  }
-  using team_policy = Kokkos::TeamPolicy<exec>;
-  using member = typename team_policy::member_type;
-  const std::size_t bytes = sizeof(double) * static_cast<std::size_t>(doubles);
-  const int ts = row_scratch_team_size(bytes);
-  if (ts == 0)
-    throw std::invalid_argument("assemble_outer_row_model: a thread's scratch buffer exceeds a team's level-1 scratch");
-  detail_scratch::check_scratch("assemble_outer_row_model", std::string("recursion outer pass ") + name, bytes,
-                                n_items, n_coordinates, M.scratch_memory_limit);
-  const detail_scratch::scratch_token token;
-  const int slots = detail_scratch::scratch_slots(n_items, token);
-  detail_scratch::reserve_scratch(M, bytes, slots);
-  const row_model_view::dview buf = M.scratch_buffer;
-  const std::size_t stride = detail_scratch::slot_doubles(bytes);
-  const bool by_token = slots < n_items;
-  team_policy pol((n_items + ts - 1) / ts, ts);
-  detail_device_stack::clear_device_launch_error();
-  Kokkos::parallel_for(
-      std::string(name) + "_scratch", pol, KOKKOS_LAMBDA(const member& t) {
-        const int item = t.league_rank() * t.team_size() + t.team_rank();
-        if (item >= n_items) return;
-        const int slot = by_token ? token.acquire() : item;
-        body(item, buf.data() + static_cast<std::size_t>(slot) * stride);
-        if (by_token) token.release(slot);
-      });
-  detail_device_stack::check_device_launch(name);
-  return row_accumulator_route::scratch;
-}
-
 // State's rows Z_t on the crossed route, stored into map.zr per series in unit order.
 template <int E>
 row_accumulator_route outer_state_rows_pass(const outer_slot_map& map) {

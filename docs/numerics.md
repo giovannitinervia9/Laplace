@@ -25051,3 +25051,25 @@ V_ab = M[m_a, m_b] + 1/2 sum_k M[m_a, m_b, r_k, r_k] - 1/2 sum_kl M[m_a, r_k, r_
 | 2 | 4096 | 0.091 | 0.149 | 1.6, 1.7 |
 
 **Open.** Two choices of the points still give two matrices, and by points these are not reliable where a position hardly varies among the subjects. The restricted likelihood stays refused by weighted points.
+## Latent classes: no limit on the coefficients of a group (2026-12-28)
+
+**What.** The passes of a latent class per group refused a model with more than 32 local slots (the coefficients outside groupings plus those of one group) or more than 64 design entries in a unit: two classes with a smooth of 20 columns each have 42 slots. Both limits are gone.
+
+**How.** Every array whose size depends on the slots, the entries or the outer directions lies in one workspace per thread, laid out with the sizes of the model: on the stack up to 32 slots, 64 entries and 8 directions, in scratch memory above. `build_row_model()` checks that the arrays of the information pass fit, and the outer passes check their own.
+
+**Accuracy**, gcc, 1 and 4 threads. The Gaussian model with K = 3 of the entry on latent classes, with each of its 11 coefficients outside groupings replaced by m copies b = sum_j w_j b_j, w_j = 1 + j/4 (j = 0, ..., m - 1). With J the matrix from the copies to the coefficients, the gradient is J' g, the informations J' H J and so on for the outer passes, so the mpmath references of that model serve. Largest relative errors over its three points:
+
+| m | slots | entries in a unit | value | gradient | observed information | complete-data information | tau | T[v] | q |
+|---|---|---|---|---|---|---|---|---|---|
+| 4 | 45 | 47 | 1.1e-16 | 9.6e-16 | 4.6e-16 | 4.0e-16 | 6.9e-16 | 8.5e-16 | 2.1e-15 |
+| 8 | 89 | 91 | 1.9e-16 | 8.3e-16 | 7.0e-16 | 3.8e-16 | 9.2e-16 | 3.2e-15 | 1.6e-15 |
+
+On the model itself (12 slots) the scratch route gives the numbers of the stack within 1e-15. Test bounds: 1e-14 for the inner passes, 5e-14 for the outer ones.
+
+**A fit.** 60 groups of 10 counts, two Poisson classes with a smooth of 20 columns each: it converges, and the root mean square error of the log mean at the rows is 0.098 in one class and 0.050 in the other.
+
+**Time, rough** (the machine was in use), benchmark `engine_latent_class`, one thread, minimum over 4 rounds with the two programs alternated: on its five models, all within 32 slots, a pass takes 0.90 to 1.05 times what it took. The largest increase is 5 per cent, in the outer pass of order 3 of the Gaussian model with K = 2 (9.15 to 9.62 ms).
+
+**Limits.** 4 linear predictors a class; 32 linear predictors, 32 distribution parameters and 8 nodes in all.
+
+**Open.** CUDA was not run. No timing above 32 slots.

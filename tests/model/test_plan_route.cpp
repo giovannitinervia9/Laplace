@@ -220,7 +220,7 @@ TEST_CASE("plan route: a block with a law for each coordinate, and one whose lev
   CHECK(hyperparameters(plan_of(walk, small_table(), likelihood)) == lines{"v sd: held"});
 }
 
-TEST_CASE("plan route: latent classes hold 8 numbers on the criterion") {
+TEST_CASE("plan route: the numbers of latent classes on the criterion") {
   using namespace lm;
   const auto of = [](int covariates) {
     model_description m = with_law("count", named_distrib("negbin2").latent_classes(2, {.by = "g"}));
@@ -231,8 +231,5 @@ TEST_CASE("plan route: latent classes hold 8 numbers on the criterion") {
     return m;
   };
   CHECK(count_of(plan_of(of(6), small_table(), marginal), "numbers on the criterion") == 8);
-  check_refusal(of(7), code::capacity_exceeded,
-                "latent classes hold 8 numbers on the criterion, and here 0 estimated hyperparameters and 9 coefficients "
-                "on the criterion",
-                marginal);
+  CHECK(count_of(plan_of(of(7), small_table(), marginal), "numbers on the criterion") == 9);
 }

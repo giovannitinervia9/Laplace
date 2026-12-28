@@ -425,6 +425,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_latent_class_wide_inner.cpp
   engine/test_latent_class_wide_outer.cpp
   engine/test_latent_class_limits.cpp
+  engine/test_latent_class_slots.cpp
   engine/test_unit_record.cpp
   engine/test_unit_law_continuous.cpp
   engine/test_unit_law_heavy_tails.cpp
@@ -1131,6 +1132,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   if("poisson-mixture2" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "poisson-latent2" IN_LIST LAPLACE_LAW_UNIT_NAMES
       AND "poisson-regime2" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_components.cpp model/test_fit_component_starts.cpp
+      model/test_fit_latent_smooths.cpp
       model/test_fit_component_equations.cpp model/test_fit_component_shares.cpp model/test_after_fit_components.cpp
       model/test_inference_components.cpp model/test_selection_components.cpp
       model/test_save_components.cpp model/test_component_probabilities.cpp

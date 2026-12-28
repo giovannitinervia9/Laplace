@@ -1477,12 +1477,18 @@ inline row_model build_units(const row_model_spec& s, int P, int rows_per_block,
                                   " series slots)", sizeof(double) * static_cast<std::size_t>(
                                   detail_recursion::recursion_series_doubles(m.rec.max_slots, v.n_local(), R, true)),
                                   m.rec.n_series, v.n_coordinates(), s.scratch_memory_limit);
-  if (m.latent.n_classes > 0 && v.width > detail_latent::latent_entry_capacity)
-    detail_latent::refuse_latent("more than " + std::to_string(detail_latent::latent_entry_capacity) +
-                                 " design entries per unit are not in this version");
-  if (m.latent.n_classes > 0 && (wide || v.n_local() > row_stack_local_capacity))
-    detail_latent::refuse_latent("more than " + std::to_string(row_stack_local_capacity) +
-                                 " local slots are not in this version");
+  if (m.latent.n_classes > 0 && wide)
+    detail_latent::refuse_latent("more than " + std::to_string(row_predictor_capacity) + " linear predictors, " +
+                                 std::to_string(row_param_capacity) + " distribution parameters or " +
+                                 std::to_string(row_node_capacity) + " nodes are not in this version");
+  if (m.latent.n_classes > 0 &&
+      (v.n_local() > row_stack_local_capacity || v.width > detail_latent::latent_entry_capacity))
+    detail_scratch::check_scratch("build_row_model",
+                                  "information pass of the latent classes (" + std::to_string(v.n_local()) +
+                                      " local slots)",
+                                  sizeof(double) * detail_latent::latent_inner_doubles(
+                                                       m.latent.n_classes, v.n_local(), v.width, true, true),
+                                  m.latent.n_groups, v.n_coordinates(), s.scratch_memory_limit);
   // the vector route (gas_pq, gas_joint, regime) compiles its passes at R <= 8 and reads no run-time layer
   const bool vector_route = m.rec.step == 1 || m.rec.step == 2 || m.rec.step == 4;
   if (m.rec.n_series > 0 && row_runtime_layer(v) && !(vector_route && v.n_inputs() <= 8 && v.smooth_node < 0))

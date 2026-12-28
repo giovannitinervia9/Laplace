@@ -362,8 +362,8 @@ class plain_lowering {
       return p.role != described_parameter_role::transition && p.role != described_parameter_role::initial_state;
     };
     const auto n_law = static_cast<std::size_t>(std::ranges::count_if(table, is_law));
-    if (components && components->kind != component_kind::mixture)
-      detail_lowering::check_latent_law(*components, static_cast<int>(n_law) + (chain ? components->count - 1 : 0));
+    if (chain)
+      detail_lowering::check_chain_law(*components, static_cast<int>(n_law) + components->count - 1);
     if (chain) chain_ = detail_lowering::plan_chain(m_);
     std::map<std::string, std::size_t> met;  // the first parameter that reads an equation; components may share it
     std::pair<std::string, int> reader;      // the equation being read, and the component if it is of one alone
@@ -458,8 +458,8 @@ class plain_lowering {
       s.param_value.resize(n_law);
       s.param_value.insert(s.param_value.end(), chain_->states.begin(), chain_->states.end());
     }
-    if (components && components->kind != component_kind::mixture)
-      detail_lowering::check_latent_predictors(*components, s.n_predictors);
+    if (chain_)
+      detail_lowering::check_chain_predictors(*components, s.n_predictors);
     if (box_cox) detail_lowering::add_box_cox_nodes(s);
     check_nodes();
   }

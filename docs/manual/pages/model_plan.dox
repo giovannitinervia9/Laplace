@@ -118,13 +118,12 @@ Beyond the limits of \ref model_validation "validate()":
 
 | Count | Limit |
 |---|---|
-| linear predictors, with a score-driven recursion, latent classes or a chain of 2 states | 4 |
+| linear predictors, with a score-driven recursion or a chain of 2 states | 4 |
+| linear predictors that one latent class reads | 4 |
 | linear predictors, with a chain of 3 or 4 states | 8 |
 | linear predictors, with a break-point term; groupings; starts | 4; 1; 100 |
-| parameters of the law, the weights included, in these models | 8 |
+| parameters of the law, the weights included, with a score-driven recursion or a chain | 8 |
 | linear predictors under one parameter of the law of a vector | 12 |
-| coefficients of latent classes: those outside groupings and those of one level | 32 |
-| hyperparameters and coefficients on the criterion with latent classes | 8 |
 | hyperparameters and coefficients on the criterion with hidden states whose transitions are constant | 4 |
 | `joint_levels`: coefficients of the recursion; columns inside the steps; sum of the largest lags of the levels | 16; 16; 8 |
 

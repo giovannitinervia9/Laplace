@@ -70,8 +70,7 @@ TEST_CASE("plan: the models that this version does not fit, each with its reason
   };
   check_model("hidden_states", {"107: the model needs 5 linear predictors and a chain of 2 states holds 4: 2 for `mu`, 2 for "
                                 "`sigma`, 1 for the states. Share a parameter between the components, or use fewer of them"});
-  check_model("latent_classes", {"107: the model needs 5 linear predictors and latent classes hold 4: 3 for `mu`, 2 for the "
-                                 "weights. Share a parameter between the components, or use fewer of them"});
+  check_model("latent_classes", {});
   for (const char* name : {"score_driven_scale", "joint_recursion"})
     check_model(name, {"108: response: `student_t1`: the parameter `nu` held in the form `plain` for a score-driven recursion: "
                        "not verified in this version. Give the parameter an equation, or hold it in a model of plain rows"});

@@ -56,8 +56,10 @@ to 4 linear predictors or 8 distribution parameters. The outer passes of orders 
 the same two sweeps for \f$\tau\f$, \f$T[v_a]\f$ and \f$q_{ab}\f$, forming the class terms in \f$\delta_k\f$ and
 \f$H^{-1}\f$ per group. An outer direction is an estimated hyperparameter or a coefficient on the criterion. The terms
 in pairs of directions are products of numbers kept for each class and direction, and no tensor in all the predictors
-is formed. The arrays sit on the thread's stack up to 8 directions and in scratch memory above; their number has no
-limit.
+is formed. The arrays of every pass sit on the thread's stack up to 8 directions, `row_stack_local_capacity` (32) local
+slots (the global coordinates plus those of one group) and 64 design entries per unit, and in scratch memory above.
+None of these numbers has a limit of its own: `build_row_model()` and the outer passes refuse a model whose arrays do
+not fit in memory (`row_model_spec::scratch_memory_limit`), with the bytes in the message.
 
 ### Complete-data information
 
@@ -94,8 +96,7 @@ unit away from \f$r = 0\f$; a Student
 ### Limits of this version
 
 Refused with `std::invalid_argument` by `build_row_model()`: a class that reads more than 4 linear predictors (the
-message names the class and the count); more than `row_stack_local_capacity` (32) local slots (the global coordinates
-plus those of one group); more than 64 design entries per unit; more than one grouping (`row_model_spec::crossed` not
+message names the class and the count); more than one grouping (`row_model_spec::crossed` not
 empty); a `smooth_of_value` node; a response through a node; a weight that is not constant within the group or not fed
 by a linear predictor; and the general limits of 32 linear predictors, 32 distribution parameters and 8 nodes. Thus
 \f$K\f$ components with a scale each through a `link` node, and a mean through a `link` or `formula` node too, take
