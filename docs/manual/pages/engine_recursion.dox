@@ -213,11 +213,25 @@ To evaluate this start, \ref laplace::engine::build_row_model "build_row_model()
 
 `build_row_model()` refuses `stationary_law` with `coefficient_terms` or with a grouping whose groups change within a series, because the transition probabilities can change along the series and there is no single stationary law. The other starts remain. `regime2` refuses it, because `regime` with two states and constant transition probabilities is the same chain.
 
+\anchor engine_recursion_no_response
+### Units without a response
+
+The field \ref laplace::engine::row_recursion "row_recursion::no_response" is either empty (the default, where every unit has a response) or has one entry per unit, `1` for a unit without a response and `0` for the others. Such a unit keeps its place in the series, and its log-density is \f$0\f$. Its entry of the response is not read and may be NaN, while its design rows and its other data columns are read as usual.
+
+In a hidden Markov chain (`regime`, `regime2`), the result is exact. The value is minus the log-likelihood of the observed responses, that is of the likelihood of all the responses summed or integrated over the missing ones. The filter gives such a unit the prior law of its states, and the chain takes its step to the next unit.
+
+In a score-driven recursion (`gas`, `gas_pq`, `gas_joint`), the score of a unit without a response is taken as \f$0\f$. This is a convention, not the likelihood of the observed responses, which would need an integral over each missing response because the later states depend on it. The state moves on through its persistence, its level, and its exogenous terms.
+
+Units at the end of a series that have no response add nothing, and neither does a series without any response. A coefficient that only such a series reads has gradient \f$0\f$ and no information, so it needs a penalty to be determined.
+
+In the tables by unit from \ref laplace::engine::row_model_unit_law_values "row_model_unit_law_values()", the log-density of such a unit is NaN, and so is that of its components. In a chain, its component probabilities are the component weights, and its state probabilities are those given the responses of the whole series.
+
 ### Refusals
 
 \ref laplace::engine::build_row_model "build_row_model()" throws `std::invalid_argument` when a recursive model has any of the following:
 - `reduction.kind` equal to `weighted_sum`;
 - `series` or `order` whose length is not \f$n\f$;
+- a nonempty `no_response` without one entry per unit, with an entry other than `0` and `1`, or with `1` at every unit;
 - `lag` other than `1`;
 - `step` other than `0` (`gas`), `1` (`gas_pq`), `2` (`gas_joint`), `3` (`regime2`), or `4` (`regime`);
 - under `regime` (`step == 4`): fewer than \f$1\f$ or more than \f$3\f$ `filtered_predictors`, a repeated one, `state_predictor` other than `filtered_predictors[0]`, `score_power` other than \f$0\f$, a design entry or a nonzero offset on a filtered predictor, `driver_predictors`, `terms`, `level_slots` or `exog_terms`, a non-empty `step_value`, a `step_slot` without \f$K S\f$ valid local slots, and `level_slot` or `start_slot` other than `-1`; when the model is assembled, a distrib other than a finite mixture of \f$K\f$ components, a filtered predictor feeding any parameter other than its own log-ratio coordinate, and the expected information;

@@ -181,15 +181,13 @@ LAPLACE_HD bool joint_scores(const recursion_view& rv, const D& d, const Val* co
 }
 
 // The step's inputs that the unit's response gives, and their derivatives in the predictors: the K log terms of a chain
-// (regime_log_terms(), or start_log_terms() at a unit added before its series; K numbers in u and the derivatives of S
-// differences), or the driving scores (joint_scores())
+// (chain_log_terms(); K numbers in u and the derivatives of S differences), or the driving scores (joint_scores())
 template <int E, int P, int Order, class D, class Val>
 LAPLACE_HD bool response_inputs(const recursion_view& rv, int i, const D& d, double y, const Val* const* pin, const Val& out,
                                 double* u, double* du, double* hu, double* sw) {
   if (chain_only_v<D> || rv.step == 4) {
     if constexpr (regime_mixture_states<D>() > 0) {
-      if (is_added_unit(rv, i)) start_log_terms<E, regime_mixture_states<D>(), Order>(u, du, hu, nullptr, nullptr);
-      else (void)regime_log_terms<E, P, Order>(d, y, pin, u, du, hu, nullptr, nullptr);
+      (void)chain_log_terms<E, P, Order>(rv, i, d, y, pin, u, du, hu, nullptr, nullptr);
       return true;
     }
   }
@@ -420,7 +418,7 @@ double pq_path_pass(const row_model_view& M, const recursion_view& rv, const D& 
           unit_forward<E, P, 1>(M, rv, x, i, z[0], xl, val, th);
           const double* rec = &M.unit_record(i, 0);
           const D d = distrib::distrib_at_unit(instance, th, rec + 1);
-          fs -= unit_eta_tensors<E, P, 1>(M, d, rec[0], val, out);
+          fs -= unit_eta_tensors<E, P, 1>(M, rv, i, d, rec[0], val, out);
           const leaf_value<E, 1>* pin[P];
           for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
           double u;
@@ -458,7 +456,7 @@ void pq_step_gradient_pass(const row_model_view& M, const recursion_view& rv, co
         unit_forward<E, P, 2>(M, rv, x, i, z[0], xl, val, th);
         const double* rec = &M.unit_record(i, 0);
         const D d = distrib::distrib_at_unit(instance, th, rec + 1);
-        (void)unit_eta_tensors<E, P, 2>(M, d, rec[0], val, out);
+        (void)unit_eta_tensors<E, P, 2>(M, rv, i, d, rec[0], val, out);
         const leaf_value<E, 2>* pin[P];
         for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
         double u, du[E];
@@ -495,7 +493,7 @@ LAPLACE_HD double pq_unit_terms(const row_model_view& M, const recursion_view& r
   unit_forward<E, P, K>(M, rv, x, i, z[0], xl, val, th);
   const double* rec = &M.unit_record(i, 0);
   const D d = distrib::distrib_at_unit(instance, th, rec + 1);
-  const double l = unit_eta_tensors<E, P, K>(M, d, rec[0], val, out);
+  const double l = unit_eta_tensors<E, P, K>(M, rv, i, d, rec[0], val, out);
   for (int a = 0; a < NQ; ++a) g[a] = a <= E ? -out.d1[leaf_predictor(a, E, G)] : 0.0;
   if constexpr (want_h) {
     const int NQP = NQ * (NQ + 1) / 2;
@@ -531,7 +529,7 @@ LAPLACE_HD double pq_unit_terms(const row_model_view& M, const recursion_view& r
           double t = 0.0;
           for (int j = 0; j < P; ++j)
             for (int k = 0; k < P; ++k) t += I.v[sorted_pair(j, k, P)] * pin[j]->d1[ca] * pin[k]->d1[cb];
-          Mt[packed_pair(a, b, NQ)] = t;
+          Mt[packed_pair(a, b, NQ)] = is_silent_unit(rv, i) ? 0.0 : t;
         }
       }
     }
@@ -579,11 +577,10 @@ double vector_path_pass(const row_model_view& M, const recursion_view& rv, const
           bool ok = true;
           if (chain_only_v<D> || rv.step == 4) {
             if constexpr (regime_mixture_states<D>() > 0) {
-              if (is_added_unit(rv, i)) detail_regime::regimek_mark_start(S + 1, u);
-              else fs -= regime_log_terms<E, P, 0>(d, rec[0], pin, u, nullptr, nullptr, nullptr, nullptr);
+              fs -= chain_log_terms<E, P, 0>(rv, i, d, rec[0], pin, u, nullptr, nullptr, nullptr, nullptr);
             }
           } else if constexpr (!chain_only_v<D>) {
-            fs -= unit_eta_tensors<E, P, 1>(M, d, rec[0], val, out);
+            fs -= unit_eta_tensors<E, P, 1>(M, rv, i, d, rec[0], val, out);
             ok = response_inputs<E, P, 0>(rv, i, d, rec[0], pin, out, u, nullptr, nullptr, sw);
           }
           if (!ok) {
@@ -632,10 +629,9 @@ void vector_step_gradient_pass(const row_model_view& M, const recursion_view& rv
         const double* rec = &M.unit_record(i, 0);
         const D d = distrib::distrib_at_unit(instance, th, rec + 1);
         if (chain_only_v<D> || rv.step == 4) {
-          (void)unit_eta_tensors<E, P, 2, 1>(M, d, rec[0], val, out);
-          if (is_added_unit(rv, i)) clear_unit_value(out);
+          (void)unit_eta_tensors<E, P, 2, 1>(M, rv, i, d, rec[0], val, out);
         } else if constexpr (!chain_only_v<D>) {
-          (void)unit_eta_tensors<E, P, 2>(M, d, rec[0], val, out);
+          (void)unit_eta_tensors<E, P, 2>(M, rv, i, d, rec[0], val, out);
         }
         const leaf_value<E, 2>* pin[P];
         for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
@@ -753,15 +749,14 @@ LAPLACE_HD double vector_unit_terms(const row_model_view& M, const recursion_vie
   double l;
   if constexpr (observed) {
     if constexpr (chain_only_v<D>) {
-      l = unit_eta_tensors<E, P, K, 2>(M, d, rec[0], val, out);
+      l = unit_eta_tensors<E, P, K, 2>(M, rv, i, d, rec[0], val, out);
     } else {
-      l = rv.step == 4 ? unit_eta_tensors<E, P, K, 2>(M, d, rec[0], val, out)
-                       : unit_eta_tensors<E, P, K>(M, d, rec[0], val, out);
+      l = rv.step == 4 ? unit_eta_tensors<E, P, K, 2>(M, rv, i, d, rec[0], val, out)
+                       : unit_eta_tensors<E, P, K>(M, rv, i, d, rec[0], val, out);
     }
   } else {
-    l = unit_eta_tensors<E, P, K>(M, d, rec[0], val, out);
+    l = unit_eta_tensors<E, P, K>(M, rv, i, d, rec[0], val, out);
   }
-  if (is_added_unit(rv, i)) l = 0.0, clear_unit_value(out);
   for (int a = 0; a < NQ; ++a) {
     const int ca = joint_leaf_predictor(a, E, rv);
     g[a] = ca >= 0 ? -out.d1[ca] : 0.0;
@@ -812,7 +807,7 @@ LAPLACE_HD double vector_unit_terms(const row_model_view& M, const recursion_vie
           double t = 0.0;
           for (int j = 0; j < P; ++j)
             for (int k = 0; k < P; ++k) t += I.v[sorted_pair(j, k, P)] * pin[j]->d1[ca] * pin[k]->d1[cb];
-          Mt[packed_pair(a, b, NQ)] = t;
+          Mt[packed_pair(a, b, NQ)] = is_silent_unit(rv, i) ? 0.0 : t;
         }
       }
     }

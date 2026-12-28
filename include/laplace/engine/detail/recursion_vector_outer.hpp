@@ -733,19 +733,14 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
       bool chain = false;
       if constexpr (regime_outer_v<D, Joint>) {
         if (rv.step == 4) {
-          (void)unit_eta_tensors<E, P, WalkOrder, WalkOrder - 1>(M, d, rec[0], val, out);
-          if (is_added_unit(rv, i)) {
-            clear_unit_value(out);
-            start_log_terms<E, regime_mixture_states<D>(), Order4 ? 4 : 3>(u, du, hu, u3, u4);
-          } else {
-            (void)regime_log_terms<E, P, Order4 ? 4 : 3>(d, rec[0], pin, u, du, hu, u3, u4);
-          }
+          (void)unit_eta_tensors<E, P, WalkOrder, WalkOrder - 1>(M, rv, i, d, rec[0], val, out);
+          (void)chain_log_terms<E, P, Order4 ? 4 : 3>(rv, i, d, rec[0], pin, u, du, hu, u3, u4);
           chain = true;
         }
       }
       if constexpr (!chain_only_v<D>) {
         if (!chain) {
-          (void)unit_eta_tensors<E, P, WalkOrder>(M, d, rec[0], val, out);
+          (void)unit_eta_tensors<E, P, WalkOrder>(M, rv, i, d, rec[0], val, out);
           if (n_u > 1 && rv.score_power != 0.0) {
             ok = joint_scaled_score<E, P, 2>(rv.score_power, rv.score_predictor, n_u, d, pin, out, u, du, hu);
             ok = joint_scaled_score_d3<E, P>(rv.score_power, rv.score_predictor, n_u, d, pin, out, u3) && ok;
@@ -833,7 +828,7 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
       unit_forward<E, P, WalkOrder>(M, rv, x, i, z0, xl, val, th);
       const double* rec = &M.unit_record(i, 0);
       const D d = distrib::distrib_at_unit(instance, th, rec + 1);
-      (void)unit_eta_tensors<E, P, WalkOrder>(M, d, rec[0], val, out);
+      (void)unit_eta_tensors<E, P, WalkOrder>(M, rv, i, d, rec[0], val, out);
 
       const leaf_value<E, WalkOrder>* pin[P];
       for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];

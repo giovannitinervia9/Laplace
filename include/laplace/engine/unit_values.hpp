@@ -48,6 +48,7 @@ struct unit_law_values {
   /// \f$n\f$: \f$\ell_i\f$, the log-density (or log-mass) of each unit, not multiplied by its weight; in a recursion,
   /// given the past of the series. With a response through a node it is the log-density of the transformed response plus
   /// the contribution value of the model (row_model_spec::contribution_value), the log Jacobian of the transformation.
+  /// NaN at a unit without a response (row_recursion::no_response), as its entries of component_log_density.
   std::vector<double> log_density;
   /// \f$n\f$: \f$w_i\f$, the weight of each unit, 1 in a model without weights.
   std::vector<double> weight;
@@ -71,7 +72,8 @@ struct unit_law_values {
   /// \f$n \times K\f$, for a finite_mixture_distrib without a latent class per group: the probability of each component
   /// given the unit's response, \f$\pi_{ik} e^{\ell_{ik}} / \sum_j \pi_{ij} e^{\ell_{ij}}\f$. In a hidden Markov chain, the
   /// probability of each state given the responses of the series up to the unit. NaN, not 0, for a unit whose log-density
-  /// is \f$-\infty\f$ in every component: the condition has probability 0.
+  /// is \f$-\infty\f$ in every component: the condition has probability 0. At a unit without a response of a hidden
+  /// Markov chain, component_weight.
   std::vector<double> component_probability;
   /// \f$n \times K\f$, in a hidden Markov chain: the probability of each state given all the responses of the series. NaN
   /// in the whole of a series that has a unit whose log-density is \f$-\infty\f$ in every component. Like every number
@@ -224,10 +226,16 @@ void evaluate_units(const row_model& m, const D& instance, const xview& x, const
           const D d = distrib::distrib_at_unit(instance, th, rec + 1);
           const double y = M.has_response ? v[M.param_value[P]] : rec[0];
           const double c = M.has_contribution ? v[M.param_value[P + 1]] : 0.0;
-          if (M.has_response) o.response(i) = y;
-          o.log_density(i) = detail_rows::log_density(d, y) + c;
-          component_log_densities(d, y, c, o.component.data() + static_cast<std::size_t>(i) * o.component.extent(1));
+          const bool silent = detail_recursion::is_silent_unit(rv, i);
+          const double nan = Kokkos::Experimental::quiet_NaN_v<double>;
+          double* const component = o.component.data() + static_cast<std::size_t>(i) * o.component.extent(1);
+          const int K = static_cast<int>(o.component.extent(1));
+          if (M.has_response) o.response(i) = silent ? nan : y;
+          o.log_density(i) = silent ? nan : detail_rows::log_density(d, y) + c;
+          if (!silent) component_log_densities(d, y, c, component);
+          for (int k = 0; k < K && silent; ++k) component[k] = 0.0;  // the probabilities are then the weights
           component_probabilities(rv, d, i, v, xl, o);
+          for (int k = 0; k < K && silent; ++k) component[k] = nan;
           if (rv.n_series > 0)
             for (int k = 0; k < rv.n_levels; ++k) o.level(i, k) = rv.store(i, rv.level_offset[k]);
         }
@@ -424,7 +432,7 @@ unit_law_values unit_law_values_x(const row_model& m, const xview& x) {
  * \brief The parameters of the law of every unit of model `m` and the unit's log-density, at the coordinates `x`.
  *
  * The values are those of the value pass of assemble_row_model(): minus the sum of `weight` times `log_density` is its
- * value, except with a latent class per group, where the units of a group are dependent, `log_density` is the marginal
+ * value (a unit without a response, whose log-density is NaN here, adds 0), except with a latent class per group, where the units of a group are dependent, `log_density` is the marginal
  * one of each unit and minus the sum of `group_log_density` is the value.
  *
  * Serves every model of build_row_model(). A smooth of a value, a response through a node and a latent class need no

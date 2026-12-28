@@ -391,11 +391,11 @@ row_accumulator_route outer_unit_pass(const outer_slot_map& map, const D& instan
     bool ok = true;
     if (chain_only_v<D> || rv.step == 3) {
       if constexpr (regime_mixture_states<D>() == 2) {
-        (void)unit_eta_tensors<E, P, WalkOrder, WalkOrder - 1>(M, d, rec[0], val, out);
-        (void)regime2_log_ratio<E, P, Order4 ? 4 : 3>(d, rec[0], z, pin, u, du, hu, u3, u4);
+        (void)unit_eta_tensors<E, P, WalkOrder, WalkOrder - 1>(M, rv, i, d, rec[0], val, out);
+        (void)regime2_log_ratio<E, P, Order4 ? 4 : 3>(rv, i, d, rec[0], z, pin, u, du, hu, u3, u4);
       }
     } else if constexpr (!chain_only_v<D>) {
-      (void)unit_eta_tensors<E, P, WalkOrder>(M, d, rec[0], val, out);
+      (void)unit_eta_tensors<E, P, WalkOrder>(M, rv, i, d, rec[0], val, out);
       const bool ok2 = scaled_score<E, P, 2>(rv.score_power, G, d, pin, out, u, du, hu, sw);
       ok = ok2 && scaled_score_d3<E, P>(rv.score_power, G, d, pin, out, u3, sw3);
       if constexpr (Order4) {

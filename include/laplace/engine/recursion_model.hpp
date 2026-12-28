@@ -166,6 +166,12 @@ struct row_recursion {
   int n_coefficient_covariates = 0;               ///< gas_pq, gas_joint, regime: explanatory variables of the coefficients, per unit
   std::vector<double> coefficient_covariates;     ///< n_units x n_coefficient_covariates, row-major, units in input order
   std::vector<row_recursion_coefficient_term> coefficient_terms;  ///< gas_pq, gas_joint, regime: the terms of the coefficients
+  /// Units without a response: empty, or one entry per unit, 1 for a unit whose response is not observed and 0 for the
+  /// others. Such a unit adds 0 to the log-likelihood and the state moves past it without information: the law of the
+  /// state of a hidden Markov chain is that given the observed responses, and the likelihood is theirs, exactly; the
+  /// score of a score-driven recursion is taken as 0, a convention, whose result is not the likelihood of the observed
+  /// responses. Its entry of the response may be NaN; its design rows and other columns are read.
+  std::vector<int> no_response;
 };
 
 /**
@@ -201,11 +207,11 @@ struct recursion_view {
   int step_value[2] = {0, 0};
   int start = 0;          // row_recursion_start as an int
   int start_slot = -1;    // free start: local slot of z_1
-  // the units added before the series of a chain that starts from its stationary law (with_start_units()): 1 at their
-  // sorted positions, 0 elsewhere; empty (n_added = 0) without them. Their log-density is taken as 0 and their step is
-  // the start map of regimek_is_start()
-  int n_added = 0;
-  Kokkos::View<int*, mem> added;
+  // per sorted position: 0 for a unit with a response, 2 for one without (row_recursion::no_response), 1 for one added
+  // before the series of a chain that starts from its stationary law (with_start_units()), whose step is the start map
+  // of regimek_is_start(); empty (has_marks false) when every unit has a response. The log-density of a marked unit is 0
+  bool has_marks = false;
+  Kokkos::View<int*, mem> mark;
   int level_slot = -1;    // the level's local slot, or -1
   int score_lags = 1, state_lags = 1, n_states = 1;  // gas_pq: p, q, S = max(p, q); 1, 1, 1 with gas
   int n_step_slots = 0;                               // gas_pq: p + q
@@ -236,7 +242,10 @@ struct recursion_view {
 };
 
 // whether the unit at sorted position i was added before its series (with_start_units())
-LAPLACE_HD bool is_added_unit(const recursion_view& rv, int i) { return rv.n_added > 0 && rv.added(i) != 0; }
+LAPLACE_HD bool is_added_unit(const recursion_view& rv, int i) { return rv.has_marks && rv.mark(i) == 1; }
+
+// whether the unit at sorted position i gives no information: it has no response, or it was added before its series
+LAPLACE_HD bool is_silent_unit(const recursion_view& rv, int i) { return rv.has_marks && rv.mark(i) != 0; }
 
 // Entry c of the row of coefficient e at sorted position i: theta_{e,i} = sum_c value_c x[slot_c]. Entry 0 is the
 // coefficient's own slot with value 1; the others are its explanatory-variable terms.
@@ -324,7 +333,7 @@ LAPLACE_HD constexpr int recursion_vector_series_doubles(int m, int L, int E, in
 
 // The specification s with one more unit before each series, for the start from the stationary law of a hidden Markov
 // chain: a copy of the first unit of the series, placed after the units of the data, whose step gives the law of the
-// first state (recursion_view::added). copied receives the unit that each added one copies. The start becomes
+// first state (recursion_view::mark). copied receives the unit that each added one copies. The start becomes
 // `stationary`: the state of an added unit is 0 and is not read.
 template <class Spec>
 Spec with_start_units(const Spec& s, std::vector<int>& copied) {
@@ -382,7 +391,7 @@ Spec with_start_units(const Spec& s, std::vector<int>& copied) {
     extend(d.coefficient, static_cast<std::size_t>(d.width));
   }
   row_recursion& r = t.reduction.recursion;
-  extend(r.series, 1), extend(r.order, 1);
+  extend(r.series, 1), extend(r.order, 1), extend(r.no_response, 1);
   extend(r.coefficient_covariates, static_cast<std::size_t>(std::max(r.n_coefficient_covariates, 0)));
   for (std::size_t k = 0; k < copied.size(); ++k) r.order[n + k] = -std::numeric_limits<double>::infinity();
   r.start = row_recursion_start::stationary;
@@ -405,6 +414,15 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
   const int R = s.n_predictors;
   if (static_cast<int>(c.series.size()) != n || static_cast<int>(c.order.size()) != n)
     refuse_recursion("series and order need one entry per unit");
+  if (!c.no_response.empty()) {
+    if (static_cast<int>(c.no_response.size()) != n) refuse_recursion("no_response needs one entry per unit, or none");
+    bool any = false;
+    for (int k = 0; k < n; ++k) {
+      if (c.no_response[k] != 0 && c.no_response[k] != 1) refuse_recursion("an entry of no_response must be 0 or 1");
+      any = any || (k < n - n_added && c.no_response[k] == 0);
+    }
+    if (!any) refuse_recursion("no unit has a response (no_response is 1 everywhere)");
+  }
   if (c.lag != 1) refuse_recursion("only lag 1 is in this version");
   if (c.state_predictor < 0 || c.state_predictor >= R) refuse_recursion("state_predictor must name a linear predictor");
   if (!std::isfinite(c.score_power)) refuse_recursion("score_power must be finite");
@@ -791,11 +809,12 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
   rv.series_begin = to_dev(sb, "laplace::engine::series_begin");
   rv.units = to_dev(units, "laplace::engine::series_units");
   rv.block_of = to_dev(blk, "laplace::engine::block_of");
-  if (n_added > 0) {
-    std::vector<int> added(static_cast<std::size_t>(n), 0);
-    for (int k = n - n_added; k < n; ++k) added[static_cast<std::size_t>(pos[k])] = 1;
-    rv.n_added = n_added;
-    rv.added = to_dev(added, "laplace::engine::added_units");
+  if (n_added > 0 || !c.no_response.empty()) {
+    std::vector<int> mark(static_cast<std::size_t>(n), 0);
+    for (int k = 0; k < n; ++k)
+      mark[static_cast<std::size_t>(pos[k])] = k >= n - n_added ? 1 : c.no_response.empty() || c.no_response[k] == 0 ? 0 : 2;
+    rv.has_marks = true;
+    rv.mark = to_dev(mark, "laplace::engine::unit_marks");
   }
   rv.stride = recursion_store_columns(R, rv.n_states, rv.n_step_slots, L, rv.n_levels).total;
   rv.store = Kokkos::View<double**, Kokkos::LayoutRight, mem>("laplace::engine::recursion_store", n, rv.stride);

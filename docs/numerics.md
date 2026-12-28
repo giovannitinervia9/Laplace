@@ -24121,6 +24121,44 @@ The outer passes of orders 3 and 4 agree with differences of those of order 2 wi
 
 **Open.** The added units lengthen each series by one step; the time was not measured. CUDA was not run.
 
+## Units without a response in a series (2026-12-27)
+
+**What.** `row_recursion::no_response`, one entry 0 or 1 per unit, for every recursion. A flagged unit keeps its place in the series; its log-density is 0 and its entry of the response is not read (it may be NaN).
+
+**What is computed.** In a hidden Markov chain the term of the unit in the filter is the prior of the states, a_k = z_k, so the result is the likelihood of the observed responses: the sum, or the integral, of the likelihood of all of them over the missing ones. In a score-driven recursion the scaled score of the unit is 0. That is a convention: the state goes on without news, and the result is not the likelihood of the observed responses, which would need an integral over the missing response because the later states depend on it. Every scaled score is linear in the derivatives of the log-density of its unit, so clearing these makes the score and all its derivatives 0 in every route and at every order.
+
+**Chains against the definition** (`tests/engine/test_regime_no_response.cpp`). Poisson chains, the missing counts summed from 0 to 70 (one unit) or each from 0 to 70 (two units in a row), value, gradient and Hessian of the sum formed from the models without missing responses. Largest relative error, the Hessian and the gradient relative to their largest entry:
+
+| Chain | missing units | value | gradient | Hessian |
+|---|---|---|---|---|
+| `regime`, 2 states | the first of a series | 0 | 1.7e-16 | 3.9e-16 |
+| `regime`, 2 states | two in a row | 1.5e-16 | 2.3e-15 | 4.4e-15 |
+| `regime2` | the first of a series | 0 | 1.8e-16 | 3.9e-16 |
+| `regime2` | two in a row | 1.5e-16 | 2.3e-15 | 4.2e-15 |
+| `regime`, 3 states | one inside | 0 | 4.3e-16 | 5.2e-16 |
+| `regime`, 3 states, start from the stationary law | the first of a series | 0 | 4.1e-16 | 4.9e-16 |
+
+The laws of the states given the responses agree with the weighted mean of those of the 71 models within 5.6e-16.
+
+**Score-driven recursions** (`tests/engine/test_recursion_no_response.cpp`). The value of `gas` agrees with a recursion written in the test within 1.5e-16. With the first unit of a series, two units inside one, the last two of another and a whole series without a response, the passes agree with central differences of the order below:
+
+| Recursion | power of the scaling | gradient | Hessian | order 3 | order 4 |
+|---|---|---|---|---|---|
+| `gas` | 0 | 4.1e-10 | 2.2e-10 | 2.6e-10 | 1.8e-10 |
+| `gas` | 1 | 2.8e-10 | 1.6e-10 | 1.4e-10 | 3.9e-10 |
+| `gas_pq`, two lags of each | 0 | 1.3e-9 | 1.1e-9 | 9.4e-10 | 5.9e-10 |
+| `gas_pq`, two lags of each | 1 | 2.6e-10 | 1.4e-10 | 3.2e-10 | 4.5e-9 |
+| `gas_joint`, two filtered parameters | 0 | 1.7e-9 | 3.2e-9 | 3.5e-10 | 5.7e-9 |
+| `gas_joint`, two filtered parameters | 0.5 | 8.9e-10 | 1.5e-9 | 9.6e-10 | 4.0e-9 |
+
+The differences of orders 3 and 4 of `gas_joint` with power 0 use the step 3e-6: the error at order 4 is that of the differences, 5.7e-7, 6.3e-8, 5.7e-9 and 7.1e-10 with the steps 3e-5, 1e-5, 3e-6 and 1e-6, so it goes with the square of the step.
+
+**The end of a series.** When the last units of a series, or all of them, have no response, the value is that of the observed ones within rounding, and a coefficient that only a series without any response reads has a gradient and a row of the information equal to 0.
+
+**Refused.** A vector of another size, an entry other than 0 and 1, a model where no unit has a response.
+
+**Open.** The time was not measured. CUDA was not run.
+
 ## A search that stalls where the criterion is flat (2026-12-27)
 
 **What.** When a smooth is a straight line, or a standard deviation is zero, the marginal criterion V flattens in the free coordinate u: its slope falls like exp(-u) and its rounding grows like exp(u). A search that lands far out stalls, and the fit was `not_converged`, without the table of the boundary and without standard errors. The rounding is measured as the largest change of V when u moves by 1e-8 and 3e-8 on both sides. Three searches that stalled, on 150 rows with two smooths without effect (log lambda of the farther smooth; V at the stall, and where it is flat and its rounding small):

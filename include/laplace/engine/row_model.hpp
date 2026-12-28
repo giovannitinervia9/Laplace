@@ -1265,9 +1265,17 @@ inline row_model build_units(const row_model_spec& s, int P, int rows_per_block,
   auto ep = Kokkos::View<int*, Kokkos::HostSpace>("entry_predictor", W);
   const int C = static_cast<int>(s.data_column.size());
   auto dc = Kokkos::View<double**, Kokkos::LayoutRight, Kokkos::HostSpace>("data", n, C);
+  const std::vector<int>& silent = s.reduction.recursion.no_response;  // checked by build_recursion_view()
+  double observed = 0.0;  // the first observed response, in place of a NaN at a unit without one
+  if (s.reduction.kind == row_reduction_kind::recursion && silent.size() == static_cast<std::size_t>(n) && resp_dim == 1)
+    for (int u = n - 1; u >= 0; --u)
+      if (silent[u] == 0) observed = s.y[u];
   for (int i = 0; i < n; ++i) {
     const int u = order[i];
     for (int j = 0; j < resp_dim; ++j) rec(i, j) = s.y[static_cast<std::size_t>(u) * resp_dim + j];
+    if (s.reduction.kind == row_reduction_kind::recursion && silent.size() == static_cast<std::size_t>(n) &&
+        silent[u] != 0 && std::isnan(rec(i, 0)))
+      rec(i, 0) = observed;
     for (int j = 0; j < RS - resp_dim; ++j) rec(i, resp_dim + j) = s.data_column[s.distrib_data[j]][u];
     if (!s.weight.empty()) w(i) = s.weight[u];
     if (!s.offset.empty())

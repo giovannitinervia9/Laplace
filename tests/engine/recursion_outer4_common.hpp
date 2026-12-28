@@ -144,8 +144,7 @@ inline double trace_w_layout(const le::row_model& m, const std::vector<double>& 
 
 template <class List>
 void check_order4_differences(const std::string& model_label, const std::string& d_label, const le::row_model& m,
-                              const std::vector<double>& x) {
-  constexpr double h = 1e-5;
+                              const std::vector<double>& x, double h = 1e-5) {
   const int N = m.n_coordinates();
   const int n_pos = static_cast<int>(m.information_row.size());
   std::vector<double> w1, w2, v1, v2;

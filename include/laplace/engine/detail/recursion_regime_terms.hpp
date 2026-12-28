@@ -119,12 +119,25 @@ LAPLACE_HD double regime_log_terms(const D& d, double y, const predictor_value<E
   return top - prior;
 }
 
-// The same for a unit added before its series (is_added_unit()): the marks of the start map in a and derivatives 0; the
-// log-density of such a unit is taken as 0. The arrays of the orders above Order may be null.
-template <int E, int K, int Order>
-LAPLACE_HD void start_log_terms(double* a, double* dg, double* hg, double* g3, double* g4) {
-  detail_regime::regimek_mark_start(K, a);
-  constexpr int S = K - 1;
+// The same at sorted position i of a recursion, where a unit may give no information (is_silent_unit()): the log-density is
+// then 0 and so are the derivatives; a has the log-weights z_k alone, shifted so that the largest is 0, or, at a unit
+// added before its series, the marks of the start map. The arrays of the orders above Order may be null.
+template <int E, int P, int Order, class D, int WK>
+LAPLACE_HD double chain_log_terms(const recursion_view& rv, int i, const D& d, double y,
+                                  const predictor_value<E, WK>* const* pin, double* a, double* dg, double* hg, double* g3,
+                                  double* g4) {
+  if (!is_silent_unit(rv, i)) return regime_log_terms<E, P, Order>(d, y, pin, a, dg, hg, g3, g4);
+  constexpr int KC = D::n_components, S = KC - 1;
+  if (is_added_unit(rv, i)) {
+    detail_regime::regimek_mark_start(KC, a);
+  } else {
+    int c = 0;
+    for (int k = 0; k < KC; ++k) a[k] = k < S ? d.mix_alr[k] : 0.0;
+    for (int k = 1; k < KC; ++k)
+      if (a[k] > a[c]) c = k;
+    const double top = a[c];
+    for (int k = 0; k < KC; ++k) a[k] = k == c ? 0.0 : a[k] - top;
+  }
   if constexpr (Order >= 1)
     for (int q = 0; q < S * E; ++q) dg[q] = 0.0;
   if constexpr (Order >= 2)
@@ -134,6 +147,7 @@ LAPLACE_HD void start_log_terms(double* a, double* dg, double* hg, double* g3, d
   if constexpr (Order >= 4)
     for (int q = 0; q < S * (E * (E + 1) * (E + 2) * (E + 3) / 24); ++q) g4[q] = 0.0;
   (void)dg, (void)hg, (void)g3, (void)g4;
+  return 0.0;
 }
 
 // sets the unit's log-density and its derivatives in the predictors, to the order that `o` stores, to 0
@@ -154,13 +168,14 @@ LAPLACE_HD void clear_unit_value(predictor_value<E, WK>& o) {
 // The second input of the scalar step that the unit's response gives, and its derivatives in the E predictors to order
 // Order (0 to 4; the arrays of higher orders may be null). For regime2 it is g = log f_0 - log f_1, +infinity when only
 // f_1 is 0 or both are, -infinity when only f_0 is 0 (then the derivatives of the zero density are left out). z is the
-// predicted log-odds. Returns the unit's log-density.
+// predicted log-odds. A unit without a response (sorted position i) gives g = 0. Returns the unit's log-density.
 template <int E, int P, int Order, class D, int WK>
-LAPLACE_HD double regime2_log_ratio(const D& d, double y, double z, const predictor_value<E, WK>* const* pin, double& g,
-                                    double* dg, double* hg, double* g3, double* g4) {
+LAPLACE_HD double regime2_log_ratio(const recursion_view& rv, int i, const D& d, double y, double z,
+                                    const predictor_value<E, WK>* const* pin, double& g, double* dg, double* hg,
+                                    double* g3, double* g4) {
   double a[2];
-  const double l = regime_log_terms<E, P, Order>(d, y, pin, a, dg, hg, g3, g4);
-  g = (a[0] - a[1]) - z;
+  const double l = chain_log_terms<E, P, Order>(rv, i, d, y, pin, a, dg, hg, g3, g4);
+  g = is_silent_unit(rv, i) ? 0.0 : (a[0] - a[1]) - z;
   if (Order >= 1 && detail_regime::regimek_held(2, a) == 0) {  // the terms are those of log f_1 - log f_0
     for (int q = 0; q < E; ++q) dg[q] = -dg[q];
     if constexpr (Order >= 2)

@@ -59,10 +59,15 @@ LAPLACE_HD void unit_forward(const row_model_view& M, const recursion_view& rv, 
   for (int j = 0; j < P; ++j) th[j] = val[M.param_value[j]].v;
 }
 
-// the unit's log-density and its derivatives in eta to order T (in out.d1 .. out.dT, T <= K)
+// the log-density of sorted unit i and its derivatives in eta to order T (in out.d1 .. out.dT, T <= K): all 0 at a unit
+// that gives no information (is_silent_unit()), whose y is not read
 template <int E, int P, int K, int T = K, class D>
-LAPLACE_HD double unit_eta_tensors(const row_model_view& M, const D& d, double y, const leaf_value<E, K>* val,
-                                   leaf_value<E, K>& out) {
+LAPLACE_HD double unit_eta_tensors(const row_model_view& M, const recursion_view& rv, int i, const D& d, double y,
+                                   const leaf_value<E, K>* val, leaf_value<E, K>& out) {
+  if (is_silent_unit(rv, i)) {
+    clear_unit_value(out);
+    return 0.0;
+  }
   const leaf_value<E, K>* pin[P];
   for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
   const double f = detail_rows::log_density(d, y);
@@ -240,10 +245,10 @@ double path_pass(const row_model_view& M, const recursion_view& rv, const D& ins
           bool ok = true;
           if (chain_only_v<D> || rv.step == 3) {
             if constexpr (regime_mixture_states<D>() == 2) {
-              fs -= regime2_log_ratio<E, P, 0>(d, rec[0], z, pin, u, nullptr, nullptr, nullptr, nullptr);
+              fs -= regime2_log_ratio<E, P, 0>(rv, i, d, rec[0], z, pin, u, nullptr, nullptr, nullptr, nullptr);
             }
           } else if constexpr (!chain_only_v<D>) {
-            fs -= unit_eta_tensors<E, P, 1>(M, d, rec[0], val, out);
+            fs -= unit_eta_tensors<E, P, 1>(M, rv, i, d, rec[0], val, out);
             ok = scaled_score<E, P, 0>(rv.score_power, rv.state_predictor, d, pin, out, u, nullptr, nullptr, sw);
           }
           if (!ok) {
@@ -275,11 +280,11 @@ void step_gradient_pass(const row_model_view& M, const recursion_view& rv, const
         double u = 0.0, du[E] = {};
         if (chain_only_v<D> || rv.step == 3) {
           if constexpr (regime_mixture_states<D>() == 2) {
-            (void)unit_eta_tensors<E, P, 2, 1>(M, d, rec[0], val, out);
-            (void)regime2_log_ratio<E, P, 1>(d, rec[0], z, pin, u, du, nullptr, nullptr, nullptr);
+            (void)unit_eta_tensors<E, P, 2, 1>(M, rv, i, d, rec[0], val, out);
+            (void)regime2_log_ratio<E, P, 1>(rv, i, d, rec[0], z, pin, u, du, nullptr, nullptr, nullptr);
           }
         } else if constexpr (!chain_only_v<D>) {
-          (void)unit_eta_tensors<E, P, 2>(M, d, rec[0], val, out);
+          (void)unit_eta_tensors<E, P, 2>(M, rv, i, d, rec[0], val, out);
           (void)scaled_score<E, P, 1>(rv.score_power, rv.state_predictor, d, pin, out, u, du, nullptr, sw);
         }
         double w[4], dw[4][NQ], f1[4];
@@ -354,13 +359,13 @@ LAPLACE_HD double unit_terms(const row_model_view& M, const recursion_view& rv, 
   if constexpr (observed) {
     if (chain_only_v<D> || rv.step == 3) {
       if constexpr (regime_mixture_states<D>() == 2) {
-        l = unit_eta_tensors<E, P, K, 2>(M, d, rec[0], val, out);
+        l = unit_eta_tensors<E, P, K, 2>(M, rv, i, d, rec[0], val, out);
       }
     } else if constexpr (!chain_only_v<D>) {
-      l = unit_eta_tensors<E, P, K>(M, d, rec[0], val, out);
+      l = unit_eta_tensors<E, P, K>(M, rv, i, d, rec[0], val, out);
     }
   } else {
-    l = unit_eta_tensors<E, P, K>(M, d, rec[0], val, out);
+    l = unit_eta_tensors<E, P, K>(M, rv, i, d, rec[0], val, out);
   }
   for (int q = 0; q < NQ; ++q) g[q] = -out.d1[leaf_predictor(q, E, G)];
   if constexpr (want_h) {
@@ -370,7 +375,7 @@ LAPLACE_HD double unit_terms(const row_model_view& M, const recursion_view& rv, 
       double u = 0.0, du[E] = {}, hu[E * (E + 1) / 2] = {}, sw[scaled_score_ws_doubles(E, P)];
       if (chain_only_v<D> || rv.step == 3) {
         if constexpr (regime_mixture_states<D>() == 2) {
-          (void)regime2_log_ratio<E, P, 2>(d, rec[0], z, pin, u, du, hu, nullptr, nullptr);
+          (void)regime2_log_ratio<E, P, 2>(rv, i, d, rec[0], z, pin, u, du, hu, nullptr, nullptr);
         }
       } else if constexpr (!chain_only_v<D>) {
         (void)scaled_score<E, P, 2>(rv.score_power, G, d, pin, out, u, du, hu, sw);
@@ -399,7 +404,7 @@ LAPLACE_HD double unit_terms(const row_model_view& M, const recursion_view& rv, 
           double t = 0.0;
           for (int j = 0; j < P; ++j)
             for (int k = 0; k < P; ++k) t += I.v[sorted_pair(j, k, P)] * pin[j]->d1[cp] * pin[k]->d1[cq];
-          Mt[packed_pair(p, q, NQ)] = t;
+          Mt[packed_pair(p, q, NQ)] = is_silent_unit(rv, i) ? 0.0 : t;
         }
     }
   } else {
