@@ -47,11 +47,16 @@ LAPLACE_HD_FORCEINLINE double mul(double a, double b) {
 #endif
 }
 
+// The constructors are not constexpr on purpose. nvcc stores a temporary with a constant value, such as the dd(1.0) of
+// dd(1.0) - x, in a global table named after the enclosing function and a counter of the translation unit. With
+// relocatable device code (-rdc) two units can give one name to tables of different content, the device linker keeps
+// one of them, and the other unit computes with the wrong constant (docs/numerics.md, "Constants that the device
+// linker exchanges").
 struct dd {
   double hi, lo;
-  LAPLACE_HD_FORCEINLINE constexpr dd() : hi(0.0), lo(0.0) {}
-  LAPLACE_HD_FORCEINLINE constexpr dd(double h) : hi(h), lo(0.0) {}
-  LAPLACE_HD_FORCEINLINE constexpr dd(double h, double l) : hi(h), lo(l) {}
+  LAPLACE_HD_FORCEINLINE dd() : hi(0.0), lo(0.0) {}
+  LAPLACE_HD_FORCEINLINE dd(double h) : hi(h), lo(0.0) {}
+  LAPLACE_HD_FORCEINLINE dd(double h, double l) : hi(h), lo(l) {}
 };
 
 // s + e = a + b exactly
@@ -196,7 +201,7 @@ LAPLACE_HD dd exp(const dd& a) {
   if (a.hi > 710.0) return dd(laplace::math::detail::pos_inf());
   if (a.hi < -746.0) return dd(0.0);
   constexpr double LN2_1 = 0x1.62e42fefa38p-1;
-  constexpr dd LN2_2(0x1.ef35793c76730p-45, 0x1.f97b57a079a19p-103);
+  const dd LN2_2(0x1.ef35793c76730p-45, 0x1.f97b57a079a19p-103);
   constexpr double INV_LN2 = 0x1.71547652b82fep+0;
   constexpr int M = 9;
 
@@ -238,7 +243,7 @@ LAPLACE_HD dd log(const dd& a) {
   if (!(a.hi >= 0.0)) return dd(laplace::math::detail::quiet_nan());
   if (a.hi == 0.0) return dd(-laplace::math::detail::pos_inf());
   if (a.hi == laplace::math::detail::pos_inf()) return dd(a.hi);
-  constexpr dd LN2(0x1.62e42fefa39efp-1, 0x1.abc9e3b39803fp-56);
+  const dd LN2(0x1.62e42fefa39efp-1, 0x1.abc9e3b39803fp-56);
   int e = 0;
   Kokkos::frexp(a.hi, &e);
   if (Kokkos::ldexp(a.hi, -e) < 0.70710678118654752440) --e;

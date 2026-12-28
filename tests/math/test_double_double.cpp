@@ -11,6 +11,7 @@
 
 #include <cmath>
 #include <string>
+#include <type_traits>
 
 #ifndef LAPLACE_REFERENCE_DIR
 #error "LAPLACE_REFERENCE_DIR must point to tests/data/reference"
@@ -40,6 +41,16 @@ struct DdLog {
 struct DdExpLog {
   KOKKOS_INLINE_FUNCTION dd operator()(double h, double l) const { return ddm::exp(ddm::log(dd(h, l))); }
 };
+
+// true where T(1.0) can be a constant expression
+template <class T, class = void>
+struct has_constant_values : std::false_type {};
+template <class T>
+struct has_constant_values<T, std::void_t<std::integral_constant<int, (static_cast<void>(T(1.0)), 0)>>> : std::true_type {};
+
+// A constant dd goes in a table that the device linker can exchange with the one of another unit (double_double.hpp).
+static_assert(has_constant_values<double>::value && !has_constant_values<dd>::value,
+              "the constructors of dd must not be constexpr");
 
 }  // namespace
 
