@@ -1,0 +1,43 @@
+laplace_model(response = visits,
+              distrib  = hidden_markov_distrib(
+                distrib = inflated_distrib(distrib = truncated_distrib(distrib = fixed_distrib(distrib = negbin2_distrib(),
+                                                                                               values = c(theta = 3)),
+                                                                       upper = 50),
+                                           at = c(0, 5)),
+                states = 3, by = id, time = day, init = estimated_init()),
+              formula  = list(mu[1]            ~ 0 + x,
+                              mu               ~ 1 + x,
+                              mass[0, ]        ~ 1 + w,
+                              mass[5,3]        ~ 1 + v,
+                              transition[1, ]  ~ 1 + x + random(1 | id),
+                              transition[ ,3]  ~ 1 + z,
+                              transition[1, 3] ~ 1))
+#----
+Laplace model of `visits`, negbin2 distrib, truncated with upper = 50, inflated
+    with at = c(0, 5), hidden_markov with states = 3, by = `id`, time = `day`,
+    init = estimated_init()
+
+mu[1] ~ 0 + x, log link
+mu[2] ~ 1 + x, log link
+mu[3] ~ 1 + x, log link
+
+theta[1] = 3
+theta[2] = 3
+theta[3] = 3
+
+mass[0, 1] ~ 1 + w, log ratio to the rest
+mass[0, 2] ~ 1 + w, log ratio to the rest
+mass[0, 3] ~ 1 + w, log ratio to the rest
+mass[5, 1] ~ 1, log ratio to the rest
+mass[5, 2] ~ 1, log ratio to the rest
+mass[5, 3] ~ 1 + v, log ratio to the rest
+
+transition[1, 2] ~ 1 + x + random(1 | id), log ratio to staying in state 1
+  random(1 | id): gaussian1 distrib
+    mu = 0
+    sigma ~ 1, log link
+transition[1, 3] ~ 1, log ratio to staying in state 1
+transition[2, 1] ~ 1, log ratio to staying in state 2
+transition[2, 3] ~ 1 + z, log ratio to staying in state 2
+transition[3, 1] ~ 1, log ratio to staying in state 3
+transition[3, 2] ~ 1, log ratio to staying in state 3

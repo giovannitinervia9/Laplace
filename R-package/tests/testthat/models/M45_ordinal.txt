@@ -1,0 +1,8 @@
+laplace_model(response = pain,
+              distrib  = ordinal_distrib(ordlink = cumulative_ordlink(link = logit_link()), parallel = TRUE),
+              formula  = list(mu ~ 1 + age + treated))
+#----
+Laplace model of `pain`, ordinal distrib,
+    cumulative_ordlink(link = logit_link()), parallel = TRUE, reverse = FALSE
+
+mu ~ 1 + age + treated, logit link of P(Y <= k), one intercept for each k

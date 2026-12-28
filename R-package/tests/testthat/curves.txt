@@ -1,0 +1,53 @@
+logistic3: t
+  A: plateau
+  xm: the t of half the plateau
+  s+: scale: the rise from 5 to 95 per cent takes 5.9 s
+logistic4: t
+  L: level before the rise
+  A: level after it
+  xm: the t halfway between them
+  s+: scale
+richards5: t
+  L: level before the rise
+  A: level after it
+  xm: inflection
+  s+: scale
+  nu+: asymmetry: 1 is the logistic, the limit 0 the Gompertz
+gompertz: t
+  A: plateau
+  xm: inflection, where the curve is A/e
+  s+: scale
+weibull_growth: t
+  L: value at t = 0
+  A: plateau
+  b+: the t at which 63 per cent of the change is done
+  h+: shape
+michaelis_menten: x
+  A: plateau
+  K+: the x of half the plateau
+hill: x
+  L: value at x = 0
+  A: plateau
+  K+: the x halfway
+  h+: slope
+asymptotic_exponential: t
+  L: value at t = 0
+  A: plateau
+  r+: rate
+von_bertalanffy: t
+  A: plateau
+  r+: rate
+  t0: the t at which the curve is 0
+biexponential: t
+  A1: first amplitude
+  r1+: first rate
+  A2: second amplitude
+  r2+: second rate
+compartment1: D, t
+  ka+: absorption rate
+  Cl+: clearance
+  V+: volume of distribution
+gamma_pulse: t
+  A: height of the peak
+  tm+: time of the peak
+  h+: shape, larger is narrower

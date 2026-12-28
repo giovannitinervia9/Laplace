@@ -1,0 +1,8 @@
+laplace_model(response = y, distrib = gamma1_distrib(),
+              formula = list(mu  ~ 1 + group_lasso(X, block = "sel", sigma = 1),
+                             phi ~ 1 + group_lasso(X, block = "sel", sigma = 1)))
+#----
+{"format":1,"response":{"columns":["y"],"distrib":{"name":"gamma1"}},
+ "parameters":{
+  "mu":{"terms":[{"kind":"intercept"},{"kind":"penalized","columns":["X"],"law":{"name":"group_lasso","parameters":{"sigma":{"state":"hold","value":1}}},"joined":"sel"}]},
+  "phi":{"terms":[{"kind":"intercept"},{"kind":"penalized","columns":["X"],"law":{"name":"group_lasso","parameters":{"sigma":{"state":"hold","value":1}}},"joined":"sel"}]}}}

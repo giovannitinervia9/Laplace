@@ -1,0 +1,15 @@
+# one equation written for each free coordinate of the correlation
+laplace_model(response = c(cost, stay, time),
+              distrib = gaussian_copula(margins = list(gaussian1_distrib(), gamma1_distrib(), weibull_distrib()),
+                                        subformulas = list(correlation ~ 1 + severity)),
+              formula = list(mu ~ 1 + age, m ~ 1 + age))
+#----
+{"format":1,"response":{"columns":["cost","stay","time"],"distrib":{"name":"copula","margins":[{"name":"gaussian1"},{"name":"gamma1"},{"name":"weibull"}],
+  "coupling":{"name":"gaussian","correlation":{"name":"unstructured_correlation"}}}},
+ "parameters":{
+  "correlation[1]":{"terms":[{"kind":"intercept"},{"kind":"linear","columns":["severity"]}]},
+  "correlation[2]":{"terms":[{"kind":"intercept"},{"kind":"linear","columns":["severity"]}]},
+  "correlation[3]":{"terms":[{"kind":"intercept"},{"kind":"linear","columns":["severity"]}]},
+  "cost.mu":{"terms":[{"kind":"intercept"},{"kind":"linear","columns":["age"]}]},
+  "stay.mu":{"terms":[{"kind":"intercept"},{"kind":"linear","columns":["age"]}]},
+  "time.m":{"terms":[{"kind":"intercept"},{"kind":"linear","columns":["age"]}]}}}

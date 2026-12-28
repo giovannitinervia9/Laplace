@@ -1,0 +1,7 @@
+# the values of R start at the smallest that empties the term
+laplace_model(response = lrate, distrib = gaussian1_distrib(),
+              formula = list(mu ~ 1 + lasso(X, n_lambda = 50, min_ratio = 0.001, standardize = FALSE)))
+#----
+{"format":1,"response":{"columns":["lrate"],"distrib":{"name":"gaussian1"}},
+ "parameters":{"mu":{"terms":[{"kind":"intercept"},{"kind":"penalized","columns":["X"],
+  "law":{"name":"lasso","parameters":{"lambda":{"state":"candidates","grid_from_data":{"count":50,"ratio":0.001}}}}}]}}}

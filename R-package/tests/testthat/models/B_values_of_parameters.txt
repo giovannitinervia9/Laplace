@@ -1,0 +1,17 @@
+laplace_model(response = y,
+              distrib  = student_t1_distrib(),
+              formula  = list(
+                mu    ~ 1 + x,
+                sigma ~ 0 + nl(fn = ~ a + b * log1p(value_of(parameter = mu)^2), params = c("a", "b")),
+                nu    ~ 1 + predictor_of(parameter = sigma) + value_of(mu)))
+#----
+Laplace model of `y`, student_t1 distrib
+
+mu ~ 1 + x, identity link
+
+sigma ~ 0 + nl(), log link
+  nl(): ~a + b * log1p(value_of(parameter = mu)^2)
+    a ~ 1, identity link
+    b ~ 1, identity link
+
+nu ~ 1 + predictor_of(sigma) + value_of(mu), log link

@@ -1,0 +1,7 @@
+laplace_model(response = successes,
+              distrib  = binomial_distrib(size = trials),
+              formula  = list(mu ~ 1 + dose))
+#----
+Laplace model of `successes`, binomial distrib, size = `trials`
+
+mu ~ 1 + dose, logit link

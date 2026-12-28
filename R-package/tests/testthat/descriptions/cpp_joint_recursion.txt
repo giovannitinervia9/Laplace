@@ -1,0 +1,13 @@
+# R writes every lag of a level and calls the recursion `gas`
+laplace_model(response = r, distrib = fixed_distrib(distrib = student_t1_distrib(), values = c(nu = 5)),
+              formula = list(mu ~ 1 + gas(p_cross = c(sigma = 2), q_cross = c(sigma = 1), by = asset, time = day, scaling = 0.5,
+                                          subformulas = list(omega ~ 0 + x)),
+                             sigma ~ 1 + gas(by = asset, time = day, scaling = 0.5)))
+#----
+{"format":1,"response":{"columns":["r"],"distrib":{"name":"student_t1","parameters":{"nu":{"state":"hold","value":5}}}},
+ "parameters":{
+  "mu":{"terms":[{"kind":"intercept"},{"kind":"recursion_level","recursion":"gas","level":"mu"}]},
+  "sigma":{"terms":[{"kind":"intercept"},{"kind":"recursion_level","recursion":"gas","level":"sigma"}]}},
+ "recursions":{"gas":{"order":"day","series":"asset","scaling":0.5,"start":{"kind":"stationary"},
+  "levels":{"mu":{"score_of":{"mu":[1],"sigma":[1,2]},"level_of":{"mu":[1],"sigma":[1]},"inside":[{"kind":"linear","columns":["x"]}]},
+            "sigma":{"score_of":{"sigma":[1]},"level_of":{"sigma":[1]}}}}}}

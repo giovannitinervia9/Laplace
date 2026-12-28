@@ -1,0 +1,31 @@
+laplace_model(response  = y,
+              distrib   = fixed_distrib(distrib = student_t1_distrib(), values = c(nu = 5)),
+              formula   = list(
+                sigma ~ 0 + sex + s(age, hyper = c(lambda = 2), label = "f"),
+                mu    ~ sex * x + I(x^2) - x +
+                        te(lon, lat, smooths = list(bspline_smooth(k = 6), fourier_smooth(k = 5, period = 1)),
+                           hyper = c("lambda[lat]" = 0.1), label = "surface") +
+                        s(z, by = sex, shared_hyper = TRUE) +
+                        te(lon, day, anisotropic = FALSE)),
+              contrasts = list(sex = contr.sum))
+#----
+Laplace model of `y`, student_t1 distrib
+
+mu ~ 1 + sex + I(x^2) + sex:x + te(lon, lat) + s(z, by = sex) + te(lon, day),
+    identity link
+  te(lon, lat), label = "surface": bspline_smooth(k = 6, degree = 3, order = 2)
+      for `lon`, fourier_smooth(k = 5, order = 2, period = 1) for `lat`
+    lambda[lon] ~ 1
+    lambda[lat] = 0.1
+  s(z, by = sex): bspline_smooth(k = 10, degree = 3, order = 2)
+    lambda ~ 1, one for all the levels of `sex`
+  te(lon, day): bspline_smooth(k = 5, degree = 3, order = 2) for each variable
+    lambda ~ 1
+
+sigma ~ 0 + sex + s(age), log link
+  s(age), label = "f": bspline_smooth(k = 10, degree = 3, order = 2)
+    lambda = 2
+
+nu = 5
+
+Contrasts given for: sex

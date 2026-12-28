@@ -1,0 +1,12 @@
+laplace_model(response = visits,
+              distrib  = inflated_distrib(distrib = negbin2_distrib(), at = 0, link_mass = logit_link()),
+              formula  = list(mu      ~ 1 + age + offset(log_exposure),
+                              mass[0] ~ 1 + insured))
+#----
+Laplace model of `visits`, negbin2 distrib, inflated with at = 0
+
+mu ~ 1 + age + offset(log_exposure), log link
+
+theta ~ 1, log link
+
+mass[0] ~ 1 + insured, logit link

@@ -1,0 +1,6 @@
+laplace_model(response = pain, distrib = ordinal_distrib(ordlink = continuation_ordlink(link = probit_link()), parallel = ~ age, reverse = TRUE),
+              formula = list(mu ~ 1 + age + treated + s(x)))
+#----
+{"format":1,"response":{"columns":["pain"],"distrib":{"name":"ordinal","ordinal":{"type":"sequential","link":{"name":"probit"},"reverse":true}}},
+ "parameters":{"mu":{"terms":[{"kind":"intercept"},{"kind":"linear","columns":["treated"]},{"kind":"value","value":"mu"}]}},
+ "values":{"mu":[{"kind":"linear","columns":["age"]},{"kind":"smooth","column":"x","basis":"bspline","dimension":10}]}}

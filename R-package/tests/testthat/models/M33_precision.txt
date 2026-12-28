@@ -1,0 +1,12 @@
+laplace_model(response = c(a, b),
+              distrib  = mvgaussian2_distrib(precision = unstructured_matrix()),
+              formula  = list(mu ~ 1))
+#----
+Laplace model of `a`, `b`, mvgaussian2 distrib, unstructured_matrix()
+
+mu[a] ~ 1, identity link
+mu[b] ~ 1, identity link
+
+precision[1] ~ 1, free coordinate
+precision[2] ~ 1, free coordinate
+precision[3] ~ 1, free coordinate

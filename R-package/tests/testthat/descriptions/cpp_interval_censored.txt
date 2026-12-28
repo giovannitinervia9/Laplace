@@ -1,0 +1,44 @@
+laplace_model(response = interval_censored_response(lower = time, upper = time_upper, entry = entry),
+              distrib = weibull_distrib(), formula = list(m ~ 1 + age + treatment, sigma ~ 1 + treatment))
+#----
+{
+  "format": 1,
+  "response": {
+    "kind": "interval",
+    "lower": "time",
+    "upper": "time_upper",
+    "entry": "entry",
+    "distrib": {
+      "name": "weibull"
+    }
+  },
+  "parameters": {
+    "m": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "linear",
+          "columns": [
+            "age",
+            "treatment"
+          ]
+        }
+      ]
+    },
+    "sigma": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "linear",
+          "columns": [
+            "treatment"
+          ]
+        }
+      ]
+    }
+  }
+}

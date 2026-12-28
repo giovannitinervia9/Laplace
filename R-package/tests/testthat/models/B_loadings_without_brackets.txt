@@ -1,0 +1,22 @@
+laplace_model(response = r,
+              distrib  = gaussian1_distrib(),
+              formula  = list(
+                mu    ~ 1 + gas(p = 2, q = 1, p_cross = c(sigma = 1), q_cross = c(sigma = 1),
+                                subformulas = list(kappa ~ 1 + x, xi ~ 1 + z)),
+                sigma ~ 1 + gas()))
+#----
+Laplace model of `r`, gaussian1 distrib
+
+mu ~ 1 + gas(), identity link
+  gas(): p = 2, q = 1, p_cross = c(sigma = 1), q_cross = c(sigma = 1),
+      scaling = 0, init = stationary_init()
+    kappa[1] ~ 1 + x, identity link
+    kappa[2] ~ 1 + x, identity link
+    kappa[sigma, 1] ~ 1, identity link
+    xi[1] ~ 1 + z, identity link
+    xi[sigma, 1] ~ 1, identity link
+
+sigma ~ 1 + gas(), log link
+  gas(): p = 1, q = 1, scaling = 0, init = stationary_init()
+    kappa[1] ~ 1, identity link
+    xi[1] ~ 1, identity link

@@ -1,0 +1,12 @@
+laplace_model(response = c(food, housing, other),
+              distrib  = dirichlet_distrib(reference = food, link_phi = log_link()),
+              formula  = list(mu[housing] ~ 1 + income,
+                              phi         ~ 1 + income))
+#----
+Laplace model of `food`, `housing`, `other`, dirichlet distrib,
+    reference = `food`
+
+mu[housing] ~ 1 + income, log ratio to `food`
+mu[other] ~ 1, log ratio to `food`
+
+phi ~ 1 + income, log link

@@ -1,0 +1,13 @@
+laplace_model(response = pain,
+              distrib  = ordinal_distrib(ordlink = adjacent_ordlink(link = probit_link()), parallel = ~ age, reverse = TRUE),
+              formula  = list(mu[2] ~ 1 + age,
+                              mu    ~ 1 + age + treated + s(dose)))
+#----
+Laplace model of `pain`, ordinal distrib,
+    adjacent_ordlink(link = probit_link()), parallel = ~age, reverse = TRUE
+
+mu ~ 1 + age + treated + s(dose), probit link of P(Y = k + 1 | Y = k or k + 1),
+    one equation for each k, `age` in common
+  s(dose): bspline_smooth(k = 10, degree = 3, order = 2)
+    lambda ~ 1
+mu[2] ~ 1 + age, probit link of P(Y = 3 | Y = 2 or 3)

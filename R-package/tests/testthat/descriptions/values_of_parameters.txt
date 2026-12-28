@@ -1,0 +1,13 @@
+laplace_model(response = y, distrib = student_t1_distrib(),
+              formula = list(mu    ~ 1 + x,
+                             sigma ~ 0 + nl(fn = ~ a + b * log1p(value_of(parameter = mu)^2), params = c("a", "b"), start = c(b = 0.5)),
+                             nu    ~ 1 + predictor_of(parameter = mu) + s(value_of(parameter = sigma), smoother = legendre_smooth(k = 5, lower = 0, upper = 2))))
+#----
+{"format":1,"response":{"columns":["y"],"distrib":{"name":"student_t1"}},
+ "parameters":{"mu":{"terms":[{"kind":"value","value":"mu"}]},
+  "sigma":{"terms":[{"kind":"formula","text":"a + b * log1p(value_1^2)","parameters":[
+     {"name":"a","terms":[{"kind":"intercept"}]},{"name":"b","start":0.5,"terms":[{"kind":"intercept"}]},
+     {"name":"value_1","terms":[{"kind":"parameter_value","parameter":"mu"}]}]}]},
+  "nu":{"terms":[{"kind":"intercept"},{"kind":"value","value":"mu"},
+     {"kind":"smooth_of","argument":[{"kind":"parameter_value","parameter":"sigma"}],"basis":"legendre","dimension":5,"range":[0,2]}]}},
+ "values":{"mu":[{"kind":"intercept"},{"kind":"linear","columns":["x"]}]}}

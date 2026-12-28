@@ -1,0 +1,190 @@
+the law of the response has no components
+the law of the response has no hidden states Ask for the probabilities of the components
+a sum of coefficients is at the kink of its penalty: their covariance is not computed in this version
+the curvature in the coefficients is not positive definite at the estimate, so they have no covariance
+the law is that of the effects times given numbers
+the law has explanatory variables
+the law has a mean other than zero
+the effects of the subjects on their break-points cannot be averaged over their law in this version Use `effects = at_zero` for the average subject
+averaged over their law Use `effects = at_zero` for the centre of the law
+the model has effects of a grouping without a law Use `effects = at_zero`
+the law of the statistic is not known for a break-point that only the larger model has, of
+the law of the statistic is not known for another kind of change at the break-points of
+the law of the statistic is known here for Gaussian effects with free variances, and the effects are not of this kind
+the two models have different laws of the response
+the two models have different links or parameters of the law of the response
+the law of the statistic is not known for , which only the larger model has
+the law of the statistic is not known for
+the fits are by restricted likelihood, which compares only models with the same integrated coefficients without a law, and only one of the two integrates Compare them by maximum likelihood: give every coefficient without a law, and every smooth, the role `on_criterion` in both models
+a value of a model was chosen among candidates
+is a law of several numbers, and has no quantiles
+is a law of several numbers, and has no probability of one bound
+the mean of the counts needs the number of trials of each row, the data field `size` of the law Add its column to the new data, or ask for the probabilities of the categories
+the law of the response has no correlations
+the standard error of a mean over the law of the effects takes that law as known in this version Ask for the covariance of kind `conditional`
+the mean of a variance or of a quantile over the law of the effects is not that of the response Ask for the mean and for probabilities of bounds, or simulate the response with new effects
+the parameters of the law are not those of the fit
+drawn from their law Simulate with the effects of the fit
+the model has effects of a grouping without a law Simulate with the effects of the fit
+the counts need the number of trials of each row, the data field `size` of the law Add its column to the new data
+the law of the response has no hidden states
+This happens where the data hardly determine the standard deviation of a position: compare with the fit by maximum likelihood, without the option `method`.
+The likelihood is zero or not a number : a row that the law makes impossible, or break-points that cannot be in order. Give other starts, or look at its rows.
+The second derivatives at the estimate are not those of a maximum, so there are no standard errors. Use fewer effects by subject, or a simpler law of the effects.
+Estimated again with twice the normals, in a history, an estimate still moves by standard errors, above the limit of . Use fewer effects by subject, or a simpler law of the effects.
+Estimated again with other points, for each subject, an estimate still moves by standard errors, above the limit of . The points serve worst . The search did not settle either, after choices of the points. Use fewer effects by subject, or a simpler law of the effects.
+the plan names a law without a break-point unit
+the restricted likelihood is computed by merged histories only, which do not take Leave `method` out: the model is then fitted by maximum likelihood
+The search over ended with the status after step steps , with a decrement of
+A decrement could not be computed at the estimate
+The curvature in the coefficients is not positive definite at the estimate
+The second derivative of the criterion was not computed at the estimate The second derivative of the criterion is not positive definite at the estimate
+The search over the coefficients converged. A penalty has kinks at which the curvature does not exist, so there are no standard errors
+the law finds no starting values for this model ( ) Give a start for the constant of each parameter, in the option `starts`
+start_without_information The response says nothing of some coefficients at the start, and a hyperparameter of their law started from 1.
+the option `restarts` is available only for laws with components in this version Leave it out
+, of them for the probabilities of the states classes , and with the engine holds in this version
+the law has parameters Use fewer components, or a law with fewer parameters
+the model needs linear predictors Share a parameter between the components, or use fewer of them
+the sum has parts that are not linear in the coefficients, the linear ones together counting as one, and the engine holds
+group_lasso its groups have different numbers of columns, and the law has parameters that depend on that number Give the groups the same number of columns, or use the law `group_lasso`
+its columns are in groups, and the law gives independent coefficients, on which groups have no effect Leave the groups out, or use a joint law such as `group_lasso`
+quadratic their law joins the coefficients of a column, and takes no weights, groups, differences or matrix
+its coordinates are joined by a coupling, which has no compiled penalty in this version
+one copy of its law spans the levels, so its hyperparameter cannot change with the level Estimate it or hold it
+mvgaussian its levels depend on each other, and the law of its coordinates is not Gaussian and independent Leave the law out, or use `mvgaussian` with the structure `diagonal`
+The levels of are not equally spaced in , and their law uses the order alone.
+The law across the levels of leaves their common value free, and the rest of the model gives it already: the effect of the level in is held at 0.
+The effects of the levels of without rows are held at the centre of their law, whose hyperparameters have no value there: .
+its hyperparameter has candidate values, and none is chosen
+the law has parameters, those held included, and the engine holds
+the law takes it on the scale of , and no other link Give the link to the law Leave the link out
+a parameter chosen among candidates
+the model needs more than linear predictors, which is what the engine holds
+it is the second smooth of a value of the model, and a model with the law of a vector takes one in this version
+the model needs nodes and the engine holds : for links, for formulas, curves and sums that contain them, for smooths of a value , 2 for the Box-Cox transform Write a formula that is read by another inside it, or give a parameter the link `identity`
+the model needs groupings, one for each column that gives the level of a row, and the engine holds
+the scores of a recursion cannot be scaled when the response is censored or has limits by row, because its law has no expected information Leave `scaling` out
+step there are more than coefficients, all the levels included, and the engine holds
+start no series begins in the level of , whose start has no data Give the starts a law, with a random effect of ` `
+start its equation is not one coefficient for each series Give it a constant for one start, a random effect of a grouping for starts with a law, or a linear term of a factor with the coding `full` for free ones
+the model needs linear predictors and one with a break-point term holds
+the model needs linear predictors and a score-driven recursion holds : for the equations of the model and the parameters held , and 2 for the coefficients of the recursion, because one of them has an equation Leave the coefficients constant
+the recursion has coefficients and the engine holds
+the largest lags of the levels of the recursion sum to and the engine holds
+the model has score-driven recursions and the engine holds one Declare one recursion, with a level in each parameter
+The constant bounds of the law are part of the window of each row.
+The criterion has no cubic correction for the penalty with kinks: the law is not compiled for it.
+The law is fitted in the form : .
+hidden states latent classes a Box-Cox response a formula or curve weights of the rows a penalty with kinks
+an equation of a hyperparameter a score-driven recursion the law of a vector
+a flat law beside a score-driven recursion: not verified in this version
+its law ties the subjects, and with a break-point term they are independent in this version Give it a law whose levels are independent
+the law of a vector takes one smooth of a value in this version, and the model has
+The comparisons of the ordinal law have coefficients of their own besides the constants: the thresholds are in order in the rows of the fit, and can cross in new ones, where the probabilities of the categories do not exist.
+equation of the law takes it on the scale of , and no other link Give the link to the law Leave the link out
+transitions one has an equation beyond a constant, which needs 2 hidden states, and the law has Leave the transitions constant
+no series begins in the level of , whose start has no data Give the starts a law, with a random effect of ` `
+its equation is not one coefficient for each series Give it a constant for one start, a random effect of a grouping for starts with a law, or a linear term of a factor with the coding `full` for free ones
+equation of the sum has parts that are not linear in the coefficients, the linear ones together counting as one, and the engine holds
+parameter it reads linear predictors, and the engine holds for a parameter of the law of a vector
+the model needs linear predictors and : Share a parameter between the components, or use fewer of them Leave the coefficients of the recursion constant
+the model needs nodes and the engine holds : Write a formula that is read by another inside it, or give a parameter the link `identity`
+parameters of the law the weights of the components included
+the law of the response has parameters , the weights of the components included , and the engine holds
+initial_state[ ] it feeds the law of the first state
+quadratic terms joined as their law joins the coefficients of a column, and takes no weights, groups, differences or matrix
+a law with components is fitted by maximum likelihood
+The law has components and no hyperparameter is estimated: every coefficient is fitted by maximum likelihood. A standard deviation is then the root of the mean of the squared residuals, without the correction for the coefficients of the mean that the marginal criterion gives.
+option `method` a model with a break-point term is fitted by maximum likelihood, or by restricted likelihood with `marginal_laplace` Leave it out
+the law has components and no hyperparameter is estimated no hyperparameter is estimated and no coefficient is on the criterion
+the options ask for the marginal criterion, and nothing is on it: no hyperparameter is estimated and no coefficient is on the criterion Leave `method` out
+the marginal criterion integrates the coefficients of a jump at a place common to all the rows and those of a penalty with kinks, which is not in this version
+The marginal criterion of a law with components has no minimum: it falls without end as a component empties, and the fit looks for a minimum with every component in use.
+The information criteria count one number for each place of a break-point common to all the rows. A model with one break-point more is not compared by a likelihood ratio with its usual law.
+gaussian1 with weights the law the effects of a subject are integrated by weighted points, and by points it is not reliable where the standard deviation of a position is small
+option `method` the restricted likelihood takes one break-point of each subject, the law `gaussian1` and no weights: Leave `method` out: the model is then fitted by maximum likelihood
+The integral over the effects of a subject is computed by weighted points, and the fit can take minutes: the faster route is for one term with one or two break-points and the law `gaussian1` without weights.
+the law is not on the marginal criterion in this version: Use `method = penalized_likelihood`, with every hyperparameter held
+selection with a break-point term no choice among candidate values is made in this version
+a score-driven recursion the law `copula` a parameter of the law of a vector read through a formula, a curve or a smooth
+The criterion has no cubic correction for the penalty with kinks: it is not available with .
+response the parameter of has candidate values, and the choice among them is not in this version Hold it at one value
+response the log-density of has no two continuous derivatives in , which a model with a break-point term needs Use a law that has them, or leave the term out
+the model has no block or joint law the equation has no term
+no hyperparameter has candidate values Leave it out
+a hyperparameter has candidate values, and with a break-point term no choice among them is made in this version Give it one value, or let the fit estimate it
+The options name no rule for the candidate values, and the default is .
+the law of is not on the marginal criterion: Choose by cross-validation
+marginal_aic marginal_bic counts the same parameters for every candidate, and orders them as the marginal criterion does Choose by the marginal criterion
+the degrees of freedom of the law of are not computed in this version: Choose by cross-validation
+`one_standard_error` takes the strongest of the values close to the best, and with hyperparameters among candidates none is the strongest Leave it out, or give candidates to one hyperparameter
+every combination of the candidates of hyperparameters is fitted, and there are more than a million Give fewer candidates, or the same name to hyperparameters that can be one
+The choice among candidates takes fits.
+the fit was stopped after fit fits and before the choice among the candidate values Let it end, or give fewer candidates
+the candidate values asked of the data cannot be computed: the fit without the coefficients that they penalize did not converge. Give the candidates as numbers
+the candidate values of cannot be asked of the data: at 32 times the strongest value a coefficient is not zero Give the candidates as numbers
+option `selection`: the degrees of freedom at the candidate are not computed in this version: a penalty on differences of coefficients has one at its kink Choose by cross-validation
+strongest_candidate weakest_candidate The value chosen for is the strongest weakest candidate, and a value beyond it may be better.
+option `selection`: every row that the coefficient reads is in part of the cross-validation, and without that part nothing estimates it Take fewer parts or another `seed`, or give the coefficient a law
+the basis has functions that are not zero at a point, and the engine holds Use a B-spline, or a smaller dimension
+a Box-Cox response with : the law is that of the transform, whose scale moves with `exponent` Transform the column before the model, or leave the transform out
+a break-point term and a law with components in one model: not verified in this version Leave one of the two out
+a break-point term enters one linear predictor, and two equations read this one Write a term in each equation
+has two effects of the subject, and the engine holds one Keep one of them
+it is one effect of a level and it enters two effects of break-points the rows and a break-point two linear predictors , and with a break-point term each effect has one place The equation is that of every break-point: write one for each, with a coordinate of its own Declare the block with one more effect
+the data give no starting values for the components of a law
+: the data give no starting value for ( no parameter of the law reads it, except inside a smooth of a value ) Give the `start` of each of these parameters
+has no coefficient to go to, because its equation is a formula, a curve, a parameter of the law or a sum with one of them
+has no coefficient to go to, because every coefficient of its equation is held or has a law
+both give each level of an effect that multiplies , with the same law: the data cannot divide the variance between them Keep in one of them
+has both a list and a grid of candidate values
+has two grids of candidate values
+is the shared hyperparameter , and a grid from the data is made for one block of coefficients Give the candidates as numbers
+: a grid of candidate values needs 0 < from < to and at least 2 values
+is in the law and beside it State the hyperparameter once
+flat `flat` is the law of a whole block without a grouping Columns without a penalty go in a linear term
+the law `quadratic` needs the name of a matrix of the data
+the auxiliary matrix of the law `quadratic` must be square
+is a discrete law is the law of an angle and takes no transformation
+is the law of an angle and takes no truncation
+the law has points of mass and the engine holds
+is a continuous law and gives no mass to that could be inflated Use an adjusted law, which adds a point of mass to a continuous one
+the law has hidden states components and the engine holds
+is the law of a vector, which has no components in this version
+a graph correlation has at most coordinates, and here there are
+the model has no response Say what is observed and its law
+`keep_observed` keeps the rows with some components of a vector, and needs every component is the law of one number
+is the law of a vector, whose values cannot be censored, limited to a window or transformed in this version
+is the law of one number, and the response has columns Use the law of a vector, such as `copula`
+is the law of an angle: it is neither censored nor limited to a window
+is a discrete law, and a Box-Cox transform is continuous
+hidden states have no weights the law has no components Give equations to the transitions between the states
+the weight of the last component follows from the others and has no equation the law has components
+response no parameter differs between the components, which are then one law Give a parameter one equation per component
+it is chosen among candidate values held at a value and has an equation Remove the setting of the law or the equation
+the exponent is one for all the components it has an equation per component, and the law has no components
+the law takes it on the scale of , and no other link Give the link to the law
+its coefficients have a law and are always integrated: they cannot be on the criterion
+only the coefficients of a constant and of a linear term can be equal to others Declare a block of coefficients, whose coordinates enter any number of equations
+it is given a structure, which is that of a Gaussian law, and a law State the structure in the law
+the terms joined as must have the same columns, law and options
+only one penalized term is joined as , and a joint law needs at least two
+the law has components the law has no components
+it has lags of the and the engine holds
+it has no coordinates Give its size, or add coordinates by name
+a coordinate has the empty name
+it has a joint law, and laws or a coupling for its coordinates
+its law is flat, and the effects of the levels of a grouping need a law Give it another law, or put the factor in a linear term
+its law is flat and has no hyperparameters
+its coefficients have a law and take no held value
+a coupling joins at least two coordinates
+it has a setting in the law and an equation
+it has levels and the engine holds
+it reads at lag and the engine holds lags
+the law of a vector weights of the rows weights of the rows the law of a vector effects joined by a coupling a penalty with kinks and cannot be in one model in this version
+the model needs and the engine holds
+parameters of the law of the response Use a structure with fewer parameters, such as `factor` with one factor or `ar1_correlation` with its scales, or fewer responses
+has parameters and the engine holds in a formula
+a coefficient at the kink of its penalty has no restricted fit
+a restricted fit for a coefficient under a kinked penalty is not computed in this version

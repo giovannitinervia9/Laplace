@@ -1,0 +1,15 @@
+laplace_model(response = y,
+              distrib  = student_t1_distrib(link_mu    = identity_link(),
+                                            link_sigma = log_link(),
+                                            link_nu    = bounded_link(lower = 2, upper = Inf)),
+              formula  = list(mu    ~ 1 + x,
+                              sigma ~ 1 + x,
+                              nu    ~ 1 + z))
+#----
+Laplace model of `y`, student_t1 distrib
+
+mu ~ 1 + x, identity link
+
+sigma ~ 1 + x, log link
+
+nu ~ 1 + z, bounded link (2, Inf)

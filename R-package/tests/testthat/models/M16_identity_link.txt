@@ -1,0 +1,15 @@
+laplace_model(response = rate,
+              distrib  = gamma1_distrib(link_mu = identity_link()),
+              formula  = list(
+                mu ~ 0 + nl(fn = michaelis_menten(x = conc),
+                            subformulas = list(A ~ 1, K ~ 1), start = c(A = 200, K = 0.1))))
+#----
+Laplace model of `rate`, gamma1 distrib
+
+mu ~ 0 + nl(michaelis_menten), identity link
+  nl(michaelis_menten): michaelis_menten(x = conc), starting at A = 200,
+      K = 0.1
+    A ~ 1, identity link
+    K ~ 1, log link
+
+phi ~ 1, log link

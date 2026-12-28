@@ -1,0 +1,11 @@
+laplace_model(response = y,
+              distrib  = gaussian1_distrib(),
+              formula  = list(mu ~ 1 + group_lasso(X, groups = c(1, 1, 1, 2, 2, 3))))
+#----
+Laplace model of `y`, gaussian1 distrib
+
+mu ~ 1 + group_lasso(X), identity link
+  group_lasso(X): 3 groups of columns
+    sigma = one of 25 values
+
+sigma ~ 1, log link

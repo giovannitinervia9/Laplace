@@ -1,0 +1,20 @@
+# an equation for a standard deviation, or a law for each column, needs a block
+laplace_model(response = y, distrib = gaussian1_distrib(),
+              formula = list(mu ~ 1 + random(1 | hospital, subformulas = list(sigma ~ 1 + teaching)) +
+                                      random(1 + time | id, distrib = list(gaussian1_distrib(), logistic_distrib()), hyper = c("sigma[time]" = 2)) +
+                                      random(1 + x | g, subformulas = list(sd[x] ~ 1 + size, correlation ~ 1 + size))))
+#----
+{"format":1,"response":{"columns":["y"],"distrib":{"name":"gaussian1"}},
+ "parameters":{"mu":{"terms":[{"kind":"intercept"},
+   {"kind":"block_coordinate","block":"mu:random(1 | hospital)","coordinate":"1"},
+   {"kind":"block_coordinate","block":"mu:random(1 + time | id)","coordinate":"1"},
+   {"kind":"block_coordinate","block":"mu:random(1 + time | id)","coordinate":"time","multipliers":["time"]},
+   {"kind":"block_coordinate","block":"mu:random(1 + x | g)","coordinate":"1"},
+   {"kind":"block_coordinate","block":"mu:random(1 + x | g)","coordinate":"x","multipliers":["x"]}]}},
+ "blocks":{
+  "mu:random(1 | hospital)":{"by":"hospital","coordinates":[{"name":"1","law":{"name":"gaussian1","parameters":{"mu":{"state":"hold","value":0}}}}],
+    "hyper":{"1.sigma":{"terms":[{"kind":"intercept"},{"kind":"linear","columns":["teaching"]}]}}},
+  "mu:random(1 + time | id)":{"by":"id","coordinates":[{"name":"1","law":{"name":"gaussian1","parameters":{"mu":{"state":"hold","value":0}}}},
+    {"name":"time","law":{"name":"logistic","parameters":{"mu":{"state":"hold","value":0}}}}],"hyper":{"time.sigma":{"state":"hold","value":2}}},
+  "mu:random(1 + x | g)":{"by":"g","coordinates":[{"name":"1"},{"name":"x"}],"law":{"name":"mvgaussian","structure":{"name":"scaled","correlation":{"name":"unstructured_correlation"}}},
+    "hyper":{"sd[x]":{"terms":[{"kind":"intercept"},{"kind":"linear","columns":["size"]}]},"correlation":{"terms":[{"kind":"intercept"},{"kind":"linear","columns":["size"]}]}}}}}

@@ -1,0 +1,18 @@
+laplace_model(response = visits,
+              distrib  = inflated_distrib(distrib = negbin2_distrib(), at = 0),
+              formula  = list(mu      ~ 1 + s(age, smoother = bspline_smooth(k = 10)) + offset(log_exposure),
+                              theta   ~ 1 + sex,
+                              mass[0] ~ 1 + insured + random(1 | clinic)))
+#----
+Laplace model of `visits`, negbin2 distrib, inflated with at = 0
+
+mu ~ 1 + s(age) + offset(log_exposure), log link
+  s(age): bspline_smooth(k = 10, degree = 3, order = 2)
+    lambda ~ 1
+
+theta ~ 1 + sex, log link
+
+mass[0] ~ 1 + insured + random(1 | clinic), logit link
+  random(1 | clinic): gaussian1 distrib
+    mu = 0
+    sigma ~ 1, log link

@@ -1,0 +1,16 @@
+laplace_model(response = y,
+              distrib  = gaussian1_distrib(),
+              formula  = list(mu ~ 1 + random(1 | plate) + random(1 | sample)),
+              fixed    = c("mu:random(1 | plate):sigma" = 0.5))
+#----
+Laplace model of `y`, gaussian1 distrib
+
+mu ~ 1 + random(1 | plate) + random(1 | sample), identity link
+  random(1 | plate): gaussian1 distrib
+    mu = 0
+    sigma = 0.5
+  random(1 | sample): gaussian1 distrib
+    mu = 0
+    sigma ~ 1, log link
+
+sigma ~ 1, log link

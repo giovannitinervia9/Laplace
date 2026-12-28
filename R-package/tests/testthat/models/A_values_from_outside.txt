@@ -1,0 +1,19 @@
+local({
+  k0 <- 12
+  S <- c(sigma = 0.3)
+  laplace_model(response = y,
+                distrib  = betabinom_distrib(size = 10),
+                formula  = list(mu ~ -1 + poly(z, 2) + s(x, smoother = bspline_smooth(k = k0)) +
+                                     random(1 | id, distrib = gumbel_distrib(), hyper = S)))
+})
+#----
+Laplace model of `y`, betabinom distrib, size = 10
+
+mu ~ 0 + poly(z, 2) + s(x) + random(1 | id), logit link
+  s(x): bspline_smooth(k = 12, degree = 3, order = 2)
+    lambda ~ 1
+  random(1 | id): gumbel distrib
+    mu = 0
+    sigma = 0.3
+
+sigma ~ 1, log link

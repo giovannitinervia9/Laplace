@@ -1,0 +1,21 @@
+laplace_model(response = c(sbp, dbp, chol),
+              distrib  = mvgaussian1_distrib(correlation = unstructured_matrix()),
+              formula  = list(mu             ~ 1 + age,
+                              correlation[1] ~ 1 + sex,
+                              correlation[2] ~ 1,
+                              correlation[3] ~ 1 + sex))
+#----
+Laplace model of `sbp`, `dbp`, `chol`, mvgaussian1 distrib,
+    unstructured_matrix()
+
+mu[sbp] ~ 1 + age, identity link
+mu[dbp] ~ 1 + age, identity link
+mu[chol] ~ 1 + age, identity link
+
+sd[sbp] ~ 1, log link
+sd[dbp] ~ 1, log link
+sd[chol] ~ 1, log link
+
+correlation[1] ~ 1 + sex, free coordinate
+correlation[2] ~ 1, free coordinate
+correlation[3] ~ 1 + sex, free coordinate

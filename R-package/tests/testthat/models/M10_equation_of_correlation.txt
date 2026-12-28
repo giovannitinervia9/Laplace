@@ -1,0 +1,17 @@
+laplace_model(response = score,
+              distrib  = gaussian1_distrib(),
+              formula  = list(
+                mu ~ 1 + time + random(1 + time | patient,
+                                       distrib     = mvgaussian1_distrib(correlation = unstructured_matrix()),
+                                       subformulas = list(correlation ~ 1 + sex))))
+#----
+Laplace model of `score`, gaussian1 distrib
+
+mu ~ 1 + time + random(1 + time | patient), identity link
+  random(1 + time | patient): mvgaussian1 distrib, unstructured_matrix()
+    mu = 0
+    sd[(Intercept)] ~ 1, log link
+    sd[time] ~ 1, log link
+    correlation ~ 1 + sex, rhobit link
+
+sigma ~ 1, log link

@@ -1,0 +1,37 @@
+laplace_model(response = waiting, formula = list(mu ~ 1, sigma ~ 1),
+              distrib = hidden_markov_distrib(distrib = gaussian1_distrib(), states = 2, time = t))
+#----
+{
+  "format": 1,
+  "response": {
+    "columns": [
+      "waiting"
+    ],
+    "distrib": {
+      "name": "gaussian1",
+      "components": {
+        "kind": "hidden_states",
+        "count": 2,
+        "order": "t"
+      }
+    }
+  },
+  "parameters": {
+    "mu": {
+      "per_component": true,
+      "terms": [
+        {
+          "kind": "intercept"
+        }
+      ]
+    },
+    "sigma": {
+      "per_component": true,
+      "terms": [
+        {
+          "kind": "intercept"
+        }
+      ]
+    }
+  }
+}

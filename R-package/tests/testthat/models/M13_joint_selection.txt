@@ -1,0 +1,16 @@
+laplace_model(response = y,
+              distrib  = gamma1_distrib(),
+              formula  = list(mu  ~ 1 + group_lasso(X, block = "selection"),
+                              phi ~ 1 + group_lasso(X, block = "selection")))
+#----
+Laplace model of `y`, gamma1 distrib
+
+mu ~ 1 + group_lasso(X), log link
+  group_lasso(X): in block `selection`
+
+phi ~ 1 + group_lasso(X), log link
+  group_lasso(X): in block `selection`
+
+block `selection`, coefficients of `X`: group_lasso, a group is one column in
+    all the equations, for mu, phi
+  sigma = one of 25 values

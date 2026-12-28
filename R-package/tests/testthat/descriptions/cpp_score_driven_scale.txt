@@ -1,0 +1,40 @@
+laplace_model(response = r, distrib = fixed_distrib(distrib = student_t1_distrib(), values = c(nu = 5)),
+              formula = list(mu ~ 1, sigma ~ 1 + gas(time = day)))
+#----
+{
+  "format": 1,
+  "response": {
+    "columns": [
+      "r"
+    ],
+    "distrib": {
+      "name": "student_t1",
+      "parameters": {
+        "nu": {
+          "state": "hold",
+          "value": 5
+        }
+      }
+    }
+  },
+  "parameters": {
+    "mu": {
+      "terms": [
+        {
+          "kind": "intercept"
+        }
+      ]
+    },
+    "sigma": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "score_driven",
+          "order": "day"
+        }
+      ]
+    }
+  }
+}

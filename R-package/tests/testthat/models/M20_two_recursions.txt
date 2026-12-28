@@ -1,0 +1,25 @@
+laplace_model(response = r,
+              distrib  = gaussian1_distrib(),
+              formula  = list(
+                mu    ~ 1 + gas(p = 1, q = 1, time = day, p_cross = c(sigma = 2), q_cross = c(sigma = 1),
+                                init = given_init(value = h0),
+                                subformulas = list(omega ~ 0 + x, kappa[sigma, 2] ~ 1 + z)),
+                sigma ~ 1 + gas(p = 1, q = 1, time = day, init = given_init(value = h0))))
+#----
+Laplace model of `r`, gaussian1 distrib
+
+mu ~ 1 + gas(), identity link
+  gas(): p = 1, q = 1, p_cross = c(sigma = 2), q_cross = c(sigma = 1),
+      scaling = 0, time = `day`, init = given_init(value = `h0`)
+    kappa[1] ~ 1, identity link
+    kappa[sigma, 1] ~ 1, identity link
+    kappa[sigma, 2] ~ 1 + z, identity link
+    xi[1] ~ 1, identity link
+    xi[sigma, 1] ~ 1, identity link
+    omega ~ 0 + x, inside the step
+
+sigma ~ 1 + gas(), log link
+  gas(): p = 1, q = 1, scaling = 0, time = `day`,
+      init = given_init(value = `h0`)
+    kappa[1] ~ 1, identity link
+    xi[1] ~ 1, identity link

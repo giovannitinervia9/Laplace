@@ -1,0 +1,16 @@
+laplace_model(response = left_censored_response(time, event, exit = end),
+              distrib  = fixed_distrib(distrib = truncated_distrib(distrib = gamma2_distrib(), lower = 0.5, upper = 20),
+                                       values = c(sigma2 = 2)),
+              formula  = list(mu ~ 1 + treated + s(age) + random(1 | patient)))
+#----
+Laplace model of left_censored_response(time = `time`, event = `event`,
+    exit = `end`), gamma2 distrib, truncated with lower = 0.5, upper = 20
+
+mu ~ 1 + treated + s(age) + random(1 | patient), log link
+  s(age): bspline_smooth(k = 10, degree = 3, order = 2)
+    lambda ~ 1
+  random(1 | patient): gaussian1 distrib
+    mu = 0
+    sigma ~ 1, log link
+
+sigma2 = 2

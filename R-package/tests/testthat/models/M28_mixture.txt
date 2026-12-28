@@ -1,0 +1,15 @@
+laplace_model(response = count,
+              distrib  = mixture_distrib(distrib = poisson_distrib(), components = 3),
+              formula  = list(mu        ~ 1 + x,
+                              mu[3]     ~ 1,
+                              weight[1] ~ 1 + z,
+                              weight[2] ~ 1))
+#----
+Laplace model of `count`, poisson distrib, mixture with components = 3
+
+mu[1] ~ 1 + x, log link
+mu[2] ~ 1 + x, log link
+mu[3] ~ 1, log link
+
+weight[1] ~ 1 + z, log ratio to component 3
+weight[2] ~ 1, log ratio to component 3

@@ -1,0 +1,8 @@
+# R writes the equation of each weight
+laplace_model(response = count, distrib = mixture_distrib(distrib = poisson_distrib(), components = 3, by = id),
+              formula = list(mu ~ 1 + time, weight ~ 1 + z))
+#----
+{"format":1,"response":{"columns":["count"],"distrib":{"name":"poisson","components":{"kind":"latent_classes","count":3,"by":"id"}}},
+ "parameters":{"mu":{"per_component":true,"terms":[{"kind":"intercept"},{"kind":"linear","columns":["time"]}]}},
+ "component_weight":{"components":{"1":{"terms":[{"kind":"intercept"},{"kind":"linear","columns":["z"]}]},
+                                   "2":{"terms":[{"kind":"intercept"},{"kind":"linear","columns":["z"]}]}}}}

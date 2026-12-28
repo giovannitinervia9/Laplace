@@ -1,0 +1,37 @@
+laplace_model(response = diameter, distrib = gaussian1_distrib(),
+              formula = list(mu ~ 1 + random(1 | plate) + random(1 | sample)))
+#----
+{
+  "format": 1,
+  "response": {
+    "columns": [
+      "diameter"
+    ],
+    "distrib": {
+      "name": "gaussian1"
+    }
+  },
+  "parameters": {
+    "mu": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "random",
+          "grouping": "plate",
+          "columns": [
+            "1"
+          ]
+        },
+        {
+          "kind": "random",
+          "grouping": "sample",
+          "columns": [
+            "1"
+          ]
+        }
+      ]
+    }
+  }
+}

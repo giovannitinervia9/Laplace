@@ -1,0 +1,14 @@
+laplace_model(response = score,
+              distrib  = gaussian1_distrib(),
+              formula  = list(
+                mu ~ 1 + random(1 | hospital,
+                                subformulas = list(sigma ~ 1 + teaching))))
+#----
+Laplace model of `score`, gaussian1 distrib
+
+mu ~ 1 + random(1 | hospital), identity link
+  random(1 | hospital): gaussian1 distrib
+    mu = 0
+    sigma ~ 1 + teaching, log link
+
+sigma ~ 1, log link

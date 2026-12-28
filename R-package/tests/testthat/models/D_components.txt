@@ -1,0 +1,21 @@
+laplace_model(response = y,
+              distrib  = mixture_distrib(distrib = gaussian1_distrib(), components = 3),
+              formula  = list(mu ~ 1 + x + z),
+              shared   = list("mu:x", "sigma"),
+              fixed    = c("mu[1]:(Intercept)" = 0))
+#----
+Laplace model of `y`, gaussian1 distrib, mixture with components = 3
+
+mu[1] ~ 1 + x + z, identity link
+  (Intercept) = 0
+mu[2] ~ 1 + x + z, identity link
+  x = mu[1]:x
+mu[3] ~ 1 + x + z, identity link
+  x = mu[1]:x
+
+sigma[1] ~ 1, log link
+sigma[2] ~ predictor_of(sigma[1]), log link
+sigma[3] ~ predictor_of(sigma[1]), log link
+
+weight[1] ~ 1, log ratio to component 3
+weight[2] ~ 1, log ratio to component 3

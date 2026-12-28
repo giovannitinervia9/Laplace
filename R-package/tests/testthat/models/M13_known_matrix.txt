@@ -1,0 +1,16 @@
+local({
+  S <- diag(2)
+  laplace_model(response = y,
+                distrib  = gaussian1_distrib(),
+                formula  = list(mu ~ 1 + penalized(X, distrib = mvgaussian2_distrib(precision = known_matrix(matrix = S)),
+                                                   hyper = c(precision = 2))))
+})
+#----
+Laplace model of `y`, gaussian1 distrib
+
+mu ~ 1 + penalized(X), identity link
+  penalized(X): mvgaussian2 distrib, known_matrix(matrix = 2 x 2)
+    mu = 0
+    precision = 2
+
+sigma ~ 1, log link

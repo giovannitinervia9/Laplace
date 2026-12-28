@@ -1,0 +1,41 @@
+laplace_model(response = accel, distrib = gamma1_distrib(),
+              formula = list(mu  ~ 1 + s(times, smoother = bspline_smooth(k = 20)),
+                             phi ~ 1 + s(times, smoother = bspline_smooth(k = 10))))
+#----
+{
+  "format": 1,
+  "response": {
+    "columns": [
+      "accel"
+    ],
+    "distrib": {
+      "name": "gamma1"
+    }
+  },
+  "parameters": {
+    "mu": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "smooth",
+          "column": "times",
+          "dimension": 20
+        }
+      ]
+    },
+    "phi": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "smooth",
+          "column": "times",
+          "dimension": 10
+        }
+      ]
+    }
+  }
+}

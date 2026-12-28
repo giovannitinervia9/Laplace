@@ -1,0 +1,26 @@
+laplace_model(response = y,
+              distrib  = gamma1_distrib(),
+              formula  = list(mu  ~ 1 + penalized(X, block = "b"),
+                              phi ~ 1 + penalized(X, block = "b") + penalized(Z, distrib = mvgaussian1_distrib())),
+              blocks   = joint_penalized(block   = "b",
+                                         distrib = mvgaussian1_distrib(correlation = unstructured_matrix()),
+                                         hyper   = c("sd[phi]" = 1)))
+#----
+Laplace model of `y`, gamma1 distrib
+
+mu ~ 1 + penalized(X), log link
+  penalized(X): in block `b`
+
+phi ~ 1 + penalized(X) + penalized(Z), log link
+  penalized(X): in block `b`
+  penalized(Z): mvgaussian1 distrib, unstructured_matrix()
+    mu = 0
+    sd[...] ~ 1, log link
+    correlation[...] ~ 1, free coordinate
+
+block `b`, coefficients of `X`: mvgaussian1 distrib, unstructured_matrix(), for
+    mu, phi
+  mu = 0
+  sd[mu] ~ 1, log link
+  sd[phi] = 1
+  correlation ~ 1, rhobit link

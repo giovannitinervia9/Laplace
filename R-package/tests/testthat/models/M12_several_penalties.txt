@@ -1,0 +1,19 @@
+laplace_model(response = lrate,
+              distrib  = gaussian1_distrib(),
+              formula  = list(
+                mu ~ 1 + s(age, smoother = bspline_smooth(k = 10)) +
+                     random(1 | clinic) + lasso(X)))
+#----
+Laplace model of `lrate`, gaussian1 distrib
+
+mu ~ 1 + s(age) + random(1 | clinic) + lasso(X), identity link
+  s(age): bspline_smooth(k = 10, degree = 3, order = 2)
+    lambda ~ 1
+  random(1 | clinic): gaussian1 distrib
+    mu = 0
+    sigma ~ 1, log link
+  lasso(X): laplace2 distrib, standardized columns
+    mu = 0
+    lambda = one of 25 values
+
+sigma ~ 1, log link

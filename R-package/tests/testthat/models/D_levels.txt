@@ -1,0 +1,19 @@
+laplace_model(response = y,
+              distrib  = gaussian1_distrib(),
+              formula  = list(mu ~ 1 + s(age, by = sex) + random(0 + Machine | Worker, correlated = TRUE)),
+              shared   = list(c("mu:s(age, by = sex):lambda[F]", "mu:s(age, by = sex):lambda[M]")),
+              fixed    = c("mu:random(0 + Machine | Worker):sd[MachineA]" = 2))
+#----
+Laplace model of `y`, gaussian1 distrib
+
+mu ~ 1 + s(age, by = sex) + random(0 + Machine | Worker), identity link
+  s(age, by = sex): bspline_smooth(k = 10, degree = 3, order = 2)
+    lambda ~ 1, one for each level if `sex` is a factor
+    lambda[M] = mu:s(age, by = sex):lambda[F]
+  random(0 + Machine | Worker): mvgaussian1 distrib, unstructured_matrix()
+    mu = 0
+    sd[Machine] ~ 1, log link
+    sd[MachineA] = 2
+    correlation ~ 1, rhobit link
+
+sigma ~ 1, log link

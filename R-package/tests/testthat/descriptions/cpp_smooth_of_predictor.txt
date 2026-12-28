@@ -1,0 +1,9 @@
+# the value has the name of the equation, and R asks for the range
+laplace_model(response = y, distrib = gaussian1_distrib(),
+              formula = list(mu ~ 1 + dose,
+                             sigma ~ 1 + s(predictor_of(parameter = mu), smoother = bspline_smooth(k = 8, lower = -2, upper = 3))))
+#----
+{"format":1,"response":{"columns":["y"],"distrib":{"name":"gaussian1"}},
+ "parameters":{"mu":{"terms":[{"kind":"value","value":"mu"}]},
+  "sigma":{"terms":[{"kind":"intercept"},{"kind":"smooth_of","argument":[{"kind":"value","value":"mu"}],"basis":"bspline","dimension":8,"range":[-2,3]}]}},
+ "values":{"mu":[{"kind":"intercept"},{"kind":"linear","columns":["dose"]}]}}

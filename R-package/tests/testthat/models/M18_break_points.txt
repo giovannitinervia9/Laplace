@@ -1,0 +1,32 @@
+laplace_model(response = y,
+              distrib  = gaussian1_distrib(),
+              formula  = list(
+                mu ~ 1 + random(1 | id, block = "u") +
+                     seg(t, npsi = 1, linear = TRUE,
+                         subformulas = list(psi[1]   ~ 1 + random(1 | id, block = "u"),
+                                            gamma[1] ~ 1 + random(1 | id, block = "u")))))
+#----
+Laplace model of `y`, gaussian1 distrib
+
+mu ~ 1 + random(1 | id) + seg(t), identity link
+  random(1 | id): gaussian1 distrib, in block `u`
+    mu = 0
+    sigma ~ 1, log link
+  seg(t): 1 break-point, and the slope before it
+    psi[1] ~ 1 + random(1 | id), position
+      random(1 | id): gaussian1 distrib, in block `u`
+        mu = 0
+        sigma ~ 1, log link
+    gamma[1] ~ 1 + random(1 | id), change of slope
+      random(1 | id): gaussian1 distrib, in block `u`
+        mu = 0
+        sigma ~ 1, log link
+
+sigma ~ 1, log link
+
+block `u`, effects of `id`: gaussian_copula, unstructured_matrix(), for
+    mu:(Intercept), mu:seg(t):psi[1]:(Intercept),
+    mu:seg(t):gamma[1]:(Intercept)
+  correlation[1] ~ 1, free coordinate
+  correlation[2] ~ 1, free coordinate
+  correlation[3] ~ 1, free coordinate

@@ -1,0 +1,64 @@
+# Break-points by subject, the group lasso and a transformed law, with the compiled library.
+skip_if(is.null(getOption("laplace.library")), "the compiled library is not given")
+
+test_that("the curve of a term with break-points, on average and for a subject", {
+  set.seed(3)
+  e <- data.frame(id = gl(15, 12), t = rep(seq(0, 1, length.out = 12), 15), dose = rep(rep(0:1, each = 12), length.out = 180))
+  psi <- 0.5 + stats::rnorm(15, sd = 0.06)[e$id]
+  e$y <- 1 + e$t + 3 * pmax(e$t - psi, 0) + stats::rnorm(15, sd = 0.3)[e$id] + stats::rnorm(180, sd = 0.1)
+  model <- function(formula) laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(formula))
+  f <- laplace(model = model(mu ~ 1 + random(1 | id) + seg(t, subformulas = list(psi[1] ~ 1 + random(1 | id)))), data = e)
+  b <- coef(f)
+  added <- function(t, u = 0) b[["mu:t"]] * t + b[["mu:seg(t):gamma[1]:(Intercept)"]] * pmax(t - b[["mu:seg(t):psi[1]:(Intercept)"]] - u, 0)
+  average <- expect_no_warning(term_curve(f))
+  expect_identical(names(average), c("term", "t", "estimate", "se", "lower", "upper"))
+  expect_equal(average$estimate, added(average$t), tolerance = 1e-8)
+  u <- random_effects(f)
+  u <- u[u$level == "3" & u$parameter != "mu", "estimate"]
+  own <- suppressWarnings(term_curve(f, newdata = data.frame(id = factor("3"), t = c(0.2, 0.9))))
+  expect_equal(own$estimate, added(own$t, u), tolerance = 1e-8)
+  expect_warning(term_curve(f, newdata = data.frame(id = factor("3"), t = 0.9)), "no interval for `mu:seg(t)`", fixed = TRUE)
+  # the slope before the break-points and the change after them, by the delta method
+  one <- term_curve(f, newdata = data.frame(t = 0.9))
+  part <- c("mu:t", "mu:seg(t):gamma[1]:(Intercept)", "mu:seg(t):psi[1]:(Intercept)")
+  by <- c(0.9, 0.9 - b[[part[3L]]], -b[[part[2L]]])
+  expect_equal(one$se, sqrt(drop(by %*% vcov(f)[part, part] %*% by)), tolerance = 1e-6)
+  # the break-points alone have an interval, by the delta method
+  g <- laplace(model = model(mu ~ 1 + t + random(1 | id) + seg(t, linear = FALSE, subformulas = list(psi[1] ~ 1 + random(1 | id)))), data = e)
+  alone <- expect_no_warning(term_curve(g, newdata = data.frame(t = 0.9)))
+  part <- grep("psi|gamma", names(coef(g)), value = TRUE)
+  slope <- c(-coef(g)[[part[2L]]], 0.9 - coef(g)[[part[1L]]])
+  expect_equal(alone$se, sqrt(drop(slope %*% vcov(g)[part, part] %*% slope)), tolerance = 1e-6)
+  new <- data.frame(id = "new", t = c(0.2, 0.9))
+  expect_error(predict(f, newdata = new), "`effects = estimated_effects(new_levels = TRUE)`", fixed = TRUE)
+  expect_equal(
+    predict(f, newdata = new, effects = estimated_effects(new_levels = TRUE))$mu, b[["mu:(Intercept)"]] + added(new$t), tolerance = 1e-8
+  )
+  expect_s3_class(suppressWarnings(plot(f)), "ggplot")
+  expect_true(is.finite(AIC(f)))
+  v <- vcov(f)
+  expect_identical(rownames(v), names(b))
+  expect_equal(unname(sqrt(diag(v))), summary(f)@coefficients$se, tolerance = 1e-10)
+  expect_error(vcov(f, all = TRUE), class = "laplace_error")
+  # a position that depends on another variable needs its values
+  f <- laplace(model = model(mu ~ 1 + seg(t, subformulas = list(psi[1] ~ 1 + dose + random(1 | id)))), data = e)
+  expect_error(term_curve(f), "depend on `dose`", fixed = TRUE, class = "laplace_error_missing_argument")
+  two <- suppressWarnings(term_curve(f, newdata = data.frame(t = 0.9, dose = 0:1)))
+  slope <- coef(f)[["mu:seg(t):gamma[1]:(Intercept)"]]
+  expect_equal(diff(two$estimate), -slope * coef(f)[["mu:seg(t):psi[1]:dose"]], tolerance = 1e-8)
+})
+
+test_that("standard errors after a group lasso, and the degrees of freedom", {
+  set.seed(1)
+  e <- data.frame(y = stats::rnorm(120))
+  e$X <- matrix(stats::rnorm(480), 120)
+  e$y <- e$y + e$X[, 1]
+  f <- laplace(
+    model = laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + group_lasso(X, groups = c(1, 1, 2, 2)))),
+    data = e, sparse_criterion = cv(nfolds = 3), seed = 1
+  )
+  s <- summary(f)@coefficients
+  on <- grepl("group_lasso", s$name) & s$estimate != 0
+  expect_true(any(on) && all(is.finite(s$se[on])))
+  expect_true(is.finite(attr(logLik(f), "df")))
+})

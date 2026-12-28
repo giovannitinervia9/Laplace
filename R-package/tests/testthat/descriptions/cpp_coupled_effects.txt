@@ -1,0 +1,16 @@
+# R names the coordinates of the block
+laplace_model(response = stay, distrib = gamma1_distrib(),
+              formula = list(mu ~ 1 + age + random(1 | hospital, block = "u",
+                                                   distrib = fixed_distrib(distrib = gamma1_distrib(), values = c(mu = 1))),
+                             phi ~ 1 + random(1 | hospital, block = "u")),
+              blocks = joint_random(block = "u", distrib = gaussian_copula(subformulas = list(correlation ~ 1 + teaching))))
+#----
+{"format":1,"response":{"columns":["stay"],"distrib":{"name":"gamma1"}},
+ "parameters":{
+  "mu":{"terms":[{"kind":"intercept"},{"kind":"linear","columns":["age"]},{"kind":"block_coordinate","block":"u","coordinate":"mu:(Intercept)"}]},
+  "phi":{"terms":[{"kind":"intercept"},{"kind":"block_coordinate","block":"u","coordinate":"phi:(Intercept)"}]}},
+ "blocks":{"u":{"by":"hospital","coordinates":[
+   {"name":"mu:(Intercept)","law":{"name":"gamma1","parameters":{"mu":{"state":"hold","value":1}}}},
+   {"name":"phi:(Intercept)","law":{"name":"gaussian1","parameters":{"mu":{"state":"hold","value":0}}}}],
+  "coupling":{"name":"gaussian","correlation":{"name":"unstructured_correlation"}},
+  "hyper":{"correlation":{"terms":[{"kind":"intercept"},{"kind":"linear","columns":["teaching"]}]}}}}}

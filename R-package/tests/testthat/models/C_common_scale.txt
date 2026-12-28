@@ -1,0 +1,13 @@
+laplace_model(response = c(a, b),
+              distrib  = mvgaussian1_distrib(covariance = common_scale_matrix(correlation = compound_symmetry_matrix())),
+              formula  = list(sd ~ 1 + x))
+#----
+Laplace model of `a`, `b`, mvgaussian1 distrib,
+    common_scale_matrix(correlation = compound_symmetry_matrix())
+
+mu[a] ~ 1, identity link
+mu[b] ~ 1, identity link
+
+sd ~ 1 + x, log link
+
+correlation ~ 1, link bounded between -1/(columns - 1) and 1

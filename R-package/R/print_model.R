@@ -1,0 +1,519 @@
+# A line breaks neither around `=` nor inside brackets, unless the word would pass 60 characters.
+wrap_line <- function(txt, indent) {
+  chars <- strsplit(gsub(" = ", "\u00a0=\u00a0", txt, fixed = TRUE), "", fixed = TRUE)[[1L]]
+  depth <- cumsum(chars %in% c("(", "[")) - cumsum(chars %in% c(")", "]"))
+  word <- cumsum(chars == " " & depth == 0L)
+  words <- vapply(split(chars, word), paste, character(1), collapse = "")
+  words <- sub("^ ", "", words)
+  short <- nchar(words) <= 60L
+  words[short] <- gsub(" ", "\u00a0", words[short], fixed = TRUE)
+  lines <- strwrap(paste(words, collapse = " "), width = 80L, indent = indent, exdent = indent + 4L)
+  gsub("\u00a0", " ", lines, fixed = TRUE)
+}
+
+format_size_suffix <- function(size) {
+  if (is.null(size)) {
+    return("")
+  }
+  if (is.list(size)) {
+    paste0(", size = `", as.character(size$expression), "`")
+  } else {
+    paste0(", size = ", format(size, digits = 15))
+  }
+}
+
+named_numbers <- function(x) {
+  vals <- vapply(x, function(v) format(v, digits = 15), character(1))
+  paste0(names(x), " = ", vals, collapse = ", ")
+}
+
+distrib_held_values <- function(d) {
+  if (is.null(d) || S7::S7_inherits(d, copula_class) || length(d@held) == 0L) {
+    return(numeric(0))
+  }
+  loc <- if (is_vector_distrib(d)) "mu" else univariate_laws[[d@name]]$location
+  ord <- c(intersect(loc, names(d@held)), setdiff(names(d@held), loc))
+  d@held[ord]
+}
+
+term_distrib_held <- function(tm) {
+  if (tm@kind == "random" && tm@values$distrib_mode == "list") {
+    dlist <- tm@values$distrib
+    cols <- tm@values$columns
+    if (length(dlist) == 1L && length(cols) == 1L) {
+      return(distrib_held_values(dlist[[1L]]))
+    }
+    use_cols <- length(dlist) == length(cols)
+    out <- numeric(0)
+    for (j in seq_along(dlist)) {
+      hv <- distrib_held_values(dlist[[j]])
+      if (length(hv) > 0L) {
+        tag <- if (use_cols) cols[j] else as.character(j)
+        names(hv) <- paste0(names(hv), "[", tag, "]")
+        out <- c(out, hv)
+      }
+    }
+    return(out)
+  }
+  distrib_held_values(tm@values$distrib)
+}
+
+parameter_lines <- function(v, indent, whole, after = "") {
+  lines <- character(0)
+  for (nm in names(v$distrib_held)) {
+    lines <- c(lines, wrap_line(paste0(nm, " = ", format(v$distrib_held[[nm]], digits = 15)), indent))
+  }
+  order <- names(v$params)
+  if (is.null(order)) {
+    order <- character(0)
+  }
+  extra <- setdiff(c(names(v$hyper), names(v$equal), names(v$subformulas)), order)
+  for (nm in extra) {
+    base <- sub("\\[.*$", "", nm)
+    idx <- which(sub("\\[.*$", "", order) == base)
+    order <- if (length(idx) == 0L) c(order, nm) else append(order, nm, after = idx[length(idx)])
+  }
+  sub_names <- names(v$subformulas)
+  for (nm in order) {
+    if (nm %in% names(v$hyper)) {
+      lines <- c(lines, wrap_line(paste0(nm, " = ", format(v$hyper[[nm]], digits = 15)), indent))
+    } else if (nm %in% names(v$equal)) {
+      lines <- c(lines, wrap_line(paste0(nm, " = ", v$equal[[nm]]), indent))
+    } else if (nm %in% names(v$path)) {
+      lines <- c(lines, wrap_line(paste0(nm, " = one of ", format(v$path[[nm]], digits = 15), " values"), indent))
+    } else if (nm %in% sub_names) {
+      lines <- c(lines, equation_lines(v$subformulas[[nm]], indent, whole))
+    } else {
+      lnk <- v$params[[nm]]
+      lnk_txt <- if (nzchar(lnk)) paste0(", ", lnk) else ""
+      lines <- c(lines, wrap_line(paste0(nm, " ~ 1", lnk_txt, after), indent))
+    }
+  }
+  lines
+}
+
+# The coefficients of an equation that are held or are those of another one, in the order of its columns.
+coefficient_lines <- function(eq, indent) {
+  texts <- c(vapply(eq@held, format, character(1), digits = 15), unlist(eq@equal))
+  column_of <- function(nm) {
+    if (nm %in% eq@columns) {
+      return(match(nm, eq@columns))
+    }
+    which(vapply(eq@columns, function(col) grepl(paste0("^", column_pattern(col), "$"), without_spaces(nm)), logical(1)))[1L]
+  }
+  at <- vapply(names(texts), column_of, numeric(1))
+  unlist(lapply(order(at), function(i) wrap_line(paste0(names(texts)[i], " = ", texts[i]), indent)))
+}
+
+equation_lines <- function(eq, indent, whole) {
+  if (length(eq@same_as) > 0L) {
+    return(wrap_line(paste0(eq@parameter, " ~ predictor_of(", eq@same_as, "), ", eq@link), indent))
+  }
+  has_int <- "(Intercept)" %in% eq@columns
+  slopes <- unlist(lapply(eq@terms, slope_column))
+  other_cols <- setdiff(eq@columns, c("(Intercept)", slopes))
+  term_texts <- vapply(eq@terms, function(tm) tm@text, character(1))
+  rhs <- paste(c(if (has_int) "1" else "0", other_cols, term_texts), collapse = " + ")
+  lnk_txt <- if (nzchar(eq@link)) paste0(", ", eq@link) else ""
+  lines <- c(wrap_line(paste0(eq@parameter, " ~ ", rhs, lnk_txt), indent), coefficient_lines(eq, indent + 2L))
+  for (tm in eq@terms) {
+    lines <- c(lines, term_lines(tm, indent + 2L, whole))
+  }
+  lines
+}
+
+describe_s <- function(tm) {
+  call_text(tm@values$smooths[[1L]])
+}
+
+describe_te <- function(tm) {
+  txts <- vapply(tm@values$variables, function(v) call_text(tm@values$smooths[[v]]), character(1))
+  if (length(unique(txts)) == 1L) {
+    paste0(txts[1L], " for each variable")
+  } else {
+    paste0(txts, " for `", tm@values$variables, "`")
+  }
+}
+
+smooth_after <- function(tm) {
+  if (is.null(tm@values$by)) {
+    ""
+  } else if (tm@values$shared_hyper) {
+    paste0(", one for all the levels of `", tm@values$by, "`")
+  } else {
+    paste0(", one for each level if `", tm@values$by, "` is a factor")
+  }
+}
+
+describe_random <- function(tm, whole) {
+  if (!is.null(tm@values$block) && tm@values$block %in% whole) {
+    return(paste0("in block `", tm@values$block, "`"))
+  }
+  mode <- tm@values$distrib_mode
+  parts <- if (mode == "univariate") {
+    each <- if (length(tm@values$columns) > 1L) " for each column" else ""
+    paste0(tm@values$distrib@name, " distrib", each)
+  } else if (mode == "list") {
+    dlist <- tm@values$distrib
+    cols <- tm@values$columns
+    use_cols <- length(dlist) == length(cols)
+    vapply(
+      seq_along(dlist),
+      function(j) {
+        lbl <- if (use_cols) paste0("`", cols[j], "`") else paste0("column ", j)
+        paste0(dlist[[j]]@name, " distrib for ", lbl)
+      },
+      character(1)
+    )
+  } else {
+    d <- tm@values$distrib
+    c(paste0(d@name, " distrib"), call_text(d@matrix[[1L]]))
+  }
+  c(parts, if (!is.null(tm@values$block)) paste0("in block `", tm@values$block, "`"))
+}
+
+describe_penalized <- function(tm) {
+  if (!is.null(tm@values$block)) {
+    return(paste0("in block `", tm@values$block, "`"))
+  }
+  d <- tm@values$distrib
+  c(
+    if (!is.null(d)) {
+      c(paste0(d@name, " distrib"), if (is_vector_distrib(d)) call_text(d@matrix[[1L]]))
+    } else if (tm@values$fn %in% c("scad", "mcp")) {
+      paste0(tm@values$fn, " penalty")
+    },
+    if (!is.null(tm@values$groups)) paste0(length(unique(tm@values$groups)), " groups of columns"),
+    if (isTRUE(tm@values$standardize)) "standardized columns",
+    if (!is.null(tm@values$penalty_weights)) "penalty weights given",
+    if (tm@values$diff > 0) paste0("on the differences of order ", format(tm@values$diff))
+  )
+}
+
+describe_nl <- function(tm) {
+  head_txt <- if (!is.null(tm@values$fn)) {
+    expr_text(tm@values$fn)
+  } else {
+    cv <- tm@values$curve
+    paste0(cv$name, "(", paste0(names(cv$data), " = ", cv$data, collapse = ", "), ")")
+  }
+  c(
+    head_txt,
+    if (length(tm@values$data) > 0L) paste0("data ", paste0("`", tm@values$data, "`", collapse = ", ")),
+    if (length(tm@values$start) > 0L) paste0("starting at ", named_numbers(tm@values$start))
+  )
+}
+
+describe_break_points <- function(tm) {
+  k <- tm@values$npsi
+  bp_txt <- if (k == 1) "1 break-point" else paste0(format(k), " break-points")
+  if (isTRUE(tm@values$linear)) {
+    bp_txt <- paste0(bp_txt, if (k == 1) ", and the slope before it" else ", and the slope before the first")
+  }
+  pvals <- if (!is.null(tm@values$psi)) {
+    vapply(tm@values$psi, function(v) format(v, digits = 15), character(1))
+  }
+  c(bp_txt, if (!is.null(pvals)) paste0("starting at ", paste(pvals, collapse = ", ")))
+}
+
+describe_gas <- function(tm) {
+  c(
+    paste0("p = ", format(tm@values$p)),
+    paste0("q = ", format(tm@values$q)),
+    if (length(tm@values$p_cross) > 0L) paste0("p_cross = c(", named_numbers(tm@values$p_cross), ")"),
+    if (length(tm@values$q_cross) > 0L) paste0("q_cross = c(", named_numbers(tm@values$q_cross), ")"),
+    paste0("scaling = ", format(tm@values$scaling, digits = 15)),
+    if (!is.null(tm@values$by)) paste0("by = `", tm@values$by, "`"),
+    if (!is.null(tm@values$time)) paste0("time = `", tm@values$time, "`"),
+    paste0("init = ", call_text(tm@values$init))
+  )
+}
+
+term_description <- function(tm, whole) {
+  pieces <- switch(
+    tm@kind,
+    s = describe_s(tm),
+    te = describe_te(tm),
+    random = describe_random(tm, whole),
+    penalized = describe_penalized(tm),
+    nl = describe_nl(tm),
+    break_points = describe_break_points(tm),
+    gas = describe_gas(tm),
+    NULL
+  )
+  if (is.null(pieces)) NULL else paste(pieces, collapse = ", ")
+}
+
+term_lines <- function(tm, indent, whole) {
+  what <- term_description(tm, whole)
+  if (is.null(what)) {
+    return(character(0))
+  }
+  name <- if (identical(tm@label, tm@text)) tm@text else paste0(tm@text, ", label = \"", tm@label, "\"")
+  if (!is.null(tm@values$same_as)) {
+    return(wrap_line(paste0(name, " = ", tm@values$same_as), indent))
+  }
+  hdr <- paste0(name, ": ", what)
+  lines <- wrap_line(hdr, indent)
+  whole_block <- !is.null(tm@values$block) &&
+    (tm@kind == "penalized" || tm@values$block %in% whole)
+  if (whole_block) {
+    return(lines)
+  }
+  v <- tm@values
+  v$distrib_held <- term_distrib_held(tm)
+  after <- if (tm@kind %in% c("s", "te")) smooth_after(tm) else ""
+  c(lines, parameter_lines(v, indent + 2L, whole, after = after))
+}
+
+block_lines <- function(blk, whole) {
+  if (blk$kind == "random") {
+    law_parts <- if (S7::S7_inherits(blk$distrib, copula_class)) {
+      c(blk$distrib@name, call_text(blk$distrib@values$correlation))
+    } else {
+      c(paste0(blk$distrib@name, " distrib"), call_text(blk$distrib@matrix[[1L]]))
+    }
+    hdr <- paste0(
+      "block `", blk$block, "`, effects of `", blk$grouping, "`: ",
+      paste(c(law_parts, paste0("for ", paste(blk$columns, collapse = ", "))), collapse = ", ")
+    )
+    v <- blk
+    v$distrib_held <- distrib_held_values(blk$distrib)
+    return(c(wrap_line(hdr, 0L), parameter_lines(v, 2L, whole)))
+  }
+
+  body <- if (blk$kind == "penalized") {
+    c(paste0(blk$distrib@name, " distrib"), call_text(blk$distrib@matrix[[1L]]))
+  } else if (is.null(blk$groups)) {
+    "group_lasso, a group is one column in all the equations"
+  } else {
+    "group_lasso, a group is a group of columns in all the equations"
+  }
+  hdr <- paste0(
+    "block `", blk$block, "`, coefficients of `", blk$expr, "`: ",
+    paste(c(body, paste0("for ", paste(blk$equations, collapse = ", "))), collapse = ", ")
+  )
+  v <- blk
+  v$distrib_held <- if (blk$kind == "penalized") distrib_held_values(blk$distrib) else numeric(0)
+  c(wrap_line(hdr, 0L), parameter_lines(v, 2L, whole))
+}
+
+distrib_text <- function(distrib) {
+  v <- distrib@values
+  with <- function(name, ...) paste0(distrib_text(v$distrib), ", ", name, " with ", paste(c(...), collapse = ", "))
+  number <- function(name) if (!is.null(v[[name]])) paste0(name, " = ", format(v[[name]], digits = 15))
+  column <- function(name) if (!is.null(v[[name]])) paste0(name, " = `", as.character(v[[name]]$expression), "`")
+  switch(
+    distrib@name,
+    transformed = with("transformed", call_text(v$transformer)),
+    truncated = with("truncated", number("lower"), number("upper")),
+    inflated = ,
+    adjusted = with(distrib@name, points_text(v$at)),
+    mixture = with("mixture", number("components"), column("by")),
+    hidden_markov = with(
+      "hidden_markov", number("states"), column("by"), column("time"), paste0("init = ", v$init@name, "()")
+    ),
+    multinomial = ,
+    dirichlet = paste(c(paste0(distrib@name, " distrib"), column("reference")), collapse = ", "),
+    ordinal = paste0(
+      "ordinal distrib, ", call_text(v$ordlink), ", parallel = ", expr_text(v$parallel), ", reverse = ", v$reverse
+    ),
+    paste(
+      c(
+        paste0(distrib@name, " distrib", format_size_suffix(distrib@size)),
+        if (is_vector_distrib(distrib)) call_text(distrib@matrix[[1L]])
+      ),
+      collapse = ", "
+    )
+  )
+}
+
+points_text <- function(at) {
+  values <- vapply(at, format, character(1), digits = 15)
+  if (!is.null(names(at))) {
+    values <- paste0(names(at), " = ", values)
+  }
+  one <- length(at) == 1L && is.null(names(at))
+  paste0("at = ", if (one) values else paste0("c(", paste(values, collapse = ", "), ")"))
+}
+
+model_title <- function(x, what = "Laplace model of ") {
+  d <- x@distrib
+  columns <- response_columns(x@response)
+  law <- if (S7::S7_inherits(d, copula_class)) {
+    margins <- vapply(d@values$margins, distrib_text, character(1))
+    paste0(margins, " for `", columns, "`", collapse = ", ")
+  } else {
+    if (d@name %in% c("multinomial", "dirichlet")) {
+      d@values$reference <- list(expression = as.name(reference_category(d, columns)))
+    }
+    distrib_text(d)
+  }
+  wrap_line(paste0(what, response_text(x@response), ", ", law), 0L)
+}
+
+# A free coordinate is held on its own scale, not on that of the probability it stands for: the line says so.
+held_text <- function(entry) {
+  paste0("= ", format(entry$held, digits = 15), if (entry$free) paste0(", ", entry$link))
+}
+
+# A line for each parameter of a table, with its terms under it.
+table_lines <- function(table, equations, indent, whole) {
+  lapply(
+    names(table),
+    function(p) {
+      if (!is.null(table[[p]]$held)) {
+        return(wrap_line(paste(p, held_text(table[[p]])), indent))
+      }
+      eq <- equations[[p]]
+      if (grepl(" of P(", eq@link, fixed = TRUE) && nzchar(table[[p]]$meaning)) {
+        eq@link <- paste0(eq@link, ", ", table[[p]]$meaning)  # an ordered response: what the comparisons share
+      }
+      equation_lines(eq, indent, whole)
+    }
+  )
+}
+
+copula_lines <- function(x, whole) {
+  d <- x@distrib
+  hdr <- paste0(
+    "copula: ", d@name, ", ", call_text(d@values$correlation), ", for ",
+    paste(response_columns(x@response), collapse = ", ")
+  )
+  c(wrap_line(hdr, 0L), unlist(table_lines(x@copula_parameters, x@copula_equations, 2L, whole)))
+}
+
+format_model <- function(x) {
+  lines <- model_title(x)
+  whole <- names(Filter(function(b) isTRUE(b$whole), x@blocks))
+  bases <- vapply(x@parameters, function(e) e$base, character(1))
+  parameters <- table_lines(x@parameters, x@equations, 0L, whole)
+  for (i in seq_along(parameters)) {
+    new_base <- i == 1L || bases[[i]] != bases[[i - 1L]]
+    lines <- c(lines, if (new_base) "", parameters[[i]])
+  }
+  if (S7::S7_inherits(x@distrib, copula_class)) {
+    lines <- c(lines, "", copula_lines(x, whole))
+  }
+
+  for (blk in x@blocks) {
+    lines <- c(lines, "", block_lines(blk, whole))
+  }
+
+  if (length(x@contrasts) > 0L) {
+    lines <- c(lines, "", wrap_line(paste0("Contrasts given for: ", paste(names(x@contrasts), collapse = ", ")), 0L))
+  }
+
+  lines
+}
+
+S7::method(print, model_class) <- function(x, ...) {
+  cat(format_model(x), sep = "\n")
+  invisible(x)
+}
+
+S7::method(print, link_class) <- function(x, ...) {
+  cat(paste0("<", link_text(x), ">"), sep = "\n")
+  invisible(x)
+}
+
+S7::method(print, smoother_class) <- function(x, ...) {
+  cat(paste0("<", call_text(x), ">"), sep = "\n")
+  invisible(x)
+}
+
+S7::method(print, structure_class) <- function(x, ...) {
+  cat(paste0("<", call_text(x), ">"), sep = "\n")
+  invisible(x)
+}
+
+S7::method(print, copula_class) <- function(x, ...) {
+  cat(paste0("<", copula_text(x), ">"), sep = "\n")
+  invisible(x)
+}
+
+S7::method(print, init_class) <- function(x, ...) {
+  cat(paste0("<", call_text(x), ">"), sep = "\n")
+  invisible(x)
+}
+
+S7::method(print, option_class) <- function(x, ...) {
+  cat(paste0("<", call_text(x), ">"), sep = "\n")
+  invisible(x)
+}
+
+S7::method(print, block_class) <- function(x, ...) {
+  cat(paste0("<", block_text(x), ">"), sep = "\n")
+  invisible(x)
+}
+
+S7::method(print, transformer_class) <- function(x, ...) {
+  cat(paste0("<", call_text(x), ">"), sep = "\n")
+  invisible(x)
+}
+
+S7::method(print, ordlink_class) <- function(x, ...) {
+  cat(paste0("<", call_text(x), ">"), sep = "\n")
+  invisible(x)
+}
+
+S7::method(print, response_class) <- function(x, ...) {
+  cat(paste0("<", call_text(x), ">"), sep = "\n")
+  invisible(x)
+}
+
+S7::method(print, distrib_class) <- function(x, ...) {
+  cat(format_distrib(x), sep = "\n")
+  invisible(x)
+}
+
+format_distrib <- function(x) {
+  if (is_vector_distrib(x)) {
+    links <- vapply(
+      names(x@links),
+      function(p) {
+        if (p %in% names(x@held)) {
+          return(paste0("= ", format(x@held[[p]], digits = 15)))
+        }
+        lnk <- x@links[[p]]
+        if (!is.list(lnk)) {
+          return(link_text(lnk))
+        }
+        others <- if (p == "mu") identity_link() else log_link()
+        paste0(
+          paste0(vapply(lnk, link_text, character(1)), " for `", names(lnk), "`", collapse = ", "),
+          ", ", link_text(others), " for the others"
+        )
+      },
+      character(1)
+    )
+    matrix_line <- paste0("  ", names(x@matrix)[1L], " = ", call_text(x@matrix[[1L]]))
+    return(c(paste0(x@name, " distrib"), aligned_rows(names(links), links), matrix_line))
+  }
+  table <- if (has_several_responses(x)) category_parameters(x) else distrib_parameters(x)
+  links <- vapply(
+    table,
+    function(e) if (is.null(e$held)) e$link else held_text(e),
+    character(1)
+  )
+  c(wrap_line(distrib_text(x), 0L), aligned_rows(names(table), links, vapply(table, function(e) e$meaning, character(1))))
+}
+
+aligned_rows <- function(first, second, third = NULL) {
+  if (is.null(third)) {
+    return(sprintf("  %-*s  %s", max(nchar(first)), first, second))
+  }
+  sprintf("  %-*s  %-*s  %s", max(nchar(first)), first, max(nchar(second)), second, third)
+}
+
+# Of `multinomial` and `dirichlet` alone, when the categories are not known.
+category_parameters <- function(distrib) {
+  reference <- as.character(distrib@values$reference$expression)
+  shares <- distrib@name == "dirichlet"
+  mu <- described_parameter(
+    "mu", ratio_to_reference(reference), -Inf, Inf,
+    meaning = if (shares) "mean share of a category" else "probability of a category", free = TRUE
+  )
+  phi <- if (shares) list(described_parameter("phi", link_text(distrib@links$phi), 0, Inf, meaning = "precision"))
+  with_held(name_entries(c(list(mu), phi)), distrib@held)
+}

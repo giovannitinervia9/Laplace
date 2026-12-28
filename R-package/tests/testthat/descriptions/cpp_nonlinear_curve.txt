@@ -1,0 +1,61 @@
+laplace_model(response = circumference, distrib = gaussian1_distrib(),
+              formula = list(mu ~ 0 + nl(fn = ~ Asym / (1 + exp((xmid - age) / scal)), params = c("Asym", "xmid", "scal"),
+                                         subformulas = list(Asym ~ 1 + random(1 | Tree)), links = list(scal = log_link()))))
+#----
+{
+  "format": 1,
+  "response": {
+    "columns": [
+      "circumference"
+    ],
+    "distrib": {
+      "name": "gaussian1"
+    }
+  },
+  "parameters": {
+    "mu": {
+      "terms": [
+        {
+          "kind": "formula",
+          "text": "Asym / (1 + exp((xmid - age) / scal))",
+          "parameters": [
+            {
+              "name": "Asym",
+              "terms": [
+                {
+                  "kind": "intercept"
+                },
+                {
+                  "kind": "random",
+                  "grouping": "Tree",
+                  "columns": [
+                    "1"
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "xmid",
+              "terms": [
+                {
+                  "kind": "intercept"
+                }
+              ]
+            },
+            {
+              "name": "scal",
+              "link": {
+                "name": "log"
+              },
+              "terms": [
+                {
+                  "kind": "intercept"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

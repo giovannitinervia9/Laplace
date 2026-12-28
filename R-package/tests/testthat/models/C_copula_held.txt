@@ -1,0 +1,17 @@
+laplace_model(response = c(a, b),
+              distrib  = fixed_distrib(distrib = student_t_copula(margins = list(poisson_distrib(),
+                                                                                 truncated_distrib(distrib = gaussian1_distrib(), lower = 0))),
+                                       values = c(nu = 5)),
+              formula  = list(mu ~ 1 + x))
+#----
+Laplace model of `a`, `b`, poisson distrib for `a`, gaussian1 distrib,
+    truncated with lower = 0 for `b`
+
+mu[a] ~ 1 + x, log link
+mu[b] ~ 1 + x, identity link
+
+sigma[b] ~ 1, log link
+
+copula: student_t_copula, unstructured_matrix(), for a, b
+  correlation ~ 1, rhobit link
+  nu = 5

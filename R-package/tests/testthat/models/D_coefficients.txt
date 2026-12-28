@@ -1,0 +1,20 @@
+laplace_model(response = y,
+              distrib  = student_t1_distrib(),
+              formula  = list(mu    ~ 1 + x + sex + age:sex,
+                              sigma ~ 1 + x + z,
+                              nu    ~ 1 + age),
+              shared   = list(c("sigma:x", "mu:x"), c("sigma:z", "nu:age")),
+              fixed    = c("mu:sexM" = 0.5, "mu:x" = 1, "nu:(Intercept)" = 2))
+#----
+Laplace model of `y`, student_t1 distrib
+
+mu ~ 1 + x + sex + sex:age, identity link
+  x = 1
+  sexM = 0.5
+
+sigma ~ 1 + x + z, log link
+  x = 1
+
+nu ~ 1 + age, log link
+  (Intercept) = 2
+  age = sigma:z

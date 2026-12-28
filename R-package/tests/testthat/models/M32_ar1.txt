@@ -1,0 +1,18 @@
+laplace_model(response = c(y1, y2, y3, y4),
+              distrib  = mvgaussian1_distrib(correlation = ar1_matrix()),
+              formula  = list(mu          ~ 1 + x,
+                              correlation ~ 1 + sex))
+#----
+Laplace model of `y1`, `y2`, `y3`, `y4`, mvgaussian1 distrib, ar1_matrix()
+
+mu[y1] ~ 1 + x, identity link
+mu[y2] ~ 1 + x, identity link
+mu[y3] ~ 1 + x, identity link
+mu[y4] ~ 1 + x, identity link
+
+sd[y1] ~ 1, log link
+sd[y2] ~ 1, log link
+sd[y3] ~ 1, log link
+sd[y4] ~ 1, log link
+
+correlation ~ 1 + sex, rhobit link

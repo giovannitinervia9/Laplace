@@ -1,0 +1,9 @@
+laplace_model(response = log_cost,
+              distrib  = transformed_distrib(distrib = gamma1_distrib(), transformer = log_transform()),
+              formula  = list(mu ~ 1 + age))
+#----
+Laplace model of `log_cost`, gamma1 distrib, transformed with log_transform()
+
+mu ~ 1 + age, log link
+
+phi ~ 1, log link

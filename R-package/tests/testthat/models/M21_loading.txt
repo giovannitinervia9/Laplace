@@ -1,0 +1,15 @@
+laplace_model(response = r,
+              distrib  = gaussian1_distrib(),
+              formula  = list(
+                sigma ~ 1 + gas(p = 1, q = 1, time = day,
+                                subformulas = list(kappa[1] ~ 1 + x),
+                                links       = list("kappa[1]" = log_link()))))
+#----
+Laplace model of `r`, gaussian1 distrib
+
+mu ~ 1, identity link
+
+sigma ~ 1 + gas(), log link
+  gas(): p = 1, q = 1, scaling = 0, time = `day`, init = stationary_init()
+    kappa[1] ~ 1 + x, log link
+    xi[1] ~ 1, identity link

@@ -1,0 +1,32 @@
+laplace_model(response = y,
+              distrib  = gaussian1_distrib(),
+              formula  = list(
+                mu ~ 1 + seg(t, npsi = 2, psi = c(3, 7),
+                             subformulas = list(psi      ~ 1 + random(1 | id),
+                                                gamma[1] ~ 1 + sex)) +
+                     jump(day) + t2 +
+                     jseg(t2, linear = FALSE, label = "both")))
+#----
+Laplace model of `y`, gaussian1 distrib
+
+mu ~ 1 + t2 + seg(t) + jump(day) + jseg(t2), identity link
+  seg(t): 2 break-points, and the slope before the first, starting at 3, 7
+    psi[1] ~ 1 + random(1 | id), position
+      random(1 | id): gaussian1 distrib
+        mu = 0
+        sigma ~ 1, log link
+    psi[2] ~ 1 + random(1 | id), position
+      random(1 | id): gaussian1 distrib
+        mu = 0
+        sigma ~ 1, log link
+    gamma[1] ~ 1 + sex, change of slope
+    gamma[2] ~ 1, change of slope
+  jump(day): 1 break-point
+    psi[1] ~ 1, position
+    delta[1] ~ 1, change of level
+  jseg(t2), label = "both": 1 break-point
+    psi[1] ~ 1, position
+    gamma[1] ~ 1, change of slope
+    delta[1] ~ 1, change of level
+
+sigma ~ 1, log link

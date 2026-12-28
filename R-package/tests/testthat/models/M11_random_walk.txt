@@ -1,0 +1,12 @@
+laplace_model(response = cases,
+              distrib  = poisson_distrib(),
+              formula  = list(
+                mu ~ 0 + penalized(0 + year,
+                                   distrib = mvgaussian2_distrib(precision = random_walk_matrix(order = 1)))))
+#----
+Laplace model of `cases`, poisson distrib
+
+mu ~ 0 + penalized(0 + year), log link
+  penalized(0 + year): mvgaussian2 distrib, random_walk_matrix(order = 1)
+    mu = 0
+    precision ~ 1, log link

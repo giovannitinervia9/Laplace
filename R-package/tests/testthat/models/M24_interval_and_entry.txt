@@ -1,0 +1,11 @@
+laplace_model(response = interval_censored_response(lower = time, upper = time_upper, entry = entry),
+              distrib  = weibull_distrib(),
+              formula  = list(m     ~ 1 + age + treatment,
+                              sigma ~ 1 + treatment))
+#----
+Laplace model of interval_censored_response(lower = `time`,
+    upper = `time_upper`, entry = `entry`), weibull distrib
+
+m ~ 1 + age + treatment, log link
+
+sigma ~ 1 + treatment, log link

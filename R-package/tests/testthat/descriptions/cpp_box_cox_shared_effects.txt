@@ -1,0 +1,12 @@
+# R names the coordinates of the block and states its law
+laplace_model(response = box_cox_response(y = distance), distrib = gaussian1_distrib(),
+              formula = list(mu ~ 1 + age + random(1 | Subject, block = "subject"),
+                             sigma ~ 1 + random(1 | Subject, block = "subject")),
+              blocks = joint_random(block = "subject", distrib = mvgaussian1_distrib()))
+#----
+{"format":1,"response":{"kind":"box_cox","column":"distance","distrib":{"name":"gaussian1"}},
+ "parameters":{
+  "mu":{"terms":[{"kind":"intercept"},{"kind":"linear","columns":["age"]},{"kind":"block_coordinate","block":"subject","coordinate":"mu:(Intercept)"}]},
+  "sigma":{"terms":[{"kind":"intercept"},{"kind":"block_coordinate","block":"subject","coordinate":"sigma:(Intercept)"}]}},
+ "blocks":{"subject":{"by":"Subject","coordinates":[{"name":"mu:(Intercept)"},{"name":"sigma:(Intercept)"}],
+  "law":{"name":"mvgaussian","structure":{"name":"scaled","correlation":{"name":"unstructured_correlation"}}}}}}

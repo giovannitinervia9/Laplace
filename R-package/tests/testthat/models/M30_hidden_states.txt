@@ -1,0 +1,17 @@
+laplace_model(response = waiting,
+              distrib  = hidden_markov_distrib(distrib = gaussian1_distrib(), states = 2, time = t,
+                                               init = uniform_init()),
+              formula  = list(mu    ~ 1,
+                              sigma ~ 1))
+#----
+Laplace model of `waiting`, gaussian1 distrib, hidden_markov with states = 2,
+    time = `t`, init = uniform_init()
+
+mu[1] ~ 1, identity link
+mu[2] ~ 1, identity link
+
+sigma[1] ~ 1, log link
+sigma[2] ~ 1, log link
+
+transition[1, 2] ~ 1, log ratio to staying in state 1
+transition[2, 1] ~ 1, log ratio to staying in state 2

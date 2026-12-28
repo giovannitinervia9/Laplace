@@ -1,0 +1,8 @@
+laplace_model(response = y,
+              distrib  = gaussian1_distrib(),
+              formula  = list(mu ~ 1 +
+                                penalized(year, distrib = mvgaussian2_distrib(precision = random_walk_matrix(order = 1)),
+                                          hyper = c(precision = 4))))
+#----
+{"format":1,"response":{"columns":["y"],"distrib":{"name":"gaussian1"}},"parameters":{"mu":{"terms":[{"kind":"intercept"},
+{"kind":"penalized","columns":["year"],"law":{"name":"mvgaussian","structure":{"name":"random_walk","order":1},"parameters":{"sd":{"state":"hold","value":0.5}}}}]}}}

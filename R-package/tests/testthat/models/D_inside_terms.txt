@@ -1,0 +1,23 @@
+laplace_model(response = y,
+              distrib  = gaussian1_distrib(),
+              formula  = list(mu ~ 1 + seg(t, npsi = 2,
+                                           subformulas = list(gamma ~ 1 + x)) +
+                                       nl(fn = ~ a * exp(-b * t), params = c("a", "b"), label = "decay")),
+              shared   = list("mu:seg(t):gamma:x", c("mu:decay:a", "mu:decay:b")),
+              fixed    = c("mu:seg(t):psi[1]:(Intercept)" = 10))
+#----
+Laplace model of `y`, gaussian1 distrib
+
+mu ~ 1 + seg(t) + nl(), identity link
+  seg(t): 2 break-points, and the slope before the first
+    psi[1] ~ 1, position
+      (Intercept) = 10
+    psi[2] ~ 1, position
+    gamma[1] ~ 1 + x, change of slope
+    gamma[2] ~ 1 + x, change of slope
+      x = mu:seg(t):gamma[1]:x
+  nl(), label = "decay": ~a * exp(-b * t), data `t`
+    a ~ 1, identity link
+    b ~ predictor_of(mu:decay:a), identity link
+
+sigma ~ 1, log link

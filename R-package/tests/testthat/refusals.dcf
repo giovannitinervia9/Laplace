@@ -1,0 +1,1851 @@
+Call: gaussian1_distrib(link_s = log_link())
+Class: unknown_argument
+Words: gaussian1_distrib() @@ `link_s` @@ `link_sigma`
+
+Call: gamma1_distrib(link_mu = "log")
+Class: invalid_value
+Words: `link_mu` @@ log_link()
+
+Call: gamma1_distrib(link_mu = log_link)
+Class: invalid_value
+Words: `link_mu` @@ log_link()
+
+Call: bspline_smooth(k = 3)
+Class: invalid_value
+Words: `k` @@ degree
+
+Call: bspline_smooth(k = 10.5)
+Class: invalid_value
+Words: `k` @@ whole number
+
+Call: bspline_smooth(order = 4)
+Class: invalid_value
+Words: `order` @@ degree
+
+Call: bspline_smooth(lower = 3, upper = 1)
+Class: invalid_value
+Words: `lower` @@ `upper`
+
+Call: pspline_smooth(diff = 4)
+Class: invalid_value
+Words: `diff` @@ 3
+
+Call: fourier_smooth(k = 8, period = 12)
+Class: invalid_value
+Words: `k` @@ odd
+
+Call: cyclic_smooth(k = 12)
+Class: missing_argument
+Words: `period`
+
+Call: cyclic_smooth(period = 0)
+Class: invalid_value
+Words: `period`
+
+Call: bounded_link()
+Class: missing_argument
+Words: `lower` @@ `upper`
+
+Call: bounded_link(lower = 2, upper = 1)
+Class: invalid_value
+Words: `lower` @@ `upper`
+
+Call: power_link()
+Class: missing_argument
+Words: `power`
+
+Call: softplus_link(sharpness = -1)
+Class: invalid_value
+Words: `sharpness`
+
+Call: binomial_distrib(size = 0)
+Class: invalid_value
+Words: `size`
+
+Call: binomial_distrib(size = n * 2)
+Class: invalid_value
+Words: `size` @@ column
+
+Call: betabinom_distrib()
+Class: missing_argument
+Words: `size`
+
+Call: fixed_distrib(distrib = gaussian1_distrib(), values = c(nu = 5))
+Class: unknown_name
+Words: `nu` @@ `mu` @@ `sigma`
+
+Call: fixed_distrib(distrib = gaussian1_distrib(), values = c(sigma = -1))
+Class: invalid_value
+Words: `sigma` @@ -1
+
+Call: fixed_distrib(distrib = gaussian1_distrib(), values = 5)
+Class: invalid_value
+Words: `values` @@ name
+
+Call: fixed_distrib(distrib = fixed_distrib(distrib = gaussian1_distrib(), values = c(mu = 0)), values = c(mu = 1))
+Class: conflict
+Words: `mu` @@ held
+
+Call: mvgaussian1_distrib(correlation = ar1_matrix(), covariance = diagonal_matrix())
+Class: conflict
+Words: `correlation` @@ `covariance`
+
+Call: mvgaussian1_distrib(correlation = diagonal_matrix())
+Class: invalid_value
+Words: `correlation` @@ diagonal_matrix() @@ ar1_matrix()
+
+Call: mvgaussian1_distrib(covariance = ar1_matrix())
+Class: invalid_value
+Words: `covariance` @@ ar1_matrix() @@ common_scale_matrix()
+
+Call: common_scale_matrix(correlation = scaled_identity_matrix())
+Class: invalid_value
+Words: `correlation` @@ ar1_matrix()
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = mu ~ 1)
+Class: invalid_value
+Words: `formula` @@ list(
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib, formula = list(mu ~ 1))
+Class: invalid_value
+Words: `distrib` @@ gaussian1_distrib()
+
+Call: laplace_model(response = y, distrib = "gaussian1", formula = list(mu ~ 1))
+Class: invalid_value
+Words: `distrib` @@ _distrib()
+
+Call: laplace_model(response = "y", distrib = gaussian1_distrib(), formula = list(mu ~ 1))
+Class: invalid_value
+Words: `response` @@ column
+
+Call: laplace_model(response = log(y), distrib = gaussian1_distrib(), formula = list(mu ~ 1))
+Class: invalid_value
+Words: `response` @@ column
+
+Call: laplace_model(response = c(y1, y2), distrib = gaussian1_distrib(), formula = list(mu ~ 1))
+Class: invalid_value
+Words: `gaussian1` @@ one response @@ gaussian_copula(
+
+Call: laplace_model(response = right_censored_response(time = t), distrib = gaussian1_distrib(), formula = list(mu ~ 1))
+Class: missing_argument
+Words: `right_censored_response()` @@ `event`
+
+Call: laplace_model(response = y, distrib = mvgaussian1_distrib(), formula = list(mu ~ 1))
+Class: invalid_value
+Words: `mvgaussian1` @@ several responses @@ c(
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1), shared = list("mu:x"))
+Class: unknown_name
+Words: `mu:x` @@ `shared`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1), contrasts = "contr.sum")
+Class: invalid_value
+Words: `contrasts`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib())
+Class: missing_argument
+Words: `formula`
+
+Call: laplace_model(distrib = gaussian1_distrib(), formula = list(mu ~ 1))
+Class: missing_argument
+Words: `response`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(~ 1 + x))
+Class: invalid_value
+Words: mu ~ 1
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mean ~ 1))
+Class: unknown_name
+Words: `mean` @@ `mu` @@ `sigma`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(sigm ~ 1))
+Class: unknown_name
+Words: `sigm` @@ Did you mean `sigma`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu[1] ~ 1))
+Class: unknown_name
+Words: `mu[1]`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(log(sigma) ~ 1))
+Class: unknown_name
+Words: `log(sigma)` @@ link_sigma
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1, mu ~ x))
+Class: conflict
+Words: `mu` @@ two
+
+Call: laplace_model(response = y, distrib = fixed_distrib(distrib = gaussian1_distrib(), values = c(sigma = 1)), formula = list(sigma ~ x))
+Class: conflict
+Words: `sigma` @@ held
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ .))
+Class: invalid_value
+Words: `mu` @@ `.`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ x + s(age):sex))
+Class: invalid_value
+Words: `mu` @@ s(age):sex @@ by =
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 2 * s(age)))
+Class: invalid_value
+Words: 2 * s(age)
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ x - s(age)))
+Class: invalid_value
+Words: s(age)
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ s(age) + s(age, smoother = bspline_smooth(k = 5))))
+Class: conflict
+Words: `s(age)` @@ label
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ x + s(age, label = "x")))
+Class: conflict
+Words: `x` @@ label
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ s(age, label = "sigma")))
+Class: conflict
+Words: `sigma` @@ label
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ s(age, k = 20)))
+Class: unknown_argument
+Words: `s()` @@ `k` @@ smoother = bspline_smooth(k = 20)
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ s(age, smoth = bspline_smooth())))
+Class: unknown_argument
+Words: `smoth` @@ `smoother`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ s(lon, lat)))
+Class: invalid_value
+Words: s() @@ te(lon, lat)
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ s()))
+Class: missing_argument
+Words: s() @@ variable
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ s(log(age))))
+Class: invalid_value
+Words: log(age) @@ column
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ s(age, smoother = "bspline")))
+Class: invalid_value
+Words: `smoother` @@ bspline_smooth()
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ s(age, shared_hyper = TRUE)))
+Class: invalid_value
+Words: `shared_hyper` @@ by
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ s(age, by = 2)))
+Class: invalid_value
+Words: `by` @@ column
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ s(age, hyper = c(lamda = 1))))
+Class: unknown_name
+Words: `lamda` @@ `lambda`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ s(age, hyper = c(lambda = -1))))
+Class: invalid_value
+Words: `lambda` @@ -1
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ s(age, label = 3)))
+Class: invalid_value
+Words: `label`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ te(lon)))
+Class: invalid_value
+Words: te() @@ s(lon)
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ te(lon, lat, smooths = list(bspline_smooth()))))
+Class: invalid_value
+Words: `smooths` @@ 2
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ te(lon, lat, hyper = c(lambda = 1))))
+Class: unknown_name
+Words: `lambda` @@ `lambda[lon]` @@ `lambda[lat]`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ te(lon, lon)))
+Class: invalid_value
+Words: lon @@ te()
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ offset(2 * e)))
+Class: invalid_value
+Words: offset() @@ column
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(plate)))
+Class: invalid_value
+Words: random() @@ 1 | plate
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(time || patient)))
+Class: invalid_value
+Words: || @@ correlated = FALSE
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | school / class)))
+Class: invalid_value
+Words: school/class @@ random(1 | school:class)
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(0 | school)))
+Class: invalid_value
+Words: random() @@ column
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | plate, correlated = FALSE)))
+Class: invalid_value
+Words: `correlated`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 + time | id, distrib = mvgaussian1_distrib(), correlated = TRUE)))
+Class: invalid_value
+Words: `correlated` @@ `distrib`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | plate, distrib = mvgaussian1_distrib())))
+Class: invalid_value
+Words: `distrib` @@ one column
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | plate, distrib = poisson_distrib())))
+Class: invalid_value
+Words: poisson @@ continuous
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | plate, distrib = vonmises_distrib())))
+Class: invalid_value
+Words: vonmises
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | plate, distrib = beta_distrib())))
+Class: invalid_value
+Words: beta
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | plate, distrib = gamma1_distrib())))
+Class: invalid_value
+Words: gamma1 @@ `mu` @@ fixed_distrib(
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | plate, hyper = c(sd = 1))))
+Class: unknown_name
+Words: `sd` @@ `sigma`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | plate, hyper = c(sigma = 0))))
+Class: invalid_value
+Words: `sigma` @@ 0
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | plate, hyper = c(mu = 1))))
+Class: invalid_value
+Words: `mu` @@ fixed_distrib(
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 + x + z | plate, hyper = c("correlation[2]" = 0.1))))
+Class: invalid_value
+Words: `correlation[2]` @@ alone
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 + time | id, hyper = c(correlation = 2))))
+Class: invalid_value
+Words: `correlation` @@ 2
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | plate, hyper = c(sigma = 1), subformulas = list(sigma ~ x))))
+Class: conflict
+Words: `sigma` @@ held
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | plate, subformulas = list(mu ~ x))))
+Class: invalid_value
+Words: `mu`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | plate, subformulas = list(tau ~ x))))
+Class: unknown_name
+Words: `tau` @@ `sigma`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | plate, subformulas = list(sigma ~ s(x)))))
+Class: not_available
+Words: s(x) @@ `sigma`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | plate, distrb = NULL)))
+Class: unknown_argument
+Words: `distrb` @@ `distrib`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ poly(., 2)))
+Class: invalid_value
+Words: `.`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(. | id)))
+Class: invalid_value
+Words: `.`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ s(age, hyper = c("lambda[F]" = 1))))
+Class: unknown_name
+Words: `lambda[F]`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ te(lon, lat, by = sex, hyper = c("lambda[age, F]" = 1))))
+Class: unknown_name
+Words: `lambda[age, F]`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | id, hyper = c("sigma[F]" = 1))))
+Class: unknown_name
+Words: `sigma[F]` @@ `sigma`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 + time | id, subformulas = list(tau[F] ~ x))))
+Class: unknown_name
+Words: `tau[F]`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 + time | id, hyper = c(sd = 1))))
+Class: unknown_name
+Words: `sd` @@ `sd[(Intercept)]`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | id, hyper = c(sigma = 1, sigma = 2))))
+Class: conflict
+Words: `sigma` @@ twice
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | id, distrib = list(gaussian1_distrib(), gumbel_distrib()))))
+Class: invalid_value
+Words: `distrib` @@ one column
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ s(age, bspline_smooth(k = 5))))
+Class: invalid_value
+Words: s() @@ smoother =
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ lasso(X, lamda = 1)))
+Class: unknown_argument
+Words: `lamda` @@ `lambda`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ lasso()))
+Class: missing_argument
+Words: lasso()
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ lasso(X, Z)))
+Class: invalid_value
+Words: lasso() @@ X + Z
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ lasso(0)))
+Class: invalid_value
+Words: lasso() @@ column
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ lasso(X, lambda = -1)))
+Class: invalid_value
+Words: `lambda` @@ -1
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ lasso(X, n_lambda = 0)))
+Class: invalid_value
+Words: `n_lambda`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ lasso(X, min_ratio = 2)))
+Class: invalid_value
+Words: `min_ratio`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ lasso(X, diff = 4)))
+Class: invalid_value
+Words: `diff`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ lasso(X, diff = 1, penalty_weights = c(1, 2))))
+Class: invalid_value
+Words: `penalty_weights` @@ `diff`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ lasso(X, penalty_weights = c(1, -2))))
+Class: invalid_value
+Words: `penalty_weights`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ lasso(X, standardize = "yes")))
+Class: invalid_value
+Words: `standardize`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ enet(X, alpha = 1.5)))
+Class: invalid_value
+Words: `alpha` @@ 1.5
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ scad(X, a = NULL)))
+Class: invalid_value
+Words: `a`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ ridge(X, lambda = 1)))
+Class: unknown_argument
+Words: `lambda` @@ `sigma`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ ridge(X, sigma = 0)))
+Class: invalid_value
+Words: `sigma`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ penalized(X)))
+Class: missing_argument
+Words: `distrib`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ penalized(X, distrib = laplace2_distrib())))
+Class: invalid_value
+Words: laplace2 @@ `lambda` @@ lasso(
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ penalized(X, distrib = poisson_distrib())))
+Class: invalid_value
+Words: poisson @@ continuous
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ penalized(X, distrib = gaussian1_distrib(), hyper = c(tau = 1))))
+Class: unknown_name
+Words: `tau` @@ `sigma`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ penalized(X, distrib = mvgaussian1_distrib(), diff = 1)))
+Class: invalid_value
+Words: `diff`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ penalized(X, distrib = gaussian1_distrib(), groups = c(1, 2), diff = 1)))
+Class: invalid_value
+Words: `diff` @@ `groups`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ penalized(X, distrib = gaussian1_distrib(), block = "b")))
+Class: invalid_value
+Words: `distrib` @@ `block`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ penalized(X, block = "b"), sigma ~ penalized(X, block = "b")))
+Class: missing_argument
+Words: `b` @@ joint_penalized(
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ group_lasso(X)))
+Class: missing_argument
+Words: `groups` @@ `block`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ group_lasso(X, groups = c(1, NA))))
+Class: invalid_value
+Words: `groups`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ group_lasso(X, block = "b")))
+Class: invalid_value
+Words: `b` @@ one
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ group_lasso(X, block = "b"), sigma ~ group_lasso(Z, block = "b")))
+Class: invalid_value
+Words: `b` @@ columns
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ group_lasso(X, block = "b", sigma = 1), sigma ~ group_lasso(X, block = "b")))
+Class: conflict
+Words: `b` @@ `sigma`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ penalized(X, distrib = gaussian1_distrib(), groups = c(1, 2))))
+Class: invalid_value
+Words: `groups` @@ several coefficients
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ group_lasso(X, block = "b") + group_lasso(X, block = "b", label = "two")))
+Class: invalid_value
+Words: `b` @@ different equations
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ group_lasso(X, block = "b"), sigma ~ random(1 | id, block = "b")))
+Class: conflict
+Words: `b`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ penalized(X, block = "b"), sigma ~ group_lasso(X, block = "b")))
+Class: conflict
+Words: `b` @@ group_lasso()
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ enet(X, lambda = 1, alpha = 0.5, sigma = 2)))
+Class: unknown_argument
+Words: `sigma` @@ `lambda`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ penalized(X, distrib = scad_distrib(), hyper = c(lambda = 1))))
+Class: invalid_value
+Words: scad @@ `a` @@ scad(
+
+Call: random_walk_matrix(order = 0)
+Class: invalid_value
+Words: `order`
+
+Call: known_matrix()
+Class: missing_argument
+Words: `matrix`
+
+Call: known_matrix(matrix = c(1, 2))
+Class: invalid_value
+Words: `matrix` @@ matrix
+
+Call: known_matrix(matrix = matrix(1:4, 2))
+Class: invalid_value
+Words: `matrix` @@ symmetric
+
+Call: mvgaussian2_distrib()
+Class: missing_argument
+Words: `precision`
+
+Call: mvgaussian2_distrib(precision = ar1_matrix())
+Class: invalid_value
+Words: `precision` @@ random_walk_matrix()
+
+Call: mvgaussian2_distrib(precision = common_scale_matrix())
+Class: not_available
+Words: `precision` @@ common_scale_matrix()
+
+Call: mvgaussian1_distrib(correlation = random_walk_matrix())
+Class: invalid_value
+Words: random_walk_matrix() @@ `correlation`
+
+Call: gaussian_copula(margins = list(gaussian1_distrib()))
+Class: invalid_value
+Words: `margins` @@ two
+
+Call: gaussian_copula(correlation = diagonal_matrix())
+Class: invalid_value
+Words: diagonal_matrix()
+
+Call: estimated_init(formula = 3)
+Class: invalid_value
+Words: `formula` @@ ~ 1
+
+Call: given_init()
+Class: missing_argument
+Words: `value`
+
+Call: given_init(value = "h")
+Class: invalid_value
+Words: `value`
+
+Call: student_t_copula(link_nu = "log")
+Class: invalid_value
+Words: `link_nu` @@ log_link()
+
+Call: gaussian_copula(subformulas = correlation ~ x)
+Class: invalid_value
+Words: `subformulas` @@ list(
+
+Call: joint_random(distrib = gaussian_copula())
+Class: missing_argument
+Words: `block`
+
+Call: joint_random(block = 3)
+Class: invalid_value
+Words: `block`
+
+Call: joint_random(block = "copula")
+Class: invalid_value
+Words: `block` @@ copula
+
+Call: joint_random(block = "u", distrib = gaussian1_distrib())
+Class: invalid_value
+Words: gaussian1 @@ gaussian_copula()
+
+Call: joint_random(block = "u", subformulas = list(correlation ~ x))
+Class: invalid_value
+Words: `subformulas` @@ gaussian_copula(
+
+Call: joint_penalized(block = "b")
+Class: missing_argument
+Words: `distrib`
+
+Call: joint_penalized(block = "b", distrib = gaussian_copula())
+Class: invalid_value
+Words: mvgaussian1_distrib()
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 + x | id, distrib = mvgaussian2_distrib(precision = random_walk_matrix()))))
+Class: invalid_value
+Words: random_walk_matrix() @@ penalized(
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 + x | id, distrib = gaussian_copula())))
+Class: invalid_value
+Words: gaussian_copula @@ blocks
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | id, block = "u")))
+Class: invalid_value
+Words: `u` @@ one column
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | id, block = "u"), sigma ~ random(1 | school, block = "u")))
+Class: invalid_value
+Words: `u` @@ `id` @@ `school`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | id, block = "u", correlated = FALSE), sigma ~ random(1 | id, block = "u")))
+Class: invalid_value
+Words: `correlated`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 + x | id, block = "u", distrib = mvgaussian1_distrib())))
+Class: invalid_value
+Words: `distrib` @@ `block`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | id, block = "sigma"), sigma ~ random(1 | id, block = "sigma")))
+Class: conflict
+Words: `sigma` @@ block
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ s(x, label = "u") + random(1 | id, block = "u"), sigma ~ random(1 | id, block = "u")))
+Class: conflict
+Words: `u`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | id, block = "u"), sigma ~ random(1 | id, block = "u")), blocks = list(joint_random(block = "v")))
+Class: unknown_name
+Words: `v` @@ `u`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | id, block = "u"), sigma ~ random(1 | id, block = "u")), blocks = list(joint_random(block = "u"), joint_random(block = "u")))
+Class: conflict
+Words: `u` @@ two
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | id, block = "u"), sigma ~ random(1 | id, block = "u")), blocks = gaussian_copula())
+Class: invalid_value
+Words: `blocks` @@ joint_random(
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | id, block = "u"), sigma ~ random(1 | id, block = "u")), blocks = joint_penalized(block = "u", distrib = mvgaussian1_distrib()))
+Class: invalid_value
+Words: `u` @@ joint_random(
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | id, block = "u"), sigma ~ random(1 | id, block = "u")), blocks = joint_random(block = "u", hyper = c(nu = 4)))
+Class: unknown_name
+Words: `nu` @@ `correlation`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | id, block = "u"), sigma ~ random(1 | id, block = "u")), blocks = joint_random(block = "u", distrib = gaussian_copula(subformulas = list(nu ~ x))))
+Class: unknown_name
+Words: `nu` @@ `correlation`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | id, block = "u"), sigma ~ random(1 | id, block = "u")), blocks = joint_random(block = "u", distrib = gaussian_copula(subformulas = list(correlation ~ x)), hyper = c(correlation = 0.5)))
+Class: conflict
+Words: `correlation` @@ held
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | id, block = "u", hyper = c(sigma = 1)), sigma ~ random(1 | id, block = "u")), blocks = joint_random(block = "u", distrib = mvstudent_t1_distrib()))
+Class: conflict
+Words: `u` @@ `hyper`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | id, block = "u", distrib = poisson_distrib()), sigma ~ random(1 | id, block = "u")))
+Class: invalid_value
+Words: poisson
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | id, block = "u"), sigma ~ random(1 | id, block = "u")), blocks = joint_random(block = "u", distrib = mvstudent_t1_distrib(), subformulas = list(nu ~ x), hyper = c(nu = 4)))
+Class: conflict
+Words: `nu` @@ held
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | id, block = "u"), sigma ~ random(1 | id, block = "u")), blocks = joint_random(block = "u", distrib = mvstudent_t1_distrib(), hyper = c("sd[x]" = 4)))
+Class: unknown_name
+Words: `sd[x]` @@ `sd[mu:(Intercept)]`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ penalized(X, block = "b"), sigma ~ penalized(X, block = "b")), blocks = joint_random(block = "b"))
+Class: invalid_value
+Words: `b` @@ joint_penalized(
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ penalized(X, block = "b"), sigma ~ penalized(X, block = "b")), blocks = joint_penalized(block = "b", distrib = mvgaussian1_distrib(), hyper = c("sd[nu]" = 1)))
+Class: unknown_name
+Words: `sd[nu]` @@ `sd[mu]`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ nl()))
+Class: missing_argument
+Words: `fn`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ nl(fn = ~ a * x)))
+Class: missing_argument
+Words: `params`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ nl(fn = a * x, params = "a")))
+Class: invalid_value
+Words: `fn` @@ ~
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ nl(fn = y ~ a * x, params = "a")))
+Class: invalid_value
+Words: `fn` @@ one-sided
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ nl(fn = ~ a * x, params = c("a", "b"))))
+Class: unknown_name
+Words: `b`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ nl(fn = ~ a * x, subformulas = list(b ~ 1))))
+Class: unknown_name
+Words: `b`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ nl(fn = ~ a * gamma(x), params = "a")))
+Class: invalid_value
+Words: gamma() @@ `exp`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ nl(fn = ~ a * pi, params = c("a", "pi"))))
+Class: invalid_value
+Words: `pi`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ nl(fn = ~ a * x, params = "a", links = list(b = log_link()))))
+Class: unknown_name
+Words: `b`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ nl(fn = ~ a * x, params = "a", links = list(a = "log"))))
+Class: invalid_value
+Words: `a` @@ log_link()
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ nl(fn = ~ a * x, params = "a", start = c(b = 1))))
+Class: unknown_name
+Words: `b`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ nl(fn = ~ a * x, subformulas = list(a ~ 0 + z), start = c(a = 1))))
+Class: invalid_value
+Words: `a` @@ intercept
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ nl(fn = ~ a * x, subformulas = list(a ~ 1, a ~ z))))
+Class: conflict
+Words: `a` @@ two
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ nl(~ a * x, params = "a", 3)))
+Class: invalid_value
+Words: nl() @@ name
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ nl(fn = ~ a * log(x, 2), params = "a")))
+Class: invalid_value
+Words: log() @@ one argument
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ nl(fn = ~ a * x, params = "a", links = list(a = log_link()), start = c(a = -1))))
+Class: invalid_value
+Words: `a` @@ -1
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ nl(fn = michaelis_menten(x = conc), start = c(K = 0))))
+Class: invalid_value
+Words: `K` @@ 0
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ nl(fn = michaelis_menten(x = conc), links = list(k = log_link()))))
+Class: unknown_name
+Words: `k` @@ `K`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ nl(fn = michaelis_menten(t = conc))))
+Class: unknown_argument
+Words: `t` @@ `x`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ nl(fn = compartment1(t = time))))
+Class: missing_argument
+Words: `D`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ nl(fn = michaelis_menten(x = log(conc)))))
+Class: invalid_value
+Words: log(conc) @@ column
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ nl(fn = michaelis_menten(x = conc), params = c("A", "K"))))
+Class: invalid_value
+Words: `params`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ nl(fn = michaelis_menten(x = conc), subformulas = list(Vm ~ 1))))
+Class: unknown_name
+Words: `Vm` @@ `A` @@ `K`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ michaelis_menten(x = conc)))
+Class: invalid_value
+Words: michaelis_menten(x = conc) @@ nl(fn = 
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ nl(fn = ~ a * x, subformulas = list(a ~ gas()))))
+Class: invalid_value
+Words: gas() @@ `a`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ predictor_of(parameter = sigma), sigma ~ predictor_of(parameter = mu)))
+Class: conflict
+Words: `mu` @@ `sigma` @@ depends on itself
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ predictor_of(parameter = mu)))
+Class: conflict
+Words: `mu` @@ depends on itself
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ predictor_of(parameter = nu)))
+Class: unknown_name
+Words: `nu` @@ `sigma`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ predictor_of()))
+Class: missing_argument
+Words: `parameter`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(sigma ~ s(predictor_of(parameter = mu))))
+Class: missing_argument
+Words: `lower` @@ `upper`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(sigma ~ s(predictor_of(parameter = mu), smoother = cyclic_smooth(period = 1))))
+Class: invalid_value
+Words: cyclic_smooth() @@ bspline_smooth()
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(sigma ~ te(predictor_of(parameter = mu), x)))
+Class: invalid_value
+Words: te() @@ predictor_of
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(sigma ~ lasso(predictor_of(parameter = mu))))
+Class: invalid_value
+Words: lasso() @@ predictor_of
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ seg(t, subformulas = list(psi ~ predictor_of(parameter = sigma)))))
+Class: invalid_value
+Words: predictor_of @@ `psi[1]`
+
+Call: laplace_model(response = y, distrib = fixed_distrib(distrib = gaussian1_distrib(), values = c(sigma = 1)), formula = list(mu ~ predictor_of(parameter = sigma)))
+Class: invalid_value
+Words: `sigma` @@ held
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ seg(t, npsi = 0)))
+Class: invalid_value
+Words: `npsi`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ seg(t, npsi = 2, psi = 3)))
+Class: invalid_value
+Words: `psi` @@ 2
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ seg(t, npsi = 2, psi = c(7, 3))))
+Class: invalid_value
+Words: `psi` @@ increasing
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ t + seg(t)))
+Class: conflict
+Words: `t` @@ linear = FALSE
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ seg(t) + jseg(t)))
+Class: conflict
+Words: `t` @@ linear = FALSE
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ jump(t, linear = FALSE)))
+Class: unknown_argument
+Words: `linear`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ seg(t, subformulas = list(delta ~ 1))))
+Class: unknown_name
+Words: `delta` @@ `psi[1]` @@ `gamma[1]`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ seg(t, subformulas = list(psi[2] ~ 1))))
+Class: unknown_name
+Words: `psi[2]`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ seg(t, subformulas = list(psi[1] ~ 1, psi[1] ~ x))))
+Class: conflict
+Words: `psi[1]` @@ two
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ seg(log(t))))
+Class: invalid_value
+Words: log(t) @@ column
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ seg()))
+Class: missing_argument
+Words: seg()
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ seg(t, start = 3)))
+Class: unknown_argument
+Words: `start` @@ `psi`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ nl(fn = ~ a * x, subformulas = list(a ~ t + seg(t)))))
+Class: conflict
+Words: `t` @@ linear = FALSE
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ gas(p = 5)))
+Class: invalid_value
+Words: `p` @@ 4
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ gas(q = 0)))
+Class: invalid_value
+Words: `q`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ gas(x)))
+Class: invalid_value
+Words: gas() @@ name
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ gas(time = day) + gas(time = day, label = "b")))
+Class: conflict
+Words: gas() @@ one
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ gas(time = day), sigma ~ gas(time = hour)))
+Class: conflict
+Words: `time`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ gas(scaling = 1), sigma ~ gas()))
+Class: conflict
+Words: `scaling`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ gas(init = given_init(value = 1)), sigma ~ gas()))
+Class: conflict
+Words: `init`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ gas(init = "stationary")))
+Class: invalid_value
+Words: `init` @@ stationary_init()
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ gas(p_cross = c(nu = 1))))
+Class: unknown_name
+Words: `nu` @@ `sigma`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ gas(p_cross = c(mu = 1))))
+Class: invalid_value
+Words: `mu` @@ `p_cross`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ gas(p_cross = 1)))
+Class: invalid_value
+Words: `p_cross` @@ name
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ gas(subformulas = list(omega ~ x))))
+Class: invalid_value
+Words: omega @@ intercept
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ gas(subformulas = list(kappa[2] ~ x))))
+Class: unknown_name
+Words: `kappa[2]` @@ `kappa[1]`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ gas(p = 2, links = list("kappa[1]" = log_link()))))
+Class: invalid_value
+Words: `links` @@ p = 1
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ gas(links = list("kappa[1]" = log_link())), sigma ~ gas()))
+Class: invalid_value
+Words: `links`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ gas(q_cross = c(sigma = 1))))
+Class: invalid_value
+Words: `sigma` @@ `q_cross` @@ gas()
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ gas(subformulas = list(omega ~ 0))))
+Class: invalid_value
+Words: omega
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ gas(links = list("kappa[1]" = log_link()), subformulas = list(omega ~ 0 + x))))
+Class: invalid_value
+Words: `links` @@ omega
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ gas(init = estimated_init(formula = ~ s(x)))))
+Class: invalid_value
+Words: s(x)
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ gas(time = 3)))
+Class: invalid_value
+Words: `time` @@ column
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ nl(fn = no_such_formula, params = "a")))
+Class: invalid_value
+Words: `fn` @@ no_such_formula
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ nl(fn = ~ a * x[1], params = "a")))
+Class: invalid_value
+Words: `x[1]` cannot be used in `fn`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ lasso(X, lambda = c(1, 2))))
+Class: invalid_value
+Words: `lambda` @@ one number @@ 2 values
+
+Call: joint_random(block = "u", distrib = mvgaussian1_distrib(), subformulas = 3)
+Class: invalid_value
+Words: `subformulas` @@ list(
+
+Call: joint_random(block = "u", distrib = mvgaussian1_distrib(), subformulas = list(~ x))
+Class: invalid_value
+Words: `subformulas` @@ two-sided
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1), blocks = joint_random(block = "u"))
+Class: unknown_name
+Words: no term has `block = "u"`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ enet(X, diff = 1)))
+Class: unknown_argument
+Words: `diff` @@ `lambda`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ scad(X, diff = 1)))
+Class: unknown_argument
+Words: `diff` @@ `lambda`
+
+Call: truncated_distrib(distrib = poisson_distrib())
+Class: missing_argument
+Words: `truncated_distrib()` @@ `lower` @@ `upper`
+
+Call: truncated_distrib(lower = 1)
+Class: missing_argument
+Words: `distrib`
+
+Call: truncated_distrib(distrib = poisson_distrib(), lower = 1, upper = Inf)
+Class: invalid_value
+Words: `upper` @@ Inf
+
+Call: truncated_distrib(distrib = gaussian1_distrib(), lower = 2, upper = 1)
+Class: invalid_value
+Words: `lower` @@ `upper` @@ 2 @@ 1
+
+Call: truncated_distrib(distrib = poisson_distrib(), upper = -1)
+Class: invalid_value
+Words: `poisson` @@ no value
+
+Call: truncated_distrib(distrib = gamma1_distrib(), upper = 0)
+Class: invalid_value
+Words: `gamma1` @@ no value
+
+Call: truncated_distrib(distrib = beta_distrib(), lower = 1)
+Class: invalid_value
+Words: `beta` @@ no value
+
+Call: truncated_distrib(distrib = poisson_distrib, lower = 1)
+Class: invalid_value
+Words: `distrib` @@ parentheses
+
+Call: truncated_distrib(distrib = poisson_distrib(), low = 1)
+Class: unknown_argument
+Words: `low` @@ `lower`
+
+Call: truncated_distrib(distrib = mixture_distrib(distrib = poisson_distrib(), components = 2), lower = 1)
+Class: invalid_value
+Words: `truncated_distrib()` @@ `mixture_distrib()` @@ `transformed_distrib()`, `truncated_distrib()`
+
+Call: transformed_distrib(distrib = truncated_distrib(distrib = gaussian1_distrib(), lower = 1), transformer = log_transform())
+Class: invalid_value
+Words: `transformed_distrib()` @@ `truncated_distrib()`
+
+Call: adjusted_distrib(distrib = inflated_distrib(distrib = poisson_distrib()))
+Class: invalid_value
+Words: `adjusted_distrib()` @@ `inflated_distrib()`
+
+Call: truncated_distrib(distrib = truncated_distrib(distrib = gaussian1_distrib(), lower = 0), upper = 1)
+Class: invalid_value
+Words: `truncated_distrib()` @@ `transformed_distrib()`, `truncated_distrib()`
+
+Call: mixture_distrib(distrib = hidden_markov_distrib(distrib = gaussian1_distrib(), states = 2), components = 2)
+Class: invalid_value
+Words: `mixture_distrib()` @@ `hidden_markov_distrib()`
+
+Call: mixture_distrib(distrib = mvgaussian1_distrib(), components = 2)
+Class: invalid_value
+Words: `mixture_distrib()` @@ `mvgaussian1` @@ one response
+
+Call: inflated_distrib(distrib = ordinal_distrib())
+Class: invalid_value
+Words: `inflated_distrib()` @@ `ordinal` @@ one numeric response
+
+Call: truncated_distrib(distrib = gaussian_copula(), lower = 0)
+Class: invalid_value
+Words: `truncated_distrib()` @@ `distrib` @@ one response
+
+Call: truncated_distrib(distrib = multinomial_distrib(), lower = 0)
+Class: invalid_value
+Words: `multinomial`
+
+Call: transformed_distrib(distrib = gaussian1_distrib(), transformer = log)
+Class: invalid_value
+Words: `transformer` @@ log_transform()
+
+Call: transformed_distrib(distrib = gaussian1_distrib(), transformer = log_transform)
+Class: invalid_value
+Words: `transformer` @@ parentheses
+
+Call: transformed_distrib(distrib = gaussian1_distrib())
+Class: missing_argument
+Words: `transformer`
+
+Call: affine_transform(location = 0, scale = 0)
+Class: invalid_value
+Words: `scale` @@ 0
+
+Call: affine_transform(scale = 1)
+Class: missing_argument
+Words: `location`
+
+Call: power_transform(exponent = 0)
+Class: invalid_value
+Words: `exponent` @@ 0
+
+Call: power_transform()
+Class: missing_argument
+Words: `exponent`
+
+Call: softplus_transform(sharpness = 0)
+Class: invalid_value
+Words: `sharpness`
+
+Call: bounded_transform()
+Class: missing_argument
+Words: `lower` @@ `upper`
+
+Call: bounded_transform(lower = 1, upper = 0)
+Class: invalid_value
+Words: `lower` @@ `upper`
+
+Call: box_cox_transform(exp = 2)
+Class: unknown_argument
+Words: `exp` @@ `exponent`
+
+Call: inflated_distrib(distrib = gaussian1_distrib())
+Class: invalid_value
+Words: `gaussian1` @@ continuous @@ adjusted_distrib(
+
+Call: inflated_distrib(distrib = poisson_distrib(), at = 0.5)
+Class: invalid_value
+Words: `at` @@ 0.5 @@ `poisson`
+
+Call: inflated_distrib(distrib = poisson_distrib(), at = -1)
+Class: invalid_value
+Words: `at` @@ -1 @@ `poisson`
+
+Call: inflated_distrib(distrib = truncated_distrib(distrib = poisson_distrib(), lower = 1), at = 0)
+Class: invalid_value
+Words: `at` @@ 0 @@ `poisson`
+
+Call: inflated_distrib(distrib = poisson_distrib(), at = c(0, 0))
+Class: conflict
+Words: `at` @@ twice
+
+Call: inflated_distrib(distrib = poisson_distrib(), at = 0:6)
+Class: invalid_value
+Words: `at` @@ 6
+
+Call: inflated_distrib(distrib = poisson_distrib(), at = numeric(0))
+Class: invalid_value
+Words: `at`
+
+Call: inflated_distrib(distrib = poisson_distrib(), at = 'zero')
+Class: invalid_value
+Words: `at`
+
+Call: inflated_distrib(distrib = poisson_distrib(), at = c(zero = 0, 1))
+Class: invalid_value
+Words: `at` @@ name
+
+Call: inflated_distrib(distrib = poisson_distrib(), at = c(a = 0, a = 1))
+Class: conflict
+Words: `a` @@ twice
+
+Call: inflated_distrib(distrib = poisson_distrib(), at = c(0, 1), link_mass = probit_link())
+Class: invalid_value
+Words: `link_mass` @@ one point
+
+Call: adjusted_distrib(distrib = poisson_distrib(), link_mass = 'logit')
+Class: invalid_value
+Words: `link_mass`
+
+Call: laplace_model(response = y, distrib = inflated_distrib(distrib = poisson_distrib()), formula = list(mass[1] ~ 1))
+Class: unknown_name
+Words: `mass[1]` @@ `mass[0]`
+
+Call: mixture_distrib(distrib = poisson_distrib())
+Class: missing_argument
+Words: `components`
+
+Call: mixture_distrib(distrib = poisson_distrib(), components = 1)
+Class: invalid_value
+Words: `components` @@ 2
+
+Call: mixture_distrib(distrib = poisson_distrib(), components = 2.5)
+Class: invalid_value
+Words: `components` @@ whole
+
+Call: mixture_distrib(distrib = poisson_distrib(), components = 2, by = 'id')
+Class: invalid_value
+Words: `by` @@ column
+
+Call: mixture_distrib(distrib = poisson_distrib(), components = 2, by = f(id))
+Class: invalid_value
+Words: `by` @@ column
+
+Call: laplace_model(response = y, distrib = mixture_distrib(distrib = poisson_distrib(), components = 2), formula = list(mu[3] ~ 1))
+Class: unknown_name
+Words: `mu[3]` @@ `mu[1]`, `mu[2]`
+
+Call: laplace_model(response = y, distrib = mixture_distrib(distrib = poisson_distrib(), components = 2), formula = list(weight[2] ~ 1))
+Class: unknown_name
+Words: `weight[2]` @@ `weight[1]`
+
+Call: laplace_model(response = y, distrib = mixture_distrib(distrib = poisson_distrib(), components = 2), formula = list(mu ~ 1, mu ~ x))
+Class: conflict
+Words: `mu` has two equations
+
+Call: laplace_model(response = y, distrib = mixture_distrib(distrib = poisson_distrib(), components = 2), formula = list(mu[1] ~ 1, mu[ 1 ] ~ x))
+Class: conflict
+Words: `mu[1]` has two equations
+
+Call: laplace_model(response = y, distrib = mixture_distrib(distrib = poisson_distrib(), components = 2), formula = list(log(mu) ~ 1))
+Class: unknown_name
+Words: log(mu) @@ link_mu = log_link()
+
+Call: laplace_model(response = y, distrib = mixture_distrib(distrib = poisson_distrib(), components = 2), formula = list(mu[1, 2] ~ 1))
+Class: unknown_name
+Words: `mu[1, 2]`
+
+Call: laplace_model(response = y, distrib = fixed_distrib(distrib = mixture_distrib(distrib = poisson_distrib(), components = 2), values = c('mu[1]' = 1)), formula = list(mu[1] ~ 1))
+Class: conflict
+Words: `mu[1]` @@ held
+
+Call: laplace_model(response = y, distrib = fixed_distrib(distrib = mixture_distrib(distrib = poisson_distrib(), components = 2), values = c(mu = 1)), formula = list(mu ~ 1))
+Class: conflict
+Words: `mu` @@ held
+
+Call: fixed_distrib(distrib = mixture_distrib(distrib = poisson_distrib(), components = 2), values = c('mu[3]' = 1))
+Class: unknown_name
+Words: `mu[3]` @@ `mu[1]`
+
+Call: fixed_distrib(distrib = mixture_distrib(distrib = poisson_distrib(), components = 2), values = c('mu[' = 1))
+Class: unknown_name
+Words: `mu[`
+
+Call: fixed_distrib(distrib = mixture_distrib(distrib = poisson_distrib(), components = 2), values = c('mu[1]' = -1))
+Class: invalid_value
+Words: `mu[1]` @@ greater than 0
+
+Call: fixed_distrib(distrib = mixture_distrib(distrib = poisson_distrib(), components = 2), values = c(mu = 1, 'mu[1]' = 2))
+Class: conflict
+Words: `mu[1]` @@ already held
+
+Call: fixed_distrib(distrib = inflated_distrib(distrib = poisson_distrib()), values = c('mass[0]' = 1))
+Class: invalid_value
+Words: `mass[0]` @@ between 0 and 1
+
+Call: fixed_distrib(distrib = mixture_distrib(distrib = fixed_distrib(distrib = student_t1_distrib(), values = c(nu = 5)), components = 2), values = c(nu = 6))
+Class: conflict
+Words: `nu[1]` @@ already held
+
+Call: hidden_markov_distrib(distrib = gaussian1_distrib())
+Class: missing_argument
+Words: `states`
+
+Call: hidden_markov_distrib(distrib = gaussian1_distrib(), states = 1)
+Class: invalid_value
+Words: `states` @@ 2
+
+Call: hidden_markov_distrib(distrib = gaussian1_distrib(), states = 2, init = stationary_init())
+Class: not_available
+Words: stationary_init()
+
+Call: hidden_markov_distrib(distrib = gaussian1_distrib(), states = 2, init = given_init(value = 0))
+Class: invalid_value
+Words: `given_init()` @@ `gas()`
+
+Call: hidden_markov_distrib(distrib = gaussian1_distrib(), states = 2, init = estimated_init(formula = ~ x))
+Class: invalid_value
+Words: `estimated_init()` @@ equation
+
+Call: hidden_markov_distrib(distrib = gaussian1_distrib(), states = 2, init = 'uniform')
+Class: invalid_value
+Words: `init` @@ uniform_init()
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ gas(init = uniform_init())))
+Class: invalid_value
+Words: `uniform_init()` @@ `hidden_markov_distrib()`
+
+Call: laplace_model(response = y, distrib = hidden_markov_distrib(distrib = gaussian1_distrib(), states = 3), formula = list(transition[1, 1] ~ 1))
+Class: unknown_name
+Words: `transition[1, 1]` @@ `transition[1, 2]`
+
+Call: laplace_model(response = y, distrib = hidden_markov_distrib(distrib = gaussian1_distrib(), states = 3), formula = list(transition[1, ] ~ x, transition[, 3] ~ z))
+Class: conflict
+Words: `transition[1, 3]` @@ `transition[1, ]` @@ `transition[, 3]`
+
+Call: laplace_model(response = y, distrib = hidden_markov_distrib(distrib = gaussian1_distrib(), states = 3), formula = list(mu ~ 1, sigma ~ 1 + value_of(parameter = transition[1, 2])))
+Class: invalid_value
+Words: `transition[1, 2]` @@ predictor_of(
+
+Call: laplace_model(response = y, distrib = hidden_markov_distrib(distrib = gaussian1_distrib(), states = 3), formula = list(mu ~ 1, transition[1, 2] ~ 1 + predictor_of(parameter = mu)))
+Class: unknown_name
+Words: `mu`
+
+Call: laplace_model(response = y, distrib = hidden_markov_distrib(distrib = gaussian1_distrib(), states = 3), formula = list(mu ~ 1 + predictor_of(parameter = sigma), sigma[2] ~ 1 + predictor_of(parameter = mu[2])))
+Class: conflict
+Words: depends on itself @@ `mu[2]` @@ `sigma[2]`
+
+Call: laplace_model(response = c(a, b), distrib = ordinal_distrib(), formula = list(mu ~ 1))
+Class: invalid_value
+Words: `ordinal` @@ one response
+
+Call: laplace_model(response = c(a), distrib = gaussian1_distrib(), formula = list(mu ~ 1))
+Class: invalid_value
+Words: `response` @@ `response = a`
+
+Call: laplace_model(response = c(a, a), distrib = mvgaussian1_distrib(), formula = list(mu ~ 1))
+Class: conflict
+Words: `a` @@ twice
+
+Call: laplace_model(response = c(a, log(b)), distrib = mvgaussian1_distrib(), formula = list(mu ~ 1))
+Class: invalid_value
+Words: `response` @@ log(b)
+
+Call: laplace_model(response = c(a, exact_response(y = b)), distrib = mvgaussian1_distrib(), formula = list(mu ~ 1))
+Class: not_available
+Words: `exact_response()`
+
+Call: laplace_model(response = cbind(a, b), distrib = mvgaussian1_distrib(), formula = list(mu ~ 1))
+Class: invalid_value
+Words: `response` @@ c(a, b)
+
+Call: laplace_model(response = right_censored_response(time = t, event = e), distrib = mvgaussian1_distrib(), formula = list(mu ~ 1))
+Class: invalid_value
+Words: `mvgaussian1` @@ several responses
+
+Call: laplace_model(response = right_censored_response(time = t, event = e), distrib = ordinal_distrib(), formula = list(mu ~ 1))
+Class: invalid_value
+Words: `ordinal` @@ column
+
+Call: laplace_model(response = right_censored_response(time = t, event = e == 1), distrib = gaussian1_distrib(), formula = list(mu ~ 1))
+Class: invalid_value
+Words: `event` @@ column
+
+Call: laplace_model(response = right_censored_response(time = t, event = e, entry = 0), distrib = gaussian1_distrib(), formula = list(mu ~ 1))
+Class: invalid_value
+Words: `entry` @@ column
+
+Call: laplace_model(response = right_censored_response(time = t, status = e), distrib = gaussian1_distrib(), formula = list(mu ~ 1))
+Class: unknown_argument
+Words: `status` @@ `event`
+
+Call: laplace_model(response = interval_censored_response(lower = l), distrib = gaussian1_distrib(), formula = list(mu ~ 1))
+Class: missing_argument
+Words: `upper`
+
+Call: laplace_model(response = exact_response(), distrib = gaussian1_distrib(), formula = list(mu ~ 1))
+Class: missing_argument
+Words: `y`
+
+Call: laplace_model(response = box_cox_response(y = d, exponent = 'a'), distrib = gaussian1_distrib(), formula = list(mu ~ 1))
+Class: invalid_value
+Words: `exponent`
+
+Call: laplace_model(response = box_cox_response(y = d, exponent = 0.5), distrib = gaussian1_distrib(), formula = list(mu ~ 1, exponent ~ 1))
+Class: conflict
+Words: `exponent` @@ held
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1, exponent ~ 1))
+Class: unknown_name
+Words: `exponent`
+
+Call: laplace_model(response = left_response(time = t), distrib = gaussian1_distrib(), formula = list(mu ~ 1))
+Class: invalid_value
+Words: `response` @@ right_censored_response()
+
+Call: laplace_model(response = c(a, b), distrib = mvgaussian1_distrib(), formula = list(mu[c] ~ 1))
+Class: unknown_name
+Words: `mu[c]` @@ `mu[a]`
+
+Call: laplace_model(response = c(a, b), distrib = mvgaussian1_distrib(), formula = list(sigma ~ 1))
+Class: unknown_name
+Words: `sigma` @@ `sd`
+
+Call: laplace_model(response = c(a, b), distrib = mvgaussian1_distrib(), formula = list(correlation[1] ~ 1))
+Class: unknown_name
+Words: `correlation[1]` @@ `correlation`
+
+Call: laplace_model(response = c(a, b), distrib = mvgaussian1_distrib(covariance = factor_matrix(factors = 3)), formula = list(mu ~ 1))
+Class: invalid_value
+Words: `factors` @@ 3 @@ 2
+
+Call: factor_matrix(factors = 0)
+Class: invalid_value
+Words: `factors`
+
+Call: factor_matrix()
+Class: missing_argument
+Words: `factors`
+
+Call: mvgaussian1_distrib(correlation = factor_matrix(factors = 2))
+Class: invalid_value
+Words: `correlation` @@ `factor_matrix()`
+
+Call: mvgaussian1_distrib(covariance = unstructured_matrix(), link_sd = log_link())
+Class: invalid_value
+Words: `link_sd` @@ `unstructured_matrix()`
+
+Call: mvgaussian1_distrib(link_mu = list(log_link()))
+Class: invalid_value
+Words: `link_mu` @@ name
+
+Call: mvgaussian1_distrib(link_mu = list(a = 'log'))
+Class: invalid_value
+Words: `a` @@ log_link()
+
+Call: laplace_model(response = c(a, b), distrib = mvgaussian1_distrib(link_mu = list(z = log_link())), formula = list(mu ~ 1))
+Class: unknown_name
+Words: `z` @@ `a`, `b` @@ `link_mu`
+
+Call: laplace_model(response = c(a, b), distrib = mvgaussian2_distrib(precision = random_walk_matrix()), formula = list(mu ~ 1))
+Class: invalid_value
+Words: `random_walk_matrix()` @@ coefficients
+
+Call: graph_matrix(edges = c('a', 'b'))
+Class: invalid_value
+Words: `edges` @@ list(c(
+
+Call: graph_matrix(edges = list(c('a', 'b', 'c')))
+Class: invalid_value
+Words: `edges` @@ two
+
+Call: graph_matrix(edges = list(c('a', 'a')))
+Class: invalid_value
+Words: `edges` @@ `a`
+
+Call: graph_matrix(edges = list(c('a', 'b'), c('b', 'a')))
+Class: conflict
+Words: `a` @@ `b` @@ twice
+
+Call: graph_matrix(edges = list(c('a', 'b')), zeros_in_inverse = 1)
+Class: invalid_value
+Words: `zeros_in_inverse`
+
+Call: laplace_model(response = c(a, b), distrib = mvgaussian1_distrib(correlation = graph_matrix(edges = list(c('a', 'z')))), formula = list(mu ~ 1))
+Class: unknown_name
+Words: `z` @@ `a`, `b`
+
+Call: mvpowerexp2_distrib()
+Class: missing_argument
+Words: `precision`
+
+Call: fixed_distrib(distrib = mvpowerexp1_distrib(), values = c(beta = -1))
+Class: invalid_value
+Words: `beta` @@ greater than 0
+
+Call: fixed_distrib(distrib = mvpowerexp1_distrib(), values = c(sd = 1))
+Class: invalid_value
+Words: `sd` @@ cannot be held
+
+Call: fixed_distrib(distrib = ordinal_distrib(), values = c(mu = 1))
+Class: invalid_value
+Words: `mu` @@ cannot be held
+
+Call: laplace_model(response = c(a, b, c), distrib = multinomial_distrib(reference = c), formula = list(mu[c] ~ 1))
+Class: invalid_value
+Words: `mu[c]` @@ reference
+
+Call: laplace_model(response = c(a, b), distrib = multinomial_distrib(reference = c), formula = list(mu ~ 1))
+Class: unknown_name
+Words: `c` @@ `a`, `b` @@ `reference`
+
+Call: multinomial_distrib(reference = 'c')
+Class: invalid_value
+Words: `reference` @@ column
+
+Call: laplace_model(response = y, distrib = multinomial_distrib(reference = c), formula = list(mu ~ 1))
+Class: invalid_value
+Words: `multinomial` @@ several responses
+
+Call: laplace_model(response = c(a, b, c), distrib = multinomial_distrib(reference = c), formula = list(mu[a] ~ 1 + value_of(parameter = mu[b]), mu[b] ~ 1))
+Class: invalid_value
+Words: `mu[b]` @@ predictor_of(
+
+Call: dirichlet_distrib(link_phi = 1)
+Class: invalid_value
+Words: `link_phi`
+
+Call: ordinal_distrib(ordlink = logit_link())
+Class: invalid_value
+Words: `ordlink` @@ cumulative_ordlink()
+
+Call: ordinal_distrib(ordlink = cumulative_ordlink)
+Class: invalid_value
+Words: `ordlink` @@ parentheses
+
+Call: cumulative_ordlink(link = log_link())
+Class: invalid_value
+Words: `link` @@ log link @@ logit_link()
+
+Call: ordinal_distrib(parallel = 1)
+Class: invalid_value
+Words: `parallel` @@ TRUE
+
+Call: ordinal_distrib(parallel = y ~ x)
+Class: invalid_value
+Words: `parallel` @@ one-sided
+
+Call: ordinal_distrib(parallel = ~ s(x))
+Class: invalid_value
+Words: `parallel` @@ s(x)
+
+Call: ordinal_distrib(reverse = NA)
+Class: invalid_value
+Words: `reverse`
+
+Call: laplace_model(response = y, distrib = ordinal_distrib(parallel = ~ z), formula = list(mu ~ 1 + x))
+Class: unknown_name
+Words: `z` @@ `x` @@ `parallel`
+
+Call: laplace_model(response = y, distrib = ordinal_distrib(), formula = list(mu[0] ~ 1))
+Class: unknown_name
+Words: `mu[0]`
+
+Call: laplace_model(response = y, distrib = ordinal_distrib(), formula = list(threshold ~ 1))
+Class: unknown_name
+Words: `threshold` @@ `mu`
+
+Call: laplace_model(response = c(a, b, c), distrib = gaussian_copula(margins = list(gaussian1_distrib(), gamma1_distrib())), formula = list(mu ~ 1))
+Class: invalid_value
+Words: 2 @@ 3 @@ `margins`
+
+Call: laplace_model(response = y, distrib = gaussian_copula(margins = list(gaussian1_distrib(), gamma1_distrib())), formula = list(mu ~ 1))
+Class: invalid_value
+Words: `gaussian_copula` @@ several responses
+
+Call: laplace_model(response = c(a, b), distrib = gaussian_copula(), formula = list(mu ~ 1))
+Class: missing_argument
+Words: `margins`
+
+Call: laplace_model(response = c(a, b), distrib = gaussian_copula(margins = list(b = gaussian1_distrib(), a = gaussian1_distrib())), formula = list(mu ~ 1))
+Class: conflict
+Words: `margins` @@ `b`, `a` @@ `a`, `b`
+
+Call: gaussian_copula(margins = list(gaussian1_distrib(), mvgaussian1_distrib()))
+Class: invalid_value
+Words: `margins` @@ `mvgaussian1`
+
+Call: gaussian_copula(margins = list(gaussian1_distrib(), 'gamma'))
+Class: invalid_value
+Words: `margins` @@ gaussian1_distrib()
+
+Call: gaussian_copula(margins = gaussian1_distrib())
+Class: invalid_value
+Words: `margins` @@ list(
+
+Call: gaussian_copula(margins = list(gaussian1_distrib(), mixture_distrib(distrib = poisson_distrib(), components = 2)))
+Class: not_available
+Words: `mixture_distrib()`
+
+Call: gaussian_copula(margins = list(gaussian1_distrib(), adjusted_distrib(distrib = gamma1_distrib())))
+Class: not_available
+Words: `adjusted_distrib()`
+
+Call: laplace_model(response = c(a, b), distrib = gaussian_copula(margins = list(gaussian1_distrib(), gamma1_distrib())), formula = list(mu ~ 1, correlation ~ 1 + x))
+Class: unknown_name
+Words: `correlation` @@ `subformulas` @@ gaussian_copula(
+
+Call: laplace_model(response = c(a, b), distrib = gaussian_copula(margins = list(gaussian1_distrib(), gamma1_distrib())), formula = list(phi[a] ~ 1))
+Class: unknown_name
+Words: `phi[a]` @@ `phi[b]`
+
+Call: laplace_model(response = c(a, b), distrib = gaussian_copula(margins = list(gaussian1_distrib(), gaussian1_distrib()), subformulas = list(mu ~ 1)), formula = list(mu ~ 1))
+Class: unknown_name
+Words: `mu` @@ `correlation` @@ copula
+
+Call: laplace_model(response = c(a, b), distrib = gaussian_copula(margins = list(gaussian1_distrib(), gaussian1_distrib()), subformulas = list(correlation ~ gas())), formula = list(mu ~ 1))
+Class: invalid_value
+Words: `gas()` @@ `correlation`
+
+Call: laplace_model(response = c(a, b), distrib = gaussian_copula(margins = list(gaussian1_distrib(), gaussian1_distrib()), subformulas = list(correlation ~ predictor_of(parameter = nu))), formula = list(mu ~ 1))
+Class: unknown_name
+Words: `nu` @@ `mu[a]`
+
+Call: laplace_model(response = c(a, b), distrib = fixed_distrib(distrib = student_t_copula(margins = list(gaussian1_distrib(), gaussian1_distrib()), subformulas = list(nu ~ x)), values = c(nu = 5)), formula = list(mu ~ 1))
+Class: conflict
+Words: `nu` @@ held
+
+Call: fixed_distrib(distrib = gaussian_copula(margins = list(gaussian1_distrib(), gamma1_distrib())), values = c(nu = 5))
+Class: unknown_name
+Words: `nu`
+
+Call: fixed_distrib(distrib = student_t_copula(), values = c(correlation = 0))
+Class: invalid_value
+Words: `correlation` @@ cannot be held
+
+Call: joint_random(block = 'u', distrib = gaussian_copula(margins = list(gaussian1_distrib(), gamma1_distrib())))
+Class: invalid_value
+Words: `margins` @@ distribs of the terms
+
+Call: joint_random(block = 'u', distrib = fixed_distrib(distrib = student_t_copula(), values = c(nu = 5)))
+Class: invalid_value
+Words: `hyper`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | id, distrib = truncated_distrib(distrib = gaussian1_distrib(), lower = 0))))
+Class: not_available
+Words: `truncated` @@ effect
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | id, distrib = dirichlet_distrib())))
+Class: not_available
+Words: `dirichlet` @@ effect
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ penalized(X, distrib = ordinal_distrib())))
+Class: not_available
+Words: `ordinal` @@ coefficient
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 + x | id, distrib = mvpowerexp1_distrib())))
+Class: not_available
+Words: `mvpowerexp1`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 + x | id, distrib = mvgaussian1_distrib(covariance = factor_matrix(factors = 1)))))
+Class: not_available
+Words: `factor_matrix()`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 + x | id, distrib = mvgaussian1_distrib(link_sd = list(x = log_link())))))
+Class: invalid_value
+Words: `link_sd` @@ one link
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ penalized(X, distrib = mvgaussian2_distrib(precision = diagonal_matrix()))))
+Class: not_available
+Words: `diagonal_matrix()`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x + weight + s(z) + random(1 | id), sigma ~ 1 + x + s(z, smoother = bspline_smooth(k = 20)) + random(1 | school)), shared = c("mu:x", "sigma:x"))
+Class: invalid_value
+Words: `shared` @@ list(c("mu:x", "sigma:x"))
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x + weight + s(z) + random(1 | id), sigma ~ 1 + x + s(z, smoother = bspline_smooth(k = 20)) + random(1 | school)), shared = list(1, 2))
+Class: invalid_value
+Words: `shared` @@ names
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x + weight + s(z) + random(1 | id), sigma ~ 1 + x + s(z, smoother = bspline_smooth(k = 20)) + random(1 | school)), shared = list(character(0)))
+Class: invalid_value
+Words: `shared`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x + weight + s(z) + random(1 | id), sigma ~ 1 + x + s(z, smoother = bspline_smooth(k = 20)) + random(1 | school)), fixed = 1)
+Class: invalid_value
+Words: `fixed` @@ name
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x + weight + s(z) + random(1 | id), sigma ~ 1 + x + s(z, smoother = bspline_smooth(k = 20)) + random(1 | school)), fixed = c("mu:x" = NA_real_))
+Class: invalid_value
+Words: `mu:x`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x + weight + s(z) + random(1 | id), sigma ~ 1 + x + s(z, smoother = bspline_smooth(k = 20)) + random(1 | school)), fixed = c("mu:weigth" = 1))
+Class: unknown_name
+Words: `mu:weigth` @@ Did you mean `mu:weight`?
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x + weight + s(z) + random(1 | id), sigma ~ 1 + x + s(z, smoother = bspline_smooth(k = 20)) + random(1 | school)), shared = list(c("mu:x", "tau:x")))
+Class: unknown_name
+Words: `tau:x` @@ coefficient_names(
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x + weight + s(z) + random(1 | id), sigma ~ 1 + x + s(z, smoother = bspline_smooth(k = 20)) + random(1 | school)), fixed = c("mu:s(z)" = 1))
+Class: invalid_value
+Words: `mu:s(z)` @@ a whole term @@ `mu:s(z):lambda`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x), fixed = c(sigma = 1))
+Class: invalid_value
+Words: `sigma` @@ a whole equation @@ fixed_distrib( @@ `sigma:(Intercept)`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x + weight + s(z) + random(1 | id), sigma ~ 1 + x + s(z, smoother = bspline_smooth(k = 20)) + random(1 | school)), fixed = c(mu = 1))
+Class: invalid_value
+Words: `mu` @@ a whole equation @@ `mu:(Intercept)`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + random(1 + a + b | id)), fixed = c("mu:random(1 + a + b | id):correlation[1]" = 0))
+Class: invalid_value
+Words: correlation[1] @@ cannot be held alone
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + random(1 + a + b | id) + random(1 + a + b | g)), shared = list(c("mu:random(1 + a + b | id):correlation", "mu:random(1 + a + b | g):correlation")))
+Class: invalid_value
+Words: correlation[1] @@ the whole term
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x + weight + s(z) + random(1 | id), sigma ~ 1 + x + s(z, smoother = bspline_smooth(k = 20)) + random(1 | school)), fixed = c("mu:s(z):lambda" = -1))
+Class: invalid_value
+Words: `mu:s(z):lambda` @@ greater than 0
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + s(z, hyper = c(lambda = 2))), fixed = c("mu:s(z):lambda" = 3))
+Class: conflict
+Words: `mu:s(z):lambda` @@ already held
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + random(1 | h, subformulas = list(sigma ~ 1 + x))), fixed = c("mu:random(1 | h):sigma" = 3))
+Class: invalid_value
+Words: a whole equation @@ `mu:random(1 | h):sigma:(Intercept)`
+
+Call: laplace_model(response = y, distrib = fixed_distrib(distrib = student_t1_distrib(), values = c(nu = 4)), formula = list(mu ~ 1 + x), fixed = c(nu = 5))
+Class: conflict
+Words: `nu` @@ held in the distrib
+
+Call: laplace_model(response = y, distrib = mixture_distrib(distrib = gaussian1_distrib(), components = 2), formula = list(mu ~ 1 + x), fixed = c("mu:x" = 1, "mu[1]:x" = 2))
+Class: conflict
+Words: `mu[1]:x` @@ held twice
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x + weight + s(z) + random(1 | id), sigma ~ 1 + x + s(z, smoother = bspline_smooth(k = 20)) + random(1 | school)), shared = list(c("mu:x", "sigma:s(z)")))
+Class: invalid_value
+Words: `mu:x` @@ a coefficient @@ `sigma:s(z)` @@ a whole term
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x + weight + s(z) + random(1 | id), sigma ~ 1 + x + s(z, smoother = bspline_smooth(k = 20)) + random(1 | school)), shared = list(c("mu:s(z)", "sigma:s(z)")))
+Class: invalid_value
+Words: `mu:s(z)` @@ `sigma:s(z)` @@ k = 10 @@ k = 20
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x + weight + s(z) + random(1 | id), sigma ~ 1 + x + s(z, smoother = bspline_smooth(k = 20)) + random(1 | school)), shared = list(c("mu:random(1 | id)", "sigma:random(1 | school)")))
+Class: invalid_value
+Words: random(1 | id) @@ random(1 | school) @@ different
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x + weight + s(z) + random(1 | id), sigma ~ 1 + x + s(z, smoother = bspline_smooth(k = 20)) + random(1 | school)), shared = list(c("mu:s(z):lambda", "mu:random(1 | id):sigma")))
+Class: invalid_value
+Words: `mu:s(z):lambda` @@ `lambda` @@ `sigma`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + random(1 | id) + random(1 | g, distrib = gaussian1_distrib(link_sigma = sqrt_link()))), shared = list(c("mu:random(1 | id):sigma", "mu:random(1 | g):sigma")))
+Class: invalid_value
+Words: log link @@ sqrt link
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x + weight + s(z) + random(1 | id), sigma ~ 1 + x + s(z, smoother = bspline_smooth(k = 20)) + random(1 | school)), shared = list(c("mu", "sigma")))
+Class: invalid_value
+Words: `mu` @@ `sigma` @@ different
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + gas(), sigma ~ 1 + gas()), shared = list(c("mu", "sigma")))
+Class: invalid_value
+Words: `gas()`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + gas(), sigma ~ 1 + gas()), shared = list(c("mu:gas()", "sigma:gas()")))
+Class: invalid_value
+Words: `gas()`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x + weight + s(z) + random(1 | id), sigma ~ 1 + x + s(z, smoother = bspline_smooth(k = 20)) + random(1 | school)), shared = list("mu:x"))
+Class: invalid_value
+Words: `mu:x` @@ one quantity only
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x + weight + s(z) + random(1 | id), sigma ~ 1 + x + s(z, smoother = bspline_smooth(k = 20)) + random(1 | school)), shared = list(c("mu:x", "sigma:x"), c("mu:x", "mu:weight")))
+Class: conflict
+Words: `mu:x` @@ two vectors
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x + weight + s(z) + random(1 | id), sigma ~ 1 + x + s(z, smoother = bspline_smooth(k = 20)) + random(1 | school)), shared = list(c("mu:x", "sigma:x")), fixed = c("mu:x" = 1, "sigma:x" = 2))
+Class: conflict
+Words: `mu:x` @@ `sigma:x` @@ two values
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + s(x, hyper = c(lambda = 1)) + s(z, hyper = c(lambda = 2))), shared = list(c("mu:s(x):lambda", "mu:s(z):lambda")))
+Class: conflict
+Words: two values
+
+Call: laplace_model(response = y, distrib = ordinal_distrib(), formula = list(mu ~ 1 + age), fixed = c("mu:(Intercept)" = 0))
+Class: invalid_value
+Words: `mu:(Intercept)` @@ one value for each comparison
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + s(x) + s(z, label = "s(x):lambda")), shared = NULL)
+Class: conflict
+Words: `mu:s(x):lambda` @@ `label`
+
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x + weight + s(z) + random(1 | id), sigma ~ 1 + x + s(z, smoother = bspline_smooth(k = 20)) + random(1 | school)), fixed = c("mu:lasso(X)" = 1))
+Class: unknown_name
+Words: `mu:lasso(X)`
+
+Call: coefficient_names()
+Class: missing_argument
+Words: `model`
+
+Call: coefficient_names(model = 1)
+Class: invalid_value
+Words: `model`
+
+Call: coefficient_names(model = laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1)), data = data.frame(y = c(1, NA)))
+Class: missing_value
+Words: `y`: 1 row (2)
+
+Call: update(laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1)), formla = list(mu ~ x))
+Class: unknown_argument
+Words: `formla` @@ `formula`
+
+Call: update(laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1)), formula = mu ~ x)
+Class: invalid_value
+Words: `formula` @@ list
+
+Call: update(laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1)), formula = list(mu ~ . + x))
+Class: invalid_value
+Words: `.`
+
+Call: update(laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x), fixed = c("mu:x" = 1)), formula = list(mu ~ 1 + z))
+Class: unknown_name
+Words: `mu:x` @@ `fixed`
+
+Call: laplace_model(response = y, distrib = ordinal_distrib(), formula = list(mu ~ 1 + x, mu[2] ~ 1 + predictor_of(mu)))
+Class: invalid_value
+Words: cannot read `mu` @@ `mu[2]`
+
+Call: ml(information = "expected")
+Class: invalid_value
+Words: `information` @@ observed_info()
+
+Call: ml(information = expected_info)
+Class: invalid_value
+Words: parentheses @@ `information`
+
+Call: reml(information = auto_info())
+Class: invalid_value
+Words: `reml()` @@ `auto_info()` @@ `observed_info()`
+
+Call: aic(k = 0)
+Class: invalid_value
+Words: `k` @@ greater than 0
+
+Call: bic(observations = 0)
+Class: invalid_value
+Words: `observations`
+
+Call: cv(nfolds = 1)
+Class: invalid_value
+Words: `nfolds` @@ at least 2
+
+Call: cv(nfolds = 5, by = "clinic")
+Class: invalid_value
+Words: `by`
+
+Call: cv(nfold = 5)
+Class: unknown_argument
+Words: `nfold` @@ `nfolds`
+
+Call: cpu_device(threads = 0)
+Class: invalid_value
+Words: `threads` @@ at least 1
+
+Call: laplace_control(inner_tol = 1e-8)
+Class: unknown_argument
+Words: `inner_tol` @@ `inner_tolerance`
+
+Call: laplace_control(inner_tolerance = 0)
+Class: invalid_value
+Words: `inner_tolerance` @@ greater than 0
+
+Call: laplace_control(orthant_limit = 5)
+Class: invalid_value
+Words: `orthant_limit` @@ between 0 and 4
+
+Call: laplace_control(cubic_correction = "yes")
+Class: invalid_value
+Words: `cubic_correction` @@ TRUE or FALSE
+
+Call: laplace_control(max_iterations = 0)
+Class: invalid_value
+Words: `max_iterations` @@ at least 1
+
+Call: laplace_control(keep_data = NA)
+Class: invalid_value
+Words: `keep_data` @@ TRUE or FALSE
+
+Call: laplace_control(progress = TRUE)
+Class: invalid_value
+Words: `progress` @@ function
+
+Call: laplace_control(inner_information = "auto")
+Class: invalid_value
+Words: `inner_information` @@ `auto_info()`

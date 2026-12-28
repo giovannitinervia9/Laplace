@@ -1,0 +1,28 @@
+laplace_model(response = weight,
+              distrib  = gaussian1_distrib(),
+              formula  = list(
+                mu ~ 0 + nl(fn = gompertz(t = age),
+                            subformulas = list(A  ~ 1 + lasso(G, lambda = 0.05) + random(1 | animal),
+                                               xm ~ 1 + s(temperature, smoother = bspline_smooth(k = 8)),
+                                               s  ~ 1)),
+                sigma ~ 1 + s(age, smoother = bspline_smooth(k = 6))))
+#----
+Laplace model of `weight`, gaussian1 distrib
+
+mu ~ 0 + nl(gompertz), identity link
+  nl(gompertz): gompertz(t = age)
+    A ~ 1 + lasso(G) + random(1 | animal), identity link
+      lasso(G): laplace2 distrib, standardized columns
+        mu = 0
+        lambda = 0.05
+      random(1 | animal): gaussian1 distrib
+        mu = 0
+        sigma ~ 1, log link
+    xm ~ 1 + s(temperature), identity link
+      s(temperature): bspline_smooth(k = 8, degree = 3, order = 2)
+        lambda ~ 1
+    s ~ 1, log link
+
+sigma ~ 1 + s(age), log link
+  s(age): bspline_smooth(k = 6, degree = 3, order = 2)
+    lambda ~ 1

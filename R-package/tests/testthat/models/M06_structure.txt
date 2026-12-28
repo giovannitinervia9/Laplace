@@ -1,0 +1,19 @@
+laplace_model(response = score,
+              distrib  = gaussian1_distrib(),
+              formula  = list(
+                mu ~ 1 + Machine +
+                     random(0 + Machine | Worker,
+                            distrib = mvgaussian1_distrib(
+                              covariance = common_scale_matrix(
+                                correlation = compound_symmetry_matrix())))))
+#----
+Laplace model of `score`, gaussian1 distrib
+
+mu ~ 1 + Machine + random(0 + Machine | Worker), identity link
+  random(0 + Machine | Worker): mvgaussian1 distrib,
+      common_scale_matrix(correlation = compound_symmetry_matrix())
+    mu = 0
+    sd ~ 1, log link
+    correlation ~ 1, link bounded between -1/(columns - 1) and 1
+
+sigma ~ 1, log link

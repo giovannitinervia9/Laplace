@@ -1,0 +1,10 @@
+laplace_model(response = y, distrib = mixture_distrib(distrib = gaussian1_distrib(), components = 2),
+              formula = list(mu ~ 1 + x + s(age)),
+              shared = list("sigma", "mu:x", "mu:s(age):lambda"))
+#----
+{"format":1,"response":{"columns":["y"],"distrib":{"name":"gaussian1","components":{"kind":"mixture","count":2}}},
+ "parameters":{
+  "mu":{"per_component":true,"terms":[{"kind":"intercept"},{"kind":"value","value":"mu[1]:x"},
+    {"kind":"smooth","column":"age","basis":"bspline","dimension":10,"hyper":{"lambda":{"state":"estimate","shared":"mu[1]:s(age):lambda"}}}]},
+  "sigma":{"terms":[{"kind":"value","value":"sigma[1]"}]}},
+ "values":{"mu[1]:x":[{"kind":"linear","columns":["x"]}],"sigma[1]":[{"kind":"intercept"}]}}

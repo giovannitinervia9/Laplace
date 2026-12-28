@@ -1,0 +1,28 @@
+laplace_model(response = cost,
+              distrib  = gamma1_distrib(),
+              formula  = list(
+                mu  ~ 1 + sex +
+                          s(age, smoother = bspline_smooth(k = 20, degree = 3, order = 2),
+                                by = sex, shared_hyper = FALSE) +
+                          s(day, smoother = cyclic_smooth(k = 12, period = 365)) +
+                          te(lon, lat, smooths = bspline_smooth(k = 8), anisotropic = TRUE) +
+                          s(age, smoother = pspline_smooth(k = 10, diff = 2), by = bmi),
+                phi ~ 1 + s(age, smoother = bspline_smooth(k = 10))))
+#----
+Laplace model of `cost`, gamma1 distrib
+
+mu ~ 1 + sex + s(age, by = sex) + s(day) + te(lon, lat) + s(age, by = bmi), log
+    link
+  s(age, by = sex): bspline_smooth(k = 20, degree = 3, order = 2)
+    lambda ~ 1, one for each level if `sex` is a factor
+  s(day): cyclic_smooth(k = 12, degree = 3, order = 2, period = 365)
+    lambda ~ 1
+  te(lon, lat): bspline_smooth(k = 8, degree = 3, order = 2) for each variable
+    lambda[lon] ~ 1
+    lambda[lat] ~ 1
+  s(age, by = bmi): pspline_smooth(k = 10, degree = 3, diff = 2)
+    lambda ~ 1, one for each level if `bmi` is a factor
+
+phi ~ 1 + s(age), log link
+  s(age): bspline_smooth(k = 10, degree = 3, order = 2)
+    lambda ~ 1

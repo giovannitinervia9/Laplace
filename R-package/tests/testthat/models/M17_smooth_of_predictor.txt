@@ -1,0 +1,15 @@
+laplace_model(response = y,
+              distrib  = gaussian1_distrib(),
+              formula  = list(
+                mu    ~ 1 + dose,
+                sigma ~ 1 + s(predictor_of(parameter = mu),
+                              smoother = bspline_smooth(k = 8, lower = 0, upper = 10))))
+#----
+Laplace model of `y`, gaussian1 distrib
+
+mu ~ 1 + dose, identity link
+
+sigma ~ 1 + s(predictor_of(mu)), log link
+  s(predictor_of(mu)): bspline_smooth(k = 8, degree = 3, order = 2, lower = 0,
+      upper = 10)
+    lambda ~ 1

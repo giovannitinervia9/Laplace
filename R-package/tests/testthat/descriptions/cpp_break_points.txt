@@ -1,0 +1,15 @@
+# R names the coordinates and numbers the break-points; the slope before the break-point is the `linear = TRUE` of the term
+laplace_model(response = y, distrib = gaussian1_distrib(),
+              formula = list(mu ~ 1 + random(1 | id, block = "subject") +
+                                  seg(t, subformulas = list(psi ~ 1 + random(1 | id, block = "subject"),
+                                                            gamma ~ 1 + random(1 | id, block = "subject")))),
+              blocks = joint_random(block = "subject", distrib = mvgaussian1_distrib()))
+#----
+{"format":1,"response":{"columns":["y"],"distrib":{"name":"gaussian1"}},
+ "parameters":{"mu":{"terms":[{"kind":"intercept"},{"kind":"linear","columns":["t"]},
+  {"kind":"block_coordinate","block":"subject","coordinate":"mu:(Intercept)"},
+  {"kind":"break_point","column":"t","change":"slope","count":1,
+   "positions":{"1":[{"kind":"intercept"},{"kind":"block_coordinate","block":"subject","coordinate":"mu:seg(t):psi[1]:(Intercept)"}]},
+   "changes":{"1":[{"kind":"intercept"},{"kind":"block_coordinate","block":"subject","coordinate":"mu:seg(t):gamma[1]:(Intercept)"}]}}]}},
+ "blocks":{"subject":{"by":"id","coordinates":[{"name":"mu:(Intercept)"},{"name":"mu:seg(t):psi[1]:(Intercept)"},{"name":"mu:seg(t):gamma[1]:(Intercept)"}],
+  "law":{"name":"mvgaussian","structure":{"name":"scaled","correlation":{"name":"unstructured_correlation"}}}}}}

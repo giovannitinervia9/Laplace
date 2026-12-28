@@ -1,0 +1,15 @@
+laplace_model(response = y, distrib = gaussian1_distrib(link_sigma = sqrt_link()),
+              formula = list(mu ~ 1 + s(age, smoother = pspline_smooth(k = 12, diff = 1, lower = 0, upper = 100), by = sex, shared_hyper = TRUE) +
+                                      s(month, smoother = fourier_smooth(k = 5, period = 12), by = sex, hyper = c(lambda = 2)) +
+                                      te(lon, lat, smooths = list(bspline_smooth(k = 6), legendre_smooth(k = 4, order = 1)), hyper = c("lambda[lat]" = 0.5)) +
+                                      te(u, v, smooths = cyclic_smooth(k = 7, period = 1, origin = 0.5), anisotropic = FALSE)))
+#----
+{"format":1,"response":{"columns":["y"],"distrib":{"name":"gaussian1"}},
+ "parameters":{"mu":{"terms":[{"kind":"intercept"},
+   {"kind":"smooth","column":"age","basis":"bspline","dimension":12,"penalty":{"kind":"difference","order":1},"range":[0,100],"by":"sex","common_to_levels":true},
+   {"kind":"smooth","column":"month","basis":"fourier","dimension":5,"period":12,"by":"sex","hyper":{"lambda":{"state":"hold","value":2}}},
+   {"kind":"tensor_smooth","columns":["lon","lat"],"margins":[{"basis":"bspline","dimension":6},{"basis":"legendre","dimension":4,"penalty":{"kind":"derivative","order":1}}],
+    "hyper":{"lambda[2]":{"state":"hold","value":0.5}}},
+   {"kind":"tensor_smooth","columns":["u","v"],"margins":[{"basis":"cyclic","dimension":7,"period":1,"origin":0.5},{"basis":"cyclic","dimension":7,"period":1,"origin":0.5}],
+    "common_to_margins":true}]},
+  "sigma":{"link":{"name":"sqrt"},"terms":[{"kind":"intercept"}]}}}

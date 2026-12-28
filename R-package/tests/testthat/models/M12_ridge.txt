@@ -1,0 +1,12 @@
+laplace_model(response = lrate,
+              distrib  = gaussian1_distrib(),
+              formula  = list(mu ~ 1 + ridge(X)))
+#----
+Laplace model of `lrate`, gaussian1 distrib
+
+mu ~ 1 + ridge(X), identity link
+  ridge(X): gaussian1 distrib, standardized columns
+    mu = 0
+    sigma ~ 1, log link
+
+sigma ~ 1, log link

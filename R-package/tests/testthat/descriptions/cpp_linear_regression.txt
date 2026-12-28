@@ -1,0 +1,29 @@
+laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x1 + x2))
+#----
+{
+  "format": 1,
+  "response": {
+    "columns": [
+      "y"
+    ],
+    "distrib": {
+      "name": "gaussian1"
+    }
+  },
+  "parameters": {
+    "mu": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "linear",
+          "columns": [
+            "x1",
+            "x2"
+          ]
+        }
+      ]
+    }
+  }
+}

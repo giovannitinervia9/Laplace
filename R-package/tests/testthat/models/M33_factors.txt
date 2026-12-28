@@ -1,0 +1,21 @@
+laplace_model(response = c(a, b, c),
+              distrib  = mvgaussian1_distrib(covariance = factor_matrix(factors = 2)),
+              formula  = list(mu           ~ 1,
+                              loading[, 1] ~ 1 + x,
+                              unique_sd[b] ~ 1 + x))
+#----
+Laplace model of `a`, `b`, `c`, mvgaussian1 distrib, factor_matrix(factors = 2)
+
+mu[a] ~ 1, identity link
+mu[b] ~ 1, identity link
+mu[c] ~ 1, identity link
+
+loading[a, 1] ~ 1 + x, log link
+loading[b, 1] ~ 1 + x, identity link
+loading[b, 2] ~ 1, log link
+loading[c, 1] ~ 1 + x, identity link
+loading[c, 2] ~ 1, identity link
+
+unique_sd[a] ~ 1, log link
+unique_sd[b] ~ 1 + x, log link
+unique_sd[c] ~ 1, log link

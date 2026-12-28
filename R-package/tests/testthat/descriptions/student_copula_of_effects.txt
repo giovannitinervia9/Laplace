@@ -1,0 +1,19 @@
+laplace_model(response = stay, distrib = gamma1_distrib(),
+              formula  = list(mu  ~ 1 + random(1 + x | hospital, block = "u"),
+                              phi ~ 1 + random(1 | hospital, block = "u")),
+              blocks   = joint_random(block = "u", distrib = student_t_copula(correlation = compound_symmetry_matrix())),
+              shared   = list(c("mu:random(1 + x | hospital):sigma[x]", "phi:random(1 | hospital):sigma")),
+              fixed    = c("u:nu" = 5))
+#----
+{"format":1,"response":{"columns":["stay"],"distrib":{"name":"gamma1"}},
+ "parameters":{
+  "mu":{"terms":[{"kind":"intercept"},{"kind":"block_coordinate","block":"u","coordinate":"mu:(Intercept)"},{"kind":"block_coordinate","block":"u","coordinate":"mu:x","multipliers":["x"]}]},
+  "phi":{"terms":[{"kind":"intercept"},{"kind":"block_coordinate","block":"u","coordinate":"phi:(Intercept)"}]}},
+ "blocks":{"u":{"by":"hospital","coordinates":[
+   {"name":"mu:(Intercept)","law":{"name":"gaussian1","parameters":{"mu":{"state":"hold","value":0}}}},
+   {"name":"mu:x","law":{"name":"gaussian1","parameters":{"mu":{"state":"hold","value":0}}}},
+   {"name":"phi:(Intercept)","law":{"name":"gaussian1","parameters":{"mu":{"state":"hold","value":0}}}}],
+  "coupling":{"name":"student","correlation":{"name":"compound_symmetry_correlation"}},
+  "hyper":{"mu:x.sigma":{"state":"estimate","shared":"mu:random(1 + x | hospital):sigma[x]"},
+           "phi:(Intercept).sigma":{"state":"estimate","shared":"mu:random(1 + x | hospital):sigma[x]"},
+           "nu":{"state":"hold","value":5}}}}}

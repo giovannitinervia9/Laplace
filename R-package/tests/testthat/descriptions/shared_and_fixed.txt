@@ -1,0 +1,14 @@
+# one coefficient on two variables is a block with a flat law
+laplace_model(response = y, distrib = student_t1_distrib(),
+              formula = list(mu ~ 1 + x + z + s(age), sigma ~ 1 + x + w + s(age), nu ~ 1 + w),
+              shared = list(c("mu:x", "sigma:x"), c("mu:z", "nu:w"), c("mu:s(age)", "sigma:s(age)")),
+              fixed = c("sigma:w" = 1, "mu:s(age):lambda" = 3, "nu:(Intercept)" = 2))
+#----
+{"format":1,"response":{"columns":["y"],"distrib":{"name":"student_t1"}},
+ "parameters":{
+  "mu":{"terms":[{"kind":"intercept"},{"kind":"value","value":"mu:x"},{"kind":"block_coordinate","block":"mu:z","coordinate":"1","multipliers":["z"]},{"kind":"value","value":"mu:s(age)"}]},
+  "sigma":{"terms":[{"kind":"intercept"},{"kind":"linear","columns":["w"],"coefficient_holds":{"w":1}},{"kind":"value","value":"mu:x"},{"kind":"value","value":"mu:s(age)"}]},
+  "nu":{"terms":[{"kind":"intercept","hold":[2]},{"kind":"block_coordinate","block":"mu:z","coordinate":"1","multipliers":["w"]}]}},
+ "values":{"mu:x":[{"kind":"linear","columns":["x"]}],
+  "mu:s(age)":[{"kind":"smooth","column":"age","basis":"bspline","dimension":10,"hyper":{"lambda":{"state":"hold","value":3}}}]},
+ "blocks":{"mu:z":{"size":1,"law":{"name":"flat"}}}}

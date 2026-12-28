@@ -1,0 +1,16 @@
+laplace_model(response = right_censored_response(time = time, event = event),
+              distrib  = weibull_distrib(),
+              formula  = list(m     ~ 1 + treated + s(age, smoother = bspline_smooth(k = 10)) + random(1 | patient),
+                              sigma ~ 1 + treated))
+#----
+Laplace model of right_censored_response(time = `time`, event = `event`),
+    weibull distrib
+
+m ~ 1 + treated + s(age) + random(1 | patient), log link
+  s(age): bspline_smooth(k = 10, degree = 3, order = 2)
+    lambda ~ 1
+  random(1 | patient): gaussian1 distrib
+    mu = 0
+    sigma ~ 1, log link
+
+sigma ~ 1 + treated, log link

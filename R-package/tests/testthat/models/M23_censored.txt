@@ -1,0 +1,11 @@
+laplace_model(response = right_censored_response(time = time, event = died),
+              distrib  = weibull_distrib(),
+              formula  = list(m     ~ 1 + age + treatment,
+                              sigma ~ 1 + treatment))
+#----
+Laplace model of right_censored_response(time = `time`, event = `died`),
+    weibull distrib
+
+m ~ 1 + age + treatment, log link
+
+sigma ~ 1 + treatment, log link

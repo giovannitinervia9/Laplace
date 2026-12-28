@@ -1,0 +1,49 @@
+laplace_model(response = lrate,
+              distrib  = gaussian1_distrib(),
+              formula  = list(
+                mu ~ 1 + enet(X, standardize = FALSE) +
+                     enet(Z, alpha = 0.5, n_lambda = 10) +
+                     scad(X, label = "again") +
+                     mcp(x1 + x2 + log(x3), lambda = 0.2, penalty_weights = c(1, 2, 1)) +
+                     lasso(W, diff = 1) +
+                     penalized(V, distrib = laplace2_distrib(), hyper = c(lambda = 3)) +
+                     penalized(U, distrib = student_t1_distrib(), hyper = list(nu = 4), diff = 2) +
+                     penalized(H, distrib = mvgaussian1_distrib(correlation = ar1_matrix()),
+                               groups = c(1, 1, 2, 2), hyper = c("sd[1]" = 2))))
+#----
+Laplace model of `lrate`, gaussian1 distrib
+
+mu ~ 1 + enet(X) + enet(Z) + scad(X) + mcp(x1 + x2 + log(x3)) + lasso(W) +
+    penalized(V) + penalized(U) + penalized(H), identity link
+  enet(X): enet distrib
+    mu = 0
+    lambda = one of 25 values
+    alpha = one of 5 values
+  enet(Z): enet distrib, standardized columns
+    mu = 0
+    lambda = one of 10 values
+    alpha = 0.5
+  scad(X), label = "again": scad penalty, standardized columns
+    lambda = one of 25 values
+    a = 3.7
+  mcp(x1 + x2 + log(x3)): mcp penalty, standardized columns, penalty weights
+      given
+    lambda = 0.2
+    gamma = 3
+  lasso(W): laplace2 distrib, on the differences of order 1
+    mu = 0
+    lambda = one of 25 values
+  penalized(V): laplace2 distrib
+    mu = 0
+    lambda = 3
+  penalized(U): student_t1 distrib, on the differences of order 2
+    mu = 0
+    sigma ~ 1, log link
+    nu = 4
+  penalized(H): mvgaussian1 distrib, ar1_matrix(), 2 groups of columns
+    mu = 0
+    sd[...] ~ 1, log link
+    sd[1] = 2
+    correlation ~ 1, rhobit link
+
+sigma ~ 1, log link

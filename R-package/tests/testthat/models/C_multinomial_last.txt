@@ -1,0 +1,9 @@
+laplace_model(response = c(car, bus, train),
+              distrib  = multinomial_distrib(),
+              formula  = list(mu ~ 1 + income))
+#----
+Laplace model of `car`, `bus`, `train`, multinomial distrib,
+    reference = `train`
+
+mu[car] ~ 1 + income, log ratio to `train`
+mu[bus] ~ 1 + income, log ratio to `train`

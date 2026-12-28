@@ -1,0 +1,14 @@
+laplace_model(response = rate,
+              distrib  = gaussian1_distrib(),
+              formula  = list(
+                mu ~ 0 + nl(fn = michaelis_menten(x = conc),
+                            subformulas = list(A ~ 1 + treated, K ~ 1))))
+#----
+Laplace model of `rate`, gaussian1 distrib
+
+mu ~ 0 + nl(michaelis_menten), identity link
+  nl(michaelis_menten): michaelis_menten(x = conc)
+    A ~ 1 + treated, identity link
+    K ~ 1, log link
+
+sigma ~ 1, log link

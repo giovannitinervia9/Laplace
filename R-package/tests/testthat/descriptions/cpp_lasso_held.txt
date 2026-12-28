@@ -1,0 +1,38 @@
+laplace_model(response = lrate, distrib = gaussian1_distrib(),
+              formula = list(mu ~ 1 + lasso(X, lambda = 0.1, standardize = FALSE)))
+#----
+{
+  "format": 1,
+  "response": {
+    "columns": [
+      "lrate"
+    ],
+    "distrib": {
+      "name": "gaussian1"
+    }
+  },
+  "parameters": {
+    "mu": {
+      "terms": [
+        {
+          "kind": "intercept"
+        },
+        {
+          "kind": "penalized",
+          "columns": [
+            "X"
+          ],
+          "law": {
+            "name": "lasso",
+            "parameters": {
+              "lambda": {
+                "state": "hold",
+                "value": 0.1
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

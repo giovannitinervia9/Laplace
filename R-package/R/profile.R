@@ -1,0 +1,169 @@
+# The profile of the likelihood along one number of the criterion.
+
+#' Profile log-likelihood along one estimate
+#'
+#' Computes the profile marginal log-likelihood and likelihood ratio confidence interval for one parameter \eqn{t} of a
+#' model fitted by \code{\link{laplace}}.
+#'
+#' With \eqn{V_p(t) = \min_{u_{-t}} V(t, u_{-t})} the minimum of the negative marginal log-likelihood over all other
+#' parameters \eqn{u_{-t}}, the profile log-likelihood is \eqn{\ell_p(t) = -V_p(t)} and the signed root is
+#' \deqn{r(t) = \operatorname{sign}(t - \hat{t})\sqrt{2\bigl\{V_p(t) - V(\hat{u})\bigr\}},}
+#' where \eqn{\hat{t}} is the estimate of \eqn{t} at the full-fit minimum \eqn{V(\hat{u})} (Chen and Jennrich, 1996).
+#' The likelihood ratio confidence interval contains the values \eqn{t} with
+#' \eqn{2\{V_p(t) - V(\hat{u})\} \le \chi^2_{1,\,\mathrm{level}}}, with endpoints located on the signed-root scale
+#' (Venzon and Moolgavkar, 1988).
+#'
+#' The profile exists for models fitted by maximizing the Laplace marginal likelihood (excluding models without random
+#' effects or smooth terms and models with break-points).
+#' It can be computed for estimated hyperparameters (smoothing parameters, standard deviations of random effects, and other
+#' penalty parameters) and for unpenalized coefficients under \code{\link{ml}}.
+#' When the profile log-likelihood is not quadratic, the Wald confidence interval can differ from the likelihood ratio
+#' interval.
+#' Press the Esc key to stop the computation.
+#'
+#' @section Usage:
+#' ```r
+#' profile(fitted, ..., parameter, level = 0.95, points = 21)
+#' ```
+#'
+#' @param fitted A model fitted by \code{\link{laplace}}. A fit that did not converge, a fit made with
+#'   `laplace_control(keep_data = FALSE)`, a model without random effects or smooth terms, and a model with break-points
+#'   are refused.
+#' @param ... Additional arguments, which are not used. An argument here is an error.
+#' @param parameter The name of one estimate, such as `"mu:random(1 | id):sigma"`. Estimates that are held, left out, or
+#'   chosen among candidates, random effects, smooth basis coefficients, and unpenalized coefficients integrated out under
+#'   \code{\link{reml}} are refused.
+#' @param level A finite number strictly between `0` and `1` for the confidence level of the likelihood ratio interval.
+#'   The default is `0.95`.
+#' @param points A whole number of at least `2` for the number of points spaced evenly in the signed root \eqn{r(t)}
+#'   between the interval endpoints (in addition to points evaluated during the search). The default is `21`.
+#'
+#' @return A `laplace_profile` value with slots `@parameter`, `@level`, `@points`, and `@interval`. The slot
+#'   `@points` is a data frame with columns `value`, `log_likelihood`, `signed_root` (linear when the profile is
+#'   quadratic), and `state` (`"found"`, `"better than the fit"`, or `"not converged"`). The slot `@interval` is a one-row
+#'   data frame in the format of \code{\link{confint.laplace_fit}}.
+#' @references
+#' Venzon, D. J. and Moolgavkar, S. H. (1988). A method for computing profile-likelihood-based confidence intervals.
+#'   *Applied Statistics*, 37(1), 87--94. \doi{10.2307/2347496}
+#'
+#' Chen, J.-S. and Jennrich, R. I. (1996). The signed root deviance profile and confidence intervals in maximum likelihood
+#'   analysis. *Journal of the American Statistical Association*, 91(435), 993--998. \doi{10.1080/01621459.1996.10476969}
+#' @seealso \code{\link{plot.laplace_profile}}, \code{\link{confint.laplace_fit}}, \code{\link{lr_test}},
+#'   \code{\link{ml}}, \code{\link{reml}}
+#' @examples
+#' \dontrun{
+#' m <- laplace_model(
+#'   response = weight,
+#'   distrib = gaussian1_distrib(),
+#'   formula = list(mu ~ 1 + Time + random(1 | Chick))
+#' )
+#' f <- laplace(model = m, data = ChickWeight)
+#' pr <- profile(fitted = f, parameter = "mu:random(1 | Chick):sigma")
+#' pr@interval
+#' }
+#' @importFrom stats profile
+#' @name profile.laplace_fit
+S7::method(profile, fit_class) <- function(fitted, ..., parameter, level = 0.95, points = 21) {
+  where <- "`profile()`"
+  refuse_dots("profile()", ...)
+  check_required(missing(parameter), "parameter", where)
+  check_number(level, "level", where, lower = 0, upper = 1, closed = FALSE)
+  check_number(points, "points", where, lower = 2, whole = TRUE)
+  check_converged(fitted, where)
+  check_rows_kept(fitted, where)
+  rows <- estimate_rows(fitted, level, conditional_covariance(), where)
+  row <- rows[check_estimates(parameter, rows, where, "parameter"), ]
+  if (nrow(row) > 1L) {
+    stop_laplace("invalid_value", "`parameter` must be one name.", where = where, argument = "parameter")
+  }
+  by_criterion <- value_of_row(ask_fit(fitted, "certificate", where = where)$summary, "route") == "marginal_criterion"
+  if (!by_criterion) {
+    stop_laplace(
+      "not_available", "the profile is available only for a model with random effects or smooths in this version.",
+      "`confint()` gives the intervals.", where
+    )
+  }
+  if (row$integrated) {
+    stop_laplace(
+      "not_applicable", paste0("`", row$name, "` is integrated out of the likelihood, which therefore has no profile along it."),
+      "Fit with `outer_criterion = ml()` to have a profile of the coefficients.", where, "parameter"
+    )
+  }
+  t <- ask_fit(
+    fitted, "profile", equation = row$equation, term = row$term, name = row$label, level = level, points = points,
+    data = fitted@data, where = where
+  )
+  ends <- t$interval[c("lower", "upper", "lower_state", "upper_state")]
+  p <- t$points
+  if (row$precision) {
+    p <- p[rev(seq_len(nrow(p))), ]
+    p$value <- 1 / p$value^2
+    p$signed_root <- -p$signed_root
+  }
+  states <- c(estimated = "found", below_the_fit = "better than the fit", not_converged = "not converged")
+  profile_class(
+    parameter = row$name, level = level,
+    points = data.frame(value = p$value, log_likelihood = -p$criterion, signed_root = p$signed_root, state = unname(states[p$state])),
+    interval = interval_table(row, ends)
+  )
+}
+
+S7::method(print, profile_class) <- function(x, ...) {
+  cat("Profile of the log-likelihood along `", x@parameter, "`, ", counted(nrow(x@points), "value"), "\n", sep = "")
+  cat("Likelihood ratio interval, level ", format(x@level), ":\n", sep = "")
+  print(x@interval, row.names = FALSE)
+  invisible(x)
+}
+
+#' Plot a likelihood profile
+#'
+#' Draws the profile log-likelihood curve, the estimate, and the likelihood ratio confidence interval from a
+#' \code{\link{profile.laplace_fit}} object using ggplot2, and returns the plot invisibly.
+#'
+#' Points whose estimation state is `"not converged"` are omitted from the plotted curve.
+#' The plot includes a solid vertical line at the estimate, dashed vertical lines at finite interval endpoints, and a
+#' dotted horizontal line at \eqn{\max \ell_p - \chi^2_{1,\,\mathrm{level}} / 2}, taken over plotted points whose state is
+#' not `"not converged"` (Venzon and Moolgavkar, 1988; Chen and Jennrich, 1996).
+#'
+#' @section Usage:
+#' ```r
+#' plot(x, ...)
+#' ```
+#'
+#' @param x A profile returned by \code{\link{profile.laplace_fit}}.
+#' @param ... Additional arguments, which are not used. An argument here is an error.
+#'
+#' @return The ggplot2 plot object, returned invisibly.
+#' @references
+#' Venzon, D. J. and Moolgavkar, S. H. (1988). A method for computing profile-likelihood-based confidence intervals.
+#'   *Applied Statistics*, 37(1), 87--94. \doi{10.2307/2347496}
+#'
+#' Chen, J.-S. and Jennrich, R. I. (1996). The signed root deviance profile and confidence intervals in maximum likelihood
+#'   analysis. *Journal of the American Statistical Association*, 91(435), 993--998. \doi{10.1080/01621459.1996.10476969}
+#' @seealso \code{\link{profile.laplace_fit}}, \code{\link{confint.laplace_fit}}, \code{\link{lr_test}},
+#'   \code{\link{plot.laplace_fit}}
+#' @examples
+#' \dontrun{
+#' m <- laplace_model(
+#'   response = weight,
+#'   distrib = gaussian1_distrib(),
+#'   formula = list(mu ~ 1 + Time + random(1 | Chick))
+#' )
+#' f <- laplace(model = m, data = ChickWeight)
+#' pr <- profile(fitted = f, parameter = "mu:random(1 | Chick):sigma")
+#' plot(x = pr)
+#' }
+#' @name plot.laplace_profile
+S7::method(plot, profile_class) <- function(x, y, ...) {
+  refuse_dots("plot()", ...)
+  p <- x@points[x@points$state != "not converged", ]
+  ends <- unlist(x@interval[c("lower", "upper")])
+  show_plot(
+    ggplot2::ggplot(p, ggplot2::aes(x = .data$value, y = .data$log_likelihood)) +
+      ggplot2::geom_hline(yintercept = max(p$log_likelihood) - stats::qchisq(x@level, 1) / 2, linetype = "dotted") +
+      ggplot2::geom_vline(xintercept = ends[is.finite(ends)], linetype = "dashed") +
+      ggplot2::geom_vline(xintercept = x@interval$estimate) +
+      ggplot2::geom_line(colour = draw_blue, linewidth = 0.9) +
+      ggplot2::labs(x = x@parameter, y = "profile log-likelihood") + draw_theme()
+  )
+}

@@ -1,0 +1,11 @@
+# one component held in part: its intercept is held on the scale of the link
+laplace_model(response = y,
+              distrib = fixed_distrib(distrib = mixture_distrib(distrib = gaussian1_distrib(), components = 2),
+                                      values = c("mu[1]" = 0, "sigma[1]" = 2, "weight[1]" = 0.5)),
+              formula = list(mu[2] ~ 1 + x))
+#----
+{"format":1,"response":{"columns":["y"],"distrib":{"name":"gaussian1","components":{"kind":"mixture","count":2}}},
+ "parameters":{
+  "mu":{"components":{"1":{"terms":[{"kind":"intercept","hold":[0]}]},"2":{"terms":[{"kind":"intercept"},{"kind":"linear","columns":["x"]}]}}},
+  "sigma":{"components":{"1":{"terms":[{"kind":"intercept","hold":[0.693147180559945309]}]},"2":{"terms":[{"kind":"intercept"}]}}}},
+ "component_weight":{"components":{"1":{"terms":[{"kind":"intercept","hold":[0.5]}]}}}}

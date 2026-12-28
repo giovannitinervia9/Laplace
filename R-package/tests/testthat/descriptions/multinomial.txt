@@ -1,0 +1,5 @@
+laplace_model(response = c(car, bus, train), distrib = multinomial_distrib(reference = bus), formula = list(mu ~ 1 + income))
+#----
+{"format":1,"response":{"columns":["car","bus","train"],"fields":{"size":"(size)"},"distrib":{"name":"multinomial","reference":"bus"}},
+ "parameters":{"mu[car]":{"terms":[{"kind":"intercept"},{"kind":"linear","columns":["income"]}]},
+               "mu[train]":{"terms":[{"kind":"intercept"},{"kind":"linear","columns":["income"]}]}}}

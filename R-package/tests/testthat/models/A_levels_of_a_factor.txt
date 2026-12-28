@@ -1,0 +1,51 @@
+laplace_model(response = score,
+              distrib  = gaussian1_distrib(),
+              formula  = list(
+                mu ~ 0 + Machine +
+                     s(age, by = sex, hyper = c("lambda[F]" = 1)) +
+                     te(lon, lat, by = sex, hyper = c("lambda[lon, F]" = 3)) +
+                     random(0 + Machine | Worker, hyper = c("sd[MachineA]" = 2)) +
+                     random(0 + time | Worker) +
+                     random(1 + sex | school, subformulas = list(sd[sexM] ~ 1 + size,
+                                                                 correlation[2] ~ size)) +
+                     random(1 + time | class,
+                            distrib = list(gaussian1_distrib(), student_t1_distrib(link_sigma = sqrt_link())),
+                            hyper = list("nu[time]" = 4))))
+#----
+Laplace model of `score`, gaussian1 distrib
+
+mu ~ 0 + Machine + s(age, by = sex) + te(lon, lat, by = sex) +
+    random(0 + Machine | Worker) + random(0 + time | Worker) +
+    random(1 + sex | school) + random(1 + time | class), identity link
+  s(age, by = sex): bspline_smooth(k = 10, degree = 3, order = 2)
+    lambda ~ 1, one for each level if `sex` is a factor
+    lambda[F] = 1
+  te(lon, lat, by = sex): bspline_smooth(k = 5, degree = 3, order = 2) for each
+      variable
+    lambda[lon] ~ 1, one for each level if `sex` is a factor
+    lambda[lat] ~ 1, one for each level if `sex` is a factor
+    lambda[lon, F] = 3
+  random(0 + Machine | Worker): mvgaussian1 distrib, unstructured_matrix()
+    mu = 0
+    sd[Machine] ~ 1, log link
+    sd[MachineA] = 2
+    correlation ~ 1, rhobit link
+  random(0 + time | Worker): gaussian1 distrib
+    mu = 0
+    sigma ~ 1, log link
+  random(1 + sex | school): mvgaussian1 distrib, unstructured_matrix()
+    mu = 0
+    sd[(Intercept)] ~ 1, log link
+    sd[sex] ~ 1, log link
+    sd[sexM] ~ 1 + size, log link
+    correlation ~ 1, rhobit link
+    correlation[2] ~ 1 + size, free coordinate
+  random(1 + time | class): gaussian1 distrib for `(Intercept)`, student_t1
+      distrib for `time`
+    mu[(Intercept)] = 0
+    mu[time] = 0
+    sigma[(Intercept)] ~ 1, log link
+    sigma[time] ~ 1, sqrt link
+    nu[time] = 4
+
+sigma ~ 1, log link

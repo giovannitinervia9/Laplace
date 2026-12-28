@@ -1,0 +1,54 @@
+# The sentences of the library as a user reads them.
+message_of <- function(code, sentence, remedy = "", unit = "", parameter = "") {
+  e <- list(code = code, sentence = sentence, remedy = remedy, parameter = parameter, term = "", column = "", level = "",
+            unit = unit, row = 0)
+  conditionMessage(error_of(laplace:::stop_library(list(e))))
+}
+
+test_that("a distrib that the library does not have is told by what the model asks of it", {
+  said <- function(unit) sub("\n.*$", "", message_of("not_compiled", "`x` in the form `y` is not compiled", unit = unit))
+  end <- " in this version of the package."
+  expect_identical(said("gamma1-response"), paste0("`gamma1_distrib()` cannot be used with `box_cox_response()`", end))
+  expect_identical(said("beta-plain"), paste0("`beta_distrib()` cannot be fitted", end))
+  expect_identical(said("pig-latent3"), paste0("`pig_distrib()` cannot be used in `mixture_distrib(components = 3, by = ...)`", end))
+  expect_identical(said("mvstudent-scaled"), paste0("`mvstudent_t1_distrib()` cannot be used with `unstructured_matrix()` for the correlation", end))
+  expect_identical(
+    said("gaussian_copula-unstructured-gaussian1-weibull"),
+    paste0("a copula of `gaussian1_distrib()` and `weibull_distrib()` cannot be fitted", end)
+  )
+  expect_match(message_of("not_compiled", "x", unit = "gamma1-response"), "its transform can be negative")
+  expect_no_match(message_of("not_compiled", "x", unit = "student_t1-response"), "negative")
+  expect_identical(said(""), paste0("the distrib of this model, with all that the model asks of it, cannot be fitted", end))
+  units <- c(paste0("poisson-", names(laplace:::uses_of_forms)), "poisson-regime12")
+  expect_no_match(vapply(units, said, ""), "%s|with all that", perl = TRUE)
+})
+
+test_that("too many equations are told with the function of the model and what to write", {
+  expect_identical(
+    message_of(
+      "capacity_exceeded", "the model needs 5 linear predictors and latent classes hold 4: 2 for `mu`, 2 for `sigma`, 1 for the weights",
+      "Share a parameter between the components, or use fewer of them"
+    ),
+    paste0(
+      "the model has 5 equations, and a model with `mixture_distrib(by = ...)` can have at most 4: 2 for `mu`, 2 for `sigma`, 1 for the weights.\n",
+      "  Give two components the same equation, for example `shared = list(c(\"sigma[1]\", \"sigma[2]\"))` in `laplace_model()`."
+    )
+  )
+})
+
+test_that("the words change, and the names between backticks and the short numbers stay", {
+  expect_identical(
+    laplace:::plain_words("the law of `law` and `x.y_law` needs 0.25 of 1.1850139237296244"),
+    "the distrib of `law` and `x.y_law` needs 0.25 of 1.185014"
+  )
+  expect_identical(message_of("invalid_number", "response: column `law` is -1", parameter = ""), "column `law` is -1.")
+  expect_match(message_of("internal_error", "the engine refused the model, which the checks should have done: abc"), "fault of the package.*: abc\\.$")
+})
+
+test_that("no sentence met in a fit has the inner words of the library", {
+  inner <- "engine|kernel|\\bnodes?\\b|plain rows|compiled|predictor(?!_of)|coordinate|\\blaws?\\b|kink|candidate|orthant|cumulant|decrement|positive definite|`method`"
+  met <- readLines(test_path("library_sentences.txt"), encoding = "UTF-8")
+  said <- vapply(met, laplace:::plain_words, "", USE.NAMES = FALSE)
+  expect_identical(grep(inner, said, value = TRUE, perl = TRUE), character(0))
+  expect_no_match(laplace:::event_words, inner, perl = TRUE)
+})

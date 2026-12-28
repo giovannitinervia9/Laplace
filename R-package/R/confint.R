@@ -1,0 +1,489 @@
+# Intervals of the estimates, and the tests that make them.
+
+#' Wald test for confidence intervals
+#'
+#' Builds a Wald test specification that is passed to `test` of \code{\link{confint.laplace_fit}}.
+#' It requires no additional model fits.
+#'
+#' For testing a candidate value \eqn{b} against the estimate \eqn{\hat{m}} with estimated variance \eqn{v(\hat{\varphi})},
+#' the Wald statistic is
+#' \deqn{W(b) = \frac{(b - \hat{m})^2}{v(\hat{\varphi})}}
+#' (Wald, 1943).
+#' With \code{\link{infinite_df}}, \eqn{W(b)} is compared with a \eqn{\chi^2_1} distribution.
+#' With \code{\link{satterthwaite_df}}, \eqn{W(b)} is compared with the square of a Student t distribution whose degrees of
+#' freedom are estimated from the variance of \eqn{v(\hat{\varphi})} (Satterthwaite, 1946; Fai and Cornelius, 1996;
+#' Kuznetsova, Brockhoff and Christensen, 2017).
+#'
+#' @param covariance An object from \code{\link{full_covariance}} or \code{\link{conditional_covariance}}, or `NULL`. If
+#'   `NULL` (the default), uses `full_covariance()` with \code{\link{infinite_df}} and `conditional_covariance()` with
+#'   \code{\link{satterthwaite_df}}. `full_covariance()` is refused with `satterthwaite_df()`.
+#' @param df An object from \code{\link{infinite_df}} or \code{\link{satterthwaite_df}} for the reference distribution of
+#'   the Wald statistic. The default is `infinite_df()`.
+#'
+#' @return A `laplace_test` specification.
+#' @references
+#' Wald, A. (1943). Tests of statistical hypotheses concerning several parameters when the number of observations is
+#'   large. *Transactions of the American Mathematical Society*, 54(3), 426--482. \doi{10.1090/s0002-9947-1943-0012401-3}
+#'
+#' Satterthwaite, F. E. (1946). An approximate distribution of estimates of variance components. *Biometrics Bulletin*,
+#'   2(6), 110--114. \doi{10.2307/3002019}
+#'
+#' Fai, A. H.-T. and Cornelius, P. L. (1996). Approximate F-tests of multiple degree of freedom hypotheses in generalized
+#'   least squares analyses of unbalanced split-plot experiments. *Journal of Statistical Computation and Simulation*,
+#'   54(4), 363--378. \doi{10.1080/00949659608811740}
+#'
+#' Kuznetsova, A., Brockhoff, P. B. and Christensen, R. H. B. (2017). lmerTest package: tests in linear mixed effects
+#'   models. *Journal of Statistical Software*, 82(13), 1--26. \doi{10.18637/jss.v082.i13}
+#' @seealso \code{\link{confint.laplace_fit}}, \code{\link{lr_test}}, \code{\link{score_test}},
+#'   \code{\link{gradient_test}}, \code{\link{satterthwaite_df}}
+#' @examples
+#' wald_test()
+#' wald_test(df = satterthwaite_df())
+#' @export
+wald_test <- function(covariance = NULL, df = infinite_df()) {
+  exact_arguments("wald_test")
+  where <- "`wald_test()`"
+  check_object(df, df_class, "df", where, "satterthwaite_df()")
+  by_t <- df@name == "satterthwaite_df"
+  if (is.null(covariance)) covariance <- if (by_t) conditional_covariance() else full_covariance()
+  check_object(covariance, covariance_class, "covariance", where, "conditional_covariance()")
+  if (by_t && covariance@name != "conditional_covariance") {
+    stop_laplace(
+      "invalid_value", "`satterthwaite_df()` needs `covariance = conditional_covariance()`.",
+      "Write `covariance = conditional_covariance()`, or leave it out.", where, "covariance"
+    )
+  }
+  test_class(name = "wald_test", values = list(covariance = covariance, df = df))
+}
+
+#' Likelihood ratio test for confidence intervals
+#'
+#' Builds a likelihood ratio test specification that is passed to `test` of \code{\link{confint.laplace_fit}}.
+#' It refits the model with the target parameter held at candidate values and compares each profiled objective with that
+#' of the full fit.
+#'
+#' Let \eqn{M(\varphi)} be the minimized objective (the negative marginal log-likelihood when random effects or smooth
+#' terms are present, or the negative log-likelihood otherwise), with minimum \eqn{M(\hat{\varphi})}, and let
+#' \eqn{M_p(b)} be its minimum with the target parameter fixed at \eqn{b}.
+#' The likelihood ratio statistic is
+#' \deqn{\Lambda(b) = 2\bigl\{M_p(b) - M(\hat{\varphi})\bigr\},}
+#' compared with a \eqn{\chi^2_1} distribution (Wilks, 1938).
+#' Unlike the Wald, score, and gradient statistics, \eqn{\Lambda(b)} is invariant under monotone reparameterization.
+#'
+#' @return A `laplace_test` specification.
+#' @references
+#' Wilks, S. S. (1938). The large-sample distribution of the likelihood ratio for testing composite hypotheses. *The
+#'   Annals of Mathematical Statistics*, 9(1), 60--62. \doi{10.1214/aoms/1177732360}
+#' @seealso \code{\link{confint.laplace_fit}}, \code{\link{wald_test}}, \code{\link{score_test}},
+#'   \code{\link{gradient_test}}, \code{\link{profile.laplace_fit}}
+#' @examples
+#' lr_test()
+#' @export
+lr_test <- function() {
+  exact_arguments("lr_test")
+  test_class(name = "lr_test", values = list())
+}
+
+#' Score test for confidence intervals
+#'
+#' Builds a score test specification that is passed to `test` of \code{\link{confint.laplace_fit}}.
+#' It refits the model with the target parameter held at candidate values and evaluates Rao's score statistic at each held
+#' value.
+#'
+#' Let \eqn{M_p(b)} be the minimum of the objective \eqn{M(\varphi)} (negative marginal log-likelihood or negative
+#' log-likelihood) with the target parameter \eqn{m = w^\top \varphi} fixed at \eqn{b}, reached at \eqn{\tilde{\varphi}}.
+#' With \eqn{v(\tilde{\varphi}) = w^\top \{\nabla^2 M(\tilde{\varphi})\}^{-1} w = 1 / M_p''(b)} from the observed
+#' information, the score statistic is
+#' \deqn{S(b) = \bigl\{M_p'(b)\bigr\}^2 v(\tilde{\varphi}),}
+#' compared with a \eqn{\chi^2_1} distribution (Rao, 1948).
+#' Where \eqn{M_p''(b) \le 0}, the statistic is set to \eqn{+\infty}, so the score interval ends before any inflection
+#' point of the profile.
+#'
+#' @return A `laplace_test` specification.
+#' @references
+#' Rao, C. R. (1948). Large sample tests of statistical hypotheses concerning several parameters with applications to
+#'   problems of estimation. *Mathematical Proceedings of the Cambridge Philosophical Society*, 44(1), 50--57.
+#'   \doi{10.1017/s0305004100023987}
+#' @seealso \code{\link{confint.laplace_fit}}, \code{\link{wald_test}}, \code{\link{lr_test}},
+#'   \code{\link{gradient_test}}
+#' @examples
+#' score_test()
+#' @export
+score_test <- function() {
+  exact_arguments("score_test")
+  test_class(name = "score_test", values = list())
+}
+
+#' Gradient test for confidence intervals
+#'
+#' Builds a gradient test specification that is passed to `test` of \code{\link{confint.laplace_fit}}.
+#' It refits the model with the target parameter held at candidate values and evaluates Terrell's gradient statistic at
+#' each held value.
+#'
+#' Let \eqn{M_p(b)} be the minimum of the objective \eqn{M(\varphi)} (negative marginal log-likelihood or negative
+#' log-likelihood) with the target parameter fixed at \eqn{b}, and let \eqn{\hat{m}} be the full-fit estimate.
+#' Terrell's gradient statistic is
+#' \deqn{G(b) = \max\bigl\{0,\, M_p'(b)(b - \hat{m})\bigr\},}
+#' compared with a \eqn{\chi^2_1} distribution (Terrell, 2002).
+#' Because \eqn{M_p'(b)} approaches `0` where the profile flattens, \eqn{G(b)} can cross the quantile and fall back below
+#' it.
+#'
+#' @return A `laplace_test` specification.
+#' @references
+#' Terrell, G. R. (2002). The gradient statistic. *Computing Science and Statistics*, 34, 206--215.
+#' @seealso \code{\link{confint.laplace_fit}}, \code{\link{wald_test}}, \code{\link{lr_test}},
+#'   \code{\link{score_test}}
+#' @examples
+#' gradient_test()
+#' @export
+gradient_test <- function() {
+  exact_arguments("gradient_test")
+  test_class(name = "gradient_test", values = list())
+}
+
+#' Standard normal reference for the Wald test
+#'
+#' Builds a degrees-of-freedom specification for `df` of \code{\link{wald_test}} that uses a chi-squared reference
+#' distribution with one degree of freedom.
+#'
+#' For candidate value \eqn{b}, estimate \eqn{\hat{m}}, and variance \eqn{v(\hat{\varphi})},
+#' \eqn{(b - \hat{m})^2 / v(\hat{\varphi})} is compared with a \eqn{\chi^2_1} distribution, equivalently
+#' \eqn{|b - \hat{m}| / \sqrt{v(\hat{\varphi})}} with a standard normal distribution (Wald, 1943).
+#'
+#' @return A `laplace_df` specification.
+#' @references
+#' Wald, A. (1943). Tests of statistical hypotheses concerning several parameters when the number of observations is
+#'   large. *Transactions of the American Mathematical Society*, 54(3), 426--482. \doi{10.1090/s0002-9947-1943-0012401-3}
+#' @seealso \code{\link{wald_test}}, \code{\link{satterthwaite_df}}, \code{\link{confint.laplace_fit}}
+#' @examples
+#' infinite_df()
+#' @export
+infinite_df <- function() {
+  exact_arguments("infinite_df")
+  df_class(name = "infinite_df", values = list())
+}
+
+#' Satterthwaite degrees of freedom for the Wald test
+#'
+#' Builds a degrees-of-freedom specification for `df` of \code{\link{wald_test}} that compares
+#' \eqn{(b - \hat{m})^2 / v(\hat{\varphi})} with the square of a Student t distribution.
+#'
+#' The degrees of freedom are estimated from the variance of \eqn{v(\hat{\varphi})} using the derivatives of the
+#' conditional covariance \eqn{P} with respect to the estimated hyperparameters (Satterthwaite, 1946; Fai and Cornelius,
+#' 1996; Kuznetsova, Brockhoff and Christensen, 2017).
+#' It applies to coefficients integrated out by Laplace's approximation (such as unpenalized coefficients under
+#' \code{\link{reml}}, random effects, and smooth basis coefficients) and requires \code{\link{conditional_covariance}}.
+#'
+#' @return A `laplace_df` specification.
+#' @references
+#' Satterthwaite, F. E. (1946). An approximate distribution of estimates of variance components. *Biometrics Bulletin*,
+#'   2(6), 110--114. \doi{10.2307/3002019}
+#'
+#' Fai, A. H.-T. and Cornelius, P. L. (1996). Approximate F-tests of multiple degree of freedom hypotheses in generalized
+#'   least squares analyses of unbalanced split-plot experiments. *Journal of Statistical Computation and Simulation*,
+#'   54(4), 363--378. \doi{10.1080/00949659608811740}
+#'
+#' Kuznetsova, A., Brockhoff, P. B. and Christensen, R. H. B. (2017). lmerTest package: tests in linear mixed effects
+#'   models. *Journal of Statistical Software*, 82(13), 1--26. \doi{10.18637/jss.v082.i13}
+#' @seealso \code{\link{wald_test}}, \code{\link{infinite_df}}, \code{\link{conditional_covariance}},
+#'   \code{\link{confint.laplace_fit}}, \code{\link{reml}}
+#' @examples
+#' satterthwaite_df()
+#' @export
+satterthwaite_df <- function() {
+  exact_arguments("satterthwaite_df")
+  df_class(name = "satterthwaite_df", values = list())
+}
+
+#' Confidence intervals for model estimates
+#'
+#' Computes confidence intervals for estimates of a model fitted by \code{\link{laplace}}.
+#'
+#' By default, intervals are computed for unpenalized coefficients and for estimated hyperparameters (smoothing parameters,
+#' standard deviations of random effects, and other penalty parameters).
+#' A penalized coefficient, a smooth basis coefficient, or a random effect of a group level can be requested by name in
+#' `parm`; a penalty shrinks the estimate, and the interval does not account for that shrinkage.
+#'
+#' The interval of a hyperparameter is formed on its unconstrained estimation scale (for example \eqn{\log \sigma} for a
+#' standard deviation or \eqn{\operatorname{atanh} \rho} for a correlation) and transformed back, so it is not symmetric
+#' around the estimate.
+#' A precision parameter interval is obtained by inverting the interval endpoints of the standard deviation:
+#' \eqn{[1/u^2,\, 1/l^2]}.
+#' For \code{\link{lr_test}} (Wilks, 1938), \code{\link{score_test}} (Rao, 1948), and \code{\link{gradient_test}}
+#' (Terrell, 2002), the inverted objective \eqn{M} is the negative marginal log-likelihood when random effects or smooth
+#' terms are present, or the negative log-likelihood otherwise; only \code{\link{lr_test}} is invariant under monotone
+#' reparameterization.
+#' Endpoints for \code{\link{wald_test}} use normal or Satterthwaite t quantiles (Wald, 1943; Satterthwaite, 1946), while
+#' search-based intervals locate crossings by root-finding along the profile (Venzon and Moolgavkar, 1988).
+#'
+#' When break-point positions have random effects of a grouping (Muggeo et al., 2014) and a position equation has no
+#' explanatory variables, the intercept of that position uses a pre-computed likelihood ratio interval at `level = 0.95`
+#' by default, while other estimates use Wald intervals.
+#' When break-point positions are common to all rows, every estimate uses the Wald interval, and jump positions of
+#' \code{\link{jump}} have no interval because the fit is constant between adjacent values of the variable.
+#' With \code{\link{lr_test}}, \code{\link{score_test}}, and \code{\link{gradient_test}}, the model is refitted at several
+#' values for each interval; name specific parameters in `parm`, and press Esc to stop the search.
+#'
+#' The `state` column reports how the endpoints were obtained: `"found"`, `"end of the domain"` (the statistic stays
+#' below the quantile up to the boundary, which becomes the endpoint), `"not found"`, `"no fit further on"`, `"no standard
+#' error"` (no standard error exists, for instance for a coefficient that a sparse penalty sets to 0; endpoints are `NA`), `"a better fit was found"`
+#' (a restricted fit beat the fit; endpoints are `NA`), `"inflection"` (a score interval that ends where the second
+#' derivative of the profile becomes zero), `"not computed"`, or `"open"` (a break-point
+#' position likelihood does not drop enough within the range of the variable).
+#' When the two sides differ, `state` names each side with `"lower: "` or `"upper: "`.
+#'
+#' @section Usage:
+#' ```r
+#' confint(object, parm = NULL, level = 0.95, ..., test = NULL)
+#' ```
+#'
+#' @param object A model fitted by \code{\link{laplace}}. A fit that did not converge is refused. A fit made with
+#'   `laplace_control(keep_data = FALSE)` is refused by \code{\link{lr_test}}, \code{\link{score_test}},
+#'   \code{\link{gradient_test}}, and \code{\link{satterthwaite_df}}.
+#' @param parm A character vector of estimate names as returned by \code{\link{coef.laplace_fit}} or hyperparameter
+#'   names, or `NULL`. If `NULL` (the default), selects all unpenalized coefficients and estimated hyperparameters (or only
+#'   coefficients integrated out by Laplace's approximation with \code{\link{satterthwaite_df}}, or only break-point
+#'   positions without explanatory variables when using \code{\link{lr_test}} on a break-point model). Estimates that are
+#'   held, left out, or chosen among candidates are refused.
+#' @param level A finite number strictly between `0` and `1` for the confidence level. The default is `0.95`. For
+#'   pre-computed break-point position intervals, only `0.95` is accepted.
+#' @param ... Additional arguments, which are not used. An argument here is an error.
+#' @param test An object from \code{\link{wald_test}}, \code{\link{lr_test}}, \code{\link{score_test}}, or
+#'   \code{\link{gradient_test}}, or `NULL`. If `NULL` (the default), uses `wald_test()` (and pre-computed likelihood
+#'   ratio intervals for break-point positions with random effects and no explanatory variables).
+#'   `conditional_covariance()` is refused when break-point positions have random effects, and `satterthwaite_df()` is
+#'   refused for hyperparameters and coefficients not integrated out by Laplace's approximation.
+#'
+#' @return A data frame with columns `parameter`, `estimate`, `piece` (`piece` is `1`), `lower`, `upper`, and `state`.
+#' @references
+#' Wald, A. (1943). Tests of statistical hypotheses concerning several parameters when the number of observations is
+#'   large. *Transactions of the American Mathematical Society*, 54(3), 426--482. \doi{10.1090/s0002-9947-1943-0012401-3}
+#'
+#' Wilks, S. S. (1938). The large-sample distribution of the likelihood ratio for testing composite hypotheses. *The
+#'   Annals of Mathematical Statistics*, 9(1), 60--62. \doi{10.1214/aoms/1177732360}
+#'
+#' Rao, C. R. (1948). Large sample tests of statistical hypotheses concerning several parameters with applications to
+#'   problems of estimation. *Mathematical Proceedings of the Cambridge Philosophical Society*, 44(1), 50--57.
+#'   \doi{10.1017/s0305004100023987}
+#'
+#' Terrell, G. R. (2002). The gradient statistic. *Computing Science and Statistics*, 34, 206--215.
+#'
+#' Venzon, D. J. and Moolgavkar, S. H. (1988). A method for computing profile-likelihood-based confidence intervals.
+#'   *Applied Statistics*, 37(1), 87--94. \doi{10.2307/2347496}
+#'
+#' Satterthwaite, F. E. (1946). An approximate distribution of estimates of variance components. *Biometrics Bulletin*,
+#'   2(6), 110--114. \doi{10.2307/3002019}
+#'
+#' Muggeo, V. M. R., Atkins, D. C., Gallop, R. J. and Dimidjian, S. (2014). Segmented mixed models with random
+#'   changepoints: a maximum likelihood approach with application to treatment for depression study. *Statistical
+#'   Modelling*, 14(4), 293--313. \doi{10.1177/1471082x13504721}
+#' @seealso \code{\link{wald_test}}, \code{\link{lr_test}}, \code{\link{score_test}}, \code{\link{gradient_test}},
+#'   \code{\link{profile.laplace_fit}}
+#' @examples
+#' \dontrun{
+#' m <- laplace_model(
+#'   response = weight,
+#'   distrib = gaussian1_distrib(),
+#'   formula = list(mu ~ 1 + Time + random(1 | Chick))
+#' )
+#' f <- laplace(model = m, data = ChickWeight, outer_criterion = reml())
+#' confint(object = f)
+#' confint(
+#'   object = f,
+#'   parm = "mu:Time",
+#'   test = wald_test(df = satterthwaite_df())
+#' )
+#' }
+#' @importFrom stats confint
+#' @name confint.laplace_fit
+S7::method(confint, fit_class) <- function(object, parm = NULL, level = 0.95, ..., test = NULL) {
+  where <- "`confint()`"
+  refuse_dots("confint()", ...)
+  check_number(level, "level", where, lower = 0, upper = 1, closed = FALSE)
+  if (!is.null(test)) check_object(test, test_class, "test", where, "lr_test()")
+  check_converged(object, where)
+  positions <- if (is.null(test) || test@name == "lr_test") position_intervals(object, where)
+  if (!is.null(test) && !is.null(positions) && is.null(parm)) parm <- positions$name
+  if (is.null(test)) test <- wald_test()
+  by_t <- test@name == "wald_test" && test@values$df@name == "satterthwaite_df"
+  covariance <- if (test@name == "wald_test") test@values$covariance else full_covariance()
+  rows <- estimate_rows(object, level, covariance, where)
+  if (is.null(parm)) {
+    rows <- rows[rows$written & rows$estimated & (rows$integrated | !by_t), ]
+    if (by_t && nrow(rows) == 0L) {
+      stop_laplace(
+        "not_applicable", "`satterthwaite_df()` is only for the random effects, the coefficients of smooths and, after `reml()`, those of the mean: this fit has none.",
+        "Fit with `outer_criterion = reml()`.", where, "test"
+      )
+    }
+  } else {
+    rows <- rows[check_estimates(parm, rows, where), ]
+  }
+  known <- match(rows$name, positions$name)
+  if (any(!is.na(known)) && level != 0.95) {
+    stop_laplace(
+      "not_available", "the likelihood ratio interval of a break-point position is available only for `level = 0.95` in this version.",
+      "Write `test = wald_test()` for another level.", where, "level"
+    )
+  }
+  ends <- c("lower", "upper", "lower_state", "upper_state")
+  search <- is.na(known) & (test@name != "wald_test" || by_t)
+  if (any(search)) rows[search, ends] <- searched_ends(object, rows[search, ], level, test, by_t, where)
+  rows[!is.na(known), ends] <- positions[known[!is.na(known)], ends]
+  interval_table(rows, rows[ends])
+}
+
+# The likelihood ratio intervals of the positions of the break-points, which the library has at the level 0.95: those of a
+# position that is one number for all the rows, the constant of its equation. NULL without break-points, and with positions
+# without effects of a grouping, for which it has none.
+position_intervals <- function(f, where) {
+  t <- ask_fit(f, "break_points", where = where)$break_points
+  if (all(t$lower_state == "not_computed")) return(NULL)
+  t$name <- paste0(f@names$terms[term_key(t$equation, t$term)], ":psi[", t$break_point, "]:(Intercept)")
+  t[!nzchar(t$note), ]
+}
+
+# The Wald intervals of a model with break-points, which the library does not make: as those of summary().
+wald_with_break_points <- function(table, hyper, level, covariance, where) {
+  if (covariance@name != "full_covariance") {
+    stop_laplace(
+      "not_available", "a model whose break-points have random effects has only `full_covariance()` in this version.",
+      "Leave `covariance` and `df` out.", where, "test"
+    )
+  }
+  h <- data.frame(estimate = hyper$estimate, free_estimate = hyper$free_estimate, free_se = hyper$free_standard_error)
+  h <- with_intervals(h, level)
+  z <- stats::qnorm((1 + level) / 2) * table$standard_error
+  lower <- c(table$estimate - z, h$lower)
+  state <- ifelse(is.na(lower), "no_estimate", "found")
+  data.frame(
+    equation = c(table$equation, hyper$equation), term = c(table$term, hyper$term), name = c(table$label, hyper$name),
+    estimate = c(table$estimate, hyper$estimate), lower = lower, upper = c(table$estimate + z, h$upper),
+    lower_state = state, upper_state = state
+  )
+}
+
+# The rows as the user reads them. The library has the standard deviation where the law is written with a precision.
+interval_table <- function(rows, ends) {
+  rows[names(ends)] <- ends
+  p <- rows$precision
+  rows[p, c("estimate", "lower", "upper")] <- 1 / rows[p, c("estimate", "upper", "lower")]^2
+  rows[p, c("lower_state", "upper_state")] <- rows[p, c("upper_state", "lower_state")]
+  data.frame(
+    parameter = rows$name, estimate = rows$estimate, piece = rep(1L, nrow(rows)), lower = rows$lower, upper = rows$upper,
+    state = state_of_ends(rows$lower_state, rows$upper_state)
+  )
+}
+
+# Every estimate of a fit: its name in R, where the library has it (`equation`, `term`, `label`), its Wald interval, and
+# whether it is `written` by the user without a penalty, `estimated`, `integrated` by the criterion, and a `precision`.
+estimate_rows <- function(f, level, covariance, where) {
+  table <- ask_fit(f, "coefficients", where = where)$coefficients
+  hyper <- ask_fit(f, "hyperparameters", where = where)$hyperparameters
+  paths <- hyperparameter_paths(hyper, f@names)
+  all <- if (is.null(position_intervals(f, where))) {
+    ask_fit(f, "wald_intervals", interval = library_wald(level, covariance), where = where)$intervals
+  } else {
+    wald_with_break_points(table, hyper, level, covariance, where)
+  }
+  # the coefficients come first, then the hyperparameters, then the parameters that are one number
+  n <- nrow(table)
+  h <- nrow(hyper)
+  stopifnot(identical(all$name[seq_len(n)], table$label), nrow(all) >= n + h)
+  out <- all[seq_len(n + h), ]
+  names(out)[names(out) == "name"] <- "label"
+  out$name <- c(coefficient_paths(table, f@names), paths$path)
+  known <- coefficient_rows(f)
+  ours <- known$name[!nzchar(known$owner)]
+  is_hyper <- rep(c(FALSE, TRUE), c(n, h))
+  out$written <- is_hyper | out$name %in% ours
+  out$estimated <- !(c(table$state, hyper$state) %in% c("held", "left_out", "chosen"))
+  out$integrated <- c(table$role == "integrated", rep(FALSE, h))
+  out$precision <- c(rep(FALSE, n), paths$precision)
+  out <- out[!c(rep(FALSE, n), paths$equation) & !duplicated(out$name), ]
+  # in the order of coef(), then the hyperparameters, then what the user did not write
+  out <- out[order(match(out$name, c(ours, paths$path))), ]
+  rownames(out) <- NULL
+  out
+}
+
+library_wald <- function(level, covariance, reference = NULL) {
+  members(
+    statistic = "wald", level = level, reference = reference,
+    covariance = if (covariance@name == "full_covariance") "with_criterion_uncertainty" else "conditional"
+  )
+}
+
+check_estimates <- function(parm, rows, where, argument = "parm") {
+  if (!is.character(parm) || length(parm) == 0L || anyNA(parm)) {
+    stop_laplace(
+      "invalid_value", paste0("`", argument, "` must be names of coefficients or hyperparameters, as text."), where = where, argument = argument
+    )
+  }
+  at <- match(without_spaces(parm), without_spaces(rows$name))
+  if (anyNA(at)) {
+    near <- did_you_mean(parm[is.na(at)][1L], rows$name)
+    stop_laplace(
+      "unknown_name", paste0("the fit has no estimate `", parm[is.na(at)][1L], "`."),
+      if (!is.null(near)) {
+        paste0("Did you mean `", near, "`?")
+      } else {
+        paste0("The estimates are ", quoted(rows$name[rows$written & rows$estimated]), ".")
+      }, where, argument
+    )
+  }
+  if (!all(rows$estimated[at])) {
+    stop_laplace(
+      "not_applicable", paste0("`", rows$name[at][!rows$estimated[at]][1L], "` was not estimated, so it has no interval."),
+      where = where, argument = argument
+    )
+  }
+  at
+}
+
+# The ends that need the data: fits with the value held, or the degrees of freedom of Satterthwaite.
+searched_ends <- function(f, rows, level, test, by_t, where) {
+  if (nrow(rows) == 0L) return(rows[c("lower", "upper", "lower_state", "upper_state")])
+  check_rows_kept(f, where)
+  if (by_t && !all(rows$integrated)) {
+    stop_laplace(
+      "not_applicable", paste0(
+        "`satterthwaite_df()` is only for the random effects, the coefficients of smooths and, after `reml()`, those of the mean, and `", rows$name[!rows$integrated][1L],
+        "` is not one of them."
+      ),
+      "A fit with `outer_criterion = reml()` has them for the coefficients of the mean.", where, "test"
+    )
+  }
+  interval <- if (by_t) {
+    library_wald(level, conditional_covariance(), "satterthwaite")
+  } else {
+    list(statistic = c(lr_test = "lrt", score_test = "score", gradient_test = "gradient")[[test@name]], level = level)
+  }
+  of <- lapply(seq_len(nrow(rows)), function(i) list(equation = rows$equation[i], term = rows$term[i], name = rows$label[i]))
+  t <- ask_fit(f, "confidence_intervals", of = of, interval = interval, data = f@data, where = where)$intervals
+  t[c("lower", "upper", "lower_state", "upper_state")]
+}
+
+check_rows_kept <- function(f, where) {
+  if (isTRUE(f@data$without_rows)) {
+    stop_laplace(
+      "not_applicable", "the fitted model was made with `keep_data = FALSE`, and this needs the rows of the fit.",
+      "Fit again with `keep_data = TRUE`.", where
+    )
+  }
+}
+
+state_of_ends <- function(lower, upper) {
+  words <- c(
+    found = "found", domain_end = "end of the domain", not_found = "not found", below_the_fit = "a better fit was found",
+    from_inflection = "inflection", no_estimate = "no standard error", searches_ran_out = "not found", failed = "not found",
+    not_computed = "not computed", no_fit_beyond = "no fit further on"
+  )
+  said <- function(x) ifelse(x %in% names(words), words[x], x)
+  lower <- said(lower)
+  upper <- said(upper)
+  out <- ifelse(lower == upper, lower, ifelse(
+    upper == "found", paste0("lower: ", lower), ifelse(lower == "found", paste0("upper: ", upper), paste0("lower: ", lower, "; upper: ", upper))
+  ))
+  unname(out)
+}

@@ -1,0 +1,16 @@
+laplace_model(response = r,
+              distrib  = gaussian1_distrib(),
+              formula  = list(
+                sigma ~ 1 + gas(p = 2, q = 1, by = asset, time = day, scaling = 0.5,
+                                init = estimated_init(formula = ~ 1 + treatment))))
+#----
+Laplace model of `r`, gaussian1 distrib
+
+mu ~ 1, identity link
+
+sigma ~ 1 + gas(), log link
+  gas(): p = 2, q = 1, scaling = 0.5, by = `asset`, time = `day`,
+      init = estimated_init(formula = ~1 + treatment)
+    kappa[1] ~ 1, identity link
+    kappa[2] ~ 1, identity link
+    xi[1] ~ 1, identity link

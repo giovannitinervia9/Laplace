@@ -1,0 +1,21 @@
+laplace_model(response = circumference,
+              distrib  = gaussian1_distrib(),
+              formula  = list(
+                mu ~ 0 + nl(fn = ~ Asym / (1 + exp((xmid - age) / scal)),
+                            subformulas = list(Asym ~ 1 + random(1 | Tree),
+                                               xmid ~ 1,
+                                               scal ~ 1),
+                            links = list(scal = log_link()))))
+#----
+Laplace model of `circumference`, gaussian1 distrib
+
+mu ~ 0 + nl(), identity link
+  nl(): ~Asym/(1 + exp((xmid - age)/scal)), data `age`
+    Asym ~ 1 + random(1 | Tree), identity link
+      random(1 | Tree): gaussian1 distrib
+        mu = 0
+        sigma ~ 1, log link
+    xmid ~ 1, identity link
+    scal ~ 1, log link
+
+sigma ~ 1, log link

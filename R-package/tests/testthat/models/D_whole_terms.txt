@@ -1,0 +1,22 @@
+laplace_model(response = y,
+              distrib  = gaussian1_distrib(),
+              formula  = list(mu    ~ 1 + s(x) + random(1 + time | id),
+                              sigma ~ 1 + s(z, label = "f") + random(1 + time | id)),
+              shared   = list(c("mu:s(x)", "sigma:f"),
+                              c("mu:random(1 + time | id)", "sigma:random(1 + time | id)")),
+              fixed    = c("sigma:f:lambda" = 3))
+#----
+Laplace model of `y`, gaussian1 distrib
+
+mu ~ 1 + s(x) + random(1 + time | id), identity link
+  s(x): bspline_smooth(k = 10, degree = 3, order = 2)
+    lambda = 3
+  random(1 + time | id): mvgaussian1 distrib, unstructured_matrix()
+    mu = 0
+    sd[(Intercept)] ~ 1, log link
+    sd[time] ~ 1, log link
+    correlation ~ 1, rhobit link
+
+sigma ~ 1 + s(z) + random(1 + time | id), log link
+  s(z), label = "f" = mu:s(x)
+  random(1 + time | id) = mu:random(1 + time | id)

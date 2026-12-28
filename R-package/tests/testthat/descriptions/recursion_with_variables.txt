@@ -1,0 +1,8 @@
+# a loading with a link is a formula of one parameter; a start at a number is an equation held at it
+laplace_model(response = r, distrib = gaussian1_distrib(),
+              formula = list(sigma ~ 1 + gas(time = day, subformulas = list(kappa ~ 1 + x), links = list("kappa[1]" = log_link()), init = given_init(value = 0.5))))
+#----
+{"format":1,"response":{"columns":["r"],"distrib":{"name":"gaussian1"}},
+ "parameters":{"sigma":{"terms":[{"kind":"intercept"},{"kind":"score_driven","order":"day",
+   "start":{"kind":"free","terms":[{"kind":"intercept","hold":[0.5]}]},
+   "coefficients":{"kappa[1]":[{"kind":"formula","text":"k","parameters":[{"name":"k","link":{"name":"log"},"terms":[{"kind":"intercept"},{"kind":"linear","columns":["x"]}]}]}]}}]}}}

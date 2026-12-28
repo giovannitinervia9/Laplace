@@ -1,0 +1,13 @@
+laplace_model(response = right_censored_response(time = t, event = d, exit = end),
+              distrib = hidden_markov_distrib(distrib = fixed_distrib(distrib = truncated_distrib(distrib = transformed_distrib(distrib = student_t1_distrib(),
+                                                transformer = log_transform()), lower = 1), values = c(nu = 4)),
+                                              states = 3, by = id, time = day, init = estimated_init()),
+              formula = list(mu ~ 1 + x, sigma[2] ~ 1 + x, transition[1, ] ~ 1 + z))
+#----
+{"format":1,"response":{"kind":"right_censored","time":"t","event":"d","exit":"end",
+  "distrib":{"name":"student_t1","parameters":{"nu":{"state":"hold","value":4}},"transformed":{"name":"log"},"truncated":{"from":1},
+   "components":{"kind":"hidden_states","count":3,"order":"day","series":"id","initial":"free"}}},
+ "parameters":{"mu":{"per_component":true,"terms":[{"kind":"intercept"},{"kind":"linear","columns":["x"]}]},
+  "sigma":{"components":{"1":{"terms":[{"kind":"intercept"}]},"2":{"terms":[{"kind":"intercept"},{"kind":"linear","columns":["x"]}]},"3":{"terms":[{"kind":"intercept"}]}}}},
+ "transitions":[{"from":1,"to":2,"terms":[{"kind":"intercept"},{"kind":"linear","columns":["z"]}]},
+                {"from":1,"to":3,"terms":[{"kind":"intercept"},{"kind":"linear","columns":["z"]}]}]}

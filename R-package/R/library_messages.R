@@ -1,0 +1,326 @@
+# The sentences of the library in the words of R. The library speaks of laws, linear predictors and candidate values, which
+# a user of the package has never met. A sentence with facts of its own is written again from its code and its data; in the
+# others the words are replaced one after another. test_library_messages.R runs over the sentences of the library and
+# refuses the words that must not reach a user.
+
+in_words_of_r <- function(e) {
+  if (e$code == "not_compiled") return(not_available(e))
+  if (e$code == "internal_error") return(fault_of_the_package(e))
+  if (grepl("a Box-Cox transform takes numbers above 0", e$sentence, fixed = TRUE)) {
+    e$sentence <- sub("a Box-Cox transform takes numbers above 0", "the Box-Cox transform exists only for numbers above 0", e$sentence)
+    e$remedy <- "Leave out `box_cox_response()`, or add a constant to the column in the data, so that all its values are above 0"
+  }
+  e <- fewer_equations(other_threads(unknown_in_library(e)))
+  for (part in intersect(c("sentence", "remedy"), names(e))) e[[part]] <- plain_words(e[[part]])
+  e
+}
+
+# ---------------------------------------------------------------- a distrib that the library does not have
+
+# What a form is for, by the kind of its unit: `gamma1-response` has the kind `response`. `%s` is a number.
+uses_of_forms <- c(
+  plain = "", smooth = "with `s(predictor_of(...))`", response = "with `box_cox_response()`", recursion = "with `gas()`",
+  windowed = "with a censored response, or with `entry` or `exit`", truncated = "in `truncated_distrib()`",
+  transformed = "in `transformed_distrib()`", inflated = "in `inflated_distrib()`", adjusted = "in `adjusted_distrib()`",
+  mixture = "in `mixture_distrib(components = %s)`", latent = "in `mixture_distrib(components = %s, by = ...)`",
+  regime = "in `hidden_markov_distrib(states = %s)`", breakpoint = "with break-points that change from group to group",
+  scaled = "with `unstructured_matrix()` for the correlation", unstructured = "with `covariance = unstructured_matrix()`",
+  scaledidentity = "with `scaled_identity_matrix()`", diagonal = "with `diagonal_matrix()`", factor = "with `factor_matrix()`",
+  scaledar1 = "with `ar1_matrix()`", scaledcompound = "with `compound_symmetry_matrix()`",
+  scaledtoeplitz = "with `toeplitz_matrix()`", scaledgraph = "with `graph_matrix()`"
+)
+
+not_available <- function(e) {
+  e[c("parameter", "term")] <- NULL
+  version <- " in this version of the package"
+  listed <- "`available_distribs()` lists what each distrib can be used for, and `load_distribs()` adds the distribs of a file"
+  unit <- if (is.null(e$unit)) "" else e$unit
+  if (startsWith(unit, "gaussian_copula-") || startsWith(unit, "student_copula-")) {
+    e$sentence <- paste0(
+      "a copula of ", paste0("`", strsplit(unit, "-", fixed = TRUE)[[1L]][-(1:2)], "_distrib()`", collapse = " and "),
+      " cannot be fitted", version
+    )
+    e$remedy <- listed
+    return(e)
+  }
+  kind <- sub("^.*-", "", unit)
+  count <- sub("^[a-z]*", "", kind)
+  base <- if (kind %in% names(uses_of_forms)) kind else sub("[0-9]+$", "", kind)
+  if (!base %in% names(uses_of_forms)) {
+    e$sentence <- paste0("the distrib of this model, with all that the model asks of it, cannot be fitted", version)
+    e$remedy <- listed
+    return(e)
+  }
+  law <- substring(unit, 1L, nchar(unit) - nchar(kind) - 1L)
+  use <- sub("%s", count, uses_of_forms[[base]], fixed = TRUE)
+  forms <- tryCatch(library_catalogue()$forms, laplace_error = function(error) NULL)
+  forms <- forms[forms$cpu == 1 & nzchar(forms$unit), ]
+  others <- setdiff(forms$law[forms$unit == paste0(forms$law, "-", kind)], law)
+  e$sentence <- paste0(function_of_law(law), " cannot be ", if (nzchar(use)) paste("used", use) else "fitted", version)
+  support <- univariate_laws[[law]]$support
+  e$remedy <- paste0(
+    if (base == "response" && identical(support[1L], 0)) {
+      "The response must be above 0, but its transform can be negative, and this distrib has no negative values. "
+    },
+    if (nzchar(use) && length(others) > 0L) {
+      paste0("Here you can use ", paste(function_of_law(sort(others, method = "radix")), collapse = ", "), ". ")
+    } else if (nzchar(use) && !is.null(forms)) {
+      "No distrib can be used in this way yet. "
+    },
+    listed
+  )
+  e
+}
+
+function_of_law <- function(law) {
+  in_r <- ifelse(law %in% names(library_law_names), library_law_names[law], law)
+  paste0("`", in_r, "_distrib()`")
+}
+
+# ---------------------------------------------------------------- the other sentences that are written again
+
+fault_of_the_package <- function(e) {
+  if (grepl("transformed response", e$sentence, fixed = TRUE)) {
+    e$sentence <- "a model with `box_cox_response()` cannot have smooths, random effects or penalized terms in this version of the package"
+    e$remedy <- NULL
+  } else {
+    said <- sub("^the engine refused the model, which the checks should have done: ", "", e$sentence)
+    e$sentence <- paste0("the package failed on this model. This is a fault of the package, and not of the model: please report it with this text: ", said)
+  }
+  e
+}
+
+other_threads <- function(e) {
+  threads <- regmatches(e$sentence, regexec("runs with ([0-9]+) threads, and ([0-9]+) were asked", e$sentence))[[1L]]
+  if (e$code == "other_start" && length(threads) == 3L) {
+    e$sentence <- paste0(
+      "the number of threads cannot change after the first fit of the session: it is ", threads[2L], ", and ", threads[3L], " are asked"
+    )
+    e$remedy <- "Leave out `threads`, or restart R to change it"
+  }
+  e
+}
+
+# A part of the description that an older library does not know.
+unknown_in_library <- function(e) {
+  written <- c(
+    common_to_levels = "`shared_hyper = TRUE` in `s()` and `te()`", difference = "the penalty of `pspline_smooth()`",
+    ordinal = "`ordinal_distrib()`", common_to_margins = "`anisotropic = FALSE` in `te()`"
+  )
+  unknown <- written[vapply(names(written), function(w) grepl(paste0("unknown [a-z]+ `", w, "`"), e$sentence), TRUE)]
+  if (e$code == "invalid_text" && length(unknown) > 0L) {
+    e$sentence <- paste0(unknown[[1L]], " is not in this version of the library")
+    e$remedy <- NULL
+  }
+  e
+}
+
+# More equations than the library takes: "the model needs 5 linear predictors and latent classes hold 4: 2 for `mu`, ...".
+fewer_equations <- function(e) {
+  found <- regmatches(e$sentence, regexec("^the model needs ([0-9]+) linear predictors and (.*) holds? ([0-9]+): (.*)$", e$sentence))[[1L]]
+  if (length(found) != 5L) return(e)
+  model <- if (grepl("latent classes", found[3L])) {
+    "`mixture_distrib(by = ...)`"
+  } else if (grepl("chain of", found[3L])) {
+    "`hidden_markov_distrib()`"
+  } else if (grepl("recursion", found[3L])) {
+    "`gas()`"
+  } else {
+    "break-points"
+  }
+  e$sentence <- paste0("the model has ", found[2L], " equations, and a model with ", model, " can have at most ", found[4L], ": ", found[5L])
+  if (grepl("between the components", paste(e$remedy))) {
+    parameter <- regmatches(found[5L], gregexpr("(?<=for `)[a-z]+", found[5L], perl = TRUE))[[1L]]
+    parameter <- parameter[length(parameter)]
+    e$remedy <- paste0(
+      "Give two components the same equation, for example `shared = list(c(\"", parameter, "[1]\", \"", parameter, "[2]\"))` in `laplace_model()`"
+    )
+  }
+  e
+}
+
+# ---------------------------------------------------------------- the words
+
+# Whole sentences and their parts. A name is a regular expression, and the first ones come first.
+library_sentences <- c(
+  # what a search reached
+  "The (criterion|restricted likelihood|likelihood) no longer changes along: " = "These estimates are at the end of the values that they can take: ",
+  "The criterion has a minimum at the estimate" = "The marginal likelihood has its maximum at the estimates",
+  "The penalized likelihood has a maximum at the estimate" = "The likelihood has its maximum at the estimates",
+  "The (restricted likelihood|likelihood) has a maximum at the estimate" = "The \\1 has its maximum at the estimates",
+  "The search over (.*) ended with the status (.*) after" = "The search for \\1 stopped (\\2) after",
+  "without the option `method`" = "with `ml()`", "in the option `starts`" = "in `start`", "option `selection`: " = "",
+  "[Aa]sk for the covariance of kind `conditional`" = "Use `conditional_covariance()`",
+  "Choose by cross-validation or by an information criterion" = "Use `cv()`, `bic()` or `aic()`", "Choose by cross-validation" = "Use `cv()`",
+  "a penalty on differences of coefficients has one at its kink" = "some differences of coefficients are 0",
+  "a value of a model was chosen among candidates" = "a value of a model was chosen on a path, as with `lasso()`",
+  "it is chosen among candidate values" = "its value is chosen on a path",
+  "the second smooth of a value of the model" = "the second `s(predictor_of(...))`", "a smooth of a value of the model" = "`s(predictor_of(...))`",
+  "one smooth of a value" = "one `s(predictor_of(...))`", "a smooth of a value" = "`s(predictor_of(...))`",
+  "smooths of a value" = "`s(predictor_of(...))`", "a Box-Cox response" = "`box_cox_response()`",
+  "integers from 0 and up to 1" = "0 and 1",
+  "the law (`[^`]*`) has a kink, and the effects of the subjects have a smooth law with a break-point term in this version" =
+    "\\1 cannot be the distrib of the effects in a model with break-points",
+  "Use a smooth law, such as `mvgaussian`" = "Use `gaussian1_distrib()`",
+  "with a decrement of" = "where another step would still gain",
+  "The value chosen for (.*) is the strongest candidate, and a value beyond it may be better" =
+    "The value chosen for \\1 is the strongest penalty of its path, and a stronger one may be better",
+  "The value chosen for (.*) is the weakest candidate, and a value beyond it may be better" =
+    "The value chosen for \\1 is the weakest penalty of its path, and a weaker one may be better: give a smaller `min_ratio`",
+  "The response says nothing of some coefficients at the start, and a hyperparameter of their law started from 1" =
+    "At the starting values the response gave no information on some penalized coefficients, and their hyperparameter started from 1",
+  "The curvature in the coefficients is not positive definite at the estimate" =
+    "The likelihood does not have a maximum in the coefficients at the point where the search stopped",
+  "The second derivative of the criterion is not positive definite at the estimate" =
+    "The marginal likelihood does not have a maximum at the point where the search stopped",
+  "The second derivative of the criterion was not computed at the estimate" =
+    "It could not be checked that the marginal likelihood has its maximum at the estimates",
+  "A penalty has kinks at which the curvature does not exist, so there are no standard errors" =
+    "A penalty that can set coefficients to 0 gives no standard errors",
+  "the fits are by restricted likelihood, which compares only.*" =
+    "fits with `reml()` can be compared only when the equation of the mean has the same terms without a penalty. Fit both with `ml()`",
+  "Fit again with the role `on_criterion` for (its constant|it)" = "Use `confint()` for its interval",
+  "the kernels compiled for (.*) do not give the moments, the quantiles and the probabilities of the response" =
+    "the mean, the variance, the quantiles and the probabilities of the response are not available for \\1",
+  "(a sum of coefficients|a coefficient) is at the kink of its penalty" = "\\1 is set to 0 by its penalty",
+  "the curvature in the coefficients is not positive definite at the estimate" =
+    "the likelihood does not have its maximum at the estimates",
+  "The criterion had no value at the first start, and the search began from a second one" =
+    "The likelihood could not be computed at the first starting values, and the search began from others",
+  "A decrement could not be computed at the estimate" = "It could not be checked how far the estimates are from the maximum",
+  "The (.*) is empty: (.*) units are expected in it" = "The \\1 is empty: \\2 rows are expected in it",
+  "The criterion has no cubic correction for the penalty with kinks: .*" =
+    "For this model the marginal likelihood is computed without the correction of `cubic_correction`",
+  "The marginal criterion of a law with components has no minimum: it falls without end as a component empties, and the fit looks for a minimum with every component in use" =
+    "The marginal likelihood of a mixture grows without end as a component empties: the fit looks for a maximum with rows in every component",
+  "The criterion is maximized over (.*) numbers, which takes many evaluations" =
+    "The marginal likelihood is maximized over \\1 hyperparameters, which can take long",
+  "The choice among (.*) candidates takes (.*) fits" = "To choose among the \\1 values of the path, \\2 models are fitted",
+  "(.*) is a free coordinate of the matrix and not one of its entries: the coefficients of its equation have no reading of their own" =
+    "\\1 is not an entry of the matrix: the coefficients of its equation cannot be read one by one",
+  "The law (.*) is fitted in the form (.*): the form .* has no expected information and is slower" =
+    "This model has no fast route for \\1 yet, and the fit is slower",
+  "The log-density of .* is not smooth at a row whose response equals the location in every coordinate: .*" =
+    "With `beta` below 1 the likelihood is not smooth where a response equals its mean, and the fit can stop there",
+  "it has no curve" = "there is no curve to estimate",
+  "(the)? ?engine refused the model, which the checks should have done: " = "",
+  "the law of the response has no hidden states" = "the model has no hidden states: its distrib is not a `hidden_markov_distrib()`",
+  "the law of the response has no components" = "the model has no components: its distrib is not a `mixture_distrib()`",
+  "the components of the response are hidden states" = "the model has hidden states, and not components",
+  # what is written in another way in R
+  "a linear term of a factor with the coding `full`" = "`0 + f`, with `f` a factor,",
+  "Predict with `new_levels = at_zero` to take its effects at zero" =
+    "Write `effects = estimated_effects(new_levels = TRUE)` to take its effects at 0",
+  "[Uu]se `method = penalized_likelihood`, with every hyperparameter held" = "use `outer_criterion = NULL`, with every hyperparameter held",
+  "`method = penalized_likelihood`" = "`outer_criterion = NULL`", "`marginal_laplace`" = "`ml()` or `reml()`",
+  "Leave `method` out" = "Use `outer_criterion = ml()`", "option `method`" = "`outer_criterion`",
+  "`effects = at_zero`" = "`effects = zero_effects()`",
+  "Ask for the probabilities of the states" = "Use `state_probabilities()`",
+  "Ask for the probabilities of the components" = "Use `component_probabilities()`",
+  "Give `series` if the data have several series" = "If the data have several series, give the column that tells them apart in `series`",
+  "Give a `range` that holds the data" = "Give a smaller `lower` or a larger `upper` in the smoother",
+  "outside the `range` of the basis, from (\\S+) to (\\S+)" = "outside `lower` and `upper` of the smoother, \\1 and \\2",
+  "outside the `range` of the basis, which starts at" = "below `lower` of the smoother,",
+  "outside the `range` of the basis, which ends at" = "above `upper` of the smoother,",
+  "Hold it, or give candidate values and a rule that chooses among them" = "Give it a value in `hyper`",
+  "has no value: the penalty has kinks, its hyperparameters are not estimated in this version and have no default value" =
+    "must be given: a penalty that can set coefficients to 0 has no estimate of it in this version",
+  "a hyperparameter has candidate values, and with a break-point term no choice among them is made in this version" =
+    "`lasso()` and the other terms that choose their penalty on a path cannot be used with break-points in this version",
+  "Give it one value, or let the fit estimate it" = "Give the term one value of `lambda`, or use `ridge()`",
+  "a model with a break-point term takes no smooth and no penalized term in this version" =
+    "smooths and penalized terms cannot be used with break-points that change from group to group in this version",
+  "`position\\[" = "`psi[",
+  "at places common to all the rows, and the search holds ([0-9]+)" = "and at most \\1 are possible",
+  "at places common to all the rows" = "that are the same for all the rows",
+  "a place common to all the rows" = "a break-point that is the same for all the rows",
+  ": 3 before, between and after the places" = ": 3 on each side of every break-point",
+  "Leave the transitions constant" = "Use `transition ~ 1`",
+  "transitions: one has an equation beyond a constant, which needs 2 hidden states, and the law has ([0-9]+)" =
+    "the equations of `transition` can have explanatory variables only with 2 states, and here there are \\1",
+  "with ([0-9]+) hidden states each move is a constant in this version" = "with \\1 states `transition` can have the intercept only",
+  "the model needs ([0-9]+) groupings and the engine holds ([0-9]+)" = "the model has \\1 groupings and can have at most \\2",
+  "the margin of `(.*)`, `(.*)`, must be a continuous law of one number, without points of mass or components" =
+    "`\\2_distrib()`, given for `\\1`, cannot be in a copula: it must be a continuous distrib for one response, without `inflated_distrib()`, `adjusted_distrib()` or `mixture_distrib()`",
+  "`copula`: " = "",
+  "cannot be the law of a block: it is not a law on the whole real line; the laws of a block are .*" =
+    "cannot be the distrib of an effect: its values do not cover the whole real line",
+  "an average position" = "an average break-point",
+  "the level of `" = "the `gas()` of `",
+  # how a place is told
+  "^response: " = "", "^parameter `" = "equation of `", "column `([^`]*)`: response: " = "column `\\1`: "
+)
+
+# Single words, replaced outside the names between backticks.
+library_words <- c(
+  "laws compiled" = "distribs available", "is not compiled" = "is not available", "not verified in this version" = "not available in this version",
+  "a model with a break-point term" = "a model with break-points that change from group to group",
+  "a break-point term" = "break-points",
+  "score-driven recursions" = "`gas()` recursions that are apart", "a score-driven recursion|a recursion driven by scores|the recursion|a recursion|recursion(?!s)" = "`gas()`",
+  "latent classes" = "components for each group", "a latent class" = "a component",
+  "points of mass" = "points with a probability of their own", "point of mass" = "point with a probability of its own", "a Box-Cox transform" = "`box_cox_response()`",
+  "a penalty with kinks|a kinked penalty" = "a penalty that can set coefficients to 0",
+  "the law of the statistic" = "the distribution of the statistic", "with its usual law" = "with its usual distribution",
+  "the law of a vector" = "a distrib of several responses", "is a law of several numbers" = "is a distrib of several responses",
+  "the law of one number" = "a distrib of one response",
+  "[Tt]he laws" = "the distribs", "\\blaws\\b" = "distribs", "\\blaw\\b" = "distrib", "\\bLaws\\b" = "Distribs",
+  "linear predictors" = "equations", "linear predictor" = "equation",
+  "[Tt]he candidate values" = "the values of the path", "candidate values" = "a path of values", "[Tt]he candidates" = "the values",
+  "candidates" = "values", "candidate" = "value", "nodes" = "parts that are not linear", "auxiliary matrix" = "matrix",
+  "at (its|the) kink( of its penalty)?" = "set to 0 by its penalty", "compiled penalty" = "penalty in this version",
+  "in this version in this version" = "in this version", "the engine +holds" = "this version takes at most",
+  "are on the criterion" = "are estimated with the hyperparameters", "is on the criterion" = "is estimated with the hyperparameters",
+  "the numbers on the criterion" = "the hyperparameters", "marginal criterion" = "marginal likelihood",
+  "information criterion" = "information\u00a0criterion", "([Tt])he criterion" = "\\1he marginal likelihood",
+  "a worse criterion" = "a lower marginal likelihood", "information\u00a0criterion" = "information criterion",
+  "a coordinate" = "an effect", "coordinates" = "effects"
+)
+
+plain_words <- function(text) {
+  for (i in seq_along(library_sentences)) text <- gsub(names(library_sentences)[i], library_sentences[[i]], text, perl = TRUE)
+  quoted <- gregexpr("`[^`]*`", text)
+  regmatches(text, quoted, invert = TRUE) <- lapply(regmatches(text, quoted, invert = TRUE), function(x) {
+    for (i in seq_along(library_words)) x <- gsub(names(library_words)[i], library_words[[i]], x, perl = TRUE)
+    x
+  })
+  short_numbers(text)
+}
+
+# -0.203732579554743 becomes -0.2037326; the names between quotes stay.
+short_numbers <- function(text) {
+  at <- gregexpr("(?<![`\\w.])-?[0-9]+\\.[0-9]{8,}(e[-+]?[0-9]+)?", text, perl = TRUE)
+  regmatches(text, at) <- lapply(regmatches(text, at), function(x) vapply(as.numeric(x), format, "", digits = 7L))
+  text
+}
+
+# ---------------------------------------------------------------- what happened during a fit
+
+# By name, what convergence() prints of an event of the search.
+event_words <- c(
+  shifted_curvature = "Some steps of the search were shortened, because the likelihood was not concave there.",
+  floored_curvature = "Some steps of the search were shortened, because the likelihood was almost flat there.",
+  decrement_from_floor = "Where the likelihood is almost flat, the distance from the maximum is approximate.",
+  kinks_left_out = "Some steps of the search moved only the coefficients that were not 0.",
+  damped_updates = "Some steps of the search were shortened.",
+  decrement_from_proximal_step = "The distance from the maximum was measured with a simpler step.",
+  last_step_not_taken = "The last step of a search was left out, because it moved a coefficient across 0.",
+  dense_inverse = "Some derivatives were computed by a slower method.",
+  expected_information = "Some steps of the search used the expected information in place of the observed one, because the likelihood was not concave there.",
+  expectation_propagation = "The marginal likelihood is approximate: the coefficients that a penalty can set to 0 were integrated by Expectation Propagation.",
+  expectation_propagation_damped = "Expectation Propagation needed shorter steps to converge.",
+  indefinite_curvature_at_kink = "At some points of the search the likelihood had a maximum only with some coefficients at 0.",
+  kinks_far_away = "Coefficients far from 0 were integrated with a simpler formula.",
+  coefficient_search_failed = "At some points of the search the coefficients did not converge, and the search went around them.",
+  curvature_not_positive_definite = "At some points of the search the likelihood had no maximum in the coefficients, and the search went around them.",
+  expected_information_not_positive_definite = "At some points of the search the expected information could not be inverted, and the search went around them.",
+  too_many_kinks = "At some points of the search too many coefficients were near 0 for the marginal likelihood to be computed.",
+  mode_not_resolved = "At some points of the search the marginal likelihood had too few correct digits.",
+  expectation_propagation_failed = "At some points of the search Expectation Propagation did not converge."
+)
+
+events_in_words <- function(events) {
+  known <- events$name %in% names(event_words)
+  events$text[known] <- event_words[events$name[known]]
+  events$text[!known] <- vapply(events$text[!known], plain_words, "", USE.NAMES = FALSE)
+  events
+}

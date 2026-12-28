@@ -1,0 +1,15 @@
+laplace_model(response = cost,
+              distrib  = adjusted_distrib(distrib = gamma1_distrib(), at = c(zero = 0, cap = 10)),
+              formula  = list(mu        ~ 1 + age,
+                              mass      ~ 1 + insured,
+                              mass[10]  ~ 1 + region))
+#----
+Laplace model of `cost`, gamma1 distrib, adjusted with
+    at = c(zero = 0, cap = 10)
+
+mu ~ 1 + age, log link
+
+phi ~ 1, log link
+
+mass[zero] ~ 1 + insured, log ratio to the rest
+mass[cap] ~ 1 + region, log ratio to the rest

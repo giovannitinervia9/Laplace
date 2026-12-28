@@ -1,0 +1,8 @@
+laplace_model(response = y, distrib = gaussian1_distrib(),
+              formula = list(mu ~ 1 + x + jseg(t, npsi = 2, subformulas = list(psi[2] ~ 1 + x))))
+#----
+{"format":1,"response":{"columns":["y"],"distrib":{"name":"gaussian1"}},
+ "parameters":{"mu":{"terms":[{"kind":"intercept"},{"kind":"linear","columns":["x","t"]},
+  {"kind":"break_point","column":"t","change":"slope_and_jump","count":2,
+   "positions":{"1":[{"kind":"intercept"}],"2":[{"kind":"intercept"},{"kind":"linear","columns":["x"]}]},
+   "changes":{"1":[{"kind":"intercept"}],"2":[{"kind":"intercept"}]},"jumps":{"1":[{"kind":"intercept"}],"2":[{"kind":"intercept"}]}}]}}}

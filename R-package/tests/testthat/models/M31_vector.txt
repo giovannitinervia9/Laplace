@@ -1,0 +1,22 @@
+laplace_model(response = c(sbp, dbp, chol),
+              distrib  = mvgaussian1_distrib(correlation = unstructured_matrix()),
+              formula  = list(mu       ~ 1 + age,
+                              mu[chol] ~ 1 + age + s(bmi, smoother = bspline_smooth(k = 10)),
+                              sd       ~ 1 + treated))
+#----
+Laplace model of `sbp`, `dbp`, `chol`, mvgaussian1 distrib,
+    unstructured_matrix()
+
+mu[sbp] ~ 1 + age, identity link
+mu[dbp] ~ 1 + age, identity link
+mu[chol] ~ 1 + age + s(bmi), identity link
+  s(bmi): bspline_smooth(k = 10, degree = 3, order = 2)
+    lambda ~ 1
+
+sd[sbp] ~ 1 + treated, log link
+sd[dbp] ~ 1 + treated, log link
+sd[chol] ~ 1 + treated, log link
+
+correlation[1] ~ 1, free coordinate
+correlation[2] ~ 1, free coordinate
+correlation[3] ~ 1, free coordinate

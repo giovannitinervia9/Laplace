@@ -1,0 +1,14 @@
+laplace_model(response = y, distrib = gaussian1_distrib(),
+              formula = list(mu ~ 1 + random(1 + time | id) +
+                                      random(1 + time | g, distrib = mvgaussian1_distrib(covariance = common_scale_matrix(correlation = ar1_matrix())), hyper = c(correlation = 0.4)) +
+                                      random(1 + time | h, correlated = FALSE, hyper = c("sigma[time]" = 2)) +
+                                      random(1 | a:b, distrib = fixed_distrib(distrib = student_t1_distrib(), values = c(nu = 4)), hyper = c(sigma = 0.7)) +
+                                      random(1 + time | k, distrib = fixed_distrib(distrib = mvstudent_t1_distrib(), values = c(nu = 6)))))
+#----
+{"format":1,"response":{"columns":["y"],"distrib":{"name":"gaussian1"}},
+ "parameters":{"mu":{"terms":[{"kind":"intercept"},
+   {"kind":"random","grouping":"id","columns":["1","time"],"structure":{"name":"scaled","correlation":{"name":"unstructured_correlation"}}},
+   {"kind":"random","grouping":"g","columns":["1","time"],"structure":{"name":"common_scale","correlation":{"name":"ar1_correlation"}},"hyper":{"correlation":{"state":"hold","value":0.4}}},
+   {"kind":"random","grouping":"h","columns":["1","time"],"structure":{"name":"diagonal"},"hyper":{"sd[time]":{"state":"hold","value":2}}},
+   {"kind":"random","grouping":"a:b","columns":["1"],"law":{"name":"student_t1","parameters":{"mu":{"state":"hold","value":0},"nu":{"state":"hold","value":4}}},"hyper":{"sigma":{"state":"hold","value":0.7}}},
+   {"kind":"random","grouping":"k","columns":["1","time"],"law":{"name":"mvstudent","structure":{"name":"scaled","correlation":{"name":"unstructured_correlation"}},"parameters":{"nu":{"state":"hold","value":6}}}}]}}}

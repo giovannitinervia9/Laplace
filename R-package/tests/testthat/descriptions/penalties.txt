@@ -1,0 +1,17 @@
+laplace_model(response = y, distrib = gaussian1_distrib(),
+              formula = list(mu ~ 1 + ridge(x1 + x2, penalty_weights = c(1, 2)) + lasso(A, lambda = 0.2, diff = 1) +
+                                      enet(B, lambda = 1, alpha = 0.5) + scad(C, lambda = 0.3) + mcp(D, lambda = 0.3, gamma = 2) +
+                                      group_lasso(E, groups = c("a", "a", "b"), sigma = 2) +
+                                      penalized(G, distrib = logistic_distrib(), hyper = c(sigma = 1)) +
+                                      penalized(H, distrib = mvgaussian2_distrib(precision = random_walk_matrix(order = 2)))))
+#----
+{"format":1,"response":{"columns":["y"],"distrib":{"name":"gaussian1"}},
+ "parameters":{"mu":{"terms":[{"kind":"intercept"},
+   {"kind":"penalized","columns":["x1","x2"],"law":{"name":"ridge"},"weights":[1,2]},
+   {"kind":"penalized","columns":["A"],"law":{"name":"lasso","parameters":{"lambda":{"state":"hold","value":0.2}}},"difference_order":1},
+   {"kind":"penalized","columns":["B"],"law":{"name":"elastic_net","parameters":{"lambda":{"state":"hold","value":1},"alpha":{"state":"hold","value":0.5}}}},
+   {"kind":"penalized","columns":["C"],"law":{"name":"scad","parameters":{"lambda":{"state":"hold","value":0.3},"a":{"state":"hold","value":3.7}}}},
+   {"kind":"penalized","columns":["D"],"law":{"name":"mcp","parameters":{"lambda":{"state":"hold","value":0.3},"gamma":{"state":"hold","value":2}}}},
+   {"kind":"penalized","columns":["E"],"law":{"name":"group_lasso","parameters":{"sigma":{"state":"hold","value":2}}},"groups":[1,1,2]},
+   {"kind":"penalized","columns":["G"],"law":{"name":"logistic","parameters":{"mu":{"state":"hold","value":0},"sigma":{"state":"hold","value":1}}}},
+   {"kind":"penalized","columns":["H"],"law":{"name":"mvgaussian","structure":{"name":"random_walk","order":2}}}]}}}
