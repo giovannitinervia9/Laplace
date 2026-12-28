@@ -157,3 +157,65 @@ TEST_CASE("vector correlations: response_matrix on a copula, a diagonal structur
   CHECK(!lm::detail_fit::response_matrix(lm::mvgaussian_distrib(lm::diagonal_structure()), {"a", "b"}).has_value());
   CHECK(!lm::detail_fit::response_matrix(lm::named_distrib("gaussian1"), {"a"}).has_value());
 }
+
+TEST_CASE("vector response: what a copula answers") {
+  et::rng r(97);
+  constexpr int n = 60, draws = 4000;
+  numbers y1, y2;
+  y1.reserve(n), y2.reserve(n);
+  for (int i = 0; i < n; ++i) {
+    const double z1 = r.norm(), z2 = r.norm();
+    y1.push_back(1.0 + 0.8 * z1);
+    y2.push_back(-0.5 + 1.2 * (0.5 * z1 + std::sqrt(0.75) * z2));
+  }
+  lm::data_table t;
+  t.add_column("y1", y1);
+  t.add_column("y2", y2);
+  lm::model_description m;
+  m.response(lm::column_response({"y1", "y2"}),
+             lm::copula_distrib({lm::named_distrib("gaussian1"), lm::named_distrib("gaussian1")}, lm::ar1_correlation()));
+  const lm::fitted_model f = lm::fit(m, t, tight);
+  REQUIRE(f.certificate().state == lm::certificate_state::converged);
+
+  const auto check_refusal = [](auto&& call, const std::string& word) {
+    const lm::model_error e = error_of(std::forward<decltype(call)>(call));
+    CAPTURE(std::string(e.what()));
+    CHECK(e.code() == code::not_applicable);
+    CHECK(std::string(e.what()).find(word) != std::string::npos);
+  };
+  check_refusal([&] { (void)f.fitted_value_table({lm::predicted_mean()}); }, "copula");
+  check_refusal([&] { (void)f.fitted_value_table({lm::predicted_variance()}); }, "copula");
+  check_refusal([&] { (void)f.fitted_value_table({lm::predicted_quantile(0.5)}); }, "several numbers");
+  check_refusal([&] { (void)f.fitted_value_table({lm::predicted_probability_at_most(0.0)}); }, "several numbers");
+  check_refusal([&] { (void)f.residual_table(lm::residual_kind::response); }, "copula");
+  check_refusal([&] { (void)f.residual_table(lm::residual_kind::pearson); }, "copula");
+  check_refusal([&] { (void)f.residual_table(lm::residual_kind::quantile); }, "several numbers");
+
+  const lm::result_table p = f.fitted_value_table({lm::predicted_parameters(), lm::predicted_correlations()});
+  const double mu1 = p.numbers("y1.mu")[0], s1 = p.numbers("y1.sigma")[0];
+  const double mu2 = p.numbers("y2.mu")[0], s2 = p.numbers("y2.sigma")[0];
+  const double rho = p.numbers("correlation(y1, y2)")[0];
+
+  const lm::result_table sim = f.simulate(t, draws, 53, {.effects = lm::simulated_effects::fitted});
+  REQUIRE(sim.columns().size() == 2 * draws);
+  const auto mean_of = [](const numbers& v) { return std::accumulate(v.begin(), v.end(), 0.0) / static_cast<double>(v.size()); };
+  const auto variance_of = [&](const numbers& v) {
+    const double mv = mean_of(v);
+    double acc = 0.0;
+    for (const double x : v) acc += (x - mv) * (x - mv);
+    return acc / static_cast<double>(v.size() - 1);
+  };
+  for (const std::size_t row : {0u, 7u}) {
+    numbers d1, d2;
+    d1.reserve(draws), d2.reserve(draws);
+    for (const auto& c : sim.columns()) {
+      if (c.name.ends_with("(y1)")) d1.push_back(std::get<numbers>(c.values)[row]);
+      else if (c.name.ends_with("(y2)")) d2.push_back(std::get<numbers>(c.values)[row]);
+    }
+    CHECK(std::fabs(mean_of(d1) - mu1) <= 5.0 * s1 / std::sqrt(draws));
+    CHECK(std::fabs(mean_of(d2) - mu2) <= 5.0 * s2 / std::sqrt(draws));
+    CHECK(std::fabs(variance_of(d1) / (s1 * s1) - 1.0) <= 5.0 * std::sqrt(2.0 / draws));
+    CHECK(std::fabs(variance_of(d2) / (s2 * s2) - 1.0) <= 5.0 * std::sqrt(2.0 / draws));
+    CHECK(std::fabs(sample_correlation(d1, d2) - rho) <= 5.0 / std::sqrt(draws));
+  }
+}

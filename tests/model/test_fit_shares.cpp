@@ -194,3 +194,97 @@ TEST_CASE("shares: the mean of a count is its trials times its share, on the row
     }
   }
 }
+
+TEST_CASE("shares: residuals and draws of counts") {
+  constexpr int N = 60, draws = 4000;
+  et::rng r(149);
+  numbers car, bus, train, trials, x;
+  car.reserve(N), bus.reserve(N), train.reserve(N), trials.reserve(N), x.reserve(N);
+  for (int i = 0; i < N; ++i) {
+    const double xi = static_cast<double>(i % 12) / 12.0;
+    const int ni = 3 + i % 4;
+    const double e0 = std::exp(0.3 + 0.5 * xi), e1 = std::exp(-0.2 - 0.3 * xi), norm = e0 + e1 + 1.0;
+    const double p0 = e0 / norm, p1 = e1 / norm;
+    int c0 = 0, c1 = 0, c2 = 0;
+    for (int t = 0; t < ni; ++t) {
+      const double u = r.unif();
+      if (u < p0) ++c0;
+      else if (u < p0 + p1) ++c1;
+      else ++c2;
+    }
+    x.push_back(xi);
+    trials.push_back(static_cast<double>(ni));
+    car.push_back(static_cast<double>(c0));
+    bus.push_back(static_cast<double>(c1));
+    train.push_back(static_cast<double>(c2));
+  }
+  lm::data_table table;
+  table.add_column("car", car);
+  table.add_column("bus", bus);
+  table.add_column("train", train);
+  table.add_column("trials", trials);
+  table.add_column("x", x);
+
+  const lm::fitted_model f = lm::fit(choice_model(false, true, ""), table, tight);
+  CHECK(f.certificate().state == lm::certificate_state::converged);
+
+  const lm::result_table q =
+      f.fitted_value_table({lm::predicted_category_probabilities(), lm::predicted_mean(), lm::predicted_variance()});
+  const lm::result_table r_resp = f.residual_table(lm::residual_kind::response);
+  const lm::result_table r_pear = f.residual_table(lm::residual_kind::pearson);
+  const std::vector<std::pair<std::string, const numbers*>> seen{{"car", &car}, {"bus", &bus}, {"train", &train}};
+
+  for (const auto& [name, obs] : seen) {
+    for (std::size_t i = 0; i < N; ++i) {
+      const double p = q.numbers("probability[" + name + "]")[i], ni = trials[i];
+      const double mean = ni * p, var = ni * p * (1.0 - p);
+      check_close("mean(" + name + ")", q.numbers("mean(" + name + ")")[i], mean, 1e-12);
+      check_close("variance(" + name + ")", q.numbers("variance(" + name + ")")[i], var, 1e-12);
+      check_close("response(" + name + ")", r_resp.numbers("residual(" + name + ")")[i], (*obs)[i] - mean, 1e-12);
+      check_close("pearson(" + name + ")", r_pear.numbers("residual(" + name + ")")[i],
+                  ((*obs)[i] - mean) / std::sqrt(var), 1e-12);
+    }
+  }
+
+  const auto check_refusal = [](auto&& call, const std::string& word, code expected = code::not_applicable) {
+    const lm::model_error e = error_of(std::forward<decltype(call)>(call));
+    CAPTURE(std::string(e.what()));
+    CHECK(e.code() == expected);
+    CHECK(std::string(e.what()).find(word) != std::string::npos);
+  };
+  check_refusal([&] { (void)f.fitted_value_table({lm::predicted_quantile(0.5)}); }, "several numbers");
+  check_refusal([&] { (void)f.fitted_value_table({lm::predicted_probability_at_most(1.0)}); }, "several numbers");
+  check_refusal([&] { (void)f.residual_table(lm::residual_kind::quantile); }, "several numbers");
+
+  const lm::result_table s = f.simulate(table, draws, 59, {.effects = lm::simulated_effects::fitted});
+  REQUIRE(s.columns().size() == 3 * draws);
+  for (const std::size_t row : {0u, 7u}) {
+    numbers d0, d1, d2;
+    d0.reserve(draws), d1.reserve(draws), d2.reserve(draws);
+    for (const auto& c : s.columns()) {
+      if (c.name.ends_with("(car)")) d0.push_back(std::get<numbers>(c.values)[row]);
+      else if (c.name.ends_with("(bus)")) d1.push_back(std::get<numbers>(c.values)[row]);
+      else if (c.name.ends_with("(train)")) d2.push_back(std::get<numbers>(c.values)[row]);
+    }
+    bool whole_sum = true;
+    for (std::size_t d = 0; d < draws; ++d) {
+      whole_sum = whole_sum && std::floor(d0[d]) == d0[d] && d0[d] >= 0.0 && std::floor(d1[d]) == d1[d] &&
+                  d1[d] >= 0.0 && std::floor(d2[d]) == d2[d] && d2[d] >= 0.0 &&
+                  d0[d] + d1[d] + d2[d] == trials[row];
+    }
+    CHECK(whole_sum);
+    for (const auto& [name, drawn] :
+         {std::pair{std::string("car"), &d0}, std::pair{std::string("bus"), &d1}, std::pair{std::string("train"), &d2}}) {
+      double mean = 0.0;
+      for (const double v : *drawn) mean += v;
+      mean /= draws;
+      const double p = q.numbers("probability[" + name + "]")[row], ni = trials[row];
+      CHECK(std::fabs(mean - ni * p) <= 5.0 * std::sqrt(ni * p * (1.0 - p) / draws));
+    }
+  }
+
+  lm::data_table no_trials;
+  no_trials.add_column("x", numbers{0.2, -0.5});
+  CHECK(error_of([&] { (void)f.simulate(no_trials, 10, 1, {.effects = lm::simulated_effects::fitted}); }).code() ==
+        code::missing_statement);
+}

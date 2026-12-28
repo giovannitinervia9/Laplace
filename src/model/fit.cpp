@@ -609,10 +609,13 @@ void keep_for_later(fitted_model_data& d, fit_setup& s, fit_outcome& o, const cr
   d.on_criterion = std::move(s.on_criterion), d.centred = std::move(s.centred);
   d.smooth_products = std::move(s.smooth_products);
   d.lowered = std::move(s.lowered);
-  // of the rows, what lower_new_rows() reads: the response of the first one
+  // of the rows, what lower_new_rows() reads: a response
   engine::row_model_spec first;
   first.response_dimension = d.response_dimension;
   first.y.assign(d.lowered.spec.y.begin(), d.lowered.spec.y.begin() + d.response_dimension);
+  for (std::size_t k = 0; k < first.y.size(); ++k)  // the engine takes no component that is missing in every row
+    for (std::size_t i = k; std::isnan(first.y[k]) && i < d.lowered.spec.y.size(); i += first.y.size())
+      first.y[k] = d.lowered.spec.y[i];
   d.lowered.spec = std::move(first);
   d.lowered.value_bases.clear();  // only the specification points at them
   for (lowered_break_point& b : d.lowered.break_points) b.z.clear(), b.changes.clear();

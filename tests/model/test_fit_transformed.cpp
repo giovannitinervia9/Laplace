@@ -2,9 +2,12 @@
 // One compiled unit, gaussian1-transformed, serves every map.
 #include "fit_common.hpp"
 
+#include <laplace/math/normal.hpp>
+
 #include <cmath>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 using namespace fit_test;
@@ -76,4 +79,48 @@ TEST_CASE("fit: a transformed law is the law on the values taken back by the map
       lm::yeo_johnson_map(0.5),
       [](double z) { return z >= 0.0 ? (std::sqrt(1.0 + z) - 1.0) / 0.5 : -(std::pow(1.0 - z, 1.5) - 1.0) / 1.5; },
       [](double z) { return z >= 0.0 ? -0.5 * std::log1p(z) : 0.5 * std::log1p(-z); });
+}
+
+TEST_CASE("fit: what a transformed law answers") {
+  constexpr int draws = 4000;
+  const mapped_data d([](double z) { return std::exp(z); }, [](double z) { return z; });
+  const lm::fitted_model f = fit_of(d, "y", lm::named_distrib("gaussian1").transformed(lm::exp_map()));
+
+  const auto check_refusal = [](auto&& call, const std::string& word) {
+    const lm::model_error e = error_of(std::forward<decltype(call)>(call));
+    CAPTURE(std::string(e.what()));
+    CHECK(e.code() == code::not_applicable);
+    CHECK(std::string(e.what()).find(word) != std::string::npos);
+  };
+  check_refusal([&] { (void)f.fitted_value_table({lm::predicted_mean()}); }, "gaussian1");
+  check_refusal([&] { (void)f.fitted_value_table({lm::predicted_variance()}); }, "gaussian1");
+  check_refusal([&] { (void)f.residual_table(lm::residual_kind::response); }, "gaussian1");
+  check_refusal([&] { (void)f.residual_table(lm::residual_kind::pearson); }, "gaussian1");
+
+  const lm::result_table q = f.fitted_value_table(
+      {lm::predicted_parameters(), lm::predicted_quantile(0.9), lm::predicted_probability_at_most(1.5)});
+  const lm::result_table r_quant = f.residual_table(lm::residual_kind::quantile, 1);
+  for (std::size_t i = 0; i < d.y.size(); ++i) {
+    const double mu = q.numbers("mu")[i], sigma = q.numbers("sigma")[i];
+    check_close("quantile(0.9)", q.numbers("quantile(0.9)")[i], std::exp(mu + sigma * laplace::math::Phi_inv(0.9)),
+                1e-12);
+    check_close("probability(<=1.5)", q.numbers("probability(<=1.5)")[i],
+                laplace::math::Phi((std::log(1.5) - mu) / sigma), 1e-12);
+    check_close("quantile residual", r_quant.numbers("residual")[i], (std::log(d.y[i]) - mu) / sigma, 1e-9);
+  }
+
+  const lm::result_table s = f.simulate(d.table, draws, 61, {.effects = lm::simulated_effects::fitted});
+  REQUIRE(s.columns().size() == draws);
+  for (const std::size_t row : {0u, 7u}) {
+    const double mu = q.numbers("mu")[row], sigma = q.numbers("sigma")[row];
+    bool positive = true;
+    double sum_log = 0.0;
+    for (const auto& c : s.columns()) {
+      const double v = std::get<numbers>(c.values)[row];
+      positive = positive && v > 0.0;
+      sum_log += std::log(v);
+    }
+    CHECK(positive);
+    CHECK(std::fabs(sum_log / draws - mu) <= 5.0 * sigma / std::sqrt(draws));
+  }
 }

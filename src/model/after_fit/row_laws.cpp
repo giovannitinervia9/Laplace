@@ -134,7 +134,7 @@ observed_rows observed_of(const lowered_model& model, const numbers& transformed
     if (std::ranges::any_of(entry, finite) || std::ranges::any_of(exit, finite))
       for (std::size_t i = 0; i < entry.size(); ++i) out.window.push_back(entry[i]), out.window.push_back(exit[i]);
   }
-  if (model.law.name == "multinomial") {
+  if (counts_categories(model.law)) {
     const auto d = static_cast<std::size_t>(s.response_dimension);
     out.data.assign(1, numbers(s.y.size() / d, 0.0));
     for (std::size_t j = 0; j < s.y.size(); ++j) out.data[0][j / d] += s.y[j];
@@ -205,9 +205,11 @@ numbers means_and_variances(const fitted_model_data& f, const unit_laws& laws) {
   return laws.operations->unit_means_and_variances(laws.law, laws.units);
 }
 
+bool counts_categories(const distrib_description& law) { return law.name == "multinomial" || law.name == "ordinal"; }
+
 std::optional<std::vector<numbers>> trials_of(const fitted_model_data& f, const data_table& data,
                                               const std::vector<std::int64_t>& rows) {
-  if (f.lowered.law.name != "multinomial") return std::vector<numbers>{};
+  if (!counts_categories(f.lowered.law)) return std::vector<numbers>{};
   const response_description& r = *f.description.content().response;
   const auto field = r.fields.find("size");
   if (field == r.fields.end()) return std::vector<numbers>{numbers(rows.size(), 1.0)};

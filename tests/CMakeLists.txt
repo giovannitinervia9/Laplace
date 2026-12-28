@@ -1107,6 +1107,17 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   if("mvgaussian-scaled" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_after_fit_vector.cpp)
   endif()
+  list(APPEND laplace_tests_fit_sources model/test_after_fit_missing.cpp)
+  if(NOT "mvgaussian-unstructured" IN_LIST LAPLACE_LAW_UNIT_NAMES)
+    set_source_files_properties(model/test_after_fit_missing.cpp PROPERTIES COMPILE_DEFINITIONS LAPLACE_TEST_ENTER_MVGAUSSIAN)
+  endif()
+  list(APPEND laplace_tests_fit_sources model/test_after_fit_kinds_laws.cpp)  # it compiles the laws that are not in the set
+  foreach(law IN ITEMS vonmises dirichlet)
+    if(NOT "${law}-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
+      string(TOUPPER ${law} name)
+      set_property(SOURCE model/test_after_fit_kinds_laws.cpp APPEND PROPERTY COMPILE_DEFINITIONS LAPLACE_TEST_ENTER_${name})
+    endif()
+  endforeach()
   list(APPEND laplace_tests_fit_sources model/test_fit_shares.cpp)
   if(NOT "multinomial-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)  # not in the default set: the test compiles its own
     set_source_files_properties(model/test_fit_shares.cpp PROPERTIES COMPILE_DEFINITIONS LAPLACE_TEST_ENTER_MULTINOMIAL)
@@ -1151,7 +1162,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   list(REMOVE_ITEM units ${LAPLACE_LAW_UNIT_NAMES})
   if(NOT units)
     list(APPEND laplace_tests_fit_sources model/test_after_fit_quantities.cpp model/test_after_fit_residuals.cpp
-      model/test_after_fit_simulation.cpp)
+      model/test_after_fit_simulation.cpp model/test_after_fit_kinds.cpp)
   endif()
   if("gaussian1-breakpoint" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_break_point.cpp model/test_fit_break_point_states.cpp

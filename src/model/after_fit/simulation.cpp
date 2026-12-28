@@ -194,7 +194,7 @@ result_table fitted_model::simulate(const data_table& data, int draws, std::uint
 
   try {
     const lowered_model low = lower_new_rows(f.description, fitted, data, rows, request.new_levels);
-    const std::vector<numbers> of_law = f.lowered.law.name == "multinomial" ? *trials : law_data(low);
+    const std::vector<numbers> of_law = counts_categories(f.lowered.law) ? *trials : law_data(low);
     const std::size_t count = f.link_values.size(), n = rows.size(), d = engine.size();
     std::vector<numbers> read;
     std::optional<engine::row_model> model;

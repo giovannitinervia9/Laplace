@@ -48,8 +48,8 @@ struct fitted_model_data {
   double conditional_log_likelihood = 0.0;
 
   // for what follows a fit, on the coordinates of the engine
-  // What lower_new_rows() takes as `fitted`. The rows are not kept: of `spec` there are `response_dimension` and the response
-  // of the first row, and `value_bases` is empty.
+  // What lower_new_rows() takes as `fitted`. The rows are not kept: of `spec` there are `response_dimension` and the first
+  // response that is not missing, for each component, and `value_bases` is empty.
   lowered_model lowered;
   lowered_penalties penalties;
   compiled_form_request form_request;

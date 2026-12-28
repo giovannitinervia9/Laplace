@@ -335,7 +335,7 @@ result_table fitted_model::predict(const data_table& data, const prediction_requ
                                                   no_effects ? new_level_rule::at_zero : request.new_levels);
     if (low.parameters != f.lowered.parameters)  // of a file that was changed
       throw std::invalid_argument("the parameters of the law are not those of the fit");
-    if (f.lowered.law.name != "multinomial") of_law = detail_fit::law_data(low);
+    if (!detail_fit::counts_categories(f.lowered.law)) of_law = detail_fit::law_data(low);
     std::optional<detail_fit::effect_spread> spread;
     if (averages) spread = detail_fit::spread_of_effects(f, low, rows.size());
     const std::vector<int> subjects = low.spec.group;

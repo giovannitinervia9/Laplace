@@ -56,7 +56,10 @@ unit_laws laws_of_rows(const fitted_model_data& f, const std::vector<numbers>& r
 // The means and then the variances of the numbers of the response, by rows; refused for a law without them.
 numbers means_and_variances(const fitted_model_data& f, const unit_laws& laws);
 
-// The trials of a multinomial on new rows, which its lowering leaves out: the column of `size`, or one for a response that is
+// A law of the counts of the categories, multinomial or ordinal, whose draws and moments read the trials of each row.
+bool counts_categories(const distrib_description& law);
+
+// The trials of such a law on new rows, which its lowering leaves out: the column of `size`, or one for a response that is
 // a factor. Not set: no such column. Another law has none.
 std::optional<std::vector<numbers>> trials_of(const fitted_model_data& f, const data_table& data,
                                               const std::vector<std::int64_t>& rows);
