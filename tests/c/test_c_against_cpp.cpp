@@ -8,6 +8,7 @@
 
 #include <Kokkos_Core.hpp>
 
+#include <cstdint>
 #include <cstring>
 #include <string>
 #include <utility>
@@ -17,6 +18,8 @@
 namespace {
 
 namespace lm = laplace::model;
+
+int answered = 0;  // of the questions that a model can refuse
 
 // the table of the C interface equals `expected`
 void same_table(const laplace_tables* t, const char* name, const lm::result_table& expected) {
@@ -31,6 +34,49 @@ void same_table(const laplace_tables* t, const char* name, const lm::result_tabl
       for (std::size_t i = 0; i < texts.size(); ++i) CHECK(found.texts && texts[i] == found.texts[i]);
     }
   }
+}
+
+// the question answers with the table that `expected` gives, or refuses what it refuses
+template <class Expected>
+void same_answer(const laplace_fitted* fit, const std::string& members, const char* name, const laplace_data* data,
+                 const Expected& expected) {
+  const std::string request = "{\"format\": 1, \"ask\": " + members + "}";
+  laplace_tables* t = nullptr;
+  const int code = laplace_query(&fit, 1, request.c_str(), data, nullptr, nullptr, &t);
+  try {
+    const lm::result_table table = expected();
+    CHECK_CODE(code, LAPLACE_OK);
+    if (t) same_table(t, name, table);
+    ++answered;
+  } catch (const lm::model_error& e) {
+    CHECK(code != LAPLACE_OK && t == nullptr);
+    CHECK_TEXT(laplace_last_error(), e.what());
+  }
+  laplace_tables_free(t);
+}
+
+// what the law says of the response, the residuals and the draws
+void compare_responses(const laplace_fitted* fit, const lm::fitted_model& expected, const laplace_data* data,
+                       const lm::data_table& table) {
+  const std::vector<lm::predicted_quantity> all{lm::predicted_mean(), lm::predicted_variance(), lm::predicted_quantile(0.9),
+                                                lm::predicted_probability_at_most(2.5)};
+  const std::string members =
+      ", \"quantities\": [\"mean\", {\"kind\": \"variance\"}, {\"kind\": \"quantile\", \"probability\": 0.9}, "
+      "{\"kind\": \"probability_at_most\", \"bound\": 2.5}]";
+  same_answer(fit, "\"fitted_values\"" + members, "fitted_values", nullptr, [&] { return expected.fitted_value_table(all); });
+  same_answer(fit, "\"prediction\"" + members, "prediction", data, [&] { return expected.predict(table, {.quantities = all}); });
+  same_answer(fit, "\"residuals\"", "residuals", nullptr, [&] { return expected.residual_table(); });
+  same_answer(fit, "\"residuals\", \"seed\": 9007199254740992", "residuals", nullptr,
+              [&] { return expected.residual_table(lm::residual_kind::quantile, std::uint64_t{1} << 53); });
+  for (const auto& [name, kind] : {std::pair{"response", lm::residual_kind::response}, std::pair{"pearson", lm::residual_kind::pearson}})
+    same_answer(fit, std::string("\"residuals\", \"kind\": \"") + name + "\"", "residuals", nullptr,
+                [&, kind = kind] { return expected.residual_table(kind); });
+  same_answer(fit, "\"simulation\", \"draws\": 3, \"seed\": 5", "simulation", data, [&] { return expected.simulate(table, 3, 5); });
+  same_answer(fit, "\"simulation\", \"draws\": 2, \"seed\": 6, \"effects\": \"fitted\", \"new_levels\": \"at_zero\", "
+                   "\"missing\": \"drop_rows\"", "simulation", data, [&] {
+    return expected.simulate(table, 2, 6, {.effects = lm::simulated_effects::fitted, .new_levels = lm::new_level_rule::at_zero,
+                                           .missing = lm::missing_rule::drop_rows});
+  });
 }
 
 void compare(const char* text, const laplace_data* data, const lm::data_table& table, const char* options = nullptr) {
@@ -84,6 +130,7 @@ void compare(const char* text, const laplace_data* data, const lm::data_table& t
       laplace_tables_free(t);
     }
   }
+  compare_responses(fit, expected, data, table);
   laplace_fitted_free(fit);
 }
 
@@ -155,6 +202,7 @@ int main() {
     moves.transition(1, 2) = level + slope;
     moves.transition(2, 1) = level + slope;
     compare(lm::description_text(moves).c_str(), data, table);
+    CHECK(answered >= 50);
     laplace_data_free(data);
   }
   Kokkos::finalize();

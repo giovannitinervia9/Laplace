@@ -30,6 +30,9 @@ static const struct {
     {ASK("selection"), 0},
     {ASK("criterion_covariance"), 0},
     {ASK_WITH("fitted_values", "\"quantities\": [\"parameters\", \"link_values\"]"), 0},
+    {ASK_WITH("fitted_values", "\"quantities\": [{\"kind\": \"parameters\"}, \"mean\", {\"kind\": \"quantile\", \"probability\": 0.5}]"), 0},
+    {ASK("residuals"), 0},
+    {ASK_WITH("simulation", "\"draws\": 2, \"seed\": 0"), 1},
     {ASK_WITH("prediction", "\"effects\": \"at_zero\", \"new_levels\": \"at_zero\", \"missing\": \"drop_rows\""), 1},
     {ASK_WITH("prediction", "\"effects\": \"averaged_over_law\""), 1},
     {ASK_WITH("prediction", "\"standard_errors\": true"), 1},
@@ -218,6 +221,18 @@ int main(void) {
           LAPLACE_NOT_APPLICABLE, "`gaussian1` has no categories");
   refused(one, 1, ASK_WITH("fitted_values", "\"quantities\": [\"probabilities\"]"), NULL,
           LAPLACE_INVALID_TEXT, "category_probabilities");
+  refused(one, 1, ASK_WITH("fitted_values", "\"quantities\": [\"quantile\"]"), NULL, LAPLACE_INVALID_TEXT, "`probability`");
+  refused(one, 1, ASK_WITH("fitted_values", "\"quantities\": [{\"kind\": \"probability_at_most\"}]"), NULL, LAPLACE_INVALID_TEXT,
+          "bound");
+  refused(one, 1, ASK_WITH("prediction", "\"quantities\": [{\"kind\": \"mean\", \"bound\": 1}]"), d, LAPLACE_INVALID_TEXT, "bound");
+  refused(one, 1, ASK_WITH("fitted_values", "\"quantities\": [{\"kind\": \"quantile\", \"probability\": 2}]"), NULL,
+          LAPLACE_INVALID_NUMBER, "from 0 to 1");
+  refused(one, 1, ASK_WITH("residuals", "\"kind\": \"deviance\""), NULL, LAPLACE_INVALID_TEXT, "pearson");
+  refused(one, 1, ASK_WITH("residuals", "\"seed\": 9007199254740993"), NULL, LAPLACE_INVALID_TEXT, "seed");
+  refused(one, 1, ASK_WITH("simulation", "\"seed\": 1"), d, LAPLACE_INVALID_TEXT, "draws");
+  refused(one, 1, ASK_WITH("simulation", "\"draws\": 0, \"seed\": 1"), d, LAPLACE_INVALID_TEXT, "draws");
+  refused(one, 1, ASK_WITH("simulation", "\"draws\": 1, \"seed\": 1, \"effects\": \"new\""), d, LAPLACE_INVALID_TEXT, "drawn");
+  refused(one, 1, ASK_WITH("simulation", "\"draws\": 1, \"seed\": 1"), NULL, LAPLACE_INVALID_ARGUMENT, "reads data");
   refused(one, 1, ASK_WITH("confidence_intervals", "\"interval\": {}"), d, LAPLACE_INVALID_TEXT, "of");
   refused(one, 1, ASK_WITH("wald_intervals", "\"interval\": {\"statistic\": \"rao\"}"), NULL, LAPLACE_INVALID_TEXT, "score");
   refused(one, 1, ASK_WITH("wald_intervals", "\"interval\": {\"statistic\": \"lrt\"}"), NULL, LAPLACE_NOT_APPLICABLE, "");

@@ -16,6 +16,7 @@
 #include <boost/json/value.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <initializer_list>
 #include <optional>
 #include <string>
@@ -62,15 +63,52 @@ int count_or(json_object& request, const char* name, int otherwise) {
   return at ? int(read_integer(*at, 1, 1000000)) : otherwise;
 }
 
-std::vector<lm::predicted_quantity> quantities_of(json_object& request) {
+// a number of a JSON text, exact as a double
+std::uint64_t seed_of(const json_node& at) { return std::uint64_t(read_integer(at, 0, std::int64_t{1} << 53)); }
+
+// `{"kind": "mean"}`, or the kind alone as a text when it has no number of its own
+lm::predicted_quantity quantity_of(const json_node& at) {
   using enum lm::predicted_quantity_kind;
+  const auto kind_of = [](const json_node& kind) {
+    return read_choice<lm::predicted_quantity_kind>(
+        kind, {{"parameters", parameters}, {"link_values", link_values}, {"correlations", correlations},
+               {"category_probabilities", category_probabilities}, {"mean", mean}, {"variance", variance},
+               {"quantile", quantile}, {"probability_at_most", probability_at_most}});
+  };
+  const auto number_of = [](lm::predicted_quantity_kind kind) {
+    return kind == quantile ? "probability" : kind == probability_at_most ? "bound" : nullptr;
+  };
+  if (at.value->is_string()) {
+    const lm::predicted_quantity_kind kind = kind_of(at);
+    if (const char* number = number_of(kind))
+      refuse(at, quoted(read_text(at)) + " needs a number",
+             "Give an object with the members `kind` and " + quoted(number));
+    return {kind};
+  }
+  json_object one(at);
+  lm::predicted_quantity out{kind_of(one.at("kind"))};
+  if (const char* number = number_of(out.kind)) out.argument = read_number(one.at(number));
+  one.finish();
+  return out;
+}
+
+std::vector<lm::predicted_quantity> quantities_of(json_object& request) {
   std::vector<lm::predicted_quantity> out;
   if (const auto at = request.find("quantities"))
-    for (const json_node& one : read_elements(*at))
-      out.push_back({read_choice<lm::predicted_quantity_kind>(
-          one, {{"parameters", parameters}, {"link_values", link_values}, {"correlations", correlations},
-                {"category_probabilities", category_probabilities}})});
+    for (const json_node& one : read_elements(*at)) out.push_back(quantity_of(one));
   return out;
+}
+
+lm::new_level_rule new_levels_of(json_object& request) {
+  using enum lm::new_level_rule;
+  const auto at = request.find("new_levels");
+  return at ? read_choice<lm::new_level_rule>(*at, {{"refuse", refuse}, {"at_zero", at_zero}}) : refuse;
+}
+
+lm::missing_rule missing_of(json_object& request) {
+  using enum lm::missing_rule;
+  const auto at = request.find("missing");
+  return at ? read_choice<lm::missing_rule>(*at, {{"refuse", refuse}, {"drop_rows", drop_rows}}) : refuse;
 }
 
 // ---------------------------------------------------------------- the answers
@@ -196,6 +234,30 @@ tables fitted_values(json_object& request, const question_context& c) {
   return one_table("fitted_values", c.fit().fitted_value_table(quantities));
 }
 
+tables residuals(json_object& request, const question_context& c) {
+  using enum lm::residual_kind;
+  lm::residual_kind kind = quantile;
+  if (const auto at = request.find("kind"))
+    kind = read_choice<lm::residual_kind>(*at, {{"quantile", quantile}, {"response", response}, {"pearson", pearson}});
+  const auto at = request.find("seed");
+  const std::uint64_t seed = at ? seed_of(*at) : 1;
+  request.finish();
+  return one_table("residuals", c.fit().residual_table(kind, seed));
+}
+
+tables simulation(json_object& request, const question_context& c) {
+  using enum lm::simulated_effects;
+  const int draws = int(read_integer(request.at("draws"), 1, 1000000));
+  const std::uint64_t seed = seed_of(request.at("seed"));
+  lm::simulation_request r;
+  if (const auto at = request.find("effects"))
+    r.effects = read_choice<lm::simulated_effects>(*at, {{"drawn", drawn}, {"fitted", fitted}});
+  r.new_levels = new_levels_of(request);
+  r.missing = missing_of(request);
+  request.finish();
+  return one_table("simulation", c.fit().simulate(*c.new_data, draws, seed, r));
+}
+
 tables state_probabilities(json_object& request, const question_context& c) {
   using enum lm::state_information;
   lm::state_information given = whole_series;
@@ -213,12 +275,8 @@ tables prediction(json_object& request, const question_context& c) {
     r.effects = read_choice<lm::effect_reading>(
         *at, {{"conditional", lm::effect_reading::conditional}, {"at_zero", lm::effect_reading::at_zero},
               {"averaged_over_law", lm::effect_reading::averaged_over_law}});
-  if (const auto at = request.find("new_levels"))
-    r.new_levels = read_choice<lm::new_level_rule>(
-        *at, {{"refuse", lm::new_level_rule::refuse}, {"at_zero", lm::new_level_rule::at_zero}});
-  if (const auto at = request.find("missing"))
-    r.missing = read_choice<lm::missing_rule>(
-        *at, {{"refuse", lm::missing_rule::refuse}, {"drop_rows", lm::missing_rule::drop_rows}});
+  r.new_levels = new_levels_of(request);
+  r.missing = missing_of(request);
   if (const auto at = request.find("standard_errors")) r.standard_errors = read_bool(*at);
   r.covariance = covariance_kind_of(request);
   request.finish();
@@ -353,7 +411,9 @@ constexpr question questions[] = {
     {"covariance", false, false, true, covariance},
     {"criterion_covariance", false, false, true, criterion_covariance},
     {"fitted_values", false, false, true, fitted_values},
+    {"residuals", false, false, true, residuals},
     {"prediction", false, true, true, prediction},
+    {"simulation", false, true, true, simulation},
     {"term_curve", false, true, true, term_curve},
     {"transition_probabilities", false, true, true, transition_probabilities},
     {"degrees_of_freedom", false, false, true, member_table<&fm::degrees_of_freedom_table>},
