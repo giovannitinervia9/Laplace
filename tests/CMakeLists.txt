@@ -901,7 +901,7 @@ if(TARGET laplace_formula)
     engine/test_latent_class_formula.cpp
     engine/test_nonlinear_models.cpp engine/test_nonlinear_models_node.cpp
     engine/test_nonlinear_start.cpp engine/test_nonlinear_start_effects.cpp engine/test_nonlinear_start_fit_gaussian.cpp engine/test_nonlinear_start_fit_other.cpp
-    engine/test_copula_nodes.cpp engine/test_law_table_formula.cpp engine/test_unit_values_formula.cpp engine/test_unit_scores_formula.cpp engine/test_unit_value_derivatives.cpp
+    engine/test_copula_nodes.cpp engine/test_law_table_formula.cpp engine/test_unit_values_formula.cpp engine/test_unit_scores_formula.cpp engine/test_unit_scores_vector_nodes.cpp engine/test_unit_scores_recursion_wide.cpp engine/test_unit_value_derivatives.cpp
     engine/test_formula_nested.cpp engine/test_formula_smooth.cpp engine/test_formula_program_rule.cpp
     engine/test_recursion_formula_node.cpp
     engine/test_recursion_state_formula.cpp engine/test_recursion_state_formula_outer.cpp
@@ -912,7 +912,7 @@ if(TARGET laplace_formula)
     engine/test_vector_kinked_refusals.cpp)
 endif()
 laplace_kokkos_sources(main.cpp ${LAPLACE_TEST_SOURCES})
-set(LAPLACE_RECURSION_REGEX "^engine/(test_recursion|test_regime|test_hidden_chain|test_coordinate_chart|test_law_table_gas|test_law_table_regime|test_law_capabilities_recursion|test_law_capabilities_smooth|test_unit_values_recursion|test_unit_values_regime|test_unit_states|test_unit_scores_gas|test_unit_scores_joint|test_unit_scores_regime)")
+set(LAPLACE_RECURSION_REGEX "^engine/(test_recursion|test_regime|test_hidden_chain|test_coordinate_chart|test_law_table_gas|test_law_table_regime|test_law_capabilities_recursion|test_law_capabilities_smooth|test_unit_values_recursion|test_unit_values_regime|test_unit_states|test_unit_scores_gas|test_unit_scores_joint|test_unit_scores_regime|test_unit_scores_recursion)")
 set(laplace_tests_engine_sources ${LAPLACE_TEST_SOURCES})
 list(FILTER laplace_tests_engine_sources INCLUDE REGEX "^engine/")
 set(laplace_tests_recursion_sources ${laplace_tests_engine_sources})
