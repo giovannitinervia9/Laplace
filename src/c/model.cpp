@@ -48,6 +48,17 @@ int laplace_check(const char* description, const laplace_data* data, const char*
   });
 }
 
+int laplace_units_to_compile(const char* description, laplace_tables** out) {
+  static constexpr const char* f = "laplace_units_to_compile";
+  if (out) *out = nullptr;
+  return guarded([&] {
+    laplace_tables*& answer = required(out, f, "out");
+    const lm::model_description model = lm::description_from_text(&required(description, f, "description"));
+    std::vector<lm::result_column> columns{{"unit", lm::units_to_compile(model)}};
+    answer = finish_tables({table_of("units", lm::result_table(std::move(columns)))});
+  });
+}
+
 int laplace_fit(const char* description, const laplace_data* data, const char* options,
                 laplace_progress_function progress, void* user, laplace_fitted** out) {
   static constexpr const char* f = "laplace_fit";

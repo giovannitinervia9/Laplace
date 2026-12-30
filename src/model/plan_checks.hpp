@@ -68,9 +68,11 @@ inline std::string off_criterion(kink_kind kind) {
 
 class plan_check : public detail_validate::model_check {
  public:
-  plan_check(const model_content& model, const data_table& data, const fit_options& options)
-      : model_check(model, &data, options.missing.value_or(missing_rule::refuse)), options_(options) {}
+  // `data` is null only for units()
+  plan_check(const model_content& model, const data_table* data, const fit_options& options)
+      : model_check(model, data, options.missing.value_or(missing_rule::refuse)), options_(options) {}
   model_plan make();
+  std::vector<std::string> units();  // the steps of make() that choose the form of the law, which read no data
 
  private:
   // a term of a sum, with the equation that has its coefficients; a named value has its own, one for all its readers

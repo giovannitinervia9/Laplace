@@ -55,6 +55,16 @@ The function is in the CMake target `Laplace::model` and uses the standard libra
 
 When a law is not compiled with the third cumulant, the criterion is computed without the cubic correction and `remarks` says so. If the options ask for the correction, the model is refused instead.
 
+## The units that a model needs
+
+`units_to_compile(model)` gives, from the description alone, the units that the program lacks; the data never change them. For a model whose break-points have a place for each subject there may be two, that of the law and `<law>-breakpoint`. The names of columns are not looked up, and a factor is written by its name. A wrong description is refused with the errors of `check()`.
+
+\code{.cpp}
+lm::model_description m;
+m.response("y", lm::named_distrib("gumbel"));
+const std::vector<std::string> missing = lm::units_to_compile(m);
+\endcode
+
 ## Roles
 
 A coefficient is integrated by the Laplace approximation or is on the marginal criterion with the hyperparameters. The first line that applies decides.

@@ -4,6 +4,7 @@
 #include <laplace/model/compiled_forms.hpp>
 #include <laplace/model/model_plan.hpp>
 
+#include "hyper_equation.hpp"
 #include "name_list.hpp"
 #include "plan_checks.hpp"
 #include "shared_rules.hpp"
@@ -12,6 +13,12 @@
 #include <cmath>
 
 namespace laplace::model {
+
+namespace {
+
+std::string break_point_unit(const std::string& law) { return law + "-breakpoint"; }
+
+}  // namespace
 
 model_plan check(const model_description& model, const data_table& data, const fit_options& options) {
   model_plan plan = detail_plan::plan_without_units(model, data, options);
@@ -24,15 +31,20 @@ model_plan check(const model_description& model, const data_table& data, const f
     }
     throw model_validation_error({model_error(
         model_error_code::not_compiled,
-        {.unit = plan.law.law + "-breakpoint", .missing_parts = {"break_points"}}, std::move(text))});
+        {.unit = break_point_unit(plan.law.law), .missing_parts = {"break_points"}}, std::move(text))});
   }
   return plan;
+}
+
+std::vector<std::string> units_to_compile(const model_description& model) {
+  const fit_options options;
+  return detail_plan::plan_check(model.content(), nullptr, options).units();
 }
 
 namespace detail_plan {
 
 model_plan plan_without_units(const model_description& model, const data_table& data, const fit_options& options) {
-  return plan_check(model.content(), data, options).make();
+  return plan_check(model.content(), &data, options).make();
 }
 
 using detail_names::number_text;
@@ -73,6 +85,23 @@ model_plan plan_check::make() {
   remark_unequal_steps();
   if (!found_.empty()) throw model_validation_error(std::move(found_));
   return std::move(plan_);
+}
+
+std::vector<std::string> plan_check::units() {
+  run();  // throws what validate() throws without data
+  find_parts();
+  find_rows();
+  choose_step();
+  refuse_combinations();
+  choose_form();
+  std::vector<std::string> names;
+  std::erase_if(found_, [&](const model_error& e) {
+    if (!e.place().unit.empty()) names.push_back(e.place().unit);
+    return !e.place().unit.empty();
+  });
+  if (!found_.empty()) throw model_validation_error(std::move(found_));
+  if (by_subject_ && !find_break_point_solver(m_.distrib->name)) names.push_back(break_point_unit(m_.distrib->name));
+  return names;
 }
 
 bool plan_check::has_component(component_kind kind) const {
@@ -118,6 +147,8 @@ void plan_check::find_parts() {
 
 // ---------------------------------------------------------------- the law
 
+// Without data the penalties with kinks are not known, and nothing changes: the cubic correction that the user does not ask for
+// gives way to what is compiled.
 void plan_check::choose_form() {
   planned_law& law = plan_.law;
   law.law = m_.distrib->name;
@@ -173,8 +204,13 @@ void plan_check::choose_form() {
 // ---------------------------------------------------------------- what does not go together
 
 void plan_check::refuse_combinations() {
+  // without data nothing has read the laws of the coefficients
+  const bool with_kinks = data_ ? !kinks_.empty() : with_kinks_;
+  const bool with_equations = data_ ? equations_ : std::ranges::any_of(m_.blocks, [](const auto& b) {
+    return std::ranges::any_of(b.second.hyper, [](const auto& h) { return detail_hyper::is_equation(h.second); });
+  });
   if (transform_) attempt({}, [&] { detail_shared::check_transform(*m_.response, *m_.distrib); });
-  detail_shared::check_break_points(m_, *data_, kept_, [&](const model_error& e) {
+  detail_shared::check_break_points(m_, data_, kept_, [&](const model_error& e) {
     refuse(e.code(), {}, e.sentence(), e.remedy(), e.place());
   });
   const auto not_verified = [&](bool together, const std::string& first, const std::string& second) {
@@ -188,11 +224,11 @@ void plan_check::refuse_combinations() {
   not_verified(classes_ && formulas_ > 0, formula, classes);
   not_verified(classes_ && weights_, weights, classes);
   not_verified(transform_ && weights_, weights, transform);
-  not_verified(chain_ && !kinks_.empty(), kinks, chain);
-  not_verified(classes_ && !kinks_.empty(), kinks, classes);
-  not_verified(equations_ && (recursion_ || chain_ || classes_ || vector_), "an equation of a hyperparameter",
+  not_verified(chain_ && with_kinks, kinks, chain);
+  not_verified(classes_ && with_kinks, kinks, classes);
+  not_verified(with_equations && (recursion_ || chain_ || classes_ || vector_), "an equation of a hyperparameter",
                recursion_ ? "a score-driven recursion" : chain_ ? chain : classes_ ? classes : "the law of a vector");
-  not_verified(equations_ && with_break_point_, "an equation of a hyperparameter", "a break-point term");
+  not_verified(with_equations && with_break_point_, "an equation of a hyperparameter", "a break-point term");
   not_verified(recursion_ && windowed_, "a censored response, or one with limits by row,", "a score-driven recursion");
 
   // two groupings are crossed unless each level of one lies in one level of the other
@@ -231,7 +267,7 @@ void plan_check::refuse_combinations() {
                  " parameters: not verified in this version");
     if (flat && with_recursion_)
       refuse(code::unsupported_combination, at, "a flat law beside a score-driven recursion: not verified in this version");
-    if (b.across_levels && plan_.route == fit_route::marginal_criterion)
+    if (data_ && b.across_levels && plan_.route == fit_route::marginal_criterion)
       refuse(code::unsupported_combination, at,
              "effects that depend on each other across the levels are not verified on the marginal criterion in this version",
              "Hold every hyperparameter and use `method = penalized_likelihood`");

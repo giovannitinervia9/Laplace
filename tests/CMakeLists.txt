@@ -981,7 +981,8 @@ endforeach()
 
 # laplace_tests_model: the interface by names (laplace::model). Its sources launch no kernel; Kokkos is linked for the
 # main.cpp that the test executables share and for the units that read the headers of the laws and of the bijectors.
-laplace_kokkos_sources(model/test_plan_law.cpp model/test_plan_tables.cpp model/test_flat_block.cpp model/test_matrix_names.cpp
+laplace_kokkos_sources(model/test_plan_law.cpp model/test_units_to_compile.cpp model/test_plan_tables.cpp
+  model/test_flat_block.cpp model/test_matrix_names.cpp
   model/test_shared_parts.cpp model/test_shares_reference.cpp model/test_shares_common_value.cpp
   model/test_ordinal_description.cpp model/test_ordinal_lowering.cpp
   model/test_coefficient_names.cpp model/test_catalogue_types.cpp model/test_catalogue_links.cpp
@@ -1038,7 +1039,7 @@ add_executable(laplace_tests_model main.cpp
   model/test_lower_copula.cpp model/test_lower_mixtures.cpp model/test_lower_hidden_states.cpp
   model/test_missing_in_series.cpp
   model/test_validate_identify.cpp
-  model/test_plan_models.cpp model/test_plan_law.cpp model/test_plan_counts.cpp
+  model/test_plan_models.cpp model/test_plan_law.cpp model/test_units_to_compile.cpp model/test_plan_counts.cpp
   model/test_plan_recursion.cpp model/test_plan_route.cpp model/test_plan_component_route.cpp model/test_plan_options.cpp
   model/test_plan_lowered.cpp model/test_plan_latent.cpp model/test_plan_selection.cpp
   model/test_plan_same_response.cpp model/test_yeo_johnson_response.cpp model/test_plan_same_terms.cpp model/test_plan_same_steps.cpp

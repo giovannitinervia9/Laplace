@@ -113,6 +113,8 @@ For a law that a user wrote, laplace_check_law_library() loads a library compile
 
 Two functions need no start and run nothing of the library. laplace_read_law_library() tells how a library was built, which forms it holds, and whether laplace_load_laws() would accept its build. laplace_law_unit_source() gives the C++ source file of a unit, which the compiler and the kit described in \ref model_law_plugins make into a library without the source of Laplace.
 
+laplace_units_to_compile() takes the text of a model and gives in the table `units` the names that laplace_law_unit_source() takes, without the data and without a start; a name that ends with `-breakpoint` has no such source.
+
 ## Check and fit
 
 A model is a text of JSON, the one that laplace::model::description_text() writes and laplace::model::description_from_text() reads, and the options of a fit are the text of laplace::model::fit_options_text(). Without options the fit has the defaults of laplace::model::fit_options.

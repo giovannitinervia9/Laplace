@@ -30,6 +30,23 @@ int main(void) {
   laplace_tables_free(t);
   refused(REGRESSION, d, NULL, LAPLACE_NOT_STARTED, "laplace_start");
 
+  /* the units that a model needs, without a start and without data */
+  t = NULL;
+  CHECK_CODE(laplace_units_to_compile(RESPONSE("y", "gumbel") MU(LINEAR("\"x\"")), &t), LAPLACE_OK);
+  CHECK(t != NULL && laplace_tables_count(t) == 1);
+  CHECK(find_table(t, "units") == 0);
+  {
+    const laplace_column unit = column_of(t, "units", "unit");
+    CHECK(unit.texts != NULL && unit.numbers == NULL);
+    if (rows_of(t, "units") == 1) CHECK(unit.texts && strcmp(unit.texts[0], "gumbel-plain") == 0);
+  }
+  laplace_tables_free(t);
+  t = NULL;
+  CHECK_CODE(laplace_units_to_compile("{\"format\": 1, \"bogus\": 1}", &t), LAPLACE_INVALID_TEXT);
+  CHECK(t == NULL);
+  CHECK_CODE(laplace_units_to_compile(NULL, &t), LAPLACE_INVALID_ARGUMENT);
+  CHECK(t == NULL);
+
   CHECK_CODE(laplace_start(2), LAPLACE_OK);
   for (i = 0; i < 4; ++i) {
     laplace_table_info info;

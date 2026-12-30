@@ -314,7 +314,7 @@ namespace {
 
 class break_point_rules {
  public:
-  break_point_rules(const model_content& m, const data_table& data, const std::vector<std::int64_t>& rows,
+  break_point_rules(const model_content& m, const data_table* data, const std::vector<std::int64_t>& rows,
                     const std::function<void(const model_error&)>& report)
       : m_(m), data_(data), rows_(rows), report_(report) {}
 
@@ -416,12 +416,14 @@ class break_point_rules {
                     std::to_string(common_break_point_limit),
              "Ask for fewer break-points", model_error_code::capacity_exceeded,
              exceeded_capacity("break_points", c.options.count, common_break_point_limit));
-    std::vector<double> all(static_cast<std::size_t>(data_.rows()));
-    data_.read_column(c.column, all);
     std::set<double> values;
-    for (const std::int64_t i : rows_) values.insert(all[static_cast<std::size_t>(i)]);
+    if (data_) {
+      std::vector<double> all(static_cast<std::size_t>(data_->rows()));
+      data_->read_column(c.column, all);
+      for (const std::int64_t i : rows_) values.insert(all[static_cast<std::size_t>(i)]);
+    }
     const int needed = common_break_point_values * (c.options.count + 1);
-    if (c.options.count <= common_break_point_limit && std::ssize(values) < needed)
+    if (data_ && c.options.count <= common_break_point_limit && std::ssize(values) < needed)
       refuse(t, quoted(c.column) + " has " + std::to_string(values.size()) + " different values, and " +
                     std::to_string(c.options.count) + (c.options.count == 1 ? " break-point needs " : " break-points need ") +
                     std::to_string(needed) + ": " + std::to_string(common_break_point_values) + " before, between and after the places",
@@ -530,7 +532,7 @@ class break_point_rules {
   }
 
   const model_content& m_;
-  const data_table& data_;
+  const data_table* data_;  // null: their values are not checked
   const std::vector<std::int64_t>& rows_;
   const std::function<void(const model_error&)>& report_;
   bool common_ = false;  // the places are common to all the rows
@@ -544,7 +546,7 @@ class break_point_rules {
 
 }  // namespace
 
-void check_break_points(const model_content& m, const data_table& data, const std::vector<std::int64_t>& rows,
+void check_break_points(const model_content& m, const data_table* data, const std::vector<std::int64_t>& rows,
                         const std::function<void(const model_error&)>& report) {
   break_point_rules(m, data, rows, report).run();
 }

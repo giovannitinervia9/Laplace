@@ -167,7 +167,7 @@ inline constexpr const char* full_coding_in_start =
 inline constexpr const char* full_coding_remedy = "Give the start a constant and the factor the coding `treatment` or `sum`";
 
 // Reports what a model with a break-point term cannot have in this version; nothing for a model without one.
-void check_break_points(const model_content& m, const data_table& data, const std::vector<std::int64_t>& rows,
+void check_break_points(const model_content& m, const data_table* data, const std::vector<std::int64_t>& rows,
                         const std::function<void(const model_error&)>& report);
 
 }  // namespace laplace::model::detail_shared

@@ -135,7 +135,7 @@ void plan_check::choose_step() {
     return refuse(code::unsupported_combination, {},
                   "the model has " + text(static_cast<std::int64_t>(all.size())) + " score-driven recursions and the engine holds one",
                   "Declare one recursion, with a level in each parameter");
-  if (all.empty()) return;
+  if (all.empty() || !data_) return;
   const std::size_t before = found_.size();
   check_step_of(all.front().first, all.front().second);
   if (found_.size() == before) check_scores();

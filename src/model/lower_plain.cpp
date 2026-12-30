@@ -187,7 +187,7 @@ class plain_lowering {
     const response_description& r = *m_.response;
     if (detail_shared::transform_name(r.kind)) detail_shared::check_transform(r, *m_.distrib);
     // the rules of the model, which the fit has kept, and of the data of the fit; check_new_columns() has those of new rows
-    if (!fitted_) detail_shared::check_break_points(m_, data_, rows_, [](const model_error& e) { throw e; });
+    if (!fitted_) detail_shared::check_break_points(m_, &data_, rows_, [](const model_error& e) { throw e; });
   }
 
   // ---- the columns, at the rows kept

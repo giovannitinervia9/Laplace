@@ -498,6 +498,16 @@ LAPLACE_C_API int laplace_check(const char* description, const laplace_data* dat
                                 laplace_tables** out);
 
 /** \ingroup c_interface
+ * \brief The units that a model needs and this library lacks, without the data.
+ *
+ * As laplace::model::units_to_compile(). It needs no start.
+ * \param description The model, as in laplace_check(). A factor is written by its name, as any other column.
+ * \param out The table `units`, with the column `unit`: the names that laplace_law_unit_source() takes, and those that end
+ * with `-breakpoint`; no rows when the library has them all. Null after an error. To be freed with laplace_tables_free().
+ * \return 0 or a code; every error of the description is found at once. */
+LAPLACE_C_API int laplace_units_to_compile(const char* description, laplace_tables** out);
+
+/** \ingroup c_interface
  * \brief Fits a model.
  *
  * A fit that does not converge is not an error, and neither is one that `progress` stops: the certificate of the fitted

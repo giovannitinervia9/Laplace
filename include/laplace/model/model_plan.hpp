@@ -171,4 +171,13 @@ struct model_plan {
 /// \see validate(), find_compiled_form()
 model_plan check(const model_description& model, const data_table& data, const fit_options& options = {});
 
+/// \ingroup model_plans
+/// \brief The units that a model needs and this program lacks, without the data.
+///
+/// They are those that check() would name, all at once. The names of columns and what only the data can tell are not checked.
+/// \param model The model.
+/// \return The names, as law_unit_name() gives them, that of the law first; empty when the program has them all.
+/// \throw laplace::model::model_validation_error With every error of the description, and for a law in a form that has no unit.
+std::vector<std::string> units_to_compile(const model_description& model);
+
 }  // namespace laplace::model
