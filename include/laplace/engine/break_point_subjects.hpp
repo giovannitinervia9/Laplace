@@ -9,6 +9,7 @@
 #include <laplace/engine/break_point_positions_third.hpp>
 #include <laplace/engine/break_point_nodes.hpp>
 #include <laplace/engine/break_point_weighted_points.hpp>
+#include <laplace/engine/break_point_weighted_points_mean.hpp>
 #include <laplace/engine/break_point_weighted_points_second.hpp>
 #include <laplace/engine/break_point_weighted_points_fourth.hpp>
 #include <laplace/engine/penalty_term.hpp>
@@ -134,6 +135,16 @@ struct break_point_effect_moments {
   std::vector<double> mean;        ///< mean of the total effects
   std::vector<double> covariance;  ///< lower triangle by rows; zero for an effect that is the same for every subject
   double effective_share = 0.0;    ///< as in break_point_subject_report, of the points of the rows alone
+};
+
+/**
+ * \ingroup engine_break_point_subjects
+ * \brief How the mean of the effects of one subject given its response moves with the outer vector.
+ */
+struct break_point_effect_mean_derivatives {
+  std::vector<std::size_t> entry;  ///< entries of the outer vector that the subject reads, in increasing order
+  /// Derivative of `mean` less `constant` of break_point_effect_moments: one row for each effect, one column for each of `entry`.
+  std::vector<double> value;
 };
 
 /**
@@ -759,6 +770,39 @@ class break_point_subjects {
     if (!placed_) detail_break_point_subjects::refuse("place_points() comes before the moments of the effects");
     std::vector<break_point_effect_moments> out(subjects_.size());
     run(u, [&](worker& w, int g) { subject_moments(w, g, out[static_cast<std::size_t>(g)]); });
+    return out;
+  }
+
+  /**
+   * \brief Derivative of the mean of the effects of every subject given its response, less their constant part, in
+   *        the outer vector, by the route of the value.
+   *
+   * With \f$u \sim N(m, S)\f$ and \f$\ell\f$ the log-density of the rows, by merged histories the mean less the
+   * constant part is \f$b + S\,\partial\ell/\partial m\f$, with \f$b\f$ the mean of the law, and its derivative along
+   * the entry \f$a\f$ is \f$b_a + S_a\,\partial\ell/\partial m + S\,\partial^2\ell/\partial m\,\partial a\f$, with
+   * \f$b_a\f$ and \f$S_a\f$ the derivatives of the law; no inverse of \f$S\f$ enters, so it holds where a standard
+   * deviation goes to zero. \f$\ell\f$ is taken before the probability of the order is taken away, as in
+   * effect_moments(): that probability must not be added here. By weighted points it is
+   * break_point_points_mean_derivatives().
+   * By weighted points the derivative has the sampling error of the points, larger than that of the mean: some
+   * hundredths of the largest derivative with 8192 points, for two positions that hardly vary.
+   * \param u Outer vector; place_points() must have chosen the points at it or near it, as fit_break_points() does
+   *   at the estimates.
+   * \return One entry for each subject; quiet NaN where the log-density of the subject is not finite.
+   */
+  std::vector<break_point_effect_mean_derivatives> effect_mean_derivatives(const optimizers::optimizer_point& u) {
+    const bool points = options_.route == break_point_route::weighted_points;
+    if (!placed_) detail_break_point_subjects::refuse("place_points() comes before the derivatives of the effects");
+    vec d1(hyper_.size()), d2(hyper_.size());
+    for (std::size_t a = 0; a < d1.size(); ++a) d1[a] = hyper_[a].map.inverse_d1(u(a)), d2[a] = hyper_[a].map.inverse_d2(u(a));
+    std::vector<break_point_effect_mean_derivatives> out(subjects_.size());
+    run(u, [&](worker& w, int g) {
+      break_point_effect_mean_derivatives& o = out[static_cast<std::size_t>(g)];
+      if (points)
+        subject_mean_by_points(w, g, d1.data(), o);
+      else
+        subject_mean_derivatives(w, g, d1.data(), d2.data(), o);
+    });
     return out;
   }
 
@@ -2280,6 +2324,95 @@ class break_point_subjects {
       }
     });
     reports_[at] = kept;
+  }
+
+  void subject_mean_by_points(worker& w, int g, const double* map_d1, break_point_effect_mean_derivatives& o) {
+    const subject& s = subjects_[static_cast<std::size_t>(g)];
+    const law_type law = law_of(s, w);
+    const std::size_t D = static_cast<std::size_t>(dim_), N = static_cast<std::size_t>(options_.n_points), at = static_cast<std::size_t>(g);
+    points_directions moved = entry_directions(s, g, map_d1);
+    const std::size_t m = moved.entry.size();
+    o.value.assign(D * m, std::numeric_limits<double>::quiet_NaN());
+    if (m == 0) {
+      o.entry = std::move(moved.entry);
+      return;
+    }
+    const break_point_points_directions along{static_cast<int>(m), moved.eta.data(), moved.move.data(), moved.theta.data()};
+    with_rows(s, [&](const auto& typed) {
+      const auto rows = detail_break_point_subjects::any_rows::of(typed);
+      const break_point_design d = design(s, w, true);
+      vec work(break_point_points_mean_derivatives_work_size(d, law, options_.n_points, static_cast<int>(m)));
+      (void)break_point_points_mean_derivatives(d, rows, law, typename law_type::state_type{}, options_.n_points,
+                                                &points_[at * N * D], &log_g_[at * N], along, o.value.data(), work.data());
+    });
+    o.entry = std::move(moved.entry);
+  }
+
+  void subject_mean_derivatives(worker& w, int g, const double* map_d1, const double* map_d2, break_point_effect_mean_derivatives& o) {
+    const subject& s = subjects_[static_cast<std::size_t>(g)];
+    const law_type law = law_of(s, w);
+    const std::size_t D = static_cast<std::size_t>(dim_);
+    if (s.nodes.empty() || !gaussian_law(w, law)) {
+      o.entry = entry_directions(s, g, map_d1).entry;
+      o.value.assign(D * o.entry.size(), std::numeric_limits<double>::quiet_NaN());
+      return;
+    }
+    const law_changes c = changes_of_law(s, w, law, map_d1, map_d2);
+    subject_directions a = directions_of(w, s, g, c);
+    const std::size_t m = a.entry.size(), n = static_cast<std::size_t>(s.n_rows);
+    const std::size_t p0 = w.mean.size(), P = w.covariance.size(), nl = static_cast<std::size_t>(n_law_);
+    o.entry = a.entry;
+    o.value.assign(D * m, std::numeric_limits<double>::quiet_NaN());
+    if (m == 0) return;
+    w.d_y.resize(n);
+    w.d_variance.resize(n);
+    w.d_mean.resize(p0);
+    w.d_covariance.resize(P);
+    with_rows(s, [&]<class Rows>(const Rows& rows) {
+      if constexpr (Rows::gaussian) {
+        histories_rows(s, rows, w);
+        directions_of_rows(w, s, rows, a);
+        const std::size_t total = m + nl;
+        a.mean.resize(total * p0, 0.0);
+        a.covariance.resize(total * P, 0.0);
+        a.y.resize(total * n, 0.0);
+        a.variance.resize(total * n, 0.0);
+        for (std::size_t e = 0, i = 0; e < D; ++e) {
+          if (fixed_[e]) continue;
+          a.mean[(m + i) * p0 + static_cast<std::size_t>(state_[e])] = 1.0;
+          ++i;
+        }
+        vec second(total * (total + 1) / 2);
+        break_point_nodes nodes[2];
+        const break_point_subject b = positions_subject(s, w, nodes);
+        const break_point_directions along{static_cast<int>(total), a.mean.data(), a.covariance.data(), a.y.data(), a.variance.data()};
+        const break_point_gradient d{w.d_mean.data(), w.d_covariance.data(), w.d_y.data(), w.d_variance.data()};
+        vec work(break_point_positions_second_work_size(s.n_rows, static_cast<int>(total)));
+        const double v = break_point_positions_log_density_second(b, nodes, points_per_panel, along, work.data(), d, second.data());
+        if (!std::isfinite(v)) return;
+        vec l_m(nl, 0.0);
+        for (std::size_t e = 0, i = 0; e < D; ++e) {
+          if (fixed_[e]) continue;
+          l_m[i++] = w.d_mean[static_cast<std::size_t>(state_[e])];
+        }
+        std::fill(o.value.begin(), o.value.end(), 0.0);
+        for (std::size_t e = 0, i = 0; e < D; ++e) {
+          if (fixed_[e]) continue;
+          for (std::size_t col = 0; col < m; ++col) {
+            double val = 0.0;
+            for (std::size_t j = 0; j < nl; ++j)
+              val += w.S[i * nl + j] * second[(m + j) * (m + j + 1) / 2 + col];
+            if (a.entry[col] < hyper_.size()) {
+              const std::size_t h = a.entry[col];
+              val += c.dm[h * nl + i];
+              for (std::size_t j = 0; j < nl; ++j) val += c.dS[(h * nl + i) * nl + j] * l_m[j];
+            }
+            o.value[e * m + col] = val;
+          }
+          ++i;
+        }
+      }
+    });
   }
 
   void evaluate_subject(worker& w, int g, const double* map_d1, bool gradient) {

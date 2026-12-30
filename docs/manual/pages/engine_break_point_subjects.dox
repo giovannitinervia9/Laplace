@@ -43,6 +43,17 @@ A subject without rows adds exactly \f$0\f$ to the log-likelihood and to its gra
 
 What is guaranteed of the covariance matrix depends on the route. By points it is an average of squares, so it has no negative eigenvalue but for rounding. By merged histories it is a difference of close numbers when the response says much about the effects. Its error is that of the quadrature, about \f$10^{-9}\f$ of the variances given the response with one break-point and \f$10^{-7}\f$ with two, and it was positive definite in every case measured.
 
+`effect_mean_derivatives()` gives for every subject the derivatives of `mean` less `constant` in the entries of the outer vector that the subject reads, listed in `entry` in increasing order. `place_points()` comes before it.
+
+- By merged histories, with \f$b\f$ the mean of the law without the constant part, \f$S\f$ its covariance matrix, \f$\ell\f$ the logarithm of the integral defined above and \f$a\f$ an entry of the outer vector,
+\f[
+\frac{\partial (b + S\, \partial \ell / \partial m)}{\partial a} = b_a + S_a \frac{\partial \ell}{\partial m} + S \frac{\partial^2 \ell}{\partial m\, \partial a},
+\f]
+where \f$b_a\f$ and \f$S_a\f$ are the derivatives of the law in \f$a\f$, zero for a shared coefficient. No inverse of \f$S\f$ enters, so the formula holds where a standard deviation is zero.
+- By weighted points they are covariances over the points, with the weights of the likelihood, between the effects and the derivative of the logarithm of the joint density \f$p(y \mid u)\, p(u)\f$ in \f$a\f$, for any law of the effects and any response (\ref laplace::engine::break_point_points_mean_derivatives "break_point_points_mean_derivatives()"). They have the sampling error of the points, which falls as their number to the power \f$-1/2\f$ and is larger than that of the means.
+
+A subject whose log-density is not finite has NaN.
+
 ### Effects that hardly vary among the subjects
 
 With the points of an effect held fixed, a constant part \f$m\f$ enters the likelihood through the law of the effect alone. For a Gaussian law with standard deviation \f$\sigma\f$ the derivative in \f$m\f$ is the average of \f$(u - m)/\sigma^2\f$ over the weighted points, and the second derivative is the difference of two terms of size \f$1/\sigma^2\f$. The error of both grows without bound as \f$\sigma\f$ goes to zero, while the derivatives themselves do not.

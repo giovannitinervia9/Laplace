@@ -95,8 +95,10 @@ inline double phi(double x) { return 0.5 * std::erfc(-x / std::sqrt(2.0)); }
 // Gaussian rows with a level and a slope of the subject and K break-points, whose first position depends on w.
 // The laws are two penalties whose columns alternate in the block.
 // With `fixed_change` the changes are the same for every subject.
-inline fixture gaussian_model(le::break_point_kind kind, int K, bool fixed_change = false) {
+// With `last_empty` the units of subject 5 are given to subject 4, so that subject 5 has no rows.
+inline fixture gaussian_model(le::break_point_kind kind, int K, bool fixed_change = false, bool last_empty = false) {
   fixture f = make_units(6, 2 + 2 * K, 4 + 2 * K, 1);
+  if (last_empty) std::replace(f.spec.group.begin(), f.spec.group.end(), 5, 4);
   le::row_model_spec& s = f.spec;
   const host_vector one(s.group.size(), 1.0);
   s.design = {le::design_column(0, one, 0), le::design_column(0, f.z, 1), le::design_group_effect(s, 0, one, 0),

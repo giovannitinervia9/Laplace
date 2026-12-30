@@ -25929,3 +25929,27 @@ The routes by blocks and by the union, on the stack and with scratch memory, giv
 **With explanatory variables of the start.** The models with `start_terms` agree with the same models with one start for each series, the outer passes included, to 1.3e-14 (`gas_joint`) and 1.2e-14 (`gas_pq`).
 
 **Limits.** The outer pass of order 5 is refused, as for every recursion. Speed was not measured. CUDA was not run.
+
+## Derivatives of the mean of the effects of a subject with break-points (2026-12-30)
+
+**What.** `break_point_subjects::effect_mean_derivatives()` computes the derivatives in the outer vector of the mean of the effects of every subject given its response, less the constant part. By merged histories they come from the first and second derivatives of the log-density of the rows and those of the law; by weighted points `break_point_points_mean_derivatives()` computes them as a covariance over the points.
+
+**How.** Against central differences of fourth order of `effect_moments()` with the points held, on 6 subjects with 9 to 11 rows each (5 in the model with two terms), 256 points, step 1e-3. For changes of slope by points, and in the model with one covariance matrix, the step is 1e-5, because a point that moves crosses a value of the column, where the density has a kink. The table gives the largest difference, relative to the largest derivative.
+
+| route | model | difference |
+|---|---|---|
+| histories | change of slope, one and two break-points, random and common change | 7.6e-12 |
+| histories | jump, the same | 9.3e-12 |
+| histories | one covariance matrix for all the effects | 9.6e-11 |
+| points | change of slope, one break-point | 9.8e-10 |
+| points | jump, one and two break-points | 4.6e-11 |
+| points | one covariance matrix for all the effects | 3.4e-10 |
+| points | two terms, gamma effects | 4.1e-9 |
+
+Half of the models of the first two rows have a subject without rows. Where the standard deviation of a change goes to zero, the derivatives by histories are finite, and those of the other effects are the same at 1e-9 and at 1e-7 within 2.8e-13.
+
+With two changes of slope by points some points leave the order of the break-points when their constant part moves, and differences of the moments say nothing. There the two routes, which share no formula, were compared: the largest difference of an effect relative to its largest derivative, for the effect where it is largest, with two choices of the points, is 0.15 and 0.16 with 2048 points, 0.10 and 0.086 with 8192 points, 0.038 and 0.034 with 32768 points, and 0.021 and 0.021 with 131072 points. It falls as the number of points to the power -1/2: it is the sampling error, not a difference of the formulas. Relative to the largest derivative of all the effects, the ratio that the test bounds, the difference with 8192 points is at most 0.055.
+
+**Time.** The derivatives are computed once, at the end of a fit. In the cheapest fit (one start, maximum likelihood, no intervals), 4 threads, the machine in use, they took at most 0.9 per cent of its time by histories and 0.12 per cent by points, for changes of slope and jumps, one and two break-points, with 4096 to 16384 points. In absolute terms: 0.6 to 82 ms by histories and 13 to 77 ms by points, 3 to 6 times the moments. Five of the eight fits did not converge on these data, which have no break-point.
+
+**Limits.** CUDA was not run.
