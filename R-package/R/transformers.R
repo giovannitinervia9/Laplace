@@ -504,6 +504,8 @@ box_cox_transform <- function(exponent) {
 #' (\eqn{1 - \exp(-y)} when \eqn{p = 2}) with log-Jacobian
 #' \eqn{\log|h'(y)| = \bigl(\frac{1}{2 - p} - 1\bigr)\log\bigl(1 - (2 - p) y\bigr)} (\eqn{-y} when \eqn{p = 2}).
 #'
+#' A transformed response whose exponent is estimated by the model is \code{\link{yeo_johnson_response}}.
+#'
 #' @param exponent Finite Yeo-Johnson exponent \eqn{p}. It has no default.
 #'
 #' @return A `laplace_transformer` transformer.

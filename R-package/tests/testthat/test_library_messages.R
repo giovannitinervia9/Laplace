@@ -8,7 +8,7 @@ message_of <- function(code, sentence, remedy = "", unit = "", parameter = "") {
 test_that("a distrib that the library does not have is told by what the model asks of it", {
   said <- function(unit) sub("\n.*$", "", message_of("not_compiled", "`x` in the form `y` is not compiled", unit = unit))
   end <- " in this version of the package."
-  expect_identical(said("gamma1-response"), paste0("`gamma1_distrib()` cannot be used with `box_cox_response()`", end))
+  expect_identical(said("gamma1-response"), paste0("`gamma1_distrib()` cannot be used with `box_cox_response()` or `yeo_johnson_response()`", end))
   expect_identical(said("beta-plain"), paste0("`beta_distrib()` cannot be fitted", end))
   expect_identical(said("pig-latent3"), paste0("`pig_distrib()` cannot be used in `mixture_distrib(components = 3, by = ...)`", end))
   expect_identical(said("mvstudent-scaled"), paste0("`mvstudent_t1_distrib()` cannot be used with `unstructured_matrix()` for the correlation", end))
@@ -16,7 +16,7 @@ test_that("a distrib that the library does not have is told by what the model as
     said("gaussian_copula-unstructured-gaussian1-weibull"),
     paste0("a copula of `gaussian1_distrib()` and `weibull_distrib()` cannot be fitted", end)
   )
-  expect_match(message_of("not_compiled", "x", unit = "gamma1-response"), "its transform can be negative")
+  expect_match(message_of("not_compiled", "x", unit = "gamma1-response"), "The transform of a response can be negative")
   expect_no_match(message_of("not_compiled", "x", unit = "student_t1-response"), "negative")
   expect_identical(said(""), paste0("the distrib of this model, with all that the model asks of it, cannot be fitted", end))
   units <- c(paste0("poisson-", names(laplace:::uses_of_forms)), "poisson-regime12")

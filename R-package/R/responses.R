@@ -22,7 +22,8 @@
 #'
 #' @return A `laplace_response` response.
 #' @seealso \code{\link{right_censored_response}}, \code{\link{left_censored_response}},
-#'   \code{\link{interval_censored_response}}, \code{\link{box_cox_response}}, \code{\link{laplace_model}}
+#'   \code{\link{interval_censored_response}}, \code{\link{box_cox_response}},
+#'   \code{\link{yeo_johnson_response}}, \code{\link{laplace_model}}
 #' @examples
 #' exact_response(y = y)
 #' exact_response(y = y, entry = entry, exit = exit)
@@ -196,7 +197,8 @@ interval_censored_response <- function(lower, upper, entry = NULL, exit = NULL) 
 #' @references
 #' Box, G. E. P. and Cox, D. R. (1964). An analysis of transformations. *Journal of the Royal Statistical Society Series B:
 #' Statistical Methodology*, 26(2), 211--243. \doi{10.1111/j.2517-6161.1964.tb00553.x}
-#' @seealso \code{\link{box_cox_transform}}, \code{\link{exact_response}}, \code{\link{laplace_model}},
+#' @seealso \code{\link{yeo_johnson_response}} for a response that can be negative, \code{\link{box_cox_transform}},
+#'   \code{\link{exact_response}}, \code{\link{laplace_model}},
 #'   \code{\link{available_distribs}}
 #' @examples
 #' box_cox_response(y = distance)
@@ -204,13 +206,56 @@ interval_censored_response <- function(lower, upper, entry = NULL, exit = NULL) 
 #' @export
 box_cox_response <- function(y, exponent = NULL) {
   exact_arguments("box_cox_response")
-  given <- as.list(match.call())[-1L]
-  response <- captured_response("box_cox_response", given[names(given) != "exponent"], "y", parent.frame())
+  transformed_response("box_cox_response", as.list(match.call())[-1L], exponent, parent.frame())
+}
+
+#' Yeo-Johnson transformed response
+#'
+#' Builds a response object that applies the Yeo-Johnson power transformation with parameter `exponent` to the response
+#' column `y`, whose values can have any sign.
+#' It is passed to the `response` argument of \code{\link{laplace_model}}.
+#'
+#' For a response \eqn{y_i} and exponent \eqn{\lambda_i}, the transformed value is (Yeo and Johnson, 2000)
+#' \deqn{z_i(\lambda_i) = \begin{cases}
+#'   \dfrac{(y_i + 1)^{\lambda_i} - 1}{\lambda_i}, & y_i \ge 0,\ \lambda_i \ne 0, \\
+#'   \log(y_i + 1), & y_i \ge 0,\ \lambda_i = 0, \\
+#'   -\dfrac{(1 - y_i)^{2 - \lambda_i} - 1}{2 - \lambda_i}, & y_i < 0,\ \lambda_i \ne 2, \\
+#'   -\log(1 - y_i), & y_i < 0,\ \lambda_i = 2, \end{cases}}
+#' and the log-likelihood contribution of row \eqn{i} includes the log-Jacobian:
+#' \deqn{\ell_i(\theta, \lambda_i) = \log f\bigl(z_i(\lambda_i); \theta\bigr) + (\lambda_i - 1)\, \mathrm{sign}(y_i) \log(1 + |y_i|),}
+#' where \eqn{f} is the density of `distrib`. An exponent of 1 leaves the response as it is. By default, `exponent` is
+#' estimated on the identity link with equation `exponent ~ ...` in `formula` of \code{\link{laplace_model}}; passing a
+#' number holds it fixed. Discrete distribs, observation windows, truncated distribs, and point masses are refused.
+#'
+#' @param y Unquoted name of the response column in the data. It has no default.
+#' @param exponent Fixed finite exponent \eqn{\lambda} of the Yeo-Johnson transformation, or `NULL`. The default is
+#'   `NULL`, which estimates `exponent` as a model parameter on the identity link.
+#'
+#' @return A `laplace_response` response.
+#' @references
+#' Yeo, I.-K. and Johnson, R. A. (2000). A new family of power transformations to improve normality or symmetry.
+#' *Biometrika*, 87(4), 954--959. \doi{10.1093/biomet/87.4.954}
+#' @seealso \code{\link{box_cox_response}}, \code{\link{yeo_johnson_transform}}, \code{\link{laplace_model}},
+#'   \code{\link{available_distribs}}
+#' @examples
+#' yeo_johnson_response(y = change)
+#' yeo_johnson_response(y = change, exponent = 0.5)
+#' @export
+yeo_johnson_response <- function(y, exponent = NULL) {
+  exact_arguments("yeo_johnson_response")
+  transformed_response("yeo_johnson_response", as.list(match.call())[-1L], exponent, parent.frame())
+}
+
+transformed_response <- function(name, given, exponent, env) {
+  response <- captured_response(name, given[names(given) != "exponent"], "y", env)
   if (!is.null(exponent)) {
-    response@values$exponent <- check_number(exponent, "exponent", "`box_cox_response()`")
+    response@values$exponent <- check_number(exponent, "exponent", paste0("`", name, "()`"))
   }
   response
 }
+
+# The responses with a transform whose exponent is a parameter of the model.
+transformed_responses <- c("box_cox_response", "yeo_johnson_response")
 
 captured_response <- function(name, given, required, env) {
   where <- paste0("`", name, "()`")
@@ -224,7 +269,7 @@ captured_response <- function(name, given, required, env) {
 
 response_functions <- c(
   "exact_response", "right_censored_response", "left_censored_response", "interval_censored_response",
-  "box_cox_response"
+  transformed_responses
 )
 
 # `expr` is the argument `response` of laplace_model(), as it was written.

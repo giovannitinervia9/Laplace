@@ -24,7 +24,7 @@ reports that the form is not compiled and \code{\link{laplace}} cannot fit it.
    Form \tab Model \cr
    \code{plain} \tab the distrib as it is \cr
    \verb{smooth of another parameter} \tab with \code{s(predictor_of(...))} \cr
-   \verb{transformed response} \tab with \code{\link[=box_cox_response]{box_cox_response()}} \cr
+   \verb{transformed response} \tab with \code{\link[=box_cox_response]{box_cox_response()}} or \code{\link[=yeo_johnson_response]{yeo_johnson_response()}} \cr
    \code{gas} \tab with \code{gas()} \cr
    \code{censored} \tab \code{\link[=right_censored_response]{right_censored_response()}} (\code{left_}, \code{interval_}), or \code{\link[=exact_response]{exact_response()}} with \code{entry} or \code{exit} \cr
    \code{truncated}, \code{inflated}, \code{adjusted} \tab with \code{\link[=truncated_distrib]{truncated_distrib()}}, \code{\link[=inflated_distrib]{inflated_distrib()}}, or \code{\link[=adjusted_distrib]{adjusted_distrib()}} \cr

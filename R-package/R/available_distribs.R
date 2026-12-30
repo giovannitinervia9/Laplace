@@ -9,7 +9,7 @@
 #' | --- | --- |
 #' | `plain` | the distrib as it is |
 #' | `smooth of another parameter` | with `s(predictor_of(...))` |
-#' | `transformed response` | with [box_cox_response()] |
+#' | `transformed response` | with [box_cox_response()] or [yeo_johnson_response()] |
 #' | `gas` | with `gas()` |
 #' | `censored` | [right_censored_response()] (`left_`, `interval_`), or [exact_response()] with `entry` or `exit` |
 #' | `truncated`, `inflated`, `adjusted` | with [truncated_distrib()], [inflated_distrib()], or [adjusted_distrib()] |

@@ -250,3 +250,44 @@ test_that("summary() names the pair of each number of a correlation, and gives t
   varying <- laplace(model = update(m, formula = list(correlation[1] ~ 1 + sp)), data = e)
   expect_false("correlations of the responses" %in% summary(varying)@lines)
 })
+
+test_that("a response of any sign takes the Yeo-Johnson transform, with its exponent estimated or held", {
+  skip_without_library()
+  set.seed(1)
+  d <- data.frame(x = runif(300))
+  d$y <- sinh(0.3 + d$x + rnorm(300, sd = 0.5))
+  f <- laplace(model = of(yeo_johnson_response(y = y), gaussian1_distrib(), mu ~ 1 + x), data = d)
+  p <- coef(f)[["exponent:(Intercept)"]]
+  z <- ifelse(d$y >= 0, ((d$y + 1)^p - 1) / p, -((1 - d$y)^(2 - p) - 1) / (2 - p))
+  r <- lm(z ~ x, d)
+  jacobian <- (p - 1) * sum(sign(d$y) * log1p(abs(d$y)))
+  expect_equal(as.numeric(logLik(f)), as.numeric(logLik(r)) + jacobian, tolerance = 1e-10)
+  expect_equal(unname(coef(f)[1:2]), unname(coef(r)), tolerance = 1e-6)
+  as_it_is <- laplace(model = of(yeo_johnson_response(y = y, exponent = 1), gaussian1_distrib(), mu ~ 1 + x), data = d)
+  expect_equal(unname(coef(as_it_is)[1:2]), unname(coef(lm(y ~ x, d))), tolerance = 1e-6)
+  expect_error(simulate(f), "`yeo_johnson_response()` is not simulated", fixed = TRUE)
+  expect_error(predict(f, interval = prediction_interval()), "`yeo_johnson_response()` has no `prediction_interval()`", fixed = TRUE)
+  expect_error(plot(f, what = simulation_plot()), "without censoring or a transform")
+})
+
+test_that("the start of `gas()` can change with the explanatory variables of a series", {
+  skip_without_library()
+  set.seed(1)
+  e <- data.frame(id = gl(40, 20), time = rep(1:20, 40), w = rep(rnorm(40), each = 20), trt = factor(rep(rep(c("a", "b"), 20), each = 20)))
+  e$n <- rpois(800, exp(1 + 0.8 * e$w * 0.7^(e$time - 1)))
+  started <- function(init) {
+    laplace(model = laplace_model(response = n, distrib = poisson_distrib(), formula = list(mu ~ 1 + gas(time = time, by = id, init = init))), data = e)
+  }
+  w <- started(estimated_init(formula = ~ 1 + w))
+  expect_gt(as.numeric(logLik(w)), as.numeric(logLik(started(estimated_init()))) + 20)
+  # with a coefficient of the score of 0 the state goes back from its start by the same factor at each step
+  decay <- function(p) -sum(dpois(e$n, exp(p[1] + p[2] * e$w * p[3]^(e$time - 1)), log = TRUE))
+  least <- -stats::optim(c(1, 0.8, 0.7), decay, method = "BFGS")$value
+  expect_gt(as.numeric(logLik(w)), least)
+  expect_lt(as.numeric(logLik(w)), least + 5)
+  a <- started(estimated_init(formula = ~ 0 + trt))
+  b <- started(estimated_init(formula = ~ 1 + trt))
+  expect_equal(as.numeric(logLik(a)), as.numeric(logLik(b)), tolerance = 1e-8)
+  expect_equal(coef(a)[["mu:gas():init:trtb"]], sum(coef(b)[c("mu:gas():init:(Intercept)", "mu:gas():init:trtb")]), tolerance = 1e-4)
+  expect_error(started(estimated_init(formula = ~ 1 + time)), "do not tell its coefficients apart.\n  Leave a term out.", fixed = TRUE)
+})

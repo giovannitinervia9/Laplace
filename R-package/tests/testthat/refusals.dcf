@@ -1354,6 +1354,14 @@ Call: laplace_model(response = box_cox_response(y = d, exponent = 'a'), distrib 
 Class: invalid_value
 Words: `exponent`
 
+Call: laplace_model(response = yeo_johnson_response(y = d, exponent = 'a'), distrib = gaussian1_distrib(), formula = list(mu ~ 1))
+Class: invalid_value
+Words: `exponent` @@ `yeo_johnson_response()`
+
+Call: yeo_johnson_response(exponent = 1)
+Class: missing_argument
+Words: `y`
+
 Call: laplace_model(response = box_cox_response(y = d, exponent = 0.5), distrib = gaussian1_distrib(), formula = list(mu ~ 1, exponent ~ 1))
 Class: conflict
 Words: `exponent` @@ held

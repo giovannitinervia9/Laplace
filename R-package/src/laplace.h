@@ -102,6 +102,7 @@ enum laplace_error_code {
   LAPLACE_INCOMPATIBLE_LIBRARY = 117,    /**< a library of compiled laws was built otherwise than this library */
   LAPLACE_INVALID_TEXT = 118,            /**< a text that is not of the form that the function reads */
   LAPLACE_INVALID_FILE = 119,            /**< a file or its bytes are not a fitted model, or it cannot be read or written */
+  LAPLACE_LAW_CHECK_FAILED = 120,        /**< two functions of a law that a user wrote disagree */
   LAPLACE_OUT_OF_MEMORY = 201,           /**< the memory is not enough */
   LAPLACE_INVALID_ARGUMENT = 202,        /**< a null pointer, or a number out of its range */
   LAPLACE_NOT_STARTED = 203,             /**< a function that computes was called before laplace_start() */
@@ -406,6 +407,28 @@ LAPLACE_C_API int laplace_load_laws(const char* file, laplace_tables** out);
  * `forms` has the column `form`: the name of each unit that it holds, or what a source file of the user gave to a macro.
  * \return 0 or a code: `LAPLACE_LIBRARY_NOT_LOADED` when there is no such file or it is not a library of compiled laws. */
 LAPLACE_C_API int laplace_read_law_library(const char* file, laplace_tables** out);
+
+/** \ingroup c_interface
+ * \brief A function that is called with the name of a check, in words, before it is made. It must return, and call no
+ * function of this header that computes. */
+typedef void (*laplace_law_check_function)(const char* check, void* user);
+
+/** \ingroup c_interface
+ * \brief Loads a library of compiled laws and compares the functions of each law with one another.
+ *
+ * For a law that a user wrote. The library must have been compiled with `-DLAPLACE_CHECK_LAWS`. A wrong law can end the
+ * process or never return, and the file stays open until the process ends: call this in a process of its own, which `step`
+ * tells how far it is. It needs laplace_start().
+ * \param file The path of the library, as for laplace_load_laws().
+ * \param step Called before each check; may be null.
+ * \param user Given to `step`.
+ * \param out A table `checks` with one row for each check that did not fail and the columns `law`, `check`, `passed`, 0
+ * when it could not be made, and `reason`, which then says why. May be null.
+ * \return 0 or a code: `LAPLACE_LAW_CHECK_FAILED` at the first check that fails, whose text has the values and the two
+ * numbers; those of laplace_load_laws(); `LAPLACE_NOT_APPLICABLE` when the library was compiled without the checks, or was
+ * loaded before. */
+LAPLACE_C_API int laplace_check_law_library(const char* file, laplace_law_check_function step, void* user,
+                                            laplace_tables** out);
 
 /** \ingroup c_interface
  * \brief The C++ source file of a unit of compiled laws, to be compiled with the kit that the CMake target `laplace_law_kit`

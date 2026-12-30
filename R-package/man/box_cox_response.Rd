@@ -38,6 +38,7 @@ Box, G. E. P. and Cox, D. R. (1964). An analysis of transformations. \emph{Journ
 Statistical Methodology}, 26(2), 211--243. \doi{10.1111/j.2517-6161.1964.tb00553.x}
 }
 \seealso{
-\code{\link{box_cox_transform}}, \code{\link{exact_response}}, \code{\link{laplace_model}},
+\code{\link{yeo_johnson_response}} for a response that can be negative, \code{\link{box_cox_transform}},
+\code{\link{exact_response}}, \code{\link{laplace_model}},
 \code{\link{available_distribs}}
 }

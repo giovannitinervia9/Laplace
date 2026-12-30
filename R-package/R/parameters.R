@@ -342,7 +342,7 @@ response_parameters <- function(response, distrib) {
   } else {
     table <- vector_parameters(distrib, columns)
   }
-  if (response@name == "box_cox_response") {
+  if (response@name %in% transformed_responses) {
     table$exponent <- described_parameter("exponent", "identity link", -Inf, Inf, held = response@values$exponent)
   }
   table

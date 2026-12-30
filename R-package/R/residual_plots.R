@@ -73,7 +73,7 @@ autocorrelation_plot <- function(partial = FALSE, squared = FALSE) {
 #' The plot overlays the empirical cumulative distribution function of the observed response on those of `nsim` simulated
 #' responses drawn with \code{\link{simulated_effects}}. Regions where the observed curve departs from the simulated curves
 #' show where the model fails to describe the response. Responses with several columns, censored responses, and
-#' \code{\link{box_cox_response}} are refused when \code{\link{plot.laplace_fit}} draws the plot.
+#' \code{\link{box_cox_response}} or \code{\link{yeo_johnson_response}} are refused when \code{\link{plot.laplace_fit}} draws the plot.
 #'
 #' @param nsim A whole number of at least `1` (at most `1e6` when \code{\link{plot.laplace_fit}} draws the plot) for the
 #'   number of simulated responses.
@@ -176,7 +176,7 @@ series_of_rows <- function(f) {
 
 draw_simulations <- function(f, nsim) {
   y <- unlist(response_roles(f@data$model@response))
-  if (length(y) != 1L || f@data$model@response@name == "box_cox") {
+  if (length(y) != 1L || f@data$model@response@name %in% transformed_responses) {
     stop_laplace("not_available", "`simulation_plot()` draws a response of one column, without censoring or a transform.", where = "`plot()`")
   }
   drawn <- simulate(f, nsim = nsim)

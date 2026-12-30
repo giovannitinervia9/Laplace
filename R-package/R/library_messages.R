@@ -8,7 +8,7 @@ in_words_of_r <- function(e) {
   if (e$code == "internal_error") return(fault_of_the_package(e))
   if (grepl("a Box-Cox transform takes numbers above 0", e$sentence, fixed = TRUE)) {
     e$sentence <- sub("a Box-Cox transform takes numbers above 0", "the Box-Cox transform exists only for numbers above 0", e$sentence)
-    e$remedy <- "Leave out `box_cox_response()`, or add a constant to the column in the data, so that all its values are above 0"
+    e$remedy <- "Use `yeo_johnson_response()`, which takes values of any sign, or add a constant to the column in the data, so that all its values are above 0"
   }
   e <- fewer_parameters(fewer_equations(other_threads(unknown_in_library(e))))
   for (part in intersect(c("sentence", "remedy"), names(e))) e[[part]] <- plain_words(e[[part]])
@@ -19,7 +19,7 @@ in_words_of_r <- function(e) {
 
 # What a form is for, by the kind of its unit: `gamma1-response` has the kind `response`. `%s` is a number.
 uses_of_forms <- c(
-  plain = "", smooth = "with `s(predictor_of(...))`", response = "with `box_cox_response()`", recursion = "with `gas()`",
+  plain = "", smooth = "with `s(predictor_of(...))`", response = "with `box_cox_response()` or `yeo_johnson_response()`", recursion = "with `gas()`",
   windowed = "with a censored response, or with `entry` or `exit`", truncated = "in `truncated_distrib()`",
   transformed = "in `transformed_distrib()`", inflated = "in `inflated_distrib()`", adjusted = "in `adjusted_distrib()`",
   mixture = "in `mixture_distrib(components = %s)`", latent = "in `mixture_distrib(components = %s, by = ...)`",
@@ -79,7 +79,7 @@ not_available <- function(e) {
   if (never) listed <- "`available_distribs()` lists what each distrib can be used for"
   e$remedy <- paste0(
     if (never) {
-      "The response must be above 0, but its transform can be negative, and this distrib has no negative values. "
+      "The transform of a response can be negative, and this distrib has no negative values. "
     },
     if (nzchar(use) && length(others) > 0L) {
       paste0("Here you can use ", paste(function_of_law(sort(others, method = "radix")), collapse = ", "), ". ")
@@ -96,7 +96,7 @@ uses_together <- c(
   transformed = "in `transformed_distrib()`", truncated = "in `truncated_distrib()`", inflated = "in `inflated_distrib()`",
   adjusted = "in `adjusted_distrib()`", windowed = "with a censored response, or with `entry` or `exit`", components = "in `mixture_distrib()`",
   latent_classes = "in `mixture_distrib(by = ...)`", hidden_states = "in `hidden_markov_distrib()`", score_recursion = "with `gas()`",
-  smooth_of_value = "with `s(predictor_of(...))`", response_through_node = "with `box_cox_response()`",
+  smooth_of_value = "with `s(predictor_of(...))`", response_through_node = "with `box_cox_response()` or `yeo_johnson_response()`",
   break_points = "with break-points that change from group to group"
 )
 
@@ -187,6 +187,9 @@ library_sentences <- c(
   "The (restricted likelihood|likelihood) has a maximum at the estimate" = "The \\1 has its maximum at the estimates",
   "The search over (.*) ended with the status (.*) after" = "The search for \\1 stopped (\\2) after",
   "without the option `method`" = "with `ml()`", "in the option `starts`" = "in `start`", "option `selection`: " = "",
+  ", or give the starts a law, with a random effect" = "",
+  "is not a constant, a linear term or a random effect, the kinds that a start takes" = "cannot be in the equation of a start",
+  "the restricted likelihood by weighted points" = "`reml()`",
   "[Aa]sk for the covariance of kind `conditional`" = "Use `conditional_covariance()`",
   "Choose by cross-validation or by an information criterion" = "Use `cv()`, `bic()` or `aic()`", "Choose by cross-validation" = "Use `cv()`",
   "a penalty on differences of coefficients has one at its kink" = "some differences of coefficients are 0",
@@ -194,7 +197,7 @@ library_sentences <- c(
   "it is chosen among candidate values" = "its value is chosen on a path",
   "the second smooth of a value of the model" = "the second `s(predictor_of(...))`", "a smooth of a value of the model" = "`s(predictor_of(...))`",
   "one smooth of a value" = "one `s(predictor_of(...))`", "a smooth of a value" = "`s(predictor_of(...))`",
-  "smooths of a value" = "`s(predictor_of(...))`", "a Box-Cox response" = "`box_cox_response()`",
+  "smooths of a value" = "`s(predictor_of(...))`", "a Box-Cox response" = "`box_cox_response()`", "a Yeo-Johnson response" = "`yeo_johnson_response()`",
   "integers from 0 and up to 1" = "0 and 1",
   "the law (`[^`]*`) has a kink, and the effects of the subjects have a smooth law with a break-point term in this version" =
     "\\1 cannot be the distrib of the effects in a model with break-points",
@@ -298,6 +301,7 @@ library_words <- c(
   "score-driven recursions" = "`gas()` recursions that are apart", "a score-driven recursion|a recursion driven by scores|the recursion|a recursion|recursion(?!s)" = "`gas()`",
   "latent classes" = "components for each group", "a latent class" = "a component",
   "points of mass" = "points with a probability of their own", "point of mass" = "point with a probability of its own", "a Box-Cox transform" = "`box_cox_response()`",
+  "a Yeo-Johnson transform" = "`yeo_johnson_response()`",
   "a penalty with kinks|a kinked penalty" = "a penalty that can set coefficients to 0",
   "the law of the statistic" = "the distribution of the statistic", "with its usual law" = "with its usual distribution",
   "the law of a vector" = "a distrib of several responses", "is a law of several numbers" = "is a distrib of several responses",
@@ -355,7 +359,7 @@ event_words <- c(
   too_many_kinks = "At some points of the search too many coefficients were near 0 for the marginal likelihood to be computed.",
   mode_not_resolved = "At some points of the search the marginal likelihood had too few correct digits.",
   restricted_likelihood_inexact = "The restricted likelihood is approximate, and a check by random draws finds that its error is large. Fit the model again with `outer_criterion = ml()`.",
-  restricted_likelihood_not_computed = "The restricted likelihood could not be maximized: the estimates are those of `outer_criterion = ml()`.",
+  restricted_likelihood_not_computed = "The restricted likelihood could not be computed: the estimates are those of `outer_criterion = ml()`.",
   expectation_propagation_failed = "At some points of the search Expectation Propagation did not converge."
 )
 

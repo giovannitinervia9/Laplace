@@ -283,7 +283,7 @@ named_draws <- function(out, labels, nsim) {
 #' each parameter of the response distrib is evaluated from its equation at those coefficients and random effects. The
 #' response of each row is then drawn from that distrib. A censored response is drawn from the distrib before censoring.
 #' A model with break-points (\code{\link{seg}}, \code{\link{jump}}, or \code{\link{jseg}}), \code{\link{gas}},
-#' \code{\link{hidden_markov_distrib}}, or \code{\link{box_cox_response}} is refused.
+#' \code{\link{hidden_markov_distrib}}, or \code{\link{box_cox_response}} or \code{\link{yeo_johnson_response}} is refused.
 #'
 #' @section Usage:
 #' ```r

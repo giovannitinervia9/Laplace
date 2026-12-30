@@ -34,7 +34,6 @@ The second derivatives at the estimate are not those of a maximum, so there are 
 Estimated again with twice the normals, in a history, an estimate still moves by standard errors, above the limit of . Use fewer effects by subject, or a simpler law of the effects.
 Estimated again with other points, for each subject, an estimate still moves by standard errors, above the limit of . The points serve worst . The search did not settle either, after choices of the points. Use fewer effects by subject, or a simpler law of the effects.
 the plan names a law without a break-point unit
-the restricted likelihood is computed by merged histories only, which do not take Leave `method` out: the model is then fitted by maximum likelihood
 The search over ended with the status after step steps , with a decrement of
 A decrement could not be computed at the estimate
 The curvature in the coefficients is not positive definite at the estimate
@@ -188,3 +187,12 @@ parameters of the law of the response Use a structure with fewer parameters, suc
 has parameters and the engine holds in a formula
 a coefficient at the kink of its penalty has no restricted fit
 a restricted fit for a coefficient under a kinked penalty is not computed in this version
+a Yeo-Johnson response with : the law is that of the transform, whose scale moves with `exponent` Transform the column before the model, or leave the transform out
+is a discrete law, and a Yeo-Johnson transform is continuous
+a response with a Yeo-Johnson transform has no quantiles and no probabilities in this version Ask for the parameters, which are those of the transformed response
+a response with a Yeo-Johnson transform has no mean and no variance in this version
+a response with a Yeo-Johnson transform is not simulated in this version
+is not a constant, a linear term or a random effect, the kinds that a start takes
+contains the constant, and only the whole equation of a start can be a factor with the coding `full` Give the start a constant and the factor the coding `treatment` or `sum`
+it is read in the first rows of the series, which are , and there its columns depend on each other, so that the data do not tell its coefficients apart Leave a term out, or give the starts a law, with a random effect
+The position of a break-point varies too little among the subjects for the restricted likelihood by weighted points: its standard deviation is , less than 0.3 of the distance between two rows of a subject. The estimates are those of maximum likelihood.

@@ -1041,7 +1041,8 @@ describe_response <- function(m) {
     right_censored_response = c(list(kind = "right_censored"), columns),
     left_censored_response = c(list(kind = "left_censored"), columns),
     interval_censored_response = c(list(kind = "interval"), columns),
-    box_cox_response = list(kind = "box_cox", column = columns$y)
+    box_cox_response = list(kind = "box_cox", column = columns$y),
+    yeo_johnson_response = list(kind = "yeo_johnson", column = columns$y)
   )
   size <- if (S7::S7_inherits(m@distrib, copula_class)) {
     for (d in m@distrib@values$margins) {

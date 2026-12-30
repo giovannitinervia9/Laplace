@@ -28,7 +28,7 @@
 #' With \code{\link{zero_effects}}, it belongs to a group whose random effects are `0`.
 #' Neither interval counts the variation between groups.
 #' \code{\link{predict.laplace_fit}} refuses `prediction_interval()` with \code{\link{averaged_effects}}, with
-#' \code{\link{box_cox_response}}, and for a response of more than one number.
+#' \code{\link{box_cox_response}} or \code{\link{yeo_johnson_response}}, and for a response of more than one number.
 #' For any row where the interval cannot be computed accurately, its ends are `NaN` and a warning gives the reason.
 #'
 #' @param level A finite number strictly between `0` and `1` for the probability that the interval contains the new response.
@@ -79,8 +79,8 @@ check_intervals <- function(interval, effects, object, where) {
         "Use `estimated_effects()` or `zero_effects()`.", where, "interval"
       )
     }
-    if (object@data$model@response@name == "box_cox_response") {
-      stop_laplace("not_available", "a model with `box_cox_response()` has no `prediction_interval()` in this version of the package.", where = where, argument = "interval")
+    if (object@data$model@response@name %in% transformed_responses) {
+      stop_laplace("not_available", paste0("a model with `", object@data$model@response@name, "()` has no `prediction_interval()` in this version of the package."), where = where, argument = "interval")
     }
     if (is_vector_distrib(object@data$model@distrib)) {
       stop_laplace("invalid_value", "`prediction_interval()` is for a response that is one number.", where = where, argument = "interval")

@@ -51,7 +51,8 @@
 #'
 #' @param response An unquoted column name for one response, `c(y1, y2)` for several responses, or a response object
 #'   built by \code{\link{exact_response}}, \code{\link{right_censored_response}}, \code{\link{left_censored_response}},
-#'   \code{\link{interval_censored_response}}, or \code{\link{box_cox_response}}. `cbind()` and other expressions are
+#'   \code{\link{interval_censored_response}}, \code{\link{box_cox_response}}, or
+#'   \code{\link{yeo_johnson_response}}. `cbind()` and other expressions are
 #'   refused, and so is a response object inside `c()`.
 #' @param distrib A distrib (listed by \code{\link{available_distribs}} or built by \code{\link{fixed_distrib}},
 #'   \code{\link{transformed_distrib}}, \code{\link{truncated_distrib}}, \code{\link{inflated_distrib}},
@@ -60,7 +61,7 @@
 #'   with `margins`. The distrib must be for as many responses as `response` has. A copula must have one margin for each
 #'   response.
 #' @param formula A non-empty list of two-sided formulas, one per parameter to model, where the left side names a
-#'   parameter of `distrib` (or `exponent` for \code{\link{box_cox_response}}) and the right side is written on the link
+#'   parameter of `distrib` (or `exponent` for \code{\link{box_cox_response}} and \code{\link{yeo_johnson_response}}) and the right side is written on the link
 #'   scale. A formula outside a list, a parameter that the distrib does not have or that is held, two formulas for the
 #'   same parameter, a link on the left side such as `log(sigma)`, and parameters of a copula are refused. The reference
 #'   category of \code{\link{multinomial_distrib}} and \code{\link{dirichlet_distrib}} has no formula.

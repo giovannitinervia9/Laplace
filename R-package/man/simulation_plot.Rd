@@ -21,7 +21,7 @@ from the fitted model by \code{\link{simulate.laplace_fit}}.
 The plot overlays the empirical cumulative distribution function of the observed response on those of \code{nsim} simulated
 responses drawn with \code{\link{simulated_effects}}. Regions where the observed curve departs from the simulated curves
 show where the model fails to describe the response. Responses with several columns, censored responses, and
-\code{\link{box_cox_response}} are refused when \code{\link{plot.laplace_fit}} draws the plot.
+\code{\link{box_cox_response}} or \code{\link{yeo_johnson_response}} are refused when \code{\link{plot.laplace_fit}} draws the plot.
 }
 \examples{
 simulation_plot(nsim = 50)

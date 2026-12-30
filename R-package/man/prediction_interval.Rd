@@ -44,7 +44,7 @@ With \code{\link{estimated_effects}}, the new response belongs to a group observ
 With \code{\link{zero_effects}}, it belongs to a group whose random effects are \code{0}.
 Neither interval counts the variation between groups.
 \code{\link{predict.laplace_fit}} refuses \code{prediction_interval()} with \code{\link{averaged_effects}}, with
-\code{\link{box_cox_response}}, and for a response of more than one number.
+\code{\link{box_cox_response}} or \code{\link{yeo_johnson_response}}, and for a response of more than one number.
 For any row where the interval cannot be computed accurately, its ends are \code{NaN} and a warning gives the reason.
 }
 \examples{

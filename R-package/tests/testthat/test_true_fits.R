@@ -567,8 +567,8 @@ test_that("a distrib that cannot be used says so without the words of the librar
   m <- laplace_model(response = box_cox_response(y), distrib = gamma1_distrib(), formula = list(mu ~ 1 + x))
   e <- error_of(laplace(model = m, data = d))
   expect_identical(conditionMessage(e), paste0(
-    "`laplace()`: `gamma1_distrib()` cannot be used with `box_cox_response()` in this version of the package.\n",
-    "  The response must be above 0, but its transform can be negative, and this distrib has no negative values. Here you can use `gaussian1_distrib()`. ",
+    "`laplace()`: `gamma1_distrib()` cannot be used with `box_cox_response()` or `yeo_johnson_response()` in this version of the package.\n",
+    "  The transform of a response can be negative, and this distrib has no negative values. Here you can use `gaussian1_distrib()`. ",
     "`available_distribs()` lists what each distrib can be used for."
   ))
   # with a smooth and an effect of the groups, the exponent of exp of a Gaussian is near 0
@@ -582,7 +582,7 @@ test_that("a distrib that cannot be used says so without the words of the librar
     expect_lt(abs(coef(f)[["exponent:(Intercept)"]]), 0.1)
   }
   m <- laplace_model(response = box_cox_response(y), distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x))
-  expect_error(laplace(model = m, data = transform(d, y = y - 1)), "exists only for numbers above 0.\n  Leave out `box_cox_response()`", fixed = TRUE)
+  expect_error(laplace(model = m, data = transform(d, y = y - 1)), "exists only for numbers above 0.\n  Use `yeo_johnson_response()`", fixed = TRUE)
   expect_identical(convergence(laplace(model = m, data = d))@reason, "The likelihood has its maximum at the estimates.")
 })
 

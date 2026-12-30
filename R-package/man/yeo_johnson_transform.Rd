@@ -29,6 +29,8 @@ The range of \eqn{Y} is \eqn{(-\infty, \infty)} for \eqn{0 \le p \le 2}, \eqn{(-
 \eqn{p = 0}). For \eqn{y < 0}, the inverse is \eqn{h(y) = 1 - \bigl(1 - (2 - p) y\bigr)^{1/(2 - p)}}
 (\eqn{1 - \exp(-y)} when \eqn{p = 2}) with log-Jacobian
 \eqn{\log|h'(y)| = \bigl(\frac{1}{2 - p} - 1\bigr)\log\bigl(1 - (2 - p) y\bigr)} (\eqn{-y} when \eqn{p = 2}).
+
+A transformed response whose exponent is estimated by the model is \code{\link{yeo_johnson_response}}.
 }
 \examples{
 yeo_johnson_transform(exponent = 0.5)

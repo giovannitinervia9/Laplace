@@ -40,5 +40,6 @@ exact_response(y = y, entry = entry, exit = exit)
 }
 \seealso{
 \code{\link{right_censored_response}}, \code{\link{left_censored_response}},
-\code{\link{interval_censored_response}}, \code{\link{box_cox_response}}, \code{\link{laplace_model}}
+\code{\link{interval_censored_response}}, \code{\link{box_cox_response}},
+\code{\link{yeo_johnson_response}}, \code{\link{laplace_model}}
 }
