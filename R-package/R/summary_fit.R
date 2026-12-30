@@ -39,6 +39,8 @@
 #' hyperparameters and of the coefficients estimated together with them, and \eqn{J} is the derivative of the other
 #' coefficients with respect to them.
 #' Break-point models omit `edf`.
+#' Printed output leaves out the standard error and the interval of a smoothing parameter `lambda` whose upper end is more than
+#' \eqn{10^{10}} times the lower one; \code{\link[=confint.laplace_fit]{confint}} has them.
 #' Of a penalized term, printed output shows the coefficients that a sparse penalty does not set to 0, at most 20, and how
 #' many it sets to 0; \code{\link{coef.laplace_fit}} has them all.
 #' Constant transitions and estimated initial states of a \code{\link{hidden_markov_distrib}}, and constant weights of a
@@ -122,7 +124,7 @@ S7::method(summary, fit_class) <- function(object, ..., level = 0.95, covariance
   }
   columns <- c("name", "estimate", "se", "wald", "p", "lower", "upper", "state")
   hyper <- values$hyper[columns]
-  values$hyper <- with_sd_and_cor(values$hyper, object, level)
+  values$hyper <- without_vague_intervals(with_sd_and_cor(values$hyper, object, level))
   written <- values$coefficients[!is_smooth_or_effect(values$coefficients, object), columns]
   rownames(written) <- NULL
   summary_class(
@@ -217,6 +219,14 @@ matrix_tables <- function(f, level, covariance) {
     }
     list(parameters = paste0(prefix, use), blocks = c(others, correlations))
   })
+}
+
+# The data say nothing of a `lambda` whose interval has ends more than 1e10 times apart, as when a curve is nearly a line:
+# the print has its estimate alone.
+without_vague_intervals <- function(rows) {
+  vague <- which(grepl(":lambda(\\[.*\\])?$", rows$name) & rows$upper > 1e10 * rows$lower)
+  rows[vague, c("se", "lower", "upper")] <- NA_real_
+  rows
 }
 
 # The covariance of the coefficients `names`: NA where the fit has none, since summary() still prints the estimates.

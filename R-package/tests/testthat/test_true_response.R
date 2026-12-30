@@ -608,3 +608,15 @@ test_that("the edf of a smooth with a factor in `by` are printed for each level 
   expect_match(lines[1L], "s\\(x, by = sex\\) .*edf [0-9.]+ \\(F 1.25, M 2.5\\)$")
   expect_match(lines[2L], "te\\(w, z, by = sex\\) .*edf [0-9.]+ \\(F 3.75, M 4.5\\)$")
 })
+
+test_that("a smoothing parameter whose interval says nothing is printed without it", {
+  rows <- data.frame(
+    name = c("mu:s(x):lambda", "mu:te(x, z):lambda[x]", "mu:s(z):lambda", "mu:random(1 | g):sigma", "mu:s(w):lambda", "mu:s(v):lambda"),
+    estimate = 1, se = 1, lower = c(1e-6, 1e-5, 1e-4, 1e-6, NA, 1), upper = c(1e5, 2e5, 1e5, 1e5, NA, NA)
+  )
+  out <- without_vague_intervals(rows)
+  expect_identical(is.na(out$se), c(TRUE, TRUE, FALSE, FALSE, FALSE, FALSE))
+  expect_identical(is.na(out$lower), c(TRUE, TRUE, FALSE, FALSE, TRUE, FALSE))
+  expect_identical(is.na(out$upper), c(TRUE, TRUE, FALSE, FALSE, TRUE, TRUE))
+  expect_identical(out$estimate, rows$estimate)
+})

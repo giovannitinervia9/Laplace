@@ -63,6 +63,8 @@ hyperparameters), where \eqn{\mathcal{I}} is the observed information of the log
 hyperparameters and of the coefficients estimated together with them, and \eqn{J} is the derivative of the other
 coefficients with respect to them.
 Break-point models omit \code{edf}.
+Printed output leaves out the standard error and the interval of a smoothing parameter \code{lambda} whose upper end is more than
+\eqn{10^{10}} times the lower one; \code{\link[=confint.laplace_fit]{confint}} has them.
 Of a penalized term, printed output shows the coefficients that a sparse penalty does not set to 0, at most 20, and how
 many it sets to 0; \code{\link{coef.laplace_fit}} has them all.
 Constant transitions and estimated initial states of a \code{\link{hidden_markov_distrib}}, and constant weights of a
