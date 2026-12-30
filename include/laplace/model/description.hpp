@@ -641,8 +641,8 @@ inline recursion_handle& recursion_handle::start(recursion_start start) {
 /// \ingroup model_whole
 /// \brief What a fit maximizes.
 enum class fit_method {
-  /// The marginal likelihood by the Laplace approximation. With one break-point of each subject it is the restricted
-  /// likelihood: the coefficients that feed the location are integrated too, where the default is maximum likelihood.
+  /// The marginal likelihood by the Laplace approximation. With one term of one or two break-points of each subject it is the
+  /// restricted likelihood: the coefficients that feed the location are integrated too, where the default is maximum likelihood.
   marginal_laplace,
   penalized_likelihood  ///< the log-likelihood less the penalties
 };

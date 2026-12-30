@@ -621,21 +621,20 @@ void plan_check::remark_common_break_points() {
          "one break-point more is not compared by a likelihood ratio with its usual law.");
 }
 
-// The engine computes it by merged histories only, and says so itself of the law of the effects. It takes two break-points too;
-// the model layer does not yet.
+// The engine computes it by merged histories only, and says so itself of the law of the effects.
 void plan_check::check_restricted_likelihood() {
   int count = 0;
   for (const placed& t : break_points_) count += std::get<break_point_content>(t.term->content).options.count;
-  std::string why;
-  if (count > 1)
-    why = "with " + std::to_string(count) + " break-points it is not in this version";
-  else if (entry_->name != "gaussian1" || weights_)
-    why = std::string("with ") + (weights_ ? "weights" : "the law " + quoted(entry_->name)) +
-          " the effects of a subject are integrated by weighted points, and by points it is not reliable where the standard deviation "
-          "of a position is small";
-  if (!why.empty())
+  const std::string with = break_points_.size() > 1       ? "several break-point terms"
+                           : count > 2                    ? std::to_string(count) + " break-points"
+                           : weights_                     ? "weights"
+                           : entry_->name != "gaussian1"  ? "the law " + quoted(entry_->name)
+                                                          : "";
+  if (!with.empty())
     refuse(code::unsupported_combination, {"option `method`"},
-           "the restricted likelihood takes one break-point of each subject, the law `gaussian1` and no weights: " + why,
+           "the restricted likelihood takes one term with one or two break-points of each subject, the law `gaussian1` and no "
+           "weights: with " + with + " the effects of a subject are integrated by weighted points, and by points it is not "
+           "reliable where the standard deviation of a position is small",
            "Leave `method` out: the model is then fitted by maximum likelihood");
 }
 

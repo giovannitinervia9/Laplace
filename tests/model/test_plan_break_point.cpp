@@ -303,7 +303,12 @@ TEST_CASE("plan of break-points: the restricted likelihood asked for by name") {
 
   model_description other = with_law("count", named_distrib("poisson"));
   other.parameter("mu") = one() + linear_term("x") + breaks();
-  check_refused(gaussian(one() + breaks(2)), code::unsupported_combination, "with 2 break-points it is not in this version", asked);
+  CHECK_NOTHROW(plan_before_units(gaussian(one() + breaks(2)), asked));
+  check_refused(gaussian(one() + breaks(3)), code::unsupported_combination,
+                "with 3 break-points the effects of a subject are integrated by weighted points", asked);
+  model_description two = gaussian(one() + breaks());
+  two.parameter("sigma") = one() + breaks();
+  check_refused(two, code::unsupported_combination, "with several break-point terms", asked);
   check_refused(other, code::unsupported_combination,
                 "with the law `poisson` the effects of a subject are integrated by weighted points", asked);
   model_description scale = gaussian(one() + breaks());

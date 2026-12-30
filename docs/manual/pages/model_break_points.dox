@@ -31,13 +31,13 @@ Subjects without rows in the data used by the fit are left out of the grouping a
 
 ## The restricted likelihood
 
-With one break-point of each subject, `fit_options::method = fit_method::marginal_laplace` asks for the restricted likelihood (REML), which is also the criterion of a model without break-points by default. A standard deviation estimated by maximum likelihood does not count the coefficients of the mean that were estimated with it, and is too small on average; the restricted likelihood integrates those coefficients too.
+With one term of one or two break-points of each subject, `fit_options::method = fit_method::marginal_laplace` asks for the restricted likelihood (REML), which is also the criterion of a model without break-points by default. A standard deviation estimated by maximum likelihood does not count the coefficients of the mean that were estimated with it, and is too small on average; the restricted likelihood integrates those coefficients too.
 
 \code{.cpp}
 const lm::fitted_model r = lm::fit(m, data, {.method = lm::fit_method::marginal_laplace});
 \endcode
 
-The integrated coefficients are those that feed the location: the constant and the slopes of its equation, the changes and the positions. The role `on_criterion` keeps a coefficient out of the integral (\ref model_plans). The hyperparameters and the other coefficients, such as those of `sigma`, are on the criterion. The fit is made by maximum likelihood first, and the search of the restricted likelihood goes on from there with the \ref engine_break_point_subjects "engine's Laplace approximation". If this second search has no end where the criterion can be computed, the estimates are those of maximum likelihood, the state is `not_converged` and the event `restricted_likelihood_not_computed` says so.
+The integrated coefficients are those that feed the location: the constant and the slopes of its equation, the changes and the positions. The role `on_criterion` keeps a coefficient out of the integral (\ref model_plans). The hyperparameters and the other coefficients, such as those of `sigma`, are on the criterion. The fit is made by maximum likelihood first, and the search of the restricted likelihood goes on from there with the \ref engine_break_point_subjects "engine's Laplace approximation". If this second search has no end where the criterion can be computed, the estimates are those of maximum likelihood, the state is `not_converged` and the event `restricted_likelihood_not_computed` says so. With two break-points of each subject the fit can take minutes: about a minute for 12 subjects of 12 rows without the intervals of the positions, on 4 threads, and 19 seconds with starting values for the positions.
 
 `criterion()` has the kind `restricted_likelihood`, and `log_likelihood()` returns the restricted log-likelihood. What the fit gives by this criterion:
 
@@ -52,7 +52,7 @@ The integrated coefficients are those that feed the location: the constant and t
 
 The Laplace approximation has an error here, because the log-likelihood is not a quadratic function of the positions and of the changes together. The engine estimates it by random draws of the integrated coefficients, and `certificate().break_points` has the estimate in `laplace_error`, its standard error in `laplace_error_deviation` and the effective share of the draws in `laplace_effective_share`. Above 0.1 in size, or with a share below 0.1, the event `restricted_likelihood_inexact` reports it. An end of the search with an error above 0.5 is not used: the fit has the estimates of maximum likelihood, is `not_converged`, and the reason of the certificate gives the error found. This happens where the data hardly determine the standard deviation of the positions: compare then with the fit by maximum likelihood.
 
-The restricted likelihood is refused, with the code `unsupported_combination`, with more than one break-point, which is not in this version, and in every case where the effects are integrated by weighted points: another law than `gaussian1`, weights, effects of the subjects whose law is not Gaussian. By weighted points the derivatives that it needs are not reliable. Without `method` these models are fitted by maximum likelihood.
+The restricted likelihood is refused, with the code `unsupported_combination`, with more than one break-point term, and in every case where the effects are integrated by weighted points: more than two break-points, another law than `gaussian1`, weights, effects of the subjects whose law is not Gaussian. By weighted points the derivatives that it needs are not reliable. Without `method` these models are fitted by maximum likelihood.
 
 ## Starting values
 
