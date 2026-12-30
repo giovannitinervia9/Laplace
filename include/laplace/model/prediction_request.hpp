@@ -143,4 +143,20 @@ struct named_covariance {
   std::vector<double> values;  ///< the matrix, symmetric, row after row; NaN where a variance does not exist
 };
 
+/// \ingroup model_after_fit
+/// \brief A coefficient and what multiplies it in a sum, by the names that fitted_model::coefficient_table() prints.
+struct weighted_coefficient {
+  std::string equation;  ///< the equation; empty for a block
+  std::string term;      ///< the identifier of the term, or the name of the block
+  std::string name;      ///< the label of the coefficient
+  double weight = 1.0;   ///< zero: the coefficient is not read
+};
+
+/// \ingroup model_after_fit
+/// \brief What fitted_model::linear_combinations() returns.
+struct combination_estimates {
+  result_table estimates;          ///< a row for each combination
+  std::vector<double> covariance;  ///< their matrix, symmetric, row after row; NaN where a variance does not exist
+};
+
 }  // namespace laplace::model

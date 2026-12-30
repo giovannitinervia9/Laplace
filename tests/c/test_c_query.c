@@ -30,6 +30,11 @@ static const struct {
     {ASK_WITH("covariance", "\"kind\": \"with_criterion_uncertainty\""), 0},
     {ASK("selection"), 0},
     {ASK("criterion_covariance"), 0},
+    {ASK_WITH("linear_combinations",
+              "\"combinations\": [[{\"equation\": \"mu\", \"term\": \"linear(x)\", \"name\": \"x\", \"weight\": 1}], "
+              "[{\"equation\": \"mu\", \"term\": \"linear(x)\", \"name\": \"x\", \"weight\": 2}]], "
+              "\"covariance\": \"conditional\""),
+     0},
     {ASK_WITH("fitted_values", "\"quantities\": [\"parameters\", \"link_values\"]"), 0},
     {ASK_WITH("fitted_values", "\"quantities\": [{\"kind\": \"parameters\"}, \"mean\", {\"kind\": \"quantile\", \"probability\": 0.5}]"), 0},
     {ASK("residuals"), 0},
@@ -113,6 +118,25 @@ int main(void) {
       CHECK(a.numbers[j] == b.numbers[i]);
       if (i == j) CHECK(a.numbers[i] > 0);
     }
+  laplace_tables_free(t);
+
+  /* linear combinations: scaling a combination by 2 scales its estimate by 2 and its variance by 4 */
+  t = ask(groups,
+          ASK_WITH("linear_combinations",
+                   "\"combinations\": [[{\"equation\": \"mu\", \"term\": \"linear(x)\", \"name\": \"x\", \"weight\": 1}], "
+                   "[{\"equation\": \"mu\", \"term\": \"linear(x)\", \"name\": \"x\", \"weight\": 2}]], "
+                   "\"covariance\": \"conditional\""),
+          NULL);
+  CHECK(rows_of(t, "estimates") == 2);
+  CHECK(rows_of(t, "values") == 2);
+  if (rows_of(t, "estimates") == 2 && rows_of(t, "values") == 2) {
+    const double e1 = column_of(t, "estimates", "estimate").numbers[0];
+    const double e2 = column_of(t, "estimates", "estimate").numbers[1];
+    const double v11 = column_of(t, "values", "1").numbers[0];
+    const double v22 = column_of(t, "values", "2").numbers[1];
+    CHECK(fabs(e2 - 2.0 * e1) <= 1e-12 * fabs(2.0 * e1));
+    CHECK(v11 > 0 && fabs(v22 - 4.0 * v11) <= 1e-12 * fabs(4.0 * v11));
+  }
   laplace_tables_free(t);
 
   /* the prediction on the data of the fit is the fitted values */
@@ -312,6 +336,10 @@ int main(void) {
   refused(one, 1, ASK_WITH("prediction", "\"effects\": \"none\""), d, LAPLACE_INVALID_TEXT, "at_zero");
   refused(one, 1, ASK_WITH("profile", "\"equation\": \"sigma\", \"level\": 2"), d, LAPLACE_INVALID_NUMBER, "");
   refused(one, 1, ASK_WITH("covariance", "\"kind\": \"with_uncertainty\""), NULL, LAPLACE_INVALID_TEXT, "conditional");
+  refused(one, 1,
+          ASK_WITH("linear_combinations",
+                   "\"combinations\": [[{\"equation\": \"mu\", \"term\": \"linear(x)\", \"name\": \"x\"}]]"),
+          NULL, LAPLACE_INVALID_TEXT, "weight");
   refused(one, 1, ASK_WITH("coefficients", "\"covariance\": \"joint\""), NULL, LAPLACE_INVALID_TEXT, "conditional");
   refused(one, 1, ASK("component_probabilities"), NULL, LAPLACE_NOT_APPLICABLE, "no components");
   refused(one, 1, ASK("state_probabilities"), NULL, LAPLACE_NOT_APPLICABLE, "no components");

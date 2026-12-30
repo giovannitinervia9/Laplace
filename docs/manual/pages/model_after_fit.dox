@@ -47,6 +47,14 @@ The coefficients are those that `coefficient_table()` shows. A constant that is 
 
 `terms` restricts the matrix to some terms, by the names of the column `term`; a name takes the term in every equation that has it. The matrix has 8 bytes per entry, so a model with many levels needs this argument. A penalty on sums of coefficients with one of the sums at its kink is refused.
 
+## Sums of coefficients
+
+\ref laplace::model::fitted_model::linear_combinations "linear_combinations(combinations, kind)" takes a list of sums. Each sum is a list of \ref laplace::model::weighted_coefficient "weighted_coefficient" (`equation`, `term`, `name`, `weight`), with the names of `coefficient_table()`. With \f$A\f$ the matrix of the weights, one row for each sum, and \f$C\f$ the matrix of `covariance()` with the same kind, it gives the estimates and \f$A C A^\top\f$. The matrix has the size of the sums, whatever the number of coefficients. A held coefficient has variance zero there, and a weight of zero reads nothing.
+
+With `conditional`, a sum that reads a coefficient on the criterion has its variance from \f$P + J W J^\top\f$, and so has the covariance of two such sums. Every other entry is computed from \f$P\f$ alone. With break-points of each subject the kind is `conditional` only, which is then the default.
+
+Coefficients that go to infinity have NaN in `covariance()`, yet a sum of them can be finite. An example is the constant plus the effect of the second level when the first level of a factor has only zeros. Such a sum has a variance here by the rule for `predict()`, which is explained on \ref model_fit "the page of the fit". A sum that is not finite, or that reads another coefficient without a standard error, has a row and a column of NaN, while the other sums keep theirs.
+
 ## The covariance of the numbers on the criterion
 
 `criterion_covariance()` is the inverse \f$W\f$ of the second derivative of the criterion, in the coordinates in which the criterion is minimized: the free value of each estimated hyperparameter, such as the logarithm of a standard deviation, and then the coefficients on the criterion. The square roots of its diagonal are the column `free_standard_error` of `hyper_table()`. An estimate at the end of its domain has a row and a column of NaN, and \f$W\f$ is the inverse without it. A coefficient that goes to infinity has a row and a column of NaN too.

@@ -189,6 +189,45 @@ named_covariance fitted_model::covariance(covariance_kind kind, const std::vecto
   return out;
 }
 
+combination_estimates fitted_model::linear_combinations(const std::vector<std::vector<weighted_coefficient>>& combinations,
+                                                        std::optional<covariance_kind> asked) const {
+  const fitted_model_data& f = *data_;
+  const covariance_kind kind = detail_fit::error_kind(f, asked);
+  const auto find = [&](const weighted_coefficient& w) {
+    texts labels;
+    for (std::size_t j = 0; j < f.x.size(); ++j) {
+      const lowered_coordinate& c = f.lowered.coordinates[j];
+      if (c.equation != w.equation || c.term != w.term) continue;
+      if (c.label == w.name) return j;
+      labels.push_back(c.label);
+    }
+    throw model_error(model_error_code::unknown_name, {.parameter = w.equation, .term = w.term},
+                      "the fit has no coefficient " + quoted(w.name) + " in " + detail_fit::owner_text(w.equation, w.term) +
+                          "; it has " + detail_names::listed_names(labels, w.name));
+  };
+  const numbers& shown = f.coefficients.numbers("estimate");
+  numbers estimate;
+  std::vector<std::map<int, double>> rows;
+  for (const std::vector<weighted_coefficient>& combination : combinations) {
+    double sum = 0.0;
+    std::map<int, double> row;
+    for (const weighted_coefficient& w : combination) {
+      const std::size_t j = find(w);
+      if (!std::isfinite(w.weight))
+        throw model_error(model_error_code::invalid_number, {.parameter = w.equation, .term = w.term},
+                          "the weight of the coefficient " + quoted(w.name) + " is not a finite number");
+      if (w.weight == 0.0) continue;
+      sum += w.weight * shown[j];
+      for (const auto& [i, v] : detail_fit::shown_weights(f, j)) row[static_cast<int>(i)] += w.weight * v;
+    }
+    estimate.push_back(sum), rows.push_back(std::move(row));
+  }
+  const texts kinds(estimate.size(), covariance_name(kind));
+  combination_estimates out{result_table({{"estimate", std::move(estimate)}, {"covariance", kinds}}), square(rows.size())};
+  detail_fit::covariance_of_sums(f, rows, kind, out.covariance);
+  return out;
+}
+
 named_covariance fitted_model::criterion_covariance() const {
   const fitted_model_data& f = *data_;
   check_converged(f);

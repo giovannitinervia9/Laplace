@@ -269,59 +269,122 @@ bool goes_to_infinity(const fitted_model_data& f, std::size_t j) {
 // (docs/numerics.md). Below 1e-13 it has no correct digits.
 constexpr double largest_part_of_finite_sum = 1e-4, smallest_part_with_digits = 1e-13;
 
-numbers standard_errors(const fitted_model_data& f, const std::vector<weights>& rows, covariance_kind kind) {
-  numbers out(rows.size(), nan);
-  if (f.certificate.state == certificate_state::not_converged) return out;
-  const bool joint = kind == covariance_kind::with_criterion_uncertainty && !f.u.empty();
-  if (joint && !has_criterion_uncertainty(f)) return out;
-  const numbers& error = f.conditional_errors;  // NaN: the coefficient has no variance of either kind
-  std::optional<detail_fit::coefficient_curvature> curvature;
-  bool no_curvature = false;
-  const std::size_t outer = f.u.size();
-  const auto variance = [&](const weights& row, bool integrated, bool with_u) {
-    double v = integrated ? curvature->quadratic_form(row) : 0.0;
-    if (!with_u) return v;
-    numbers slope(outer, 0.0);
-    for (std::size_t a = 0; a < outer; ++a)
-      for (const auto& [j, w] : row) slope[a] += w * f.mode_derivative[a * f.x.size() + static_cast<std::size_t>(j)];
-    for (std::size_t a = 0; a < outer; ++a)
-      for (std::size_t b = 0; b < outer; ++b) v += slope[a] * f.criterion_covariance[b * outer + a] * slope[b];
-    return v;
+namespace {
+
+// The variances of sums of coordinates, a row of weights each, and the covariances of two sums.
+class variances_of_sums {
+ public:
+  struct sum_variance {
+    double value = nan;  // NaN: the sum has none
+    bool integrated = false, with_u = false;  // it reads P; it reads J W J'
   };
-  std::map<int, double> variance_of_infinite;
-  for (std::size_t i = 0; i < rows.size(); ++i) {
+
+  variances_of_sums(const fitted_model_data& f, covariance_kind kind)
+      : f_(f), joint_(kind == covariance_kind::with_criterion_uncertainty && !f.u.empty()),
+        exists_(f.certificate.state != certificate_state::not_converged && (!joint_ || has_criterion_uncertainty(f))) {}
+
+  sum_variance of(const weights& row) {
+    if (!exists_) return {};
+    const numbers& error = f_.conditional_errors;  // NaN: the coefficient has no variance of either kind
     std::vector<std::pair<int, double>> infinite;
-    bool exists = true, with_u = joint, integrated = false;
-    for (const auto& [j, a] : rows[i]) {
-      const auto& role = f.roles[static_cast<std::size_t>(j)];
-      const bool in_u = std::ranges::binary_search(f.on_criterion, j);
-      if (in_u) with_u = true;  // where its weight is zero too: one kind for all the rows
+    bool exists = true;
+    sum_variance out{.with_u = joint_};
+    for (const auto& [j, a] : row) {
+      const auto& role = f_.roles[static_cast<std::size_t>(j)];
+      const bool in_u = std::ranges::binary_search(f_.on_criterion, j);
+      if (in_u) out.with_u = true;  // where its weight is zero too: one kind for all the rows
       if (a == 0.0 || !role) continue;
-      if (goes_to_infinity(f, static_cast<std::size_t>(j))) infinite.emplace_back(j, a);
+      if (goes_to_infinity(f_, static_cast<std::size_t>(j))) infinite.emplace_back(j, a);
       else exists = exists && !std::isnan(error[static_cast<std::size_t>(j)]);
-      if (!in_u) integrated = true;
+      if (!in_u) out.integrated = true;
     }
-    if (!exists || (with_u && f.mode_derivative.empty())) continue;
-    if (integrated && !curvature && !no_curvature) try {
-        curvature.emplace(f);
+    if (!exists || (out.with_u && f_.mode_derivative.empty())) return out;
+    if (out.integrated && !curvature_ && !no_curvature_) try {
+        curvature_.emplace(f_);
       } catch (const model_error&) {  // no factor, or a sum of coefficients at its kink
-        no_curvature = true;
+        no_curvature_ = true;
       }
-    if (integrated && no_curvature) continue;
-    const double v = variance(rows[i], integrated, with_u);
+    if (out.integrated && no_curvature_) return out;
+    const double v = quadratic_form(row, out.integrated, out.with_u);
     if (!infinite.empty()) {
       double apart = 0.0;
       for (const auto& [j, a] : infinite) {
-        const auto [own, first] = variance_of_infinite.try_emplace(j);
-        if (first) own->second = variance({{j, 1.0}}, !std::ranges::binary_search(f.on_criterion, j), with_u);
+        const auto [own, first] = variance_of_infinite_.try_emplace(j);
+        if (first) own->second = quadratic_form({{j, 1.0}}, !std::ranges::binary_search(f_.on_criterion, j), out.with_u);
         if (!(own->second > 0.0)) exists = false;  // left out of the covariance
         apart += a * a * own->second;
       }
-      if (!exists || !(v < largest_part_of_finite_sum * apart) || !(v > smallest_part_with_digits * apart)) continue;
+      if (!exists || !(v < largest_part_of_finite_sum * apart) || !(v > smallest_part_with_digits * apart)) return out;
     }
-    out[i] = std::sqrt(std::max(v, 0.0));  // below zero by rounding only
+    out.value = std::max(v, 0.0);  // below zero by rounding only
+    return out;
   }
+
+  // P w
+  numbers inverse_times(const weights& row) const {
+    numbers w(f_.x.size(), 0.0);
+    for (const auto& [j, a] : row) w[static_cast<std::size_t>(j)] = a;
+    return curvature_->inverse_times(std::move(w));
+  }
+
+  // J' w
+  numbers slope(const weights& row) const {
+    numbers out(f_.u.size(), 0.0);
+    for (std::size_t a = 0; a < out.size(); ++a)
+      for (const auto& [j, w] : row) out[a] += w * f_.mode_derivative[a * f_.x.size() + static_cast<std::size_t>(j)];
+    return out;
+  }
+
+  double form_of_u(const numbers& v, const numbers& z) const {  // v' W z
+    double sum = 0.0;
+    for (std::size_t a = 0; a < v.size(); ++a)
+      for (std::size_t b = 0; b < z.size(); ++b) sum += v[a] * f_.criterion_covariance[b * z.size() + a] * z[b];
+    return sum;
+  }
+
+ private:
+  double quadratic_form(const weights& row, bool integrated, bool with_u) {
+    double v = integrated ? curvature_->quadratic_form(row) : 0.0;
+    if (!with_u) return v;
+    const numbers s = slope(row);
+    return v + form_of_u(s, s);
+  }
+
+  const fitted_model_data& f_;
+  bool joint_, exists_, no_curvature_ = false;
+  std::optional<coefficient_curvature> curvature_;
+  std::map<int, double> variance_of_infinite_;
+};
+
+}  // namespace
+
+numbers standard_errors(const fitted_model_data& f, const std::vector<weights>& rows, covariance_kind kind) {
+  variances_of_sums variances(f, kind);
+  numbers out;
+  for (const weights& row : rows) out.push_back(std::sqrt(variances.of(row).value));
   return out;
+}
+
+void covariance_of_sums(const fitted_model_data& f, const std::vector<weights>& rows, covariance_kind kind, numbers& out) {
+  variances_of_sums variances(f, kind);
+  const std::size_t n = rows.size();
+  std::vector<variances_of_sums::sum_variance> own;
+  for (const weights& row : rows) own.push_back(variances.of(row));
+  std::vector<numbers> slopes(n);
+  for (std::size_t a = 0; a < n; ++a) {
+    if (std::isnan(own[a].value)) continue;
+    out[a * n + a] = own[a].value;
+    if (own[a].with_u) slopes[a] = variances.slope(rows[a]);
+    const numbers p = own[a].integrated ? variances.inverse_times(rows[a]) : numbers{};
+    for (std::size_t b = 0; b < a; ++b) {
+      if (std::isnan(own[b].value)) continue;
+      double c = 0.0;
+      if (own[a].integrated)
+        for (const auto& [j, w] : rows[b]) c += w * p[static_cast<std::size_t>(j)];
+      if (own[a].with_u && own[b].with_u) c += variances.form_of_u(slopes[a], slopes[b]);
+      out[a * n + b] = out[b * n + a] = c;
+    }
+  }
 }
 
 covariance_kind error_kind(const fitted_model_data& f, std::optional<covariance_kind> asked) {

@@ -204,18 +204,20 @@ tables starts(json_object& request, const question_context& c) {
   return {{"starts", {std::move(parameter), std::move(term), std::move(label), std::move(value)}}};
 }
 
-// `names`, and `values` with a column for each row of it
-tables covariance_tables(const lm::named_covariance& v) {
-  const std::size_t n = v.names.row_count();
+// a table, and `values`, a matrix with a row and a column for each row of the table
+tables with_matrix(const char* name, const lm::result_table& of, const std::vector<double>& matrix) {
+  const std::size_t n = of.row_count();
   named_table values{"values", {}};
   for (std::size_t j = 0; j < n; ++j) {
     table_column& c = values.columns.emplace_back();
     c.name = std::to_string(j + 1);
     c.numbers.reserve(n);
-    for (std::size_t i = 0; i < n; ++i) c.numbers.push_back(v.values[i * n + j]);
+    for (std::size_t i = 0; i < n; ++i) c.numbers.push_back(matrix[i * n + j]);
   }
-  return {table_of("names", v.names), std::move(values)};
+  return {table_of(name, of), std::move(values)};
 }
+
+tables covariance_tables(const lm::named_covariance& v) { return with_matrix("names", v.names, v.values); }
 
 tables covariance(json_object& request, const question_context& c) {
   const lm::covariance_kind kind = covariance_kind_of(request, "kind").value_or(lm::covariance_kind::with_criterion_uncertainty);
@@ -224,6 +226,23 @@ tables covariance(json_object& request, const question_context& c) {
     for (const json_node& one : read_elements(*at)) terms.push_back(read_text(one));
   request.finish();
   return covariance_tables(c.fit().covariance(kind, terms));
+}
+
+tables linear_combinations(json_object& request, const question_context& c) {
+  std::vector<std::vector<lm::weighted_coefficient>> combinations;
+  for (const json_node& combination : read_elements(request.at("combinations"))) {
+    auto& sum = combinations.emplace_back();
+    for (const json_node& one : read_elements(combination)) {
+      json_object w(one);
+      sum.push_back({text_or_empty(w, "equation"), text_or_empty(w, "term"), text_or_empty(w, "name"),
+                     read_number(w.at("weight"))});
+      w.finish();
+    }
+  }
+  const auto kind = covariance_kind_of(request);
+  request.finish();
+  const lm::combination_estimates found = c.fit().linear_combinations(combinations, kind);
+  return with_matrix("estimates", found.estimates, found.covariance);
 }
 
 tables criterion_covariance(json_object& request, const question_context& c) {
@@ -473,6 +492,7 @@ constexpr question questions[] = {
     {"decisions", false, false, false, decisions},
     {"starts", false, false, false, starts},
     {"covariance", false, false, true, covariance},
+    {"linear_combinations", false, false, true, linear_combinations},
     {"criterion_covariance", false, false, true, criterion_covariance},
     {"fitted_values", false, false, true, fitted_values},
     {"residuals", false, false, true, residuals},

@@ -398,6 +398,23 @@ class fitted_model {
   ///   in memory (`capacity_exceeded`).
   named_covariance covariance(covariance_kind kind = covariance_kind::with_criterion_uncertainty,
                               const std::vector<std::string>& terms = {}) const;
+  /// \brief Sums of coefficients, each multiplied by a weight, and the covariance matrix of the sums.
+  ///
+  /// `estimates` has the columns `estimate` and `covariance`, the kind used. The matrix is \f$A C A^\top\f$, with \f$A\f$ the
+  /// weights and \f$C\f$ covariance() of the kind, and a held coefficient has variance zero. Coefficients that go to infinity
+  /// can have a finite sum, as the constant and the effect of a level when the first level has only zeros: it has a variance.
+  /// A sum that is not finite, or that reads another coefficient without a standard error in coefficient_table(), has a row
+  /// and a column of NaN; so have all the sums when the fit has not converged, or lacks what the kind needs. With
+  /// `conditional`, a sum that reads a coefficient on the criterion has the variance of the other kind, and the covariance of
+  /// two such sums counts the numbers on the criterion too.
+  /// \param combinations The sums. A coefficient given twice in one has the sum of its weights.
+  /// \param kind What is taken as known; not set: `conditional` with break-points of each subject, otherwise
+  ///   `with_criterion_uncertainty`.
+  /// \throw laplace::model::model_error For an unknown name (code `unknown_name`), a weight that is not finite
+  ///   (`invalid_number`), a matrix that does not fit in memory (`capacity_exceeded`), and `with_criterion_uncertainty` with
+  ///   break-points of each subject (`not_applicable`).
+  combination_estimates linear_combinations(const std::vector<std::vector<weighted_coefficient>>& combinations,
+                                            std::optional<covariance_kind> kind = {}) const;
   /// \brief The covariance of the numbers on the criterion: the hyperparameters on their free scale, then the coefficients.
   ///
   /// `names` has the columns `equation`, `term` and `name`. A hyperparameter that several blocks share has the names of the

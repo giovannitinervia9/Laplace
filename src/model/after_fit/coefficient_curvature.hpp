@@ -52,6 +52,11 @@ bool goes_to_infinity(const fitted_model_data& fit, std::size_t j);
 std::vector<double> standard_errors(const fitted_model_data& fit, const std::vector<std::map<int, double>>& rows,
                                     covariance_kind kind);
 
+// Their covariance matrix, in `out`, which has the place of the matrix filled with NaN: the diagonal is the square of
+// standard_errors(), and a sum without one keeps NaN. For `conditional` J W J' counts between two sums that both have it.
+void covariance_of_sums(const fitted_model_data& fit, const std::vector<std::map<int, double>>& rows, covariance_kind kind,
+                        std::vector<double>& out);
+
 // The table of term_sum_table() for terms of several equations, given as pairs of an equation and a term: the value is their
 // sum, and its error is of the weights that they add to each coordinate, also when a term is there twice. With
 // `whole_equation` they are all the terms of one: a constant can be alone, and no term outside the sum shares a part with it.
