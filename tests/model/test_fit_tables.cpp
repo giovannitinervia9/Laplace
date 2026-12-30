@@ -16,6 +16,25 @@ TEST_CASE("result table: its columns by name and by kind") {
   CHECK(error_of([] { lm::result_table({{"a", numbers{1.0}}, {"b", numbers{}}}); }).code() == code::length_mismatch);
 }
 
+// A loop over f().columns() destroys the table before its first pass in C++20: a temporary gives its columns by value.
+TEST_CASE("result table: the columns of a temporary outlive it") {
+  using table = lm::result_table;
+  static_assert(std::is_same_v<decltype(std::declval<table&>().columns()), const std::vector<lm::result_column>&>);
+  static_assert(std::is_same_v<decltype(std::declval<const table&>().text("a")), const labels&>);
+  static_assert(std::is_same_v<decltype(std::declval<const table&>().numbers("a")), const numbers&>);
+  static_assert(std::is_same_v<decltype(std::declval<table>().columns()), std::vector<lm::result_column>>);
+  static_assert(std::is_same_v<decltype(std::declval<table>().text("a")), labels>);
+  static_assert(std::is_same_v<decltype(std::declval<table>().numbers("a")), numbers>);
+  const auto made = [] { return table({{"name", labels{"a", "b"}}, {"value", numbers{1.0, 2.0}}}); };
+  std::string names;
+  for (const lm::result_column& c : made().columns()) names += c.name + " ";
+  for (const std::string& s : made().text("name")) names += s;
+  CHECK(names == "name value ab");
+  double sum = 0.0;
+  for (const double v : made().numbers("value")) sum += v;
+  CHECK(sum == 3.0);
+}
+
 TEST_CASE("fit: the columns of the tables, and the standard errors on the natural scale") {
   et::rng r(31);
   numbers y, x;
