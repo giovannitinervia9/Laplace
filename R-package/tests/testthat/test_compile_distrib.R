@@ -120,3 +120,37 @@ test_that("compile_distrib(source = ) keeps a file only when the distrib passes 
   expect_identical(seen$code, "mine")
   expect_identical(seen$arguments[1L], "-DLAPLACE_CHECK_LAWS")
 })
+
+test_that("laplace() compiles what is missing unless it is told not to", {
+  refused <- function(...) laplace:::stop_library(list(...))
+  gumbel <- list(code = "not_compiled", sentence = "x", unit = "gumbel-truncated")
+  times <- 0
+  fit <- function() {
+    times <<- times + 1
+    if (times == 1) refused(gumbel) else "fitted"
+  }
+  local_mocked_bindings(compile_missing = function(...) "a file", .package = "laplace")
+  expect_error(laplace:::fit_or_compile(fit, FALSE, "x"), "`gumbel_distrib()` cannot be used in `truncated_distrib()`", fixed = TRUE)
+  times <- 0
+  expect_identical(laplace:::fit_or_compile(fit, TRUE, "x"), "fitted")
+  expect_identical(times, 2)
+  expect_error(laplace(model = laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1)), data = data.frame(y = 1:3), compile = 1), "`compile`")
+})
+
+test_that("only what makes the model fitted is compiled, and it is told by name", {
+  missing_unit <- function(unit) list(code = "not_compiled", sentence = "x", unit = unit)
+  local_mocked_bindings(compile_unit = function(unit, ...) stop("compiling ", unit), .package = "laplace")
+  compiling <- function(...) laplace:::compile_missing(error_of(laplace:::stop_library(list(...))), NULL, NULL, "x")
+  expect_message(
+    expect_error(compiling(missing_unit("gumbel-truncated")), "compiling gumbel-truncated"),
+    "`gumbel_distrib()` in `truncated_distrib()` is not compiled yet.", fixed = TRUE
+  )
+  expect_message(
+    expect_error(compiling(missing_unit("gaussian_copula-unstructured-invgauss-gamma1-lognormal1")), "compiling"),
+    "A copula of `invgauss_distrib()`, `gamma1_distrib()` and `lognormal1_distrib()` is not compiled yet.", fixed = TRUE
+  )
+  for (error in list(missing_unit("gamma1-breakpoint"), missing_unit("gamma1-response"))) {
+    expect_error(compiling(error), "cannot be used", class = "laplace_error_not_compiled")
+  }
+  expect_error(compiling(missing_unit("gumbel-truncated"), list(code = "unknown_name", sentence = "no column `z`")), "no column `z`", fixed = TRUE)
+})

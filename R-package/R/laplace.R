@@ -48,6 +48,10 @@
 #'   R's random number generator.
 #' @param verbose An integer from `0` to `3`: `0` prints nothing, `1` prints one line at the end, `2` prints one line
 #'   per iteration of the main search, and `3` prints one line per iteration of every search.
+#' @param compile `TRUE` or `FALSE`. With `TRUE` (the default), a distrib that the model needs and that the package
+#'   does not have compiled is compiled first, as \code{\link{compile_distrib}} does: a message says so, it takes one to
+#'   four minutes for each missing part, and later sessions of R find it ready. It needs `g++` (on Windows, that of
+#'   Rtools45). With `FALSE`, such a model is an error.
 #'
 #' @section Saving a fitted model:
 #' `saveRDS()` and `readRDS()` keep a fitted model whole, including when it is moved to another computer or sent to
@@ -89,7 +93,7 @@
 #' @export
 laplace <- function(model, data, weights = NULL, outer_criterion = ml(information = observed_info()),
                     sparse_criterion = bic(), start = NULL, control = laplace_control(),
-                    device = cpu_device(threads = NULL), seed = NULL, verbose = 0) {
+                    device = cpu_device(threads = NULL), seed = NULL, verbose = 0, compile = TRUE) {
   exact_arguments("laplace")
   where <- "`laplace()`"
   check_required(missing(model), "model", where)
@@ -97,19 +101,22 @@ laplace <- function(model, data, weights = NULL, outer_criterion = ml(informatio
   check_object(model, model_class, "model", where, "laplace_model()")
   weights <- column_text(capture_column(substitute(weights), parent.frame(), "weights", where))
   check_number(verbose, "verbose", where, lower = 0, upper = 3, whole = TRUE)
+  check_flag(compile, "compile", where)
   request <- fit_request(
     model = model, data = data, weights = weights, outer_criterion = outer_criterion, sparse_criterion = sparse_criterion,
     start = start, control = control, device = device, seed = seed, where = where
   )
   request$library <- need_library()
   start_library(request$threads)
-  if (verbose == 2 || !is.null(request$start)) {
-    plan <- check_request(request, where)
-    # the main search is the one of the criterion only when there is a criterion
-    request$criterion <- value_of_row(plan$summary, "route") == "marginal_criterion"
-    request$options <- options_with_start(request, plan, where)
-  }
-  result <- run_fit(request, verbose, where)
+  result <- fit_or_compile(function() {
+    if (verbose == 2 || !is.null(request$start)) {
+      plan <- check_request(request, where)
+      # the main search is the one of the criterion only when there is a criterion
+      request$criterion <- value_of_row(plan$summary, "route") == "marginal_criterion"
+      request$options <- options_with_start(request, plan, where)
+    }
+    run_fit(request, verbose, where)
+  }, compile, where)
   handle <- new.env(parent = emptyenv())
   handle$fitted <- result$fit
   f <- marginal_fit_class(

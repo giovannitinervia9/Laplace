@@ -14,7 +14,8 @@ laplace(
   control = laplace_control(),
   device = cpu_device(threads = NULL),
   seed = NULL,
-  verbose = 0
+  verbose = 0,
+  compile = TRUE
 )
 }
 \arguments{
@@ -59,6 +60,11 @@ R's random number generator.}
 
 \item{verbose}{An integer from \code{0} to \code{3}: \code{0} prints nothing, \code{1} prints one line at the end, \code{2} prints one line
 per iteration of the main search, and \code{3} prints one line per iteration of every search.}
+
+\item{compile}{\code{TRUE} or \code{FALSE}. With \code{TRUE} (the default), a distrib that the model needs and that the package
+does not have compiled is compiled first, as \code{\link{compile_distrib}} does: a message says so, it takes one to
+four minutes for each missing part, and later sessions of R find it ready. It needs \verb{g++} (on Windows, that of
+Rtools45). With \code{FALSE}, such a model is an error.}
 }
 \value{
 A \code{laplace_marginal_fit} object.

@@ -1,7 +1,7 @@
 # Ordinal responses, counts over categories and exp of a Gaussian law, whose forms are in a library of laws beside the compiled one.
 laws <- file.path(dirname(getOption("laplace.library", "")), "laplace_laws.dll")
 # not every library of laws has every law
-fitted_or_skip <- function(...) tryCatch(laplace(...), laplace_error_not_compiled = function(e) skip("the library of laws does not have this one"))
+fitted_or_skip <- function(...) tryCatch(laplace(..., compile = FALSE), laplace_error_not_compiled = function(e) skip("the library of laws does not have this one"))
 skip_if(is.null(getOption("laplace.library")) || !file.exists(laws), "the compiled library or its laws are not given")
 
 test_that("load_distribs() refuses what is no file, and loads a file twice without harm", {

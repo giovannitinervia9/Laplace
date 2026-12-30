@@ -38,6 +38,8 @@ After compilation, \code{\link{laplace}} can fit the model.
 The compiled library of the package holds the distribs and forms that \code{\link{available_distribs}} lists.
 When \code{\link{laplace}} or \code{\link{check_model}} reports that a distrib cannot be fitted, or cannot be used in the
 way that the model asks, call \code{compile_distrib()} with the same \code{model} and \code{data}.
+\code{\link{laplace}} compiles what is missing by itself unless \code{compile = FALSE}; call \code{compile_distrib()} to do it
+beforehand, or to write the file elsewhere.
 It generates the source code for each missing part, compiles it with the compiler \verb{g++}, and loads each compiled
 file into the current R session.
 When no part is missing, nothing is compiled.
@@ -47,7 +49,7 @@ break-points whose positions vary with a grouping are refused for a distrib that
 error.
 
 Compilation takes one to four minutes and up to 2.1 GB of memory for each missing part, and a message reports this
-before the compiler starts.
+before the compiler starts. A second message at the end reports the time that it took.
 Compilation requires \verb{g++} of the same major version that built the package library (on Windows, that of Rtools45).
 
 When \code{file} is \code{NULL}, each compiled file is written in \code{tools::R_user_dir("laplace", which = "data")}, or in the

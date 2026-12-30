@@ -45,7 +45,7 @@ not_available <- function(e) {
   }
   if (startsWith(unit, "gaussian_copula-") || startsWith(unit, "student_copula-")) {
     e$sentence <- paste0(
-      "a copula of ", paste0("`", strsplit(unit, "-", fixed = TRUE)[[1L]][-(1:2)], "_distrib()`", collapse = " and "),
+      "a copula of ", sub(", ([^,]*)$", " and \\1", paste0("`", strsplit(unit, "-", fixed = TRUE)[[1L]][-(1:2)], "_distrib()`", collapse = ", ")),
       " cannot be fitted", version
     )
     e$remedy <- listed
@@ -74,7 +74,7 @@ not_available <- function(e) {
   forms <- forms[forms$cpu == 1 & nzchar(forms$unit), ]
   others <- setdiff(forms$law[forms$unit == paste0(forms$law, "-", kind)], law)
   e$sentence <- paste0(function_of_law(law), " cannot be ", if (nzchar(use)) paste("used", use) else "fitted", version)
-  never <- base == "response" && identical(univariate_laws[[law]]$support[1L], 0)
+  never <- never_fitted(unit)
   # what cannot be is not worth a compilation
   if (never) listed <- "`available_distribs()` lists what each distrib can be used for"
   e$remedy <- paste0(

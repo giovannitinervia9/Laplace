@@ -7,6 +7,8 @@
 #' The compiled library of the package holds the distribs and forms that \code{\link{available_distribs}} lists.
 #' When \code{\link{laplace}} or \code{\link{check_model}} reports that a distrib cannot be fitted, or cannot be used in the
 #' way that the model asks, call `compile_distrib()` with the same `model` and `data`.
+#' \code{\link{laplace}} compiles what is missing by itself unless `compile = FALSE`; call `compile_distrib()` to do it
+#' beforehand, or to write the file elsewhere.
 #' It generates the source code for each missing part, compiles it with the compiler `g++`, and loads each compiled
 #' file into the current R session.
 #' When no part is missing, nothing is compiled.
@@ -16,7 +18,7 @@
 #' error.
 #'
 #' Compilation takes one to four minutes and up to 2.1 GB of memory for each missing part, and a message reports this
-#' before the compiler starts.
+#' before the compiler starts. A second message at the end reports the time that it took.
 #' Compilation requires `g++` of the same major version that built the package library (on Windows, that of Rtools45).
 #'
 #' When `file` is `NULL`, each compiled file is written in `tools::R_user_dir("laplace", which = "data")`, or in the
@@ -92,22 +94,50 @@ compile_distrib <- function(model, data, source = NULL, file = NULL, compiler = 
     check_request(request, where)
     NULL
   }, laplace_error_not_compiled = identity)
+  invisible(if (is.null(refused)) character(0) else compile_missing(refused, file, compiler, where))
+}
+
+# Compiles and loads what the error `refused` says that the library lacks, and gives the paths of the files. The error itself
+# is thrown when a compilation cannot make the model fitted.
+compile_missing <- function(refused, file, compiler, where) {
   missing_ones <- Filter(function(e) e$code == "not_compiled", refused$errors)
-  units <- unique(vapply(missing_ones, function(e) toString(e$unit), ""))
-  if (any(units == "" | endsWith(units, "-breakpoint"))) stop(refused)
+  units <- vapply(missing_ones, function(e) toString(e$unit), "")
+  missing_ones <- missing_ones[!duplicated(units)]
+  units <- unique(units)
+  if (length(refused$errors) > sum(vapply(refused$errors, function(e) e$code == "not_compiled", TRUE)) ||
+      any(units == "" | endsWith(units, "-breakpoint") | vapply(units, never_fitted, TRUE))) {
+    stop(refused)
+  }
   if (length(units) > 1L && !is.null(file)) {
     stop_laplace(
       "invalid_value", paste0("the model needs ", length(units), " files, and `file` is the name of one."), "Leave `file` out.", where, "file"
     )
   }
-  made <- vapply(units, function(unit) {
+  vapply(seq_along(units), function(i) {
+    unit <- units[i]
     to <- if (is.null(file)) file.path(distrib_folder(), paste0(unit, .Platform$dynlib.ext)) else file
+    lacking <- sub(" cannot be (fitted|used)", "", sub(" in this version of the package$", "", not_available(missing_ones[[i]])$sentence))
+    message(toupper(substring(lacking, 1L, 1L)), substring(lacking, 2L), " is not compiled yet.")
     compile_unit(unit, to, compiler, where)
     to <- normalizePath(to)
     from_library(.Call(C_load_laws, to), where)
     to
-  }, "", USE.NAMES = FALSE)
-  invisible(made)
+  }, "")
+}
+
+# The value of `fit()`, after the compilation of the distrib that it lacks when `compile` is TRUE. The library refuses such a
+# model before the fit begins.
+fit_or_compile <- function(fit, compile, where) {
+  tryCatch(fit(), laplace_error_not_compiled = function(refused) {
+    if (!compile) stop(refused)
+    compile_missing(refused, NULL, NULL, where)
+    fit()
+  })
+}
+
+# The transform of a response can be negative, and some distribs have no negative values.
+never_fitted <- function(unit) {
+  endsWith(unit, "-response") && identical(univariate_laws[[sub("-response$", "", unit)]]$support[1L], 0)
 }
 
 # Where compile_distrib() writes, and start_library() reads.
@@ -118,7 +148,7 @@ compile_unit <- function(unit, to, compiler, where) {
   compile_file(
     to, compiler, where,
     write = function(work) writeBin(charToRaw(from_library(.Call(C_law_unit_source, unit), where)$source$text), file.path(work, "law.cpp")),
-    announce = "Compiling the distrib of this model: it takes one to four minutes and up to 2.1 GB of memory."
+    announce = "Compiling it: this takes one to four minutes and up to 2.1 GB of memory."
   )
 }
 
@@ -221,6 +251,7 @@ compile_file <- function(to, compiler, where, write, announce, options = charact
     arguments <- gsub(part[1L], part[2L], arguments, fixed = TRUE)
   }
   message(announce)
+  began <- Sys.time()
   said <- run_compiler(compiler, c(options, arguments), work)
   made <- file.path(work, name)
   if (!file.exists(made)) {
@@ -237,6 +268,8 @@ compile_file <- function(to, compiler, where, write, announce, options = charact
   if (!suppressWarnings(file.rename(made, to)) && !(is.null(check) && file.exists(to) && matching_build(to))) {
     stop_laplace("invalid_value", paste0("the file `", to, "` cannot be written."), where = where)
   }
+  message("Compiled in ", format(round(as.numeric(Sys.time() - began, units = "secs"))), " s.",
+          if (dirname(to) == distrib_folder()) " Later sessions of R find it ready.")
 }
 
 # The first error of the compiler with the lines after it, or its last lines.
@@ -263,9 +296,9 @@ run_compiler <- function(compiler, arguments, folder) {
 # The compiler that the user gives, that of Rtools45, or `g++`: its major version must be that of the library.
 checked_compiler <- function(compiler, version, where) {
   remedy <- if (.Platform$OS.type == "windows") {
-    "Install Rtools45, or give the path of its `g++.exe` in `compiler`."
+    "Install Rtools45, or give the path of its `g++.exe` in `compiler` of `compile_distrib()`."
   } else {
-    paste0("Install `g++-", version, "`, and give its path in `compiler`.")
+    paste0("Install `g++-", version, "`, and give its path in `compiler` of `compile_distrib()`.")
   }
   if (is.null(compiler)) {
     rtools <- c(Sys.getenv("RTOOLS45_HOME"), "C:/rtools45")
