@@ -698,14 +698,16 @@ inline le::row_model_spec score_generic_spec(double d) {
   return s;
 }
 
-// Evaluates a recursive row model at host coordinates x for the requested quantity.
-inline le::row_assembly run(const le::row_model& m, const std::vector<double>& x, le::row_quantity q) {
+// Evaluates a recursive row model at host coordinates x for the requested quantity. A template, although the list is always
+// this one: nvcc compiles the kernels of an inline function that nobody calls.
+template <class List = recursive_distribs>
+le::row_assembly run(const le::row_model& m, const std::vector<double>& x, le::row_quantity q) {
   Kokkos::View<double*, le::row_model_view::mem> xd("x", x.size());
   auto h = Kokkos::create_mirror_view(xd);
   for (std::size_t k = 0; k < x.size(); ++k) h(k) = x[k];
   Kokkos::deep_copy(xd, h);
   le::row_assembly a;
-  le::assemble_row_model<recursive_distribs>(m, xd, q, a);
+  le::assemble_row_model<List>(m, xd, q, a);
   return a;
 }
 

@@ -91,13 +91,15 @@ inline le::row_model_spec regime_reference_spec() {
   return regime_spec(series, t, x, y);
 }
 
-inline le::row_assembly run(const le::row_model& m, const std::vector<double>& x, le::row_quantity q) {
+// a template for the reason given at engine_test::run()
+template <class List = regime_distribs>
+le::row_assembly run(const le::row_model& m, const std::vector<double>& x, le::row_quantity q) {
   Kokkos::View<double*, le::row_model_view::mem> xd("x", x.size());
   auto h = Kokkos::create_mirror_view(xd);
   for (std::size_t k = 0; k < x.size(); ++k) h(k) = x[k];
   Kokkos::deep_copy(xd, h);
   le::row_assembly a;
-  le::assemble_row_model<regime_distribs>(m, xd, q, a);
+  le::assemble_row_model<List>(m, xd, q, a);
   return a;
 }
 

@@ -15,7 +15,8 @@
 #   breakpoint                           the law beside random break-points (the plain unit is needed too)
 #
 # A unit is one source file, <unit>.cpp, which enters the law. That of a hidden chain takes the passes of the chain from
-# <unit>-pass<n>.cpp, so that no file compiles all of them: 1 has the inner passes, the others the outer ones.
+# <unit>-pass<n>.cpp, so that no file compiles all of them: some have the inner passes, the others the outer ones. With
+# LAPLACE_SPLIT_LAW_UNITS there are more files, each with fewer passes.
 #
 # A copula is named <gaussian|student>_copula-<correlation>-<law>-<law>..., with the continuous laws that its margins may have
 # and the correlation unstructured, ar1, compound_symmetry or toeplitz: student_copula-unstructured-gaussian1-gamma1.
@@ -23,6 +24,9 @@
 # On gcc a unit of the default set takes 0.3 to 4 CPU minutes and 0.9 to 2.1 GB of memory.
 set(LAPLACE_LAW_UNITS default CACHE STRING
   "Compiled forms of the laws: default (20 units), broad (the set of a release, over two CPU hours), none, or a list of <law>-<kind>")
+
+option(LAPLACE_SPLIT_LAW_UNITS "Compile a law's hidden chain in more files, for nvcc, which takes minutes for each pass"
+  ${Kokkos_ENABLE_CUDA})
 
 set(LAPLACE_LAWS_CONTINUOUS beta cauchy chisq exponential gamma1 gamma2 gaussian1 gaussian2 gaussian3 gumbel invgauss laplace1
   laplace2 logistic lognormal1 lognormal2 powerexp pseudohuber skewnormal skewt student_t1 student_t2 vonmises weibull)
@@ -196,6 +200,23 @@ function(laplace_law_unit_source unit variable)
     set(unit_law ${LAW_TYPE})
     if(kind STREQUAL "recursion")
       set(parts "INNER_V 1 2 3 4" "INNER_S 1 2 3 4 OUTER_S 1 2 3 4 OUTER_V 1" "OUTER_V 2 3 4")
+    elseif(LAPLACE_SPLIT_LAW_UNITS)
+      set(largest 8)
+      set(parts "")
+      if(K EQUAL 2)
+        set(largest 4)
+        list(APPEND parts "INNER_S 2 3 4" "OUTER_S 2 3 4")
+      endif()
+      foreach(E RANGE ${K} ${largest} 2)
+        math(EXPR next "${E} + 1")
+        if(next GREATER largest)
+          set(next "")
+        endif()
+        list(APPEND parts "INNER_V ${E} ${next}")
+      endforeach()
+      foreach(E RANGE ${K} ${largest})
+        list(APPEND parts "OUTER_V ${E}")
+      endforeach()
     elseif(K EQUAL 2)
       set(parts "INNER_S 2 3 4 INNER_V 2 3 4" "OUTER_S 2 3 4" "OUTER_V 2 3 4")
     elseif(K EQUAL 3)
