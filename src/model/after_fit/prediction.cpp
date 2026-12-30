@@ -2,6 +2,7 @@
 #include "correlations.hpp"
 #include "coefficient_curvature.hpp"
 #include "effect_spread.hpp"
+#include "predictive_quantile.hpp"
 #include "row_gradients.hpp"
 #include "row_laws.hpp"
 #include "../category_probabilities.hpp"
@@ -16,6 +17,7 @@
 #include <cstdint>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <numbers>
 #include <optional>
 #include <random>
@@ -39,12 +41,54 @@ struct quantity_columns {
   std::vector<std::vector<char>> reads;   // the parameters that the column is a function of; none for a simulation error
   std::vector<weights_of_rows> gradient;  // by row, in the coefficients; empty when it was not asked
   std::vector<std::string> no_error_because;  // by row: why a gradient is NaN
-  std::vector<weights_of_rows> link;      // by parameter and then by row, when link_covariances is asked
-  texts link_name;                        // parameter names for link_covariance(<a>, <b>)
+  std::vector<weights_of_rows> link;      // by parameter and then by row, when their covariances are needed
+  texts link_name;                        // parameter names for link_covariance(<a>, <b>), when these are asked
+  std::vector<std::pair<std::size_t, double>> predictive;  // the columns of predictive quantiles, with their probabilities
+  std::optional<detail_fit::uncertain_laws> uncertain;     // for them, without the covariances
 };
 
 void refuse_quantity(const std::string& text, const std::string& remedy = {}) {
   throw model_error(model_error_code::not_applicable, {}, text, remedy);
+}
+
+bool asks_predictive_quantile(const std::vector<predicted_quantity>& quantities) {
+  return std::ranges::any_of(
+      quantities, [](const predicted_quantity& q) { return q.kind == predicted_quantity_kind::predictive_quantile; });
+}
+
+// The refusals of a quantile or a predictive one.
+void check_quantile(const fitted_model_data& f, const predicted_quantity& q, const engine::unit_law_abilities& can) {
+  if (f.description.content().response->kind == response_kind::box_cox)
+    refuse_quantity("a response with a Box-Cox transform has no quantiles and no probabilities in this version",
+                    "Ask for the parameters, which are those of the transformed response");
+  if (!(q.argument >= 0.0 && q.argument <= 1.0))
+    throw model_error(model_error_code::invalid_number, {},
+                      "a quantile needs a probability from 0 to 1, and this is " + detail_names::number_text(q.argument));
+  if (!can.quantiles)
+    refuse_quantity(detail_names::quoted(f.lowered.law.name) + " is a law of several numbers, and has no quantiles");
+}
+
+// The laws of the rows for predictive_quantiles_of(), without the covariances of the parameters. `read` and `link` as in
+// quantities_of(): a parameter with a link value varies on that scale, another as the law reads it.
+detail_fit::uncertain_laws uncertain_laws_of(const fitted_model_data& f, const detail_fit::unit_laws& laws,
+                                             const std::vector<lowered_parameter>& parameters,
+                                             const std::vector<numbers>& read, const std::vector<numbers>& link) {
+  constexpr double infinite = std::numeric_limits<double>::infinity();
+  detail_fit::uncertain_laws out{.operations = laws.operations, .law = laws.law, .units = laws.units};
+  const std::vector<described_parameter> known = described_parameters(f.lowered.law);
+  for (std::size_t p = 0; p < parameters.size(); ++p) {
+    const lowered_parameter& parameter = parameters[p];
+    const bool mapped = !link[p].empty() && !parameter.free_scale;
+    out.link.push_back(mapped ? parameter.link : identity_map());
+    out.value.push_back(mapped ? link[p] : read[p]);
+    const auto domain = std::ranges::find_if(known, [&](const described_parameter& d) {
+      return (d.bare_name.empty() ? d.name : d.bare_name) == parameter.name;
+    });
+    const bool bounded = !parameter.free_scale && domain != known.end() && !domain->circular;
+    out.lower.push_back(bounded ? domain->lower : -infinite);
+    out.upper.push_back(bounded ? domain->upper : infinite);
+  }
+  return out;
 }
 
 // The columns of a mean, a variance, a quantile or a probability; `add` takes a name, the numbers, and (when `slopes` is
@@ -81,19 +125,17 @@ void add_quantity_of_law(const fitted_model_data& f, const predicted_quantity& q
     return;
   }
   const std::string value = detail_names::number_text(q.argument), law = detail_names::quoted(f.lowered.law.name);
-  if (f.description.content().response->kind == response_kind::box_cox)
-    refuse_quantity("a response with a Box-Cox transform has no quantiles and no probabilities in this version",
-                    "Ask for the parameters, which are those of the transformed response");
   if (q.kind == quantile) {
-    if (!(q.argument >= 0.0 && q.argument <= 1.0))
-      throw model_error(model_error_code::invalid_number, {}, "a quantile needs a probability from 0 to 1, and this is " + value);
-    if (!can.quantiles) refuse_quantity(law + " is a law of several numbers, and has no quantiles");
+    check_quantile(f, q, can);
     const numbers values = laws.operations->unit_quantiles(laws.law, laws.units, numbers(n, q.argument));
     const numbers slope =
         slopes ? laws.operations->unit_quantile_derivatives(laws.law, laws.units, numbers(n, q.argument)) : numbers{};
     add("quantile(" + value + ")", values, slope);
     return;
   }
+  if (f.description.content().response->kind == response_kind::box_cox)
+    refuse_quantity("a response with a Box-Cox transform has no quantiles and no probabilities in this version",
+                    "Ask for the parameters, which are those of the transformed response");
   if (std::isnan(q.argument))
     throw model_error(model_error_code::invalid_number, {}, "the bound of a probability is NaN");
   if (!can.log_probabilities) refuse_quantity(law + " is a law of several numbers, and has no probability of one bound");
@@ -116,11 +158,10 @@ quantity_columns quantities_of(const fitted_model_data& f, std::vector<predicted
   const std::vector<lowered_parameter> parameters = detail_fit::row_parameters(fitted);
   quantity_columns out;
   if (of) out.no_error_because = of->no_error_because;
-  if (link_covariances) {
-    for (std::size_t p = 0; p < parameters.size(); ++p) {
-      out.link_name.push_back(detail_fit::column_name(parameters[p]));
-      if (of) out.link.push_back(of->link[p].empty() ? of->read[p] : of->link[p]);
-    }
+  const bool predicts = asks_predictive_quantile(quantities);
+  for (std::size_t p = 0; p < parameters.size() && (link_covariances || predicts); ++p) {
+    if (link_covariances) out.link_name.push_back(detail_fit::column_name(parameters[p]));
+    if (of) out.link.push_back(of->link[p].empty() ? of->read[p] : of->link[p]);
   }
   const auto add = [&](std::string name, const numbers& v, std::vector<char> reads) {
     out.name.push_back(std::move(name)), out.value.push_back(v), out.reads.push_back(std::move(reads));
@@ -137,6 +178,15 @@ quantity_columns quantities_of(const fitted_model_data& f, std::vector<predicted
                           "the mean of the counts needs the number of trials of each row, the data field `size` of the law",
                           "Add its column to the new data, or ask for the probabilities of the categories");
       if (!laws) laws = detail_fit::laws_of_rows(f, read, *data);
+      if (q.kind == predicted_quantity_kind::predictive_quantile) {  // computed with the covariances, in quantity_table()
+        check_quantile(f, q, laws->operations->abilities());
+        const auto n = static_cast<std::size_t>(laws->units.n_units);
+        out.predictive.emplace_back(out.name.size(), q.argument);
+        add("predictive_quantile(" + detail_names::number_text(q.argument) + ")", numbers(n, detail_fit::nan), all);
+        if (of) out.gradient.emplace_back(n);
+        if (!out.uncertain) out.uncertain = uncertain_laws_of(f, *laws, parameters, read, link);
+        continue;
+      }
       add_quantity_of_law(
           f, q, *laws,
           [&](std::string name, const numbers& v, const numbers& slope) {
@@ -203,7 +253,7 @@ quantity_columns quantities_of(const fitted_model_data& f, std::vector<predicted
 }
 
 // The columns on `rows` of a table of `count` rows; the other rows are NaN. With `kind` each has its standard error.
-result_table quantity_table(const fitted_model_data& f, const quantity_columns& q, std::int64_t count,
+result_table quantity_table(const fitted_model_data& f, quantity_columns q, std::int64_t count,
                             const std::vector<std::int64_t>& rows, std::optional<covariance_kind> kind = {}) {
   std::vector<result_column> columns;
   const auto on_all_rows = [&](const double* v, std::size_t n) {
@@ -211,8 +261,17 @@ result_table quantity_table(const fitted_model_data& f, const quantity_columns& 
     for (std::size_t i = 0; i < n; ++i) all[static_cast<std::size_t>(rows[i])] = v[i];
     return all;
   };
-  for (std::size_t c = 0; c < q.name.size(); ++c) columns.push_back({q.name[c], on_all_rows(q.value[c].data(), q.value[c].size())});
-  if (!kind) return result_table(std::move(columns));
+  const auto add_values = [&] {
+    for (std::size_t c = 0; c < q.name.size(); ++c)
+      columns.push_back({q.name[c], on_all_rows(q.value[c].data(), q.value[c].size())});
+  };
+  if (!kind) {
+    add_values();
+    return result_table(std::move(columns));
+  }
+  const auto is_predictive = [&](std::size_t c) { return std::ranges::count(q.predictive, c, &std::pair<std::size_t, double>::first) > 0; };
+  // the predictive quantiles need the variances too, and these are the pairs of a link value with itself
+  const auto first_partner = [&](std::size_t a) { return q.predictive.empty() ? a + 1 : a; };
 
   // one list of rows for all the columns, so that the curvature has one factor
   const std::size_t used = rows.size();
@@ -226,7 +285,7 @@ result_table quantity_table(const fitted_model_data& f, const quantity_columns& 
   };
   if (used > 0) {
     for (std::size_t a = 0; a < q.link.size(); ++a) {
-      for (std::size_t b = a + 1; b < q.link.size(); ++b) {
+      for (std::size_t b = first_partner(a); b < q.link.size(); ++b) {
         for (std::size_t i = 0; i < used; ++i) all_rows.push_back(combine(q.link[a][i], q.link[b][i], 1.0));
         for (std::size_t i = 0; i < used; ++i) all_rows.push_back(combine(q.link[a][i], q.link[b][i], -1.0));
       }
@@ -242,17 +301,19 @@ result_table quantity_table(const fitted_model_data& f, const quantity_columns& 
   };
   texts because(used);
   for (std::size_t e = 0; e < grad_rows; ++e) {
+    if (is_predictive(e / used)) continue;
     std::string why;
     if (std::ranges::any_of(all_rows[e], [](const auto& w) { return std::isnan(w.second); })) why = q.no_error_because[e % used];
     if (!why.empty()) error[e] = detail_fit::nan;
     else if (std::isnan(error[e]) && !std::isnan(q.value[e / used][e % used])) why = missing_reason();
     if (because[e % used].empty()) because[e % used] = std::move(why);
   }
-  for (std::size_t c = 0; c < q.reads.size(); ++c)
-    columns.push_back({q.name[c] + ".standard_error", on_all_rows(error.data() + c * used, error.empty() ? 0 : used)});
+  std::vector<result_column> covariance_columns;
+  const std::size_t P = q.link.size();
+  numbers covariance(q.predictive.empty() ? 0 : used * P * P, detail_fit::nan);
   std::size_t pair = 0;
-  for (std::size_t a = 0; a < q.link_name.size(); ++a) {
-    for (std::size_t b = a + 1; b < q.link_name.size(); ++b, ++pair) {
+  for (std::size_t a = 0; a < std::max(P, q.link_name.size()); ++a) {
+    for (std::size_t b = first_partner(a); b < std::max(P, q.link_name.size()); ++b, ++pair) {
       numbers cov(used, detail_fit::nan);
       const std::size_t sum_at = grad_rows + (2 * pair) * used;
       const std::size_t diff_at = sum_at + used;
@@ -269,11 +330,27 @@ result_table quantity_table(const fitted_model_data& f, const quantity_columns& 
           continue;
         }
         cov[i] = (sp * sp - sm * sm) / 4.0;
+        if (!covariance.empty()) covariance[(i * P + a) * P + b] = covariance[(i * P + b) * P + a] = cov[i];
       }
-      columns.push_back(
-          {"link_covariance(" + q.link_name[a] + ", " + q.link_name[b] + ")", on_all_rows(cov.data(), cov.size())});
+      if (a != b && !q.link_name.empty())
+        covariance_columns.push_back(
+            {"link_covariance(" + q.link_name[a] + ", " + q.link_name[b] + ")", on_all_rows(cov.data(), cov.size())});
     }
   }
+  if (q.uncertain && used > 0) {
+    q.uncertain->covariance = std::move(covariance);
+    for (const auto& [c, probability] : q.predictive) {
+      detail_fit::predictive_quantiles found = detail_fit::predictive_quantiles_of(*q.uncertain, probability);
+      q.value[c] = std::move(found.value);
+      for (std::size_t i = 0; i < used; ++i)
+        if (because[i].empty()) because[i] = std::move(found.because[i]);
+    }
+  }
+  add_values();
+  for (std::size_t c = 0; c < q.reads.size(); ++c)
+    if (!is_predictive(c))
+      columns.push_back({q.name[c] + ".standard_error", on_all_rows(error.data() + c * used, error.empty() ? 0 : used)});
+  std::ranges::move(covariance_columns, std::back_inserter(columns));
   texts text(static_cast<std::size_t>(count));
   for (std::size_t i = 0; i < used; ++i) text[static_cast<std::size_t>(rows[i])] = std::move(because[i]);
   columns.push_back({"covariance", texts(static_cast<std::size_t>(count), covariance_name(*kind))});
@@ -374,6 +451,10 @@ quantity_columns averaged(const lowered_model& low, const detail_fit::effect_spr
 
 result_table fitted_model::fitted_value_table(const std::vector<predicted_quantity>& quantities) const {
   const fitted_model_data& f = *data_;
+  if (asks_predictive_quantile(quantities))
+    refuse_quantity("a predictive quantile needs the covariances of the parameters of each row, and the fit does not keep the "
+                    "explanatory variables",
+                    "Ask for it in a prediction on the data of the fit");
   return quantity_table(f, quantities_of(f, quantities, detail_fit::parameters_of_fit(f), f.link_values, f.observed.data),
                         f.data_rows, f.plan.rows);
 }
@@ -388,12 +469,16 @@ result_table fitted_model::predict(const data_table& data, const prediction_requ
   std::vector<numbers> read(count), link(count);
   const bool averages = request.effects == effect_reading::averaged_over_law;
   std::optional<covariance_kind> kind;
-  if (request.standard_errors || request.covariance || request.link_covariances)
+  const bool predicts = asks_predictive_quantile(request.quantities);
+  if (request.standard_errors || request.covariance || request.link_covariances || predicts)
     kind = detail_fit::error_kind(f, request.covariance);
   if (request.link_covariances && averages)
     throw model_error(model_error_code::not_applicable, {},
                       "the link values averaged over the law of the effects have no covariance matrix here",
                       "Ask for it with the effects at zero or at their estimates");
+  if (predicts && averages)
+    refuse_quantity("a predictive quantile with the effects averaged over their law is not in this version",
+                    "Ask for it with the effects at zero or at their estimates");
   if (kind && averages) {
     if (request.covariance == covariance_kind::with_criterion_uncertainty)
       throw model_error(model_error_code::not_applicable, {},

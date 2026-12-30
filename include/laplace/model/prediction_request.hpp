@@ -22,14 +22,15 @@ enum class predicted_quantity_kind {
   mean,                    ///< the mean of the response
   variance,                ///< the variance of the response
   quantile,                ///< the quantile of the response at a probability
-  probability_at_most      ///< the probability that the response is at most a number
+  probability_at_most,     ///< the probability that the response is at most a number
+  predictive_quantile      ///< the quantile of the response when the parameters have the uncertainty of their estimates
 };
 
 /// \ingroup model_after_fit
 /// \brief Something to compute for every row.
 struct predicted_quantity {
   predicted_quantity_kind kind = predicted_quantity_kind::parameters;  ///< what
-  double argument = 0.0;                                               ///< the probability of a quantile, or the number of `probability_at_most`
+  double argument = 0.0;                                               ///< the probability of a quantile or of a predictive one, or the number of `probability_at_most`
   bool operator==(const predicted_quantity&) const = default;
 };
 
@@ -74,6 +75,18 @@ inline predicted_quantity predicted_quantile(double probability) { return {predi
 /// \param bound The number; not NaN.
 inline predicted_quantity predicted_probability_at_most(double bound) {
   return {predicted_quantity_kind::probability_at_most, bound};
+}
+
+/// \ingroup model_after_fit
+/// \brief The quantile of a new response with the uncertainty of the parameters: a column `predictive_quantile(<probability>)`.
+///
+/// It is the smallest number \f$q\f$ with \f$E\{F(q \mid \theta)\} \ge p\f$: \f$F\f$ is the distribution function of the law
+/// of predicted_mean() at the parameters \f$\theta\f$, and the values of their equations are Gaussian around their
+/// estimates, with the covariances of prediction_request::link_covariances. Only for fitted_model::predict(), with the effects at their estimates
+/// or at zero. It asks for the standard errors of the other quantities, and has none of its own, since it contains that uncertainty.
+/// \param probability From 0 to 1, where the quantiles are the ends of the support.
+inline predicted_quantity predicted_predictive_quantile(double probability) {
+  return {predicted_quantity_kind::predictive_quantile, probability};
 }
 
 /// \ingroup model_after_fit

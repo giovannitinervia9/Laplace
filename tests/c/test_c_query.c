@@ -37,6 +37,7 @@ static const struct {
     {ASK_WITH("prediction", "\"effects\": \"averaged_over_law\""), 1},
     {ASK_WITH("prediction", "\"standard_errors\": true"), 1},
     {ASK_WITH("prediction", "\"covariance\": \"conditional\""), 1},
+    {ASK_WITH("prediction", "\"quantities\": [{\"kind\": \"predictive_quantile\", \"probability\": 0.5}]"), 1},
     {ASK_WITH("term_curve", "\"equation\": \"mu\", \"term\": \"linear(x)\""), 1},
     {ASK_WITH("term_curve", "\"equation\": \"mu\", \"terms\": [\"intercept\", \"linear(x)\"]"), 1},
     {ASK_WITH("term_curve", "\"equation\": \"mu\", \"term\": \"linear(x)\", \"covariance\": \"conditional\""), 1},
@@ -287,6 +288,9 @@ int main(void) {
   refused(one, 1, ASK_WITH("prediction", "\"quantities\": [{\"kind\": \"mean\", \"bound\": 1}]"), d, LAPLACE_INVALID_TEXT, "bound");
   refused(one, 1, ASK_WITH("fitted_values", "\"quantities\": [{\"kind\": \"quantile\", \"probability\": 2}]"), NULL,
           LAPLACE_INVALID_NUMBER, "from 0 to 1");
+  refused(one, 1, ASK_WITH("prediction", "\"quantities\": [\"predictive_quantile\"]"), d, LAPLACE_INVALID_TEXT, "`probability`");
+  refused(one, 1, ASK_WITH("fitted_values", "\"quantities\": [{\"kind\": \"predictive_quantile\", \"probability\": 0.5}]"), NULL,
+          LAPLACE_NOT_APPLICABLE, "explanatory variables");
   refused(one, 1, ASK_WITH("residuals", "\"kind\": \"deviance\""), NULL, LAPLACE_INVALID_TEXT, "pearson");
   refused(one, 1, ASK_WITH("residuals", "\"seed\": 9007199254740993"), NULL, LAPLACE_INVALID_TEXT, "seed");
   refused(one, 1, ASK_WITH("simulation", "\"seed\": 1"), d, LAPLACE_INVALID_TEXT, "draws");

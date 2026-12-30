@@ -75,10 +75,11 @@ lm::predicted_quantity quantity_of(const json_node& at) {
     return read_choice<lm::predicted_quantity_kind>(
         kind, {{"parameters", parameters}, {"link_values", link_values}, {"correlations", correlations},
                {"category_probabilities", category_probabilities}, {"mean", mean}, {"variance", variance},
-               {"quantile", quantile}, {"probability_at_most", probability_at_most}});
+               {"quantile", quantile}, {"probability_at_most", probability_at_most},
+               {"predictive_quantile", predictive_quantile}});
   };
   const auto number_of = [](lm::predicted_quantity_kind kind) {
-    return kind == quantile ? "probability" : kind == probability_at_most ? "bound" : nullptr;
+    return kind == quantile || kind == predictive_quantile ? "probability" : kind == probability_at_most ? "bound" : nullptr;
   };
   if (at.value->is_string()) {
     const lm::predicted_quantity_kind kind = kind_of(at);

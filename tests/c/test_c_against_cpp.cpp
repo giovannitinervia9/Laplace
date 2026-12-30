@@ -67,6 +67,8 @@ void compare_responses(const laplace_fitted* fit, const lm::fitted_model& expect
       "{\"kind\": \"probability_at_most\", \"bound\": 2.5}]";
   same_answer(fit, "\"fitted_values\"" + members, "fitted_values", nullptr, [&] { return expected.fitted_value_table(all); });
   same_answer(fit, "\"prediction\"" + members, "prediction", data, [&] { return expected.predict(table, {.quantities = all}); });
+  same_answer(fit, "\"prediction\", \"quantities\": [{\"kind\": \"predictive_quantile\", \"probability\": 0.9}]", "prediction", data,
+              [&] { return expected.predict(table, {.quantities = {lm::predicted_predictive_quantile(0.9)}}); });
   same_answer(fit, "\"residuals\"", "residuals", nullptr, [&] { return expected.residual_table(); });
   same_answer(fit, "\"residuals\", \"seed\": 9007199254740992", "residuals", nullptr,
               [&] { return expected.residual_table(lm::residual_kind::quantile, std::uint64_t{1} << 53); });

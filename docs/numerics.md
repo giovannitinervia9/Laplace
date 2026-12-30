@@ -25419,3 +25419,29 @@ The mean of the curve over the values of both columns is zero within 1.5e-16.
 | `mvstudent2` against `mvstudent`, nu = 4 | 2.0e-16 | |
 
 **Limits.** The error of the Laplace approximation itself for these effects was not measured. Speed was not measured. CUDA was not run.
+
+
+## Quantiles of a response with the uncertainty of the parameters (2026-12-28)
+
+**What.** The quantity `predictive_quantile` of `predict()`: for each row the smallest q with E[F(q)] >= p. F is the distribution function of the law of the row, and the mean is over the Gaussian law of the values of its equations, with the estimates, their variances and their covariances.
+
+**How.** The covariance matrix is factored and the directions without variance are left out. The axes are turned so that the first follows the gradient of F, which changes mostly along it. The first axis has a trapezoid of step h on [-8.5, 8.5], the others Smolyak's sum of Gauss-Hermite rules of level l, exact to the total degree 2l + 1. The rules (h, l) are (1, 1), (1/2, 2), (1/2, 4) and finer ones: with one direction h down to 1/256, with two or three products of trapezoids, with four or more level 6, and none above 50000 points. A row ends when the equation of one rule holds with the next within 1e-4 of the smaller tail, or both give the same q; the q is that of the finer rule. The values tried are quantiles of the law itself, so they are whole for counts and fall on the points of mass; a jump of the mean over p ends the search. The mean of the smaller tail is the one computed.
+
+**Reference.** mpmath with 25 digits, from the definition of each law, by a trapezoid in every direction and a bisection (`tools/reference/model_predictive_quantile.py`). For the Gaussian law with halved step q did not change.
+
+**Accuracy** (gcc): the largest error of q, over max(1, |q|).
+
+| law, standard errors of the equations | p | error |
+|---|---|---|
+| Gaussian, 0.2 and 0.15, correlated | 1e-6 to 0.999999 | 1.6e-8 |
+| gamma, 0.1 and 0.2, correlated | 0.025 to 0.9999 | 9.2e-12 |
+| the same with a mass at zero, 0.3 | 0.1, 0.5, 0.975 | 6.3e-10 |
+| mixture of two Gaussian laws, five numbers, 0.1 to 0.2 | 0.025, 0.5, 0.975 | 1.4e-6 |
+| Poisson, mean 3.7, 0.3 | 0.025 to 0.99999 | 0 |
+| Poisson, mean 250, 1 | 0.025, 0.975 | 0 |
+
+A Gaussian response with a known standard deviation sigma has the quantile in closed form, with the variance sigma^2 + s^2. With s from 0.01 to 100 times sigma and p from 1e-10 to 1 - 1e-10 the error is at most 1.5e-8 of its standard deviation. In three rows of a Gaussian fit the mean of F at the quantile, computed again from the standard errors and the covariance of the table, is p within 1.5e-9.
+
+**Time.** Two quantiles (0.025 and 0.975) of 10000 rows with their covariances, after a fit to 200 rows, with 1 and with 3 threads, on a machine that was also compiling: Gaussian with two equations 2.3 s and 1.7 s, gamma with two equations 6.6 s and 3.2 s, Poisson 1.3 s and 0.6 s. The plain quantiles with their standard errors take 0.03 s to 0.15 s.
+
+**Limits.** With four directions or more and standard errors of the equations near 1 the finest rule may not be enough: the row is then NaN with the reason. The test of two rules is an estimate of the error, not a bound. CUDA was not run.
