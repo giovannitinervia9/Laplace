@@ -241,6 +241,9 @@ struct score_driven_options {
   std::optional<int> state_lags{};         ///< how many past states move the state
   std::optional<double> scaling{};         ///< the power of the information by which the score is divided
   std::optional<recursion_start> start{};  ///< where the state begins
+  /// keep a row whose response is missing, with a score of 0: a convention, not the exact likelihood; without it such a
+  /// row is refused
+  bool zero_score_if_missing = false;
   bool operator==(const score_driven_options&) const = default;
 };
 

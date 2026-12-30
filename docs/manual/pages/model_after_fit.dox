@@ -207,7 +207,7 @@ A model without hidden states is refused with the code `not_applicable`. So is a
 \anchor model_after_fit_residuals
 ## Residuals
 
-`residual_table(kind, seed)` gives one row for each row of the data, in their order, with NaN for a row that the fit dropped.
+`residual_table(kind, seed)` gives one row for each row of the data, in their order, with NaN for a row that the fit dropped or that has no response.
 
 \code{.cpp}
 const lm::result_table residuals = f.residual_table();

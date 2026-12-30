@@ -959,6 +959,7 @@ laplace_kokkos_sources(model/test_plan_law.cpp model/test_plan_tables.cpp model/
   model/test_lower_recursion_nodes.cpp
   model/test_lower_response.cpp model/test_lower_response_models.cpp
   model/test_lower_copula.cpp model/test_lower_mixtures.cpp model/test_lower_hidden_states.cpp
+  model/test_missing_in_series.cpp
   model/test_validate_identify.cpp model/test_plan_counts.cpp model/test_plan_lowered.cpp model/test_plan_latent.cpp
   model/test_plan_same_response.cpp model/test_plan_same_terms.cpp model/test_plan_same_steps.cpp
   model/test_plan_same_formulas.cpp model/test_plan_break_point.cpp model/test_plan_common_break_point.cpp model/test_shared_coefficients.cpp
@@ -1001,6 +1002,7 @@ add_executable(laplace_tests_model main.cpp
   model/test_lower_recursion_nodes.cpp
   model/test_lower_response.cpp model/test_lower_response_models.cpp
   model/test_lower_copula.cpp model/test_lower_mixtures.cpp model/test_lower_hidden_states.cpp
+  model/test_missing_in_series.cpp
   model/test_validate_identify.cpp
   model/test_plan_models.cpp model/test_plan_law.cpp model/test_plan_counts.cpp
   model/test_plan_recursion.cpp model/test_plan_route.cpp model/test_plan_component_route.cpp model/test_plan_options.cpp
@@ -1190,6 +1192,9 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   endforeach()
   if("poisson-recursion" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_stop.cpp)
+  endif()
+  if("poisson-recursion" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "poisson-regime2" IN_LIST LAPLACE_LAW_UNIT_NAMES)
+    list(APPEND laplace_tests_fit_sources model/test_fit_missing_in_series.cpp)
   endif()
   if("poisson-mixture3" IN_LIST LAPLACE_LAW_UNIT_NAMES
       AND "poisson-regime3" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gaussian1-mixture2" IN_LIST LAPLACE_LAW_UNIT_NAMES)

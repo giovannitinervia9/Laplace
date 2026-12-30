@@ -365,6 +365,17 @@ bool model_check::rows_may_have_gaps() const {
                     (entry_->name == "copula" && missing_ == missing_rule::keep_observed));
 }
 
+bool model_check::goes_on_without_response() const {
+  if (!entry_ || entry_->vector || !m_.distrib) return false;
+  if (m_.distrib->components && m_.distrib->components->kind == component_kind::hidden_states) return true;
+  bool found = std::ranges::any_of(m_.recursions, [](const auto& r) { return r.second.zero_score_if_missing; });
+  for_each_sum(m_, [&](const term_sum& sum) {
+    for (const model_term& t : sum.terms)
+      if (const auto* c = std::get_if<score_driven_content>(&t.content)) found = found || c->options.zero_score_if_missing;
+  });
+  return found;
+}
+
 void model_check::check_response() {
   const check_place at{"response"};
   if (!m_.response) {
@@ -387,15 +398,17 @@ void model_check::check_response() {
                 : (!data_ && one_of_counts) ? use_column(name, {column_kind::numeric, column_kind::factor}, at)
                                             : use_numeric(name, at)) &&
                complete;
-  // a row of these laws is used when one of its values is there, so the columns are not among those of every row
-  if (rows_may_have_gaps()) columns_.clear();
+  // a row of these models is used when one of its values is there, or none in a series that goes on without it, so the
+  // columns are not among those of every row
+  if (rows_may_have_gaps() || goes_on_without_response()) columns_.clear();
   for (const std::string& name : {r.entry_column, r.exit_column})
     if (!name.empty()) complete = use_numeric(name, at) && complete;
   if (!entry_) return;
 
   if (missing_ == missing_rule::keep_observed) {
     const check_place option{"option `missing`"};
-    const std::string remedy = "Drop the rows with missing values instead";
+    const std::string remedy = goes_on_without_response() ? "Leave the option out: a row without a response is kept"
+                                                          : "Drop the rows with missing values instead";
     if (!rows_may_have_gaps())
       refuse(model_error_code::not_applicable, option,
              "`keep_observed` keeps the rows with some components of a vector, and " + quoted(entry_->name) +

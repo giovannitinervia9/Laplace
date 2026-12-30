@@ -18,6 +18,8 @@ using numbers = std::vector<double>;
 constexpr double infinity = std::numeric_limits<double>::infinity();
 
 void add_window(numbers entry, numbers exit, numbers upper, lowered_model& out) {
+  for (double& u : upper)
+    if (std::isnan(u)) u = infinity;  // no response there: nothing reads the interval
   // The mass of a point is added to a truncated law, so the bounds of such a law are not those of the response.
   if (out.law.truncation && out.law.atoms.empty() && !out.law.components) {
     const constant_window w = truncation_window(*out.law.truncation);
@@ -80,6 +82,7 @@ void lower_observed_intervals(const response_description& r, const column_reader
     const bool integers = distrib_catalogue().entry(out.law.name).kind == distrib_value_kind::discrete;
     const numbers& event = column(r.columns[1]);
     for (std::size_t i = 0; i < n; ++i) {
+      if (std::isnan(y[i])) continue;  // no response
       if (event[i] == 1.0) continue;
       // the first value beyond the time: a point of mass at the time itself is not beyond it
       double c = y[i];

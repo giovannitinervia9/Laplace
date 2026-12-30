@@ -238,6 +238,8 @@ class model_check {
   std::vector<std::int64_t> kept_;              // the rows without a missing value, from zero
   std::map<std::string, std::vector<double>> numbers_;
   bool rows_may_have_gaps() const;  // a row is used when one component of its response is there
+  bool goes_on_without_response() const;  // a series passes through a row whose response is missing
+  bool lacks_response(std::int64_t row);  // every column of the response is missing there
 };
 
 // The sums inside a term: the equations of the parameters of a formula or curve, the argument of a smooth, and so on.

@@ -25363,3 +25363,21 @@ The 4.0e-8 is the error of the difference, whose step is a hundredth of the dist
 **A defect found on the way.** The derivatives of log F of a law with a point of mass at the end of the support of its parent, as zeros added to a gamma, were NaN at that point, because the parent has log F = -infinity there. They are now those of the mass alone.
 
 **Limits.** An integral that does not converge gives NaN, never a number: this can happen for a heavy tail that a window leaves open, close to the index where the moment is infinite, and for a mixture or a window over counts whose standard deviation is above about 5e5. Speed was not measured. CUDA was not run.
+
+## A missing response inside a series, from the description of a model (2026-12-28)
+
+**What.** A row without a response stays in its series in a model with hidden states and, with the option `zero_score_if_missing`, in a score-driven recursion. Its log-density is 0. In the recursion its score is 0 too, which is a convention and not the exact likelihood; with hidden states the likelihood is the exact one of the responses observed.
+
+**Reference.** Poisson laws, evaluated in the test at the estimates of the fit. For the recursion, 60 rows of which 6 have no response, the first, the last and three in a row among them: the recursion written in the test. For two hidden states, two series of 8 rows, 4 rows without a response: the sum over all the paths of the states.
+
+**Accuracy** (gcc, the same at 1 and at 4 threads), largest error over max(1, |value|).
+
+| quantity | recursion | two hidden states |
+|---|---|---|
+| log-likelihood | 2.9e-16 | 2.5e-16 |
+| mean of each row | 3.6e-16 | not compared |
+| probability of a state, given the whole series, the rows so far or the earlier rows | none | 3.3e-16 |
+
+The bound of the tests is 1e-12. With nothing missing, the fits with and without the option are equal bit for bit.
+
+**Limits.** The fit of a series with a censored or an interval response in which some rows have no response was not run: validation was tested. Speed was not measured. CUDA was not run.

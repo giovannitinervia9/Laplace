@@ -268,6 +268,7 @@ class fitted_model {
   /// the row. The parameters are those that the law reads: on their natural scale, except the entries of a matrix and
   /// the shares, which are on their free scale. In a recursion they are the filtered ones, given the past. With components
   /// there is a column for each parameter of each component, such as `mu[2]`, and none for the weights or the moves.
+  /// At a row without a response, `log_density` is NaN.
   const result_table& row_table() const;
   /// \brief The break-points of each subject of a model with a break-point term: means and standard deviations given the
   /// response, at the estimates.
@@ -500,7 +501,7 @@ class fitted_model {
   /// two marginal rows are present, when its places are of each subject. Each place common to all the rows counts one, that of a
   /// jump too.
   /// \param observations The number whose logarithm the two BIC take for each degree of freedom, such as the number of
-  ///   groups; empty: the number of rows used, or the sum of their weights.
+  ///   groups; empty: the number of rows used that have a response, or the sum of their weights.
   /// \throw laplace::model::model_error If `observations` is not a positive number (code `invalid_number`).
   result_table information_criterion_table(std::optional<double> observations = {}) const;
 

@@ -99,6 +99,7 @@ An error of code `capacity_exceeded` has in `place().capacity` what was counted,
 | Code | Remark |
 |---|---|
 | `rows_dropped` | rows without any observed component are dropped |
+| `rows_without_response` | rows without a response are kept inside their series |
 | `no_cubic_correction` | the criterion has no cubic correction for the penalty with kinks |
 | `form_replaced` | the law is fitted in another form than the one described |
 | `unequal_steps` | the steps of the order of a recursion are unequal |

@@ -81,7 +81,7 @@ Terms are added with `+`. What an option leaves unset stays unset in the descrip
 | `formula_term(text, parameters)` | a function written as text | for each parameter an equation, a link and a start |
 | `curve_term(name, columns, parameters)` | a curve given by name, of one column, or of the dose and the time for `compartment1` | for each parameter an equation, a link and a start |
 | `smooth_of_term(value)` | a penalized curve of a sum of terms | `basis`, `dimension`, `degree`, `penalty`, `range`, `by`, `hyper` |
-| `score_driven_term(options)` | a state moved by the score of the parameter in whose equation it is | `order`, `series`, `score_lags`, `state_lags`, `scaling`, `start`; `coefficient(name, equation)` |
+| `score_driven_term(options)` | a state moved by the score of the parameter in whose equation it is | `order`, `series`, `score_lags`, `state_lags`, `scaling`, `start`, `zero_score_if_missing`; `coefficient(name, equation)` |
 | `break_point_term(column)` | changes along a column at positions to be estimated | `kind`, `count`; `position()`, `change()`, `jump()` |
 
 Every term accepts `named(identifier)`, `role(role)` and `hold(value)`, for all its coefficients or for the one whose label is given first. \ref laplace::model::term_identifier "term_identifier()" returns the identifier, or a name made from the kind and the columns, such as `smooth(times)`, when none was given.

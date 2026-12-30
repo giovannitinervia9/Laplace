@@ -58,17 +58,28 @@ result_table fitted_model::residual_table(residual_kind kind, std::uint64_t seed
     if (!laws.operations->abilities().log_probabilities)
       throw model_error(model_error_code::not_applicable, {},
                         "a response of several numbers has no quantile residuals", "Ask for the response or the Pearson residuals");
-    const numbers lower = laws.operations->unit_log_probabilities(laws.law, laws.units, seen.response);
-    const numbers other =
-        seen.upper.empty() ? numbers{} : laws.operations->unit_log_probabilities(laws.law, laws.units, seen.upper);
+    numbers response = seen.response;  // a row without a response has no residual, and the kernels are given a number there
+    const auto first = std::ranges::find_if(response, [](double v) { return !std::isnan(v); });
+    if (first != response.end())
+      std::ranges::replace_if(response, [](double v) { return std::isnan(v); }, *first);
+    const numbers lower = first == response.end() ? numbers{}
+                                                  : laws.operations->unit_log_probabilities(laws.law, laws.units, response);
+    const numbers other = first == response.end() || seen.upper.empty()
+                              ? numbers{}
+                              : laws.operations->unit_log_probabilities(laws.law, laws.units, seen.upper);
     const numbers& upper = seen.upper.empty() ? lower : other;
     add("residual", [&](std::size_t i) {
+      if (std::isnan(seen.response[i])) return detail_fit::nan;
       distrib::counter_uniform_source source{seed, static_cast<std::uint64_t>(rows[i])};
       return gaussian_quantile_between(lower[4 * i], upper[4 * i + 1], lower[4 * i + 2], upper[4 * i + 3],
                                        distrib::open_unit_uniform(source));
     });
-    add("probability_below", [&](std::size_t i) { return std::exp(lower[4 * i]); });
-    add("probability_at_most", [&](std::size_t i) { return std::exp(upper[4 * i + 1]); });
+    add("probability_below", [&](std::size_t i) {
+      return std::isnan(seen.response[i]) ? detail_fit::nan : std::exp(lower[4 * i]);
+    });
+    add("probability_at_most", [&](std::size_t i) {
+      return std::isnan(seen.response[i]) ? detail_fit::nan : std::exp(upper[4 * i + 1]);
+    });
     return result_table(std::move(columns));
   }
 

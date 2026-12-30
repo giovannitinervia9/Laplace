@@ -186,9 +186,30 @@ class start_finder {
         for (numbers& x : starts_) x[static_cast<std::size_t>(t.first)] = 1.0;
   }
 
+  // The searches see the rows as if they were independent: a row without a response takes the response, and the data that
+  // the law reads, of the row in the middle of those observed.
+  void fill_missing_responses() {
+    const std::vector<int>& silent = spec_.reduction.recursion.no_response;
+    if (silent.empty()) return;
+    std::vector<std::size_t> seen;
+    for (std::size_t i = 0; i < silent.size(); ++i)
+      if (silent[i] == 0) seen.push_back(i);
+    const auto middle = seen.begin() + static_cast<std::ptrdiff_t>(seen.size() / 2);
+    std::ranges::nth_element(seen, middle, {}, [&](std::size_t i) { return spec_.y[i]; });
+    for (std::size_t i = 0; i < silent.size(); ++i) {
+      if (silent[i] == 0) continue;
+      spec_.y[i] = spec_.y[*middle];
+      for (const int c : spec_.distrib_data) {
+        numbers& column = spec_.data_column[static_cast<std::size_t>(c)];
+        column[i] = column[*middle];
+      }
+    }
+  }
+
   // Coefficients with a law leave the design, and held ones go to the offset of their predictor.
   void prepare(const lowered_penalties& penalties) {
     spec_ = low_.spec;
+    fill_missing_responses();
     if (spec_.reduction.kind == engine::row_reduction_kind::recursion) spec_.reduction = {};
     rows_ = static_cast<int>(spec_.y.size()) / spec_.response_dimension;
     std::map<int, double> out;

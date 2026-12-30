@@ -470,6 +470,7 @@ void read(const json_node& at, model_term& out) {
     take(object, "score_lags", c.options.score_lags);
     take(object, "state_lags", c.options.state_lags);
     take(object, "scaling", c.options.scaling);
+    take(object, "zero_score_if_missing", c.options.zero_score_if_missing);
     take(object, "start", c.options.start);
     take(object, "coefficients", c.coefficients);
     out.content = std::move(c);
@@ -575,6 +576,7 @@ void read(const json_node& at, score_driven_recursion& out) {
   take(object, "order", out.order);
   take(object, "series", out.series);
   take(object, "scaling", out.scaling);
+  take(object, "zero_score_if_missing", out.zero_score_if_missing);
   take(object, "start", out.start);
   take(object, "levels", out.levels);
   object.finish();

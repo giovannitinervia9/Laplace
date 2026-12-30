@@ -448,6 +448,7 @@ struct content_writer {
     optional_member(w, "score_lags", c.options.score_lags);
     optional_member(w, "state_lags", c.options.state_lags);
     optional_member(w, "scaling", c.options.scaling);
+    if (c.options.zero_score_if_missing) member(w, "zero_score_if_missing", true);
     optional_member(w, "start", c.options.start);
     optional_member(w, "coefficients", c.coefficients);
   }
@@ -547,6 +548,7 @@ void write(json_writer& w, const score_driven_recursion& v) {
   optional_member(w, "order", v.order);
   optional_member(w, "series", v.series);
   optional_member(w, "scaling", v.scaling);
+  if (v.zero_score_if_missing) member(w, "zero_score_if_missing", true);
   optional_member(w, "start", v.start);
   optional_member(w, "levels", v.levels);
   w.end('}');

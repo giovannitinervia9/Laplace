@@ -181,7 +181,7 @@ Let \f$\mathcal I\f$ be the information of the log-likelihood in the coefficient
 | `marginal_aic` | \f$2 (V(\hat u) - \kappa) + 2 A\f$ |
 | `marginal_bic` | \f$2 (V(\hat u) - \kappa) + A \log m\f$ |
 
-\f$m\f$ is the number of rows used, or the sum of their weights, unless `information_criterion_table()` is given another number, such as the number of groups. `conditional_aic` takes \f$u\f$ as known and favours the model with more random effects; `conditional_aic_corrected` counts that \f$u\f$ was estimated.
+\f$m\f$ is the number of rows used that have a response, or the sum of their weights, unless `information_criterion_table()` is given another number, such as the number of groups. `conditional_aic` takes \f$u\f$ as known and favours the model with more random effects; `conditional_aic_corrected` counts that \f$u\f$ was estimated.
 
 A number at a boundary counts in \f$A\f$. The part of a smooth that its penalty leaves free counts in \f$A\f$, one for each coefficient, when it is on the criterion, and does not when it is integrated. The marginal criterion integrates the coefficients without a penalty too, so `marginal_aic` and `marginal_bic` compare only fits in which these are the same.
 

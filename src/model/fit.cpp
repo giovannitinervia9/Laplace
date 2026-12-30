@@ -594,8 +594,10 @@ void keep_estimates(fitted_model_data& d, const fit_setup& s, fit_outcome& o, co
   d.criterion_covariance = w.entries;
   d.roles = s.roles;
   const numbers& weight = s.lowered.spec.weight;
-  d.observation_count =
-      weight.empty() ? static_cast<double>(rows) : std::accumulate(weight.begin(), weight.end(), 0.0);
+  const std::vector<int>& no_response = s.lowered.spec.reduction.recursion.no_response;
+  d.observation_count = weight.empty()
+                            ? static_cast<double>(rows) - std::accumulate(no_response.begin(), no_response.end(), 0.0)
+                            : std::accumulate(weight.begin(), weight.end(), 0.0);
 }
 
 void keep_for_later(fitted_model_data& d, fit_setup& s, fit_outcome& o, const criterion_covariance& w,

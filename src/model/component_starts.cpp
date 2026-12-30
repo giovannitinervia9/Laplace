@@ -119,7 +119,10 @@ std::vector<numbers> component_start_values(const data_table& data, const lowere
   std::vector<start_unit> units;
   if (!latent) {
     units.reserve(n);
-    for (std::size_t i = 0; i < n; ++i) units.push_back({low.spec.y[i * d], {i}});
+    for (std::size_t i = 0; i < n; ++i) {
+      if (std::isnan(low.spec.y[i * d])) continue;  // a row without a response starts nothing
+      units.push_back({low.spec.y[i * d], {i}});
+    }
   } else {
     std::vector<std::int32_t> codes(static_cast<std::size_t>(data.rows()));
     data.read_codes(low.law.components->by, codes);

@@ -64,6 +64,7 @@ TEST_CASE("kinds of response: a vector with missing components") {
   for (const char* name : {"mean(y1)", "mean(y2)"})
     for (std::size_t i = 0; i < n; ++i)
       check_close("predict() on the rows of the fit", again.numbers(name)[i], q.numbers(name)[i], bound);
-  for (const auto& c : f.simulate(t, 3, 5).columns())  // a draw has every component
+  const lm::result_table draws = f.simulate(t, 3, 5);
+  for (const auto& c : draws.columns())  // a draw has every component
     for (const double v : std::get<numbers>(c.values)) CHECK(std::isfinite(v));
 }

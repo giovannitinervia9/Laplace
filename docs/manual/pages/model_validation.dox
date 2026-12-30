@@ -88,6 +88,18 @@ A row counts as incomplete when a column that the model reads is missing there; 
 
 With \ref laplace::model::missing_rule "missing_rule::refuse", the default, each column with a missing value is an error, with the first row and the number of rows. With `missing_rule::drop_rows` the incomplete rows are left out of the result, and the other checks read the rows that remain. A row that lies between two others of a series cannot be dropped, because the rows around it would become neighbours; it is an error.
 
+Two kinds of model go on through a row without a response, under each \ref laplace::model::missing_rule "missing_rule", so that the lags stay those of the data. The plan then has the remark `rows_without_response` with the number of these rows. Every column of an interval or of a censored response must be missing: a row with one of the two is incomplete. The explanatory variables, the order, the series, the data fields of the law and the window are needed in these rows too, and a response missing in every row is an error.
+
+- With hidden states no option is needed. The likelihood is the exact one of the responses that are there: at such a row the probabilities of the states move on by the transitions, and no density multiplies them.
+- With a score-driven recursion such a row is an error, unless the recursion sets `zero_score_if_missing = true`, in \ref laplace::model::score_driven_options "score_driven_options" or in \ref laplace::model::score_driven_recursion_options "score_driven_recursion_options". The row then has a log-density of 0 and a score of 0: the past states move the state as in the other rows, and the score adds nothing. This is a convention and not the exact likelihood, because the missing response would have had a score, which is not known. Without the option, `drop_rows` drops the rows without a response at the two ends of a series and refuses those inside it.
+
+\code{.cpp}
+lm::model_description m;
+m.response("y", lm::named_distrib("gaussian1"));
+m.parameter("mu") = lm::intercept_term() + lm::score_driven_term({.order = "day", .zero_score_if_missing = true});
+m.parameter("sigma") = lm::intercept_term();
+\endcode
+
 `missing_rule::keep_observed` is for the response of `mvgaussian`, `mvstudent` and `copula` with two columns or more. A row with some of its responses is used, with the law of those that are there (\ref distrib_mv_unit "Unit derivatives" describes it). A row with none is left out, and the plan of \ref laplace::model::check "check()" has a remark with the number of such rows. A missing explanatory variable is an error, as with `refuse`. Any other law, a response of one column, and a column of the response without a value in the rows used are errors. Under the other two rules, a row of a `copula` needs every response.
 
 ## Limits

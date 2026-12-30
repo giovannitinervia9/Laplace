@@ -128,6 +128,7 @@ class plain_lowering {
     if (by_subject_ && !fitted_) drop_empty_levels();
     lower_groupings(placed);
     if (recursion_) finish_recursion();
+    mark_rows_without_response();
     finish_break_points();
     find_parameters(read);
     if (fitted_) {
@@ -1500,6 +1501,15 @@ class plain_lowering {
       }
     }
     detail_lowering::write_recursion(*recursion_, series_, column(recursion_->order), std::move(given), out_.spec);
+  }
+
+  // a series goes on through the rows without a response; validate() keeps them only where that is allowed
+  void mark_rows_without_response() {
+    engine::row_model_spec& s = out_.spec;
+    if (s.reduction.kind != engine::row_reduction_kind::recursion ||
+        std::ranges::none_of(s.y, [](double v) { return std::isnan(v); }))
+      return;
+    for (const double v : s.y) s.reduction.recursion.no_response.push_back(std::isnan(v) ? 1 : 0);
   }
 
   // ---- break-points

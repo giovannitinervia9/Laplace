@@ -184,6 +184,7 @@ struct score_driven_recursion {
   std::optional<double> scaling;                  ///< the power of the information by which the scores are divided
   std::optional<recursion_start> start{};           ///< where the levels begin
   std::map<std::string, recursion_level> levels{};  ///< the levels, by parameter
+  bool zero_score_if_missing = false;  ///< keep a row whose response is missing, with a score of 0
   bool operator==(const score_driven_recursion&) const = default;
 };
 
@@ -452,6 +453,7 @@ struct score_driven_recursion_options {
   std::string order;              ///< the column that orders the rows
   std::string series{};             ///< the column that separates the series; empty: one series
   std::optional<double> scaling{};  ///< the power of the information by which the scores are divided
+  bool zero_score_if_missing = false;  ///< keep a row whose response is missing, with a score of 0
 };
 
 /// \ingroup model_whole
@@ -522,7 +524,10 @@ class model_description {
   /// \throw laplace::model::model_error If a recursion with this name exists.
   recursion_handle score_driven(std::string name, score_driven_recursion_options options) {
     declare(content_.recursions, name,
-            {.order = std::move(options.order), .series = std::move(options.series), .scaling = options.scaling},
+            {.order = std::move(options.order),
+             .series = std::move(options.series),
+             .scaling = options.scaling,
+             .zero_score_if_missing = options.zero_score_if_missing},
             "recursion");
     return {this, std::move(name)};
   }
@@ -660,6 +665,9 @@ enum class kink_correction_kind { none, cubic };
 enum class kink_integral_kind { orthant_sum, expectation_propagation };
 /// \ingroup model_whole
 /// \brief What is done with a row that has a missing value.
+///
+/// A row whose response alone is missing is kept under every rule by a model with hidden states, and by a score-driven recursion
+/// with `zero_score_if_missing`; see \ref model_validation "Validation".
 enum class missing_rule {
   refuse,        ///< an error
   drop_rows,     ///< every row with a missing value is dropped

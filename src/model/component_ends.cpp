@@ -117,11 +117,13 @@ std::vector<closed_component> closed_components(const fit_setup& s, const number
   // The spread of a component is the exponential of minus its mean log-density, in the unit of the response, for a
   // Gaussian sigma sqrt(2 pi e); the smaller threshold is for components that fit several values exactly.
   if (distrib_catalogue().entry(low.law.name).kind == distrib_value_kind::continuous && low.law.atoms.empty() && !low.windowed && n > 0) {
-    double mean = 0.0, var = 0.0;
-    for (std::size_t i = 0; i < n; ++i) mean += low.spec.y[i];
-    mean /= static_cast<double>(n);
-    for (std::size_t i = 0; i < n; ++i) var += (low.spec.y[i] - mean) * (low.spec.y[i] - mean);
-    if (const double sd = std::sqrt(var / static_cast<double>(n)); sd > 0.0 && std::isfinite(sd)) {
+    double mean = 0.0, var = 0.0, seen = 0.0;
+    for (std::size_t i = 0; i < n; ++i)
+      if (!std::isnan(low.spec.y[i])) mean += low.spec.y[i], seen += 1.0;
+    if (seen > 0.0) mean /= seen;
+    for (std::size_t i = 0; i < n; ++i)
+      if (!std::isnan(low.spec.y[i])) var += (low.spec.y[i] - mean) * (low.spec.y[i] - mean);
+    if (const double sd = seen > 0.0 ? std::sqrt(var / seen) : 0.0; sd > 0.0 && std::isfinite(sd)) {
       for (std::size_t k = 0; k < uk; ++k) {
         if (is_empty[k]) continue;
         double num = 0.0, den = 0.0, first_y = 0.0;

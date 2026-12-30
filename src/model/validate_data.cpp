@@ -118,17 +118,30 @@ const std::vector<double>& model_check::numbers(const std::string& column) {
 
 // ---------------------------------------------------------------- missing values
 
+bool model_check::lacks_response(std::int64_t row) {
+  return std::ranges::all_of(m_.response->columns, [&](const std::string& name) {
+    return std::isnan(numbers(name)[static_cast<std::size_t>(row)]);
+  });
+}
+
 void model_check::find_kept_rows() {
   if (data_->rows() == 0) return refuse(model_error_code::missing_value, {}, "the data have no rows");
   kept_ = data_->complete_rows(columns_);
+  // rows are not to be removed from the middle of a series
+  const auto remedy = [&](const std::string& name) -> std::string {
+    const bool of_response = m_.response && std::ranges::find(m_.response->columns, name) != m_.response->columns.end();
+    if (of_response && with_recursion_)
+      return "Write `zero_score_if_missing` in the recursion, which keeps these rows with a score of 0: a convention, not "
+             "the exact likelihood";
+    return "Remove the rows with missing values, or fit with `missing = drop_rows`";
+  };
   if (missing_ != missing_rule::drop_rows)
     for (const std::string& name : columns_)
       if (const std::vector<std::string> one = {name}; data_->complete_rows(one).size() < static_cast<std::size_t>(data_->rows())) {
         try {
           data_->require_complete(one);
         } catch (const model_error& e) {
-          refuse(e.code(), {}, e.sentence(), "Remove the rows with missing values, or fit with `missing = drop_rows`",
-                 e.place());
+          refuse(e.code(), {}, e.sentence(), remedy(name), e.place());
         }
       }
 
@@ -148,6 +161,32 @@ void model_check::find_kept_rows() {
     if (missing_ == missing_rule::refuse && empty.count > 0)
       refuse(model_error_code::missing_value, {"response"}, "every value is missing" + empty.text(),
              "Remove the rows without a response, or fit with `missing = drop_rows`", {.row = empty.first + 1});
+  }
+  // half a response, one of the two ends of an interval, is a missing value like the others; no response at all is not
+  if (goes_on_without_response() && m_.response) {
+    const std::vector<std::string>& names = m_.response->columns;
+    if (!std::ranges::all_of(names, [&](const std::string& name) {
+          return data_->has_column(name) && data_->kind(name) == column_kind::numeric &&
+                 attempt({"response"}, [&] { (void)numbers(name); });
+        }))
+      return;
+    faulty_rows half;
+    std::erase_if(kept_, [&](std::int64_t row) {
+      const bool some = std::ranges::any_of(
+          names, [&](const std::string& name) { return std::isnan(numbers(name)[static_cast<std::size_t>(row)]); });
+      if (!some || lacks_response(row)) return false;
+      half.add(row);
+      return true;
+    });
+    if (missing_ != missing_rule::drop_rows && half.count > 0)
+      refuse(model_error_code::missing_value, {"response"},
+             "one of the two columns of the response is missing" + half.text(),
+             "Give both, or neither for a row without a response", {.row = half.first + 1});
+    if (!kept_.empty() && std::ranges::all_of(kept_, [&](std::int64_t row) { return lacks_response(row); })) {
+      refuse(model_error_code::missing_value, {"response"}, "no row has a response");
+      kept_.clear();
+      return;
+    }
   }
   if (kept_.empty() && missing_ != missing_rule::refuse)
     refuse(model_error_code::missing_value, {}, "no row is left after those with missing values are dropped");
@@ -171,19 +210,26 @@ void model_check::check_gaps() {
         if (!added) at->second = {std::min(at->second.first, position[i]), std::max(at->second.second, position[i])};
       }
       faulty_rows inside;
+      bool responses = false;  // one of them lacks its response
       for (std::size_t i = 0; i < kept.size(); ++i) {
         if (kept[i]) continue;
         const bool placed = !std::isnan(position[i]) && !std::isnan(of(i));
         const auto at = placed ? range.find(of(i)) : range.end();
         // a row without a position could be anywhere
-        if (!placed || (at != range.end() && at->second.first < position[i] && position[i] < at->second.second))
+        if (!placed || (at != range.end() && at->second.first < position[i] && position[i] < at->second.second)) {
           inside.add(static_cast<std::int64_t>(i));
+          responses = responses || (with_recursion_ && m_.response && lacks_response(static_cast<std::int64_t>(i)));
+        }
       }
       if (inside.count > 0)
         refuse(model_error_code::missing_value, {},
                "a value is missing" + inside.text() + ", which lies inside a series ordered by " + quoted(order) +
                    ": dropping it would join two rows that do not follow each other",
-               "Give the missing values, or cut the series there", {.column = order, .row = inside.first + 1});
+               std::string("Give the missing values, or cut the series there") +
+                   (responses && !goes_on_without_response()
+                        ? "; a missing response can also be kept, with `zero_score_if_missing` in the recursion"
+                        : ""),
+               {.column = order, .row = inside.first + 1});
     });
   }
 }
@@ -260,6 +306,7 @@ void model_check::check_scalar_response() {
   faulty_rows event, order, both, window, outside, unseen, at_time, none;
   for (const std::int64_t row : kept_) {
     const auto i = static_cast<std::size_t>(row);
+    if (std::isnan(y[i])) continue;  // a row without a response, in a series that goes on
     double low = y[i], high = y[i];
     bool exact = true;
     if (censored) {

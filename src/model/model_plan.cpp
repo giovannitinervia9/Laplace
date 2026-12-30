@@ -49,6 +49,14 @@ model_plan plan_check::make() {
       remark("rows_dropped", std::to_string(dropped) +
                                  (dropped == 1 ? " row has no observed component and is dropped."
                                                : " rows have no observed component and are dropped."));
+  if (goes_on_without_response())
+    if (const auto without = std::ranges::count_if(plan_.rows, [&](std::int64_t row) { return lacks_response(row); });
+        without > 0)
+      remark("rows_without_response",
+             std::to_string(without) +
+                 (without == 1 ? " row has no response and is kept" : " rows have no response and are kept") +
+                 (with_recursion_ ? ", with a score of 0: this is a convention, not the exact likelihood."
+                                  : ": the likelihood is that of the responses observed."));
   find_parts();
   find_rows();
   choose_step();
