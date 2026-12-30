@@ -57,3 +57,18 @@ test_that("compile_distrib() writes nothing for a model that can be fitted, and 
   expect_error(compile_distrib(model = m, data = d, compiler = "no such file"), "`compiler` must be the path", fixed = TRUE)
   expect_error(compile_distrib(model = m, data = d, file = 3), "`file` must be the path", fixed = TRUE)
 })
+
+test_that("a distrib that was compiled for another version of the package is told to be compiled again", {
+  with_kit(run = NULL, code = function(folder) {
+    old_options <- options(laplace.distrib_folder = folder)
+    on.exit(options(old_options))
+    m <- laplace_model(response = y, distrib = gumbel_distrib(), formula = list(mu ~ 1))
+    d <- data.frame(y = c(1.2, 0.7, 2.1, 1.4, 0.9, 1.8))
+    expect_error(check_model(model = m, data = d), "`compile_distrib()` can make what is missing on this computer", fixed = TRUE)
+    old <- file.path(folder, paste0("gumbel-plain", .Platform$dynlib.ext))
+    file.copy(any_file(), old)
+    expect_false(laplace:::matching_build(old))
+    laplace:::load_compiled_laws()
+    expect_error(check_model(model = m, data = d), "for another version of the package: `compile_distrib()` compiles it again", fixed = TRUE)
+  })
+})

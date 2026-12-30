@@ -37,6 +37,9 @@ not_available <- function(e) {
   listed <- "`available_distribs()` lists what each distrib can be used for"
   listed <- if (unit == "" || endsWith(unit, "-breakpoint") || !has_law_kit()) {
     paste0(listed, ", and `load_distribs()` adds the distribs of a file")
+  } else if (file.exists(file.path(distrib_folder(), paste0(unit, .Platform$dynlib.ext)))) {
+    # a file that fits the library is loaded at its start
+    paste0("It was compiled on this computer for another version of the package: `compile_distrib()` compiles it again, from the same `model` and `data`. ", listed)
   } else {
     paste0("`compile_distrib()` can make what is missing on this computer, from the same `model` and `data`. ", listed)
   }
