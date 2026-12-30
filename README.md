@@ -5,70 +5,116 @@
   </picture>
 </p>
 
-Laplace is a C++20 library, in early development, for distributional
-regression: statistical models in which every parameter of the response
-distribution (location, scale, shape) has its own predictor, with smooth, random
-and penalized terms. The models are meant to be fitted with exact derivatives,
-either by penalized likelihood with the Laplace approximation for the latent
-effects or by Hamiltonian Monte Carlo on the same gradients. Per-observation
-computations are written as
-[Kokkos](https://github.com/kokkos/kokkos) kernels, so the same source runs on
-CPUs (Serial, OpenMP) and GPUs (CUDA).
+Laplace fits distributional regression models: every parameter of the distribution of the response (its mean, its scale, its shape, or the probability of a zero) can have its own equation, with explanatory variables, smooth functions, random effects and penalized coefficients. It is a C++20 library with a C interface and an R package on top.
 
-The reference manual is at
-[giovannitinervia9.github.io/Laplace](https://giovannitinervia9.github.io/Laplace/).
+All derivatives are exact, written out in C++ order by order, without automatic differentiation and without finite differences in the fit. The hyperparameters, such as the smoothing parameters and the standard deviations of the random effects, are estimated by marginal likelihood, in which the random effects and the coefficients of the smooths are integrated out by Laplace's approximation. Every fit reports whether it converged. Laplace is in early development: names and functions may still change, and there is no release. The reference manual is at [giovannitinervia9.github.io/Laplace](https://giovannitinervia9.github.io/Laplace/).
+
+## An example in R
+
+This example models the weight of 50 chicks from the `ChickWeight` data set of R. It fits a gamma distribution with mean `mu` and variance `phi` times `mu` squared. The mean depends on the diet, on a smooth function of time and on the chick, and the dispersion `phi` changes smoothly with time too.
+
+```r
+library(laplace)
+
+model <- laplace_model(
+  response = weight,
+  distrib = gamma1_distrib(),
+  formula = list(
+    mu ~ 1 + Diet + s(Time) + random(1 | Chick),
+    phi ~ 1 + s(Time)
+  )
+)
+
+fit <- laplace(
+  model = model,
+  data = ChickWeight
+)
+
+summary(object = fit)
+```
+
+```text
+Laplace fit of `weight`, gamma1 distrib, 578 rows
+converged: yes      outer criterion: ml()
+
+mu, log link
+                     estimate        se    wald        p    lower    upper
+  (Intercept)         4.56790  0.018401  248.25  < 1e-16  4.53184  4.60397
+  Diet2               0.09044  0.027940    3.24   0.0012  0.03567  0.14520
+  Diet3               0.13673  0.028666    4.77  1.8e-06  0.08054  0.19291
+  Diet4               0.17856  0.029442    6.06  1.3e-09  0.12085  0.23627
+
+  s(Time)            edf 4.24
+    lambda              13932     10873                      3018    64315
+
+  random(1 | Chick)  edf 42, 50 levels
+    sigma             0.06421  0.009297                   0.04835  0.08528
+
+phi, log link
+               estimate       se   wald       p   lower   upper
+  (Intercept)     -3.91  0.06324  -61.8  <1e-16  -4.034  -3.786
+
+  s(Time)      edf 5.52
+    lambda        13.85     10.1                  3.316   57.83
+
+log-likelihood, marginal: -2432.833 (df = 10)
+fitted in 0.08 s
+```
+
+Here `edf` is the number of effective degrees of freedom of a term, `lambda` a smoothing parameter and `sigma` the standard deviation of the random effects. The columns give the standard error, the Wald statistic with its p-value, and the ends of the 95% interval.
+
+## What a model can contain
+
+- **Distributions:** 32 univariate distributions, continuous (on the real line, the positive half-line, a bounded interval or the circle) and discrete; multivariate Gaussian, Student t and power exponential, Dirichlet, multinomial and ordinal distributions; Gaussian and Student t copulas whose margins may be different continuous distributions.
+- **Modified distributions:** censoring, truncation, zero inflation and other point masses, transformations of the response, finite mixtures, fixed parameters.
+- **Terms of an equation:** linear terms and factors; penalized smooths (P-splines, B-splines, cyclic splines, Fourier and Legendre bases) and tensor products; random effects, nested or crossed, correlated within and between equations, with Gaussian and non-Gaussian distributions; offsets; coefficients shared between equations.
+- **Penalties:** ridge, lasso, elastic net, SCAD, MCP, group lasso.
+- **Nonlinear terms:** user-defined formulas, and predefined curves such as the logistic, Gompertz and Michaelis-Menten.
+- **Break-points:** changes in slope and jumps, with common or subject-specific (random) positions.
+- **Time series:** score-driven (GAS) models and hidden Markov models.
+- **Inference and diagnostics:** standard errors, hypothesis tests, confidence intervals (Wald, likelihood ratio, score, gradient), information criteria, predictions, residuals, simulation and, in R, plots.
+
+The library contains the most common combinations already compiled. When a model needs another one, `compile_distrib()` in R generates its code, compiles it and loads it, in a few minutes. What it compiles does not depend on the data: it then serves every model of the same form, in later sessions too.
+
+```r
+compile_distrib(
+  model = model,
+  data = data
+)
+```
+
+Compiling needs `g++`, which on Windows comes with Rtools45. The combinations that are not supported are refused before the fit, with an explanation.
 
 ## Status
 
-Laplace is in early development and has no stable API yet. It is being built
-bottom-up: each layer below is complete enough to be used by the next one, and
-the fitting engine comes once the layers it rests on are in place. The table
-lists the layers in that order, each one using only those above it; each name
-links to its page in the reference manual.
-
-| Layer | What it contains | State |
+| Part | What it is | State |
 |---|---|---|
-| [Special functions](https://giovannitinervia9.github.io/Laplace/group__math.html) (`math/`) | gamma, digamma, polygamma and Stirling's series; incomplete gamma and beta, their logarithms, inverses and derivatives in the shapes; the normal, Student t and skew-normal cdfs; Owen's T; Bessel I and K; Faà di Bruno compositions; quadrature rules | available |
-| [Bijectors](https://giovannitinervia9.github.io/Laplace/group__bijector.html) (`bijector/`) | scalar maps with and without parameters (log, logit, probit, softplus, bounded, Box-Cox, Yeo-Johnson, ...) and coupled maps (additive log-ratio, log-Cholesky, partial correlations, matrix logarithm), both directions, log-Jacobians and derivatives to order 6 | available |
-| [Bases](https://giovannitinervia9.github.io/Laplace/group__basis.html) (`basis/`) | B-splines (also cyclic), Fourier and Legendre bases, tensor products, differential operators, penalty matrices and linear transforms of the coefficients | available |
-| [Dense linear algebra](https://giovannitinervia9.github.io/Laplace/group__dense.html) (`dense/`) | Cholesky, triangular solves, condition estimate, pivoted QR, SVD, symmetric and generalized eigenproblems, null-space bases, on host Kokkos views through an Eigen backend | available |
-| [Structured matrices](https://giovannitinervia9.github.io/Laplace/group__matrices.html) (`pdmat/`) | positive-definite structures (diagonal, compound symmetry, AR(1), Toeplitz, unstructured, factor-analytic, ...) and positive-semidefinite ones (reduced rank, weighted sums), with inverse, Cholesky factor, log-determinant and derivatives to order 6 | available |
-| [Distributions](https://giovannitinervia9.github.io/Laplace/group__distrib.html) (`distrib/`) | 32 univariate distributions (on the real line, the positive half-line, a bounded interval, the circle, and discrete) and 7 multivariate ones (Gaussian and t in two parametrizations each, Dirichlet, multinomial, ordinal), with derivatives of the log-density to order 6 and of the expected information to order 4; 5 wrappers (transformed, truncated, atom mixture, independent product, univariate as multivariate) | available |
-| [Penalties](https://giovannitinervia9.github.io/Laplace/group__penalty.html) (`penalty/`) | the penalty concept with its normalization classes (proper, intrinsic, unnormalizable), penalties built from distributions and from independent products, proximal operators | in progress |
-| [Optimizers](https://giovannitinervia9.github.io/Laplace/group__optimizers.html) (`optimizers/`) | Newton, trust region, BFGS and L-BFGS with Armijo and Wolfe line searches, stop rules, multiple starts, a report of convergence for every run | available |
-| [Formulas](https://giovannitinervia9.github.io/Laplace/group__formula.html) (`formula/`, optional) | a formula given as text, compiled into a program that computes its value and its derivatives in the parameters to order 6 inside kernels | available |
-| Fitting engine | the model as a graph of terms whose derivatives are composed by the chain rule; Laplace approximation for latent effects | planned |
-| Hamiltonian Monte Carlo | NUTS on the same gradients | planned |
-| Interfaces | a C interface, with R and Python packages on top | planned |
+| C++ library | Special functions, distributions, optimizers, the fitting engine and the model interface | working, API not stable |
+| C interface | One header, `laplace/c/laplace.h`, and a shared library; how other languages use Laplace | working, built and tested on Windows with GCC |
+| R package | `R-package/` | in development, not on CRAN; installed from source for now |
+| GPU | The kernels and the engine run on NVIDIA GPUs through CUDA from C++; the R package uses the CPU only | partial |
+| Python package | The same models from Python, through the C interface | planned |
+| Bayesian fits | Hamiltonian Monte Carlo on the same derivatives | planned |
 
-The per-observation routines of `math/`, `bijector/`, `basis/`, `pdmat/`,
-`distrib/` and `penalty/`, and the evaluation of a compiled formula, are marked
-`LAPLACE_HD`: they run on the host and inside Kokkos kernels on the device, throw no exception and allocate no
-memory. The routines that build and decompose (the constructors and transforms
-of the bases, `weighted_sum_psdmat`, starting values), `dense/` and
-`optimizers/` run on the host. Each derivative order is a separate function,
-written out in C++ without automatic differentiation. The tests run on CPU and
-GPU and check the routines against [mpmath](https://mpmath.org) references at
-200 bits or more. The measured accuracy and speed of each routine, and the reasons for each
-choice of algorithm, are in [docs/numerics.md](docs/numerics.md).
+Functions are checked against [mpmath](https://mpmath.org) references at 200 bits or more, and derivatives are also checked against finite differences; measurements and choices are in [docs/numerics.md](docs/numerics.md).
 
-## Requirements
+## Installing the R package
 
-- A C++20 compiler. Tested with GCC 14.2 (CPU) and with MSVC 14.44 + CUDA 13.1 (GPU).
-- CMake 3.25 or later.
-- [Kokkos](https://github.com/kokkos/kokkos) 5, built with the Serial and/or OpenMP
-  backend for the CPU, or with CUDA for the GPU.
-- [Boost](https://www.boost.org) 1.90 or later, headers only (Boost.Math).
-- [Eigen](https://eigen.tuxfamily.org) 3.4 or later, headers only. It is
-  required to configure the project, since the dense linear algebra library
-  (`Laplace::dense`) is always built.
-- [SymEngine](https://github.com/symengine/symengine) 0.15, optional, only to compile
-  formulas given as text (`Laplace::formula`): `-DLAPLACE_SYMENGINE_ROOT=/path/to/symengine/install`.
-  Everything else builds without it.
-- Python 3 with mpmath and SymPy, only to regenerate the reference data.
-- Doxygen, only to build the reference manual.
+A ready-made package for Windows is in preparation. For now it is installed from source, with R 4.6, Rtools45 and the libraries listed under [Building](#building):
 
-## Building and testing
+```sh
+cmake --preset cpu -DLAPLACE_BUILD_SHARED=ON -DLAPLACE_BUILD_TESTS=OFF -DLAPLACE_BUILD_BENCHMARKS=OFF
+cmake --build --preset cpu --target laplace_c laplace_law_kit
+mkdir -p R-package/inst/library
+cp -r build/cpu/laplace_cpu.dll build/cpu/law_kit R-package/inst/library/
+R CMD INSTALL R-package
+```
+
+The first command also takes the paths of the libraries, as below. The package then holds the compiled library, and `library(laplace)` is all that a session needs. It imports `ggplot2`, `jsonlite`, `patchwork` and `S7` from CRAN. Formulas written by the user in `nl()` need SymEngine at the first step.
+
+## Building
+
+Requirements: a C++20 compiler (tested with GCC 14.2 for CPU and MSVC 14.44 + CUDA 13.1 for GPU), CMake 3.25 or later, [Kokkos](https://github.com/kokkos/kokkos) 5 (Serial and/or OpenMP for CPU, CUDA for GPU), [Boost](https://www.boost.org) 1.90 or later (headers only, Boost.Math), and [Eigen](https://eigen.tuxfamily.org) 3.4 or later (headers only, required for `Laplace::dense`). Optional: LAPACK/BLAS (used by the sparse factorization when found; own kernels otherwise), [SymEngine](https://github.com/symengine/symengine) 0.15 (`-DLAPLACE_SYMENGINE_ROOT=/path/to/symengine/install`, only for formulas given as text), Python 3 with mpmath and SymPy (to regenerate reference data), and Doxygen (to build the reference manual).
 
 ```sh
 cmake --preset cpu -DKokkos_ROOT=/path/to/kokkos/install -DBoost_ROOT=/path/to/boost -DEigen3_DIR=/path/to/eigen/share/eigen3/cmake
@@ -76,111 +122,58 @@ cmake --build --preset cpu
 ctest --preset cpu
 ```
 
-Instead of `Boost_ROOT`, `-DLAPLACE_BOOST_INCLUDE=/path/to/dir/holding/boost`
-points to a directory that contains the Boost headers; instead of `Eigen3_DIR`,
-`-DLAPLACE_EIGEN_INCLUDE=/path/to/dir/holding/Eigen` points to a directory that
-contains the Eigen headers. The `cpu-debug` preset is the same build without
-optimization. The `cuda` preset builds
-the same tests against a CUDA-enabled Kokkos (`CMAKE_CUDA_ARCHITECTURES` defaults
-to `native`). With nvcc, `-DLAPLACE_CUDA_FMAD=OFF` stops the contraction of
-multiply-adds into FMA, so that device results match host results bit for bit
-more often.
+The option `-DLAPLACE_BUILD_SHARED=ON` adds the shared library of the C interface (target `laplace_c`): `laplace_cpu.dll` on Windows, `liblaplace_cpu.so` on Linux.
 
-Tests and benchmarks are built only when Laplace is the top-level project
-(options `LAPLACE_BUILD_TESTS` and `LAPLACE_BUILD_BENCHMARKS`). The option
-`LAPLACE_BUILD_SHARED` adds the shared library of the C interface and its tests.
+Instead of `Boost_ROOT` and `Eigen3_DIR`, `-DLAPLACE_BOOST_INCLUDE` and `-DLAPLACE_EIGEN_INCLUDE` pass header directories directly. Other presets are `cpu-debug` (without optimization) and `cuda` (`CMAKE_CUDA_ARCHITECTURES` defaults to `native`; `-DLAPLACE_CUDA_FMAD=OFF` stops FMA contraction). `LAPLACE_BUILD_TESTS` and `LAPLACE_BUILD_BENCHMARKS` are on by default when Laplace is the top-level project. Compiling the distributions into the fit takes long, and `LAPLACE_LAW_UNITS` chooses which ones are compiled (default: a selection). Build the manual with `doxygen docs/manual/Doxyfile` into `build-docs/html`, and check it with `python -I tools/docs/check_manual.py`.
 
-The reference manual is built with `doxygen docs/manual/Doxyfile` into
-`build-docs/html`; `python -I tools/docs/check_manual.py` checks it for markup
-that did not render.
+## Using it from C++
 
-## Using Laplace
-
-Laplace is an interface target (`Laplace::laplace`); the dense linear algebra is
-a separate static library (`Laplace::dense`). In a CMake project:
-
-```cmake
-add_subdirectory(Laplace)   # or FetchContent
-target_link_libraries(my_target PRIVATE Laplace::laplace)
-# code that uses dense/, the optimizers, the operators and transforms of the
-# bases, or weighted_sum_psdmat also links the static library:
-target_link_libraries(my_target PRIVATE Laplace::dense)
-# code that uses engine/law_operations.hpp links the engine compiled once for every
-# law, which brings the dense and the sparse libraries with it:
-target_link_libraries(my_target PRIVATE Laplace::engine)
-```
-
-The functions are called inside Kokkos kernels:
+This example fits a Gaussian regression model using `Laplace::fit`.
 
 ```cpp
 #include <Kokkos_Core.hpp>
-#include <laplace/math/normal.hpp>
+#include <laplace/model/fit.hpp>
+#include <cstdio>
+#include <vector>
+
+namespace lm = laplace::model;
 
 int main(int argc, char** argv) {
   Kokkos::ScopeGuard guard(argc, argv);
-  const int n = 1000;
-  Kokkos::View<double*> y("y", n);
-  Kokkos::parallel_for(n, KOKKOS_LAMBDA(const int i) {
-    const double x = -40.0 + 50.0 * i / (n - 1);
-    y(i) = laplace::math::log_Phi(x);   // accurate far into the lower tail
-  });
-  Kokkos::fence();
+  lm::data_table data;
+  data.add_column("y", std::vector<double>{1.1, 1.9, 3.2, 3.8, 5.3, 5.9, 7.2, 7.8});
+  data.add_column("x", std::vector<double>{1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0});
+
+  lm::model_description m;
+  m.response("y", lm::named_distrib("gaussian1"));
+  m.parameter("mu") = lm::intercept_term() + lm::linear_term("x");
+
+  const lm::fitted_model f = lm::fit(m, data);
+  const lm::result_table& t = f.coefficient_table();
+  for (std::size_t i = 0; i < t.row_count(); ++i)
+    std::printf("%s | %s | %.4f | %.4f\n", t.text("equation")[i].c_str(), t.text("label")[i].c_str(),
+                t.numbers("estimate")[i], t.numbers("standard_error")[i]);
 }
 ```
 
+In CMake (`add_subdirectory(Laplace)` or `FetchContent`), link `Laplace::fit` with `Laplace::catalogue` and `Laplace::compiled_laws` for the models, `Laplace::laplace` alone (headers only) for the functions callable in Kokkos kernels, and `Laplace::dense` for the dense linear algebra and the optimizers. Per-observation functions are marked `LAPLACE_HD` and can be called inside Kokkos kernels, on CPU and GPU. For calling Laplace from C or other languages, see the [C interface](https://giovannitinervia9.github.io/Laplace/group__c__interface.html) page.
+
 ## Repository layout
 
-```
-include/laplace/       the library headers
-  core/                configuration shared by all layers
-  math/                special functions and their derivatives
-  bijector/            scalar and coupled bijectors
-  basis/               bases and penalty matrices
-  dense/               dense linear algebra (interface)
-  pdmat/               structured positive-definite and positive-semidefinite matrices
-  distrib/             distributions and their wrappers
-  penalty/             penalties and proximal operators
-  optimizers/          Newton, trust region, BFGS, L-BFGS
-  formula/             formulas given as text: compiler interface, primitives, evaluation
-  model/               the data, the description of a model by name, its validation and plan, the catalogue of laws,
-                       the engine's model of a description, and its fit
-  c/                   the C interface of the shared library
-src/dense/             the Eigen backend of dense/ (compiled, never by nvcc)
-src/formula/           the compiler of formulas on SymEngine (compiled, never by nvcc)
-src/model/             the data, the description of a model by name, its validation and plan, the catalogue of laws (compiled,
-                       standard library only); catalogue/ enters the laws of distrib/; block_laws/ makes
-                       the penalties of the laws of blocks (reads the engine); lower_*.cpp, with Kokkos,
-                       builds the engine's model and finds its penalized blocks; fit*.cpp run the engine and
-                       write the tables of the fit; after_fit/ has the covariances and
-                       the predictions
-src/c/                 the C interface
-tests/                 doctest suite (laplace_tests, laplace_tests_engine, laplace_tests_recursion,
-                       laplace_tests_model, laplace_tests_laws, laplace_tests_fit)
-  c/                   C programs that use the shared library
-  data/reference/      mpmath reference values, as hex doubles
-benchmarks/            accuracy and speed measurements (CPU and GPU)
-tools/reference/       Python scripts that write tests/data/reference
-tools/docs/            the check of the reference manual
-third_party/doctest/   doctest 2.4.11 (MIT)
-docs/                  numerics notes and the logo
-  manual/              the reference manual (Doxygen)
-```
-
-## Reference data
-
-`tests/data/reference/` holds the reference values used by the tests and the
-benchmarks: for each function, its arguments and the value computed with
-mpmath at 200 bits or more, stored as a pair of doubles (`hi`, `lo`) in
-hexadecimal. The scripts in `tools/reference/` regenerate them; several derive
-their formulas with SymPy first. They are run in isolated mode:
-
-```sh
-python -I tools/reference/normal.py
+```text
+include/laplace/       math/ special functions; bijector/ maps and links; distrib/ distributions;
+                       pdmat/ covariance structures; basis/ bases of the smooths; penalty/ penalties;
+                       optimizers/; dense/, sparse/ linear algebra; formula/ formulas given as text;
+                       engine/ fitting engine; model/ models described by name, fits and what follows a fit;
+                       c/ the C interface
+src/                   the compiled parts of the library
+R-package/             the R package
+tests/                 the test suite, with the mpmath references in tests/data/reference/
+benchmarks/            measurements of accuracy and speed
+tools/                 the scripts that write the references
+docs/                  the numerics notes and the reference manual
 ```
 
 ## License
 
-Laplace is released under the [MIT License](LICENSE). doctest is MIT-licensed;
-Kokkos (BSD-3-Clause), Boost (Boost Software License), Eigen (MPL-2.0,
-compiled with `EIGEN_MPL2_ONLY`) and, optionally, SymEngine (MIT) are external
-dependencies.
+Laplace is released under the [MIT License](LICENSE). doctest is MIT-licensed; Kokkos (BSD-3-Clause), Boost (Boost Software License), Eigen (MPL-2.0, compiled with `EIGEN_MPL2_ONLY`) and, optionally, SymEngine (MIT) are external dependencies.
