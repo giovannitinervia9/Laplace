@@ -45,6 +45,18 @@ test_that("the words change, and the names between backticks and the short numbe
   expect_match(message_of("internal_error", "the engine refused the model, which the checks should have done: abc"), "fault of the package.*: abc\\.$")
 })
 
+test_that("a model without starting values is told what it lacks", {
+  sentence <- "the law `poisson` finds no starting values for this model (row_model_start_value: the recursion's step value 4 reaches equation 2, which has no intercept to start from; give x0)"
+  expect_identical(
+    laplace:::plain_words(sentence),
+    "the distrib `poisson` finds no starting values for this model, because the equation of a coefficient of `gas()` has no constant"
+  )
+  expect_identical(
+    laplace:::plain_words("Give a start for the constant of each parameter, in the option `starts`"),
+    "Give starting values in `start`, with the names that `coefficient_names()` gives"
+  )
+})
+
 test_that("a form that another one does not replace is told as one that is not compiled", {
   error <- list(
     code = "unsupported_combination", unit = "gumbel-truncated",
