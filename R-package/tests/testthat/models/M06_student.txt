@@ -18,7 +18,7 @@ mu ~ 1 + time + random(1 + time + dose | patient), identity link
     scale[dose] ~ 1, log link
     cor[(Intercept), time] ~ 1, rhobit link
     cor[(Intercept), dose] ~ 1, rhobit link
-    cor[time, dose] ~ 1, rhobit link given (Intercept)
+    cor[time, dose | (Intercept)] ~ 1, rhobit link
     nu = 4
 
 sigma ~ 1, log link

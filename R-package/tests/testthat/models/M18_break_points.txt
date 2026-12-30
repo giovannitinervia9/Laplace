@@ -30,5 +30,5 @@ random effects of `id` (block `u`): gaussian_copula, unstructured_matrix(), for
     mu:seg(t):gamma[1]:(Intercept)
   cor[mu:(Intercept), mu:seg(t):psi[1]:(Intercept)] ~ 1, rhobit link
   cor[mu:(Intercept), mu:seg(t):gamma[1]:(Intercept)] ~ 1, rhobit link
-  cor[mu:seg(t):psi[1]:(Intercept), mu:seg(t):gamma[1]:(Intercept)] ~ 1, rhobit
-      link given mu:(Intercept)
+  cor[mu:seg(t):psi[1]:(Intercept), mu:seg(t):gamma[1]:(Intercept) |
+      mu:(Intercept)] ~ 1, rhobit link

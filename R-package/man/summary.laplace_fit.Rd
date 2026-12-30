@@ -87,6 +87,9 @@ For a vector response whose matrix is the same at every row, printed output show
 the structure; so it does for the random effects of a term or of a block, where the standard deviations are below their
 terms and the block has the correlations. For a free covariance matrix the slots
 \verb{@coefficients} and \verb{@hyperparameters} keep the parameters of the model, \code{covariance[a]} and \code{covariance[a, b]}.
+
+\code{print()} of a fitted model shows the same quantities without standard errors, tests and intervals.
+
 The degrees of freedom \code{nu} and the shape \code{beta} of a vector response are printed on their natural scale when they are the
 same at every row, with the standard error of the delta method and the interval of the link transformed back.
 }

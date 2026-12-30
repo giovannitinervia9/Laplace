@@ -59,6 +59,9 @@
 #' the structure; so it does for the random effects of a term or of a block, where the standard deviations are below their
 #' terms and the block has the correlations. For a free covariance matrix the slots
 #' `@coefficients` and `@hyperparameters` keep the parameters of the model, `covariance[a]` and `covariance[a, b]`.
+#'
+#' `print()` of a fitted model shows the same quantities without standard errors, tests and intervals.
+#'
 #' The degrees of freedom `nu` and the shape `beta` of a vector response are printed on their natural scale when they are the
 #' same at every row, with the standard error of the delta method and the interval of the link transformed back.
 #'
@@ -115,11 +118,7 @@ S7::method(summary, fit_class) <- function(object, ..., level = 0.95, covariance
   values <- fit_values(object, if (covariance@name == "conditional_covariance") "conditional")
   values$table <- TRUE
   values$edf <- effective_degrees(object)
-  if (ended@state != "not_converged") {
-    values$matrix <- c(
-      matrix_tables(object, level, covariance), probability_tables(object, level, covariance), list(mass_table(object, level, covariance))
-    )
-  }
+  if (ended@state != "not_converged") values$matrix <- constant_tables(object, level, covariance)
   values$zeros <- zero_loadings(object@data$model)
   values$coefficients <- with_tests(values$coefficients, object, level)
   if (ended@state != "not_converged") values$coefficients <- with_jump_interval(values$coefficients, object, level)
@@ -164,19 +163,25 @@ likelihood_lines <- function(f) {
   c("log-likelihood", paste0("  ", format(paste0(vapply(each, function(r) r$likelihood, ""), ":")), " ", said)[use])
 }
 
+# What print() and summary() write on its natural scale in place of the equations, when it is the same at every row. With
+# `level` NULL, as in print(), the estimates alone.
+constant_tables <- function(f, level = NULL, covariance = NULL) {
+  c(matrix_tables(f, level, covariance), probability_tables(f, level, covariance), list(mass_table(f, level, covariance)))
+}
+
 # The probabilities of the hidden states of a chain or of the components of a mixture, in place of the blocks of their log
 # ratios, when they are the same at every row and none is held. The interval is that of the logit.
 probability_tables <- function(f, level, covariance) {
   m <- f@data$model
   if (!(m@distrib@name %in% c("mixture", "hidden_markov"))) return(NULL)
-  t <- ask_fit(f, "constant_parameters", covariance = if (covariance@name == "conditional_covariance") "conditional")$constant_parameters
+  t <- ask_fit(f, "constant_parameters", covariance = if (!is.null(covariance) && covariance@name == "conditional_covariance") "conditional")$constant_parameters
   table_of <- function(kind, in_library, title, name) {
     use <- names(m@parameters)[without_index(names(m@parameters)) == kind]
     at <- startsWith(t$parameter, paste0(in_library, "["))
     if (!any(at) || any(vapply(m@parameters[use], function(p) !is.null(p$held), TRUE))) return(NULL)
     p <- t$estimate[at]
     se <- t$standard_error[at]
-    half <- stats::qnorm((1 + level) / 2) * se / (p * (1 - p))
+    half <- normal_quantile(level) * se / (p * (1 - p))
     cells <- list(estimate = p, se = se, lower = stats::plogis(stats::qlogis(p) - half), upper = stats::plogis(stats::qlogis(p) + half))
     list(parameters = if (length(use) > 0L) use else kind, blocks = list(pair_table(title, sub(in_library, name, t$parameter[at], fixed = TRUE), cells)))
   }
@@ -258,8 +263,11 @@ without_vague_intervals <- function(rows) {
   rows
 }
 
+normal_quantile <- function(level) if (is.null(level)) NA_real_ else stats::qnorm((1 + level) / 2)
+
 # The covariance of the coefficients `names`: NA where the fit has none, since summary() still prints the estimates.
 covariance_if_any <- function(f, covariance, names) {
+  if (is.null(covariance)) return(matrix(NA_real_, length(names), length(names)))
   tryCatch(
     as.matrix(vcov(f, covariance = covariance))[names, names, drop = FALSE],
     laplace_error_not_applicable = function(e) matrix(NA_real_, length(names), length(names))
@@ -274,7 +282,7 @@ shape_block <- function(f, parameter, label, link, level, covariance) {
   se <- sqrt(as.numeric(covariance_if_any(f, covariance, name)))
   back <- function(x) link_inverse(link, x)
   step <- 1e-5 * max(1, abs(eta))
-  ends <- back(eta + c(-1, 1) * stats::qnorm((1 + level) / 2) * se)
+  ends <- back(eta + c(-1, 1) * normal_quantile(level) * se)
   pair_table(label, label, list(
     estimate = back(eta), se = se * abs(back(eta + step) - back(eta - step)) / (2 * step), lower = min(ends), upper = max(ends)
   ))
@@ -292,11 +300,10 @@ zero_loadings <- function(m) {
 }
 
 with_zero_loadings <- function(block, names, zeros) {
-  # the 0 is under the last digit of the estimates
-  end <- regexpr("estimate", block[2L]) + 7L
-  c(block[1:2], unlist(lapply(seq_along(names), function(k) {
-    c(block[k + 2L], if (length(zeros[[names[k]]]) > 0L) paste0(format(paste0("  ", zeros[[names[k]]]), width = end - 1L), "0 (fixed)"))
-  })))
+  from <- unlist(lapply(seq_along(names), function(k) c(k, rep(NA, length(zeros[[names[k]]])))))
+  pairs <- block$pairs[from]
+  pairs[is.na(from)] <- unlist(zeros[names])
+  list(title = block$title, pairs = pairs, cells = lapply(block$cells, `[`, from), fixed = is.na(from))
 }
 
 # One row of new data for a fit without its rows, where any values will do.
@@ -316,13 +323,15 @@ one_row <- function(variables) {
 
 predict_one_row <- function(f, what, level, covariance) {
   row <- if (isTRUE(f@data$without_rows)) one_row(f@data$learned$variables)
-  suppressWarnings(predict(f, newdata = row, what = what, interval = confidence_interval(level = level, covariance = covariance)))[1L, ]
+  interval <- if (!is.null(level)) confidence_interval(level = level, covariance = covariance)
+  suppressWarnings(predict(f, newdata = row, what = what, interval = interval))[1L, , drop = FALSE]
 }
 
 # The table of quantities of the response that are the same at every row, `names` being their names in predict().
 constant_block <- function(f, what, title, names, labels, level, covariance) {
   t <- predict_one_row(f, what, level, covariance)
-  pair_table(title, labels, lapply(c(estimate = "", se = ".se", lower = ".lower", upper = ".upper"), function(end) unlist(t[paste0(names, end)])))
+  ends <- c(estimate = "", if (!is.null(level)) c(se = ".se", lower = ".lower", upper = ".upper"))
+  pair_table(title, labels, lapply(ends, function(end) unlist(t[paste0(names, end)])))
 }
 
 # A line for each different correlation of a structure.
@@ -362,7 +371,7 @@ precision_blocks <- function(f, parameters, full, columns, level, covariance, si
     g <- slope[at] * ifelse(on, l[at], 1)
     sqrt(sum(g * (v %*% g)))
   }
-  z <- stats::qnorm((1 + level) / 2)
+  z <- normal_quantile(level)
   sd <- 1 / norm
   se <- vapply(seq_len(d), function(j) error((row(l) == j) * u / norm[j]), 0)  # of the logarithm
   sds <- list(estimate = sd, se = sd * se, lower = sd * exp(-z * se), upper = sd * exp(z * se))
@@ -390,17 +399,30 @@ sd_block <- function(f, columns, level, covariance, size) {
   t <- predict_one_row(f, parameter_values(names = "covariance"), level, covariance)
   of <- function(end) unlist(t[paste0("covariance[", columns, "]", end)])
   sd <- sqrt(of(""))
-  pair_table(size, paste0(size, "[", columns, "]"), list(estimate = sd, se = of(".se") / (2 * sd), lower = sqrt(of(".lower")), upper = sqrt(of(".upper"))))
+  cells <- c(list(estimate = sd), if (!is.null(level)) list(se = of(".se") / (2 * sd), lower = sqrt(of(".lower")), upper = sqrt(of(".upper"))))
+  pair_table(size, paste0(size, "[", columns, "]"), cells)
 }
 
-# A title and a line for each of `pairs`, with its numbers.
+# A title and a line for each of `pairs`, with its numbers, or with a 0 where the number is `fixed`.
 pair_table <- function(title, pairs, cells) {
-  cells <- Map(function(x, nm) {
-    text <- decimals(x, 4L)
+  list(title = title, pairs = pairs, cells = cells, fixed = rep(FALSE, length(pairs)))
+}
+
+# The lines of a pair_table(): for summary() with the names of its columns, for print() with the estimates alone.
+format_pair_table <- function(block, table) {
+  names <- if (table) names(block$cells) else "estimate"
+  cells <- lapply(names, function(nm) {
+    x <- block$cells[[nm]]
+    text <- character(length(x))
+    text[!block$fixed] <- decimals(x[!block$fixed], 4L)
     text[is.na(x)] <- ""
-    format(c(nm, text), justify = "right")
-  }, cells, names(cells))
-  c(title, sub(" +$", "", paste0("  ", do.call(paste, c(list(format(c("", pairs))), cells, sep = "  ")))))
+    if (nm == "estimate") text[block$fixed] <- "0"
+    format(c(if (table) nm, text), justify = "right")
+  })
+  lines <- do.call(paste, c(list(format(c(if (table) "", block$pairs))), cells, sep = "  "))
+  fixed <- which(block$fixed) + table
+  lines[fixed] <- paste(sub(" +$", "", lines[fixed]), "(fixed)", recycle0 = TRUE)
+  c(block$title, sub(" +$", "", paste0("  ", lines)))
 }
 
 S7::method(print, summary_class) <- function(x, ...) {

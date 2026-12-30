@@ -19,4 +19,4 @@ sd[chol] ~ 1, log link
 sd[glu] ~ 1 + x, log link
 
 precision_correlation[sbp, dbp] ~ 1 + x, Cholesky scale
-precision_correlation[dbp, chol] ~ 1 + x, Cholesky scale given sbp
+precision_correlation[dbp, chol | sbp] ~ 1 + x, Cholesky scale

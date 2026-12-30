@@ -20,4 +20,4 @@ sd[chol] ~ 1 + treated, log link
 
 cor[sbp, dbp] ~ 1, rhobit link
 cor[sbp, chol] ~ 1, rhobit link
-cor[dbp, chol] ~ 1, rhobit link given sbp
+cor[dbp, chol | sbp] ~ 1, rhobit link

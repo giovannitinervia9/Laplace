@@ -85,8 +85,7 @@ parameter_lines <- function(v, indent, whole, after = "") {
       lines <- c(lines, equation_lines(v$subformulas[[nm]], indent, whole))
     } else {
       lnk <- v$params[[nm]]
-      lnk_txt <- if (nzchar(lnk)) paste0(", ", lnk) else ""
-      lines <- c(lines, wrap_line(paste0(nm, " ~ 1", lnk_txt, after), indent))
+      lines <- c(lines, wrap_line(paste0(equation_title(nm, lnk, " ~ 1"), after), indent))
     }
   }
   lines
@@ -107,15 +106,14 @@ coefficient_lines <- function(eq, indent) {
 
 equation_lines <- function(eq, indent, whole) {
   if (length(eq@same_as) > 0L) {
-    return(wrap_line(paste0(eq@parameter, " ~ predictor_of(", eq@same_as, "), ", eq@link), indent))
+    return(wrap_line(equation_title(eq@parameter, eq@link, paste0(" ~ predictor_of(", eq@same_as, ")")), indent))
   }
   has_int <- "(Intercept)" %in% eq@columns
   slopes <- unlist(lapply(eq@terms, slope_column))
   other_cols <- setdiff(eq@columns, c("(Intercept)", slopes))
   term_texts <- vapply(eq@terms, function(tm) tm@text, character(1))
   rhs <- paste(c(if (has_int) "1" else "0", other_cols, term_texts), collapse = " + ")
-  lnk_txt <- if (nzchar(eq@link)) paste0(", ", eq@link) else ""
-  lines <- c(wrap_line(paste0(eq@parameter, " ~ ", rhs, lnk_txt), indent), coefficient_lines(eq, indent + 2L))
+  lines <- c(wrap_line(equation_title(eq@parameter, eq@link, paste(" ~", rhs)), indent), coefficient_lines(eq, indent + 2L))
   for (tm in eq@terms) {
     lines <- c(lines, term_lines(tm, indent + 2L, whole, eq@parameter))
   }
@@ -405,8 +403,8 @@ model_title <- function(x, what = "Laplace model of ") {
 }
 
 # A free coordinate is held on its own scale, not on that of the probability it stands for: the line says so.
-held_text <- function(entry) {
-  paste0("= ", format(entry$held, digits = 15), if (entry$free) paste0(", ", entry$link))
+held_text <- function(name, entry) {
+  equation_title(name, if (entry$free) entry$link else "", paste(" =", format(entry$held, digits = 15)))
 }
 
 # A line for each parameter of a table, with its terms under it.
@@ -415,7 +413,7 @@ table_lines <- function(table, equations, indent, whole) {
     names(table),
     function(p) {
       if (!is.null(table[[p]]$held)) {
-        return(wrap_line(paste(p, held_text(table[[p]])), indent))
+        return(wrap_line(held_text(p, table[[p]]), indent))
       }
       eq <- equations[[p]]
       if (grepl(" of P(", eq@link, fixed = TRUE) && nzchar(table[[p]]$meaning)) {
@@ -535,7 +533,7 @@ format_distrib <- function(x) {
   table <- if (has_several_responses(x)) category_parameters(x) else distrib_parameters(x)
   links <- vapply(
     table,
-    function(e) if (is.null(e$held)) e$link else held_text(e),
+    function(e) if (is.null(e$held)) e$link else trimws(held_text("", e)),
     character(1)
   )
   c(wrap_line(distrib_text(x), 0L), structure_line(x), aligned_rows(names(table), links, vapply(table, function(e) e$meaning, character(1))))

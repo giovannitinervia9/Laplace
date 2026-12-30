@@ -925,7 +925,7 @@ test_that("constant probabilities of states and components are printed with thei
     data = d
   )
   lines <- utils::capture.output(print(summary(f)))
-  expect_false(any(grepl("log ratio", lines)))
+  expect_false(any(grepl("log ratio", c(lines, format_fit(f)))))
   numbers <- function(name) {
     line <- grep(paste0("  ", name, " "), lines, value = TRUE, fixed = TRUE)
     as.numeric(strsplit(trimws(sub(name, "", line, fixed = TRUE)), " +")[[1L]])
@@ -989,11 +989,14 @@ test_that("the table of nu has the ends of the interval of its link", {
   set.seed(8)
   d <- data.frame(y = stats::rt(400, df = 4))
   f <- laplace(model = laplace_model(y, student_t1_distrib(), list(mu ~ 1)), data = d)
-  lines <- shape_block(f, "nu", "nu", log_link(), 0.95, full_covariance())
+  lines <- format_pair_table(shape_block(f, "nu", "nu", log_link(), 0.95, full_covariance()), TRUE)
   expect_identical(lines[1L], "nu")
   written <- as.numeric(strsplit(trimws(sub("^ +nu", "", lines[3L])), " +")[[1L]])
   ends <- confint(f, parm = "nu:(Intercept)")
   eta <- coef(f)[["nu:(Intercept)"]]
   se <- sqrt(as.matrix(vcov(f))["nu:(Intercept)", "nu:(Intercept)"])
   expect_equal(written, exp(c(eta, eta + log(se), ends$lower, ends$upper)), tolerance = 2e-3)
+  # print() has the estimate alone
+  lines <- format_pair_table(shape_block(f, "nu", "nu", log_link(), NULL, NULL), FALSE)
+  expect_identical(lines, c("nu", paste0("  nu  ", format(exp(eta), digits = 4L))))
 })

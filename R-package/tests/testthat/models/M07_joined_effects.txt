@@ -22,4 +22,4 @@ random effects of `patient` (block `u`): gaussian_copula,
     unstructured_matrix(), for mu:(Intercept), mu:time, sigma:(Intercept)
   cor[mu:(Intercept), mu:time] ~ 1, rhobit link
   cor[mu:(Intercept), sigma:(Intercept)] ~ 1, rhobit link
-  cor[mu:time, sigma:(Intercept)] ~ 1, rhobit link given mu:(Intercept)
+  cor[mu:time, sigma:(Intercept) | mu:(Intercept)] ~ 1, rhobit link

@@ -11,4 +11,4 @@ mu[b] ~ 1 + x, identity link
 
 covariance[a] ~ 1, Cholesky scale
 covariance[a, b] ~ 1, Cholesky scale
-covariance[b] ~ 1, Cholesky scale given a
+covariance[b | a] ~ 1, Cholesky scale

@@ -235,6 +235,11 @@ matrix_shown <- function(f, title, n) {
   numbers <- strsplit(sub("^ *", "", lines[match(ruled(title), lines) + 1L + seq_len(n)]), " {2,}")
   out <- as.data.frame(t(vapply(numbers, function(x) as.numeric(x[-1L]), numeric(4L))))
   dimnames(out) <- list(vapply(numbers, `[`, "", 1L), c("estimate", "se", "lower", "upper"))
+  # print() has the same names and estimates
+  lines <- format_fit(f)
+  printed <- strsplit(sub("^ *", "", lines[match(ruled(title), lines) + seq_len(n)]), " {2,}")
+  expect_identical(vapply(printed, `[`, "", 1L), rownames(out))
+  expect_equal(as.numeric(vapply(printed, `[`, "", 2L)), out$estimate)
   out
 }
 
@@ -414,7 +419,10 @@ test_that("the numbers of factor_matrix() name the response, and the factor when
     response = c(mpg, qsec, disp, hp, drat, wt), distrib = mvgaussian1_distrib(covariance = factor_matrix(factors = 2)),
     formula = list(mu ~ 1)
   )
-  lines <- summary(laplace(model = m, data = mtcars))@lines
+  f <- laplace(model = m, data = mtcars)
+  lines <- format_fit(f)
+  expect_match(lines[match(ruled("loading"), lines) + 2L], "^  loading\\[mpg, factor 2\\] +0 \\(fixed\\)$")
+  lines <- summary(f)@lines
   at <- match(ruled("loading"), lines)
   expect_match(lines[at + 3L], "^  loading\\[mpg, factor 2\\] +0 \\(fixed\\)$")
   expect_identical(regexpr("0 (fixed)", lines[at + 3L], fixed = TRUE)[1L], regexpr("estimate", lines[at + 1L])[1L] + 7L)
@@ -670,6 +678,8 @@ test_that("a constant probability of a point is printed as a probability, and wi
   inflated <- inflated_distrib(distrib = poisson_distrib())
   a <- fit("y", inflated, control = laplace_control(keep_data = FALSE))
   expect_equal(shown(a, "added probability"), expected(a), tolerance = 1e-3)
+  lines <- format_fit(a)
+  expect_equal(as.numeric(sub("^.* ", "", lines[match(ruled("added probability"), lines) + 1L])), expected(a)[1L], tolerance = 1e-3)
   b <- fit("z", adjusted_distrib(distrib = gamma1_distrib()))
   expect_equal(shown(b, "probability of the point"), expected(b), tolerance = 1e-3)
   varying <- summary(fit("y", inflated, mass[0] ~ 1 + g))@lines
@@ -690,6 +700,22 @@ test_that("numbers that are the same at every row are printed for a fit that kee
   g <- laplace(model = m, data = d, control = laplace_control(keep_data = FALSE))
   without_time <- function(f) grep("elapsed", summary(f)@lines, value = TRUE, invert = TRUE)
   expect_identical(without_time(g), without_time(f))
+})
+
+test_that("the numbers of random effects go one for each line when print() has no room for them", {
+  set.seed(11)
+  d <- data.frame(y = stats::rnorm(90), x = stats::runif(90), g = gl(9, 10))
+  f <- laplace(model = laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + random(1 + x | g))), data = d)
+  old <- options(width = 200)
+  on.exit(options(old))
+  wide <- grep("random(", format_fit(f), fixed = TRUE, value = TRUE)
+  expect_match(wide, "sd\\[x\\] .*, cor\\[\\(Intercept\\), x\\] .*, 9 levels")
+  options(width = 60)
+  lines <- format_fit(f)
+  at <- grep("random(", lines, fixed = TRUE)
+  expect_match(lines[at], "^  random\\(1 \\+ x \\| g\\) +9 levels")
+  each <- strsplit(trimws(lines[at + 1:3]), " {2,}")
+  expect_identical(vapply(each, `[`, "", 1L), c("sd[(Intercept)]", "sd[x]", "cor[(Intercept), x]"))
 })
 
 test_that("the head of a summary has the options that differ from the defaults", {

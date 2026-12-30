@@ -25,5 +25,5 @@ random effects of `patient` (block `u`): mvstudent_t1 distrib,
   mu = 0
   cor[mu:(Intercept), mu:time] ~ 1, rhobit link
   cor[mu:(Intercept), sigma:(Intercept)] ~ 1, rhobit link
-  cor[mu:time, sigma:(Intercept)] ~ 1, rhobit link given mu:(Intercept)
+  cor[mu:time, sigma:(Intercept) | mu:(Intercept)] ~ 1, rhobit link
   nu = 4

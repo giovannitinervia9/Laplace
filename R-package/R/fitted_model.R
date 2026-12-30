@@ -533,13 +533,13 @@ coefficient_print_rows <- function(at, prefix, values, indent) {
 
 # The name of a parameter and its link. The columns that a partial correlation is given are in its brackets:
 # `cor[b, c | a], rhobit link`, `cor[lag 2 | lag 1], rhobit link`.
-equation_title <- function(name, link) {
+equation_title <- function(name, link, between = "") {
   given <- regmatches(link, regexec("^(.*) given (.*)$", link))[[1L]]
   if (length(given) == 3L) {
     name <- sub("\\]$", paste0(" | ", given[3L], "]"), name)
     link <- given[2L]
   }
-  paste0(name, if (nzchar(link)) paste0(", ", link))
+  paste0(name, between, if (nzchar(link)) paste0(", ", link))
 }
 
 # The categories of an ordered response, from the lowest.
@@ -621,22 +621,28 @@ term_print_rows <- function(tm, path, values, indent) {
     sizes_of_term(b, printed_hyper(b, b$block, values, names(b$subformulas)), root, v$columns)
   }
   edf <- if (table) edf_text(tm, path, values$edf)
+  numbers <- if (!table) {
+    c(if (own_law) hyper_text(v, path, values), if (length(sizes) > 0L) hyper_text(b, b$block, values, names(sizes), sizes))
+  }
   said <- c(
     if (!is.null(v$block)) paste0("in block `", v$block, "`"),
     edf = edf$all,
-    if (own_law && !table) hyper_text(v, path, values),
-    if (length(sizes) > 0L && !table) hyper_text(b, b$block, values, names(sizes), sizes),
+    numbers,
     if (tm@kind == "random") {
       counted(nlevels(values$fit@data$columns[[v$grouping]]), "level")
     },
     if (own_law && has_singular_matrix(v, path, values)) "singular correlation matrix"
   )
-  # the edf of each column go on lines of their own when the line would be longer than the console
+  too_long <- function(said) indent + nchar(tm@label) + 2L + nchar(paste(said, collapse = ", ")) > getOption("width")
+  # the numbers of print() go one for each line when their line would be longer than the console
+  apart <- !table && too_long(said)
+  if (apart) said <- said[!(said %in% numbers)]
+  # and so do the edf of each column
   below <- NULL
   if (length(edf$each) > 0L) {
     long <- said
     long["edf"] <- paste0(edf$all, " (", paste(edf$each, collapse = ", "), ")")
-    if (indent + nchar(tm@label) + 2L + nchar(paste(long, collapse = ", ")) <= getOption("width")) {
+    if (!too_long(long)) {
       said <- long
     } else {
       # a name stays on the line of its number
@@ -646,8 +652,8 @@ term_print_rows <- function(tm, path, values, indent) {
     }
   }
   out <- rbind(print_row(indent, tm@label, text = if (length(said) > 0L) paste(said, collapse = ", ") else NA_character_), below)
-  if (table && own_law) out <- rbind(out, hyper_print_rows(v, path, values, indent + 2L))
-  if (table && length(sizes) > 0L) out <- rbind(out, hyper_print_rows(b, b$block, values, indent + 2L, names(sizes), sizes))
+  if ((table || apart) && own_law) out <- rbind(out, hyper_print_rows(v, path, values, indent + 2L))
+  if ((table || apart) && length(sizes) > 0L) out <- rbind(out, hyper_print_rows(b, b$block, values, indent + 2L, names(sizes), sizes))
   if (tm@kind == "penalized") {
     at <- values$of[[path]]
     # the coefficients that the penalty sets to 0 are counted
@@ -767,7 +773,12 @@ format_print_rows <- function(rows) {
   left <- paste0(strrep(" ", rows$indent), rows$left)
   numbers <- !is.na(rows$number) | rows$text %in% "a linear combination of the others"
   shown <- rep("", nrow(rows))
-  if (any(numbers)) shown[numbers] <- format(decimals(rows$number[numbers], 4L), justify = "right")
+  if (any(numbers)) {
+    # the numbers of the effects have their own decimals, and so have the smoothing parameters, often very small
+    kind <- (rows$from[numbers] %in% "hyper") + startsWith(rows$left[numbers], "lambda")
+    for (g in split(which(numbers), kind)) shown[g] <- decimals(rows$number[g], 4L)
+    shown[numbers] <- format(shown[numbers], justify = "right")
+  }
   texts <- ifelse(is.na(rows$text), "", rows$text)
   said <- nzchar(shown) | nzchar(texts)
   width <- max(0L, nchar(left[said]))
@@ -780,7 +791,10 @@ format_fit <- function(f) {
   values <- fit_values(f)
   values$hyper <- with_sd_and_cor(values$hyper, f)
   values$natural <- natural_numbers(f@data$model, values$coefficients)
-  c(fit_head(f, convergence(f)), fit_blocks(f, values, format_print_rows))
+  values$zeros <- zero_loadings(f@data$model)
+  ended <- convergence(f)
+  if (ended@state != "not_converged") values$matrix <- constant_tables(f)
+  c(fit_head(f, ended), fit_blocks(f, values, format_print_rows))
 }
 
 # The first line of a block, with a title or without.
@@ -819,7 +833,10 @@ fit_blocks <- function(f, values, format_rows) {
   m <- f@data$model
   lines <- character(0)
   # the first line of a block is its title
-  add <- function(block) lines <<- c(lines, "", if (length(lines) > 0L) "", ruled(block[1L]), block[-1L])
+  add <- function(block) {
+    if (is.list(block)) block <- format_pair_table(block, isTRUE(values$table))
+    lines <<- c(lines, "", if (length(lines) > 0L) "", ruled(block[1L]), block[-1L])
+  }
   add_table <- function(table, equations, prefix) {
     for (p in names(table)) {
       # every comparison between ordered categories has an equation of its own
@@ -830,7 +847,7 @@ fit_blocks <- function(f, values, format_rows) {
         next
       }
       add(if (!is.null(table[[p]]$held)) {
-        paste(p, held_text(table[[p]]))
+        held_text(p, table[[p]])
       } else {
         format_rows(equation_print_rows(equations[[p]], paste0(prefix, p), values, 0L))
       })
