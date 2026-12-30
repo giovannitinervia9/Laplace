@@ -790,12 +790,27 @@ fit_head <- function(f, ended) {
   silent <- ended@state == "converged" || (ended@state == "boundary" && !any(coefficient_rows(f)$state == "boundary"))
   c(
     model_title(f@model, "Laplace fit of "),
-    paste0("observations: ", f@data$rows, if (!is.null(f@data$censoring)) paste0(" (", f@data$censoring, ")")),
+    paste0(
+      "observations: ", f@data$rows, if (!is.null(f@data$censoring)) paste0(" (", f@data$censoring, ")"),
+      if (!is.null(f@data$weighted_by)) paste0(", weights = `", f@data$weighted_by, "`")
+    ),
     paste0("converged: ", state_words[[ended@state]]),
     if (!silent && nzchar(ended@reason)) strwrap(ended@reason, width = 80L, indent = 2L, exdent = 2L),
-    if (!is.null(f@options$outer_criterion)) paste0("outer criterion: ", f@options$outer_criterion@name, "()"),
-    if (!is.null(f@options$sparse_criterion)) paste0("sparse criterion: ", f@options$sparse_criterion@name, "()")
+    if (!is.null(f@options$outer_criterion)) paste("outer criterion:", option_text(f@options$outer_criterion)),
+    if (!is.null(f@options$sparse_criterion)) paste("sparse criterion:", option_text(f@options$sparse_criterion))
   )
+}
+
+# An option as it is written, with the arguments that differ from the defaults.
+option_text <- function(option) {
+  only <- function(o, n) {
+    o@values <- o@values[n]
+    call_text(o)
+  }
+  usual <- get(option@name)()
+  # by their text: a class is not identical to itself in a fit that was saved and read again
+  option@values <- option@values[vapply(names(option@values), function(n) only(option, n) != only(usual, n), TRUE)]
+  call_text(option)
 }
 
 # A block of lines for each equation, for the copula and for each block of effects, with two empty lines between them.

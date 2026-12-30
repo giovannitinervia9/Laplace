@@ -1,0 +1,5 @@
+laplace_model(response = y, distrib = fixed_distrib(distrib = adjusted_distrib(distrib = binomial_distrib(size = n), at = c(one = 1)), values = c("mass[one]" = 0.25)),
+              formula = list(mu ~ 1))
+#----
+{"format":1,"response":{"columns":["y"],"fields":{"size":"n"},"distrib":{"name":"binomial","atoms":[{"kind":"adjusted","point":1}]}},
+ "parameters":{"mass_at_1":{"terms":[{"kind":"intercept","hold":[-1.0986122886681098]}]}}}

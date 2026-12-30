@@ -29,12 +29,11 @@ test_that("the objects of a response and its distrib print cleanly", {
     '  transition[1, 2]  log ratio to staying in state 1  probability of going from state 1 to state 2',
     '  transition[2, 1]  log ratio to staying in state 2  probability of going from state 2 to state 1'
   ))
-  expect_identical(printed(adjusted_distrib(distrib = gamma1_distrib(), at = c(zero = 0, cap = 10))), c(
-    'gamma1 distrib adjusted at (zero = 0, cap = 10)',
-    '  mu          log link               mean',
-    '  phi         log link               dispersion: the variance is phi mu^2',
-    '  mass[zero]  log ratio to the rest  probability of 0',
-    '  mass[cap]   log ratio to the rest  probability of 10'
+  expect_identical(printed(adjusted_distrib(distrib = gamma1_distrib(), at = c(cap = 10))), c(
+    'gamma1 distrib adjusted at (cap = 10)',
+    '  mu         log link    mean',
+    '  phi        log link    dispersion: the variance is phi mu^2',
+    '  mass[cap]  logit link  probability of 10'
   ))
   expect_identical(printed(multinomial_distrib(reference = train)), c(
     'multinomial distrib, reference = `train`',

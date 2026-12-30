@@ -202,11 +202,12 @@ test_that("summary()", {
   h <- s@hyperparameters
   expect_equal(h$lower[h$name == "mu:s(z):lambda"], 3.1 * exp(-1.959964 * 0.1), tolerance = 1e-6)
   text <- utils::capture.output(print(s))
-  expect_identical(text[c(9L, 12L, 15L, 19L)], c(
+  expect_identical(text[c(7L, 10L, 13L, 16L, 20L)], c(
+    "intervals: conditional_covariance()",
     "                 estimate   se  wald        p   lower    upper", "  v                2.0000  0.1    20  < 1e-16  1.8040   2.1960",
     "  s(z)           edf 4.25", "    sigma          0.4123  0.1                 0.3389   0.5016"
   ))
-  expect_identical(text[c(14L, 17L, 20L)], c("", "", ""))
+  expect_identical(text[c(15L, 18L, 21L)], c("", "", ""))
   expect_identical(utils::tail(text, 4L), c(
     "log-likelihood", "  marginal:    -20 (df = 5)", "  conditional: -10 (df = 7)", "elapsed time: 500 ms"
   ))

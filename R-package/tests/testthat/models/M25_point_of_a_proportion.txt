@@ -1,0 +1,11 @@
+laplace_model(response = visits,
+              distrib  = inflated_distrib(distrib = binomial_distrib(size = trials), at = 1),
+              formula  = list(mu        ~ 1 + age,
+                              mass[1.0] ~ 1 + insured))
+#----
+Laplace model of `visits`
+binomial distrib, size = `trials` inflated at (1)
+
+mu ~ 1 + age, logit link
+
+mass[1] ~ 1 + insured, logit link

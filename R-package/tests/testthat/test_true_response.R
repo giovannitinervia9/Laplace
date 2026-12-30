@@ -691,3 +691,23 @@ test_that("numbers that are the same at every row are printed for a fit that kee
   without_time <- function(f) grep("elapsed", summary(f)@lines, value = TRUE, invert = TRUE)
   expect_identical(without_time(g), without_time(f))
 })
+
+test_that("the head of a summary has the options that differ from the defaults", {
+  expect_identical(option_text(ml()), "ml()")
+  expect_identical(option_text(ml(information = expected_info())), "ml(information = expected_info())")
+  expect_identical(option_text(bic(observations = 40)), "bic(observations = 40)")
+  expect_identical(option_text(cv(by = g)), "cv(by = `g`)")
+  set.seed(10)
+  d <- data.frame(y = stats::rnorm(90), g = gl(9, 10), w = 1:3)
+  m <- laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + random(1 | g)))
+  plain <- laplace(model = m, data = d)
+  f <- laplace(
+    model = m, data = d, weights = w, outer_criterion = reml(information = expected_info()), control = laplace_control(keep_data = FALSE)
+  )
+  expect_identical(summary(plain)@lines[3:6], c("observations: 90", "converged: yes", "outer criterion: ml()", ""))
+  expect_identical(summary(f, level = 0.9, covariance = conditional_covariance())@lines[3:7], c(
+    "observations: 90, weights = `w`", "converged: yes", "outer criterion: reml(information = expected_info())",
+    "intervals: level = 0.9, conditional_covariance()", ""
+  ))
+  expect_identical(summary(f, level = 0.9)@lines[6L], "intervals: level = 0.9")
+})

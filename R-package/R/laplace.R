@@ -119,6 +119,7 @@ laplace <- function(model, data, weights = NULL, outer_criterion = ml(informatio
   }, compile, where)
   handle <- new.env(parent = emptyenv())
   handle$fitted <- result$fit
+  request$data$weighted_by <- weights
   request$data$censoring <- censoring_text(model@response, request$data$columns)
   f <- marginal_fit_class(
     model = model, call = sys.call(),

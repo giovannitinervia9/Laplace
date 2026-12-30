@@ -39,6 +39,8 @@
 #' hyperparameters and of the coefficients estimated together with them, and \eqn{J} is the derivative of the other
 #' coefficients with respect to them.
 #' Break-point models omit `edf`.
+#' The lines above the tables show the column of `weights`, the arguments of the criteria, `level` and `covariance` when they
+#' differ from the defaults.
 #' Printed output leaves out the standard error and the interval of a smoothing parameter `lambda` whose upper end is more than
 #' \eqn{10^{10}} times the lower one; \code{\link[=confint.laplace_fit]{confint}} has them.
 #' Of a penalized term, printed output shows the coefficients that a sparse penalty does not set to 0, at most 20, and how
@@ -135,12 +137,18 @@ S7::method(summary, fit_class) <- function(object, ..., level = 0.95, covariance
   summary_class(
     coefficients = written, hyperparameters = hyper, level = level,
     lines = c(
-      fit_head(object, ended), fit_blocks(object, values, function(rows) format_table_rows(rows, values)),
+      fit_head(object, ended), intervals_line(level, covariance), fit_blocks(object, values, function(rows) format_table_rows(rows, values)),
       "", "", ruled(""),
       if (ended@state != "not_converged") likelihood_lines(object),
       paste("elapsed time:", seconds_text(ended@seconds))
     )
   )
+}
+
+# The level and the covariance of the intervals, when they are not the defaults.
+intervals_line <- function(level, covariance) {
+  asked <- c(if (level != 0.95) paste("level =", format(level)), if (covariance@name != "full_covariance") call_text(covariance))
+  if (length(asked) > 0L) paste("intervals:", paste(asked, collapse = ", "))
 }
 
 # The log-likelihood, marginal and conditional when the model has both.
