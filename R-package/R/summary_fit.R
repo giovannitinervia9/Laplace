@@ -43,10 +43,11 @@
 #' \eqn{10^{10}} times the lower one; \code{\link[=confint.laplace_fit]{confint}} has them.
 #' Of a penalized term, printed output shows the coefficients that a sparse penalty does not set to 0, at most 20, and how
 #' many it sets to 0; \code{\link{coef.laplace_fit}} has them all.
-#' Constant transitions and estimated initial states of a \code{\link{hidden_markov_distrib}}, and constant weights of a
-#' \code{\link{mixture_distrib}}, are printed as probabilities \eqn{\hat{p}}, with the standard error of the delta method and
-#' the Wald interval of \eqn{\operatorname{logit}(p)} transformed back; `transition[j, k]` is the probability of going from
-#' state \eqn{j} to state \eqn{k}. The slot `@coefficients` has the log ratios that are estimated, and so has the printed
+#' Constant transitions and estimated initial states of a \code{\link{hidden_markov_distrib}}, constant weights of a
+#' \code{\link{mixture_distrib}}, and the constant `mass` of an \code{\link{inflated_distrib}} or
+#' \code{\link{adjusted_distrib}}, are printed as probabilities \eqn{\hat{p}}, with the standard error of the delta method
+#' and the Wald interval of \eqn{\operatorname{logit}(p)} transformed back; `transition[j, k]` is the probability of going from
+#' state \eqn{j} to state \eqn{k}. The slot `@coefficients` has the logits or log ratios that are estimated, and so has the printed
 #' output when they have explanatory variables or random effects.
 #' For an \code{\link{ordinal_distrib}}, `k = Low` in printed output is the coefficient of the comparison `mu[k]` whose `k` is the
 #' category `Low`; the slot `@coefficients` and \code{\link{coef.laplace_fit}} call it `mu[1]`.
@@ -108,7 +109,11 @@ S7::method(summary, fit_class) <- function(object, ..., level = 0.95, covariance
   values <- fit_values(object, if (covariance@name == "conditional_covariance") "conditional")
   values$table <- TRUE
   values$edf <- effective_degrees(object)
-  if (ended@state != "not_converged") values$matrix <- c(matrix_tables(object, level, covariance), probability_tables(object, level, covariance))
+  if (ended@state != "not_converged") {
+    values$matrix <- c(
+      matrix_tables(object, level, covariance), probability_tables(object, level, covariance), list(mass_table(object, level, covariance))
+    )
+  }
   values$zeros <- zero_loadings(object@data$model)
   values$coefficients <- with_tests(values$coefficients, object, level)
   if (ended@state != "not_converged") values$coefficients <- with_jump_interval(values$coefficients, object, level)
@@ -170,6 +175,22 @@ probability_tables <- function(f, level, covariance) {
   )
 }
 
+# Whether a parameter is one estimated number, the same at every row and in no other equation.
+is_free_constant <- function(f, parameter, equation, path) {
+  is.null(parameter$held) && length(equation@same_as) == 0L && length(equation@terms) == 0L && length(equation@equal) == 0L &&
+    identical(unlist(f@data$linear[[path]]$names, use.names = FALSE), "(Intercept)")
+}
+
+# The probabilities of the points of inflated_distrib() and adjusted_distrib(), when they are the same at every row.
+mass_table <- function(f, level, covariance) {
+  m <- f@data$model
+  use <- names(m@parameters)[without_index(names(m@parameters)) == "mass"]
+  if (length(use) == 0L || !all(vapply(use, function(p) is_free_constant(f, m@parameters[[p]], m@equations[[p]], p), TRUE))) return(NULL)
+  added <- grepl("added", m@parameters[[use[1L]]]$meaning, fixed = TRUE)
+  title <- if (length(use) > 1L) c("probabilities of the points", "added probabilities") else c("probability of the point", "added probability")
+  list(parameters = use, blocks = list(constant_block(f, parameter_values(names = "mass"), title[1L + added], use, use, level, covariance)))
+}
+
 # The tables of the matrix of the responses: one element for each kind of its numbers (`sd`, `cor`, ...), with `blocks` in
 # place of the equations of its `parameters`. A kind with a number that depends on explanatory variables has no table.
 matrix_tables <- function(f, level, covariance) {
@@ -189,11 +210,7 @@ matrix_tables <- function(f, level, covariance) {
     return(NULL)
   }
   columns <- response_columns(m@response)
-  constant <- function(p) {
-    e <- equations[[p]]
-    is.null(table[[p]]$held) && length(e@same_as) == 0L && length(e@terms) == 0L && length(e@equal) == 0L &&
-      identical(unlist(f@data$linear[[paste0(prefix, p)]]$names, use.names = FALSE), "(Intercept)")
-  }
+  constant <- function(p) is_free_constant(f, table[[p]], equations[[p]], paste0(prefix, p))
   kinds <- intersect(
     without_index(names(table)), c("sd", "cor", "precision_correlation", "covariance", "precision", "loading", "residual_sd", "scale", "residual_scale", "nu", "beta")
   )
@@ -270,9 +287,29 @@ with_zero_loadings <- function(block, names, zeros) {
   })))
 }
 
+# One row of new data for a fit without its rows, where any values will do.
+one_row <- function(variables) {
+  lapply(variables, function(v) {
+    if (startsWith(v$kind, "a matrix")) {
+      matrix(0, nrow = 1L, ncol = as.integer(gsub("[^0-9]", "", v$kind)), dimnames = list(NULL, v$names[[1L]]))
+    } else if (!is.null(v$levels)) {
+      factor(v$levels[1L], levels = v$levels)
+    } else if (is.null(v$values)) {
+      TRUE
+    } else {
+      v$values[1L]
+    }
+  })
+}
+
+predict_one_row <- function(f, what, level, covariance) {
+  row <- if (isTRUE(f@data$without_rows)) one_row(f@data$learned$variables)
+  suppressWarnings(predict(f, newdata = row, what = what, interval = confidence_interval(level = level, covariance = covariance)))[1L, ]
+}
+
 # The table of quantities of the response that are the same at every row, `names` being their names in predict().
 constant_block <- function(f, what, title, names, labels, level, covariance) {
-  t <- suppressWarnings(predict(f, what = what, interval = confidence_interval(level = level, covariance = covariance)))[1L, ]
+  t <- predict_one_row(f, what, level, covariance)
   pair_table(title, labels, lapply(c(estimate = "", se = ".se", lower = ".lower", upper = ".upper"), function(end) unlist(t[paste0(names, end)])))
 }
 
@@ -338,9 +375,7 @@ precision_blocks <- function(f, parameters, full, columns, level, covariance, si
 
 # The standard deviations of the responses from a free covariance matrix, with the intervals of their logarithms.
 sd_block <- function(f, columns, level, covariance, size) {
-  t <- suppressWarnings(
-    predict(f, what = parameter_values(names = "covariance"), interval = confidence_interval(level = level, covariance = covariance))
-  )[1L, ]
+  t <- predict_one_row(f, parameter_values(names = "covariance"), level, covariance)
   of <- function(end) unlist(t[paste0("covariance[", columns, "]", end)])
   sd <- sqrt(of(""))
   pair_table(size, paste0(size, "[", columns, "]"), list(estimate = sd, se = of(".se") / (2 * sd), lower = sqrt(of(".lower")), upper = sqrt(of(".upper"))))

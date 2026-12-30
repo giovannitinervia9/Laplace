@@ -648,3 +648,46 @@ test_that("the head of a fit names a censored response and counts its observatio
   expect_identical(summary(f)@lines[1:3], head)
   expect_identical(utils::capture.output(print(f))[1:3], head)
 })
+
+test_that("a constant probability of a point is printed as a probability, and with a formula on its link", {
+  set.seed(8)
+  d <- data.frame(x = stats::runif(300), g = gl(2, 1, 300))
+  d$y <- ifelse(stats::runif(300) < 0.3, 0, stats::rpois(300, 3))
+  d$z <- ifelse(d$y == 0, 0, stats::rgamma(300, shape = 2))
+  fit <- function(response, distrib, mass = mass[0] ~ 1, ...) {
+    eval(bquote(laplace(model = laplace_model(response = .(as.name(response)), distrib = distrib, formula = list(mu ~ 1 + x, mass)), data = d, ...)))
+  }
+  shown <- function(f, title) {
+    lines <- summary(f, level = 0.9)@lines
+    expect_false(any(grepl("mass[0], ", lines, fixed = TRUE)))
+    unlist(utils::read.table(text = lines[match(ruled(title), lines) + 2L], row.names = 1L), use.names = FALSE)
+  }
+  expected <- function(f) {
+    r <- summary(f, level = 0.9)@coefficients
+    r <- r[r$name == "mass[0]:(Intercept)", ]
+    c(stats::plogis(r$estimate), stats::dlogis(r$estimate) * r$se, stats::plogis(r$lower), stats::plogis(r$upper))
+  }
+  inflated <- inflated_distrib(distrib = poisson_distrib())
+  a <- fit("y", inflated, control = laplace_control(keep_data = FALSE))
+  expect_equal(shown(a, "added probability"), expected(a), tolerance = 1e-3)
+  b <- fit("z", adjusted_distrib(distrib = gamma1_distrib()))
+  expect_equal(shown(b, "probability of the point"), expected(b), tolerance = 1e-3)
+  varying <- summary(fit("y", inflated, mass[0] ~ 1 + g))@lines
+  expect_true(ruled("mass[0], logit link") %in% varying)
+  expect_false(any(grepl("added probability", varying, fixed = TRUE)))
+})
+
+test_that("numbers that are the same at every row are printed for a fit that keeps no rows", {
+  set.seed(9)
+  d <- data.frame(a = stats::rnorm(200), x = stats::runif(200), g = gl(10, 20), t = letters[1:4], l = c(TRUE, FALSE))
+  d$b <- d$a + stats::rnorm(200)
+  d$z <- matrix(stats::rnorm(400), ncol = 2)
+  m <- laplace_model(
+    response = c(a, b), distrib = mvgaussian1_distrib(covariance = unstructured_matrix()),
+    formula = list(mu ~ 1 + poly(x, 2) + t + l + z + random(1 | g))
+  )
+  f <- laplace(model = m, data = d)
+  g <- laplace(model = m, data = d, control = laplace_control(keep_data = FALSE))
+  without_time <- function(f) grep("elapsed", summary(f)@lines, value = TRUE, invert = TRUE)
+  expect_identical(without_time(g), without_time(f))
+})

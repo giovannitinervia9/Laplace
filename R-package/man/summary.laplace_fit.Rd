@@ -67,10 +67,11 @@ Printed output leaves out the standard error and the interval of a smoothing par
 \eqn{10^{10}} times the lower one; \code{\link[=confint.laplace_fit]{confint}} has them.
 Of a penalized term, printed output shows the coefficients that a sparse penalty does not set to 0, at most 20, and how
 many it sets to 0; \code{\link{coef.laplace_fit}} has them all.
-Constant transitions and estimated initial states of a \code{\link{hidden_markov_distrib}}, and constant weights of a
-\code{\link{mixture_distrib}}, are printed as probabilities \eqn{\hat{p}}, with the standard error of the delta method and
-the Wald interval of \eqn{\operatorname{logit}(p)} transformed back; \code{transition[j, k]} is the probability of going from
-state \eqn{j} to state \eqn{k}. The slot \verb{@coefficients} has the log ratios that are estimated, and so has the printed
+Constant transitions and estimated initial states of a \code{\link{hidden_markov_distrib}}, constant weights of a
+\code{\link{mixture_distrib}}, and the constant \code{mass} of an \code{\link{inflated_distrib}} or
+\code{\link{adjusted_distrib}}, are printed as probabilities \eqn{\hat{p}}, with the standard error of the delta method
+and the Wald interval of \eqn{\operatorname{logit}(p)} transformed back; \code{transition[j, k]} is the probability of going from
+state \eqn{j} to state \eqn{k}. The slot \verb{@coefficients} has the logits or log ratios that are estimated, and so has the printed
 output when they have explanatory variables or random effects.
 For an \code{\link{ordinal_distrib}}, \code{k = Low} in printed output is the coefficient of the comparison \code{mu[k]} whose \code{k} is the
 category \code{Low}; the slot \verb{@coefficients} and \code{\link{coef.laplace_fit}} call it \code{mu[1]}.
