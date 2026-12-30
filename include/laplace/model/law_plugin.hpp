@@ -2,6 +2,8 @@
 // run: only the file that the caller names is opened. In the CMake target Laplace::law_plugins.
 #pragma once
 
+#include <laplace/model/check_law.hpp>
+
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -62,6 +64,18 @@ law_library_description read_law_library(const std::filesystem::path& file);
 /// otherwise than this program (such a library is refused before it is loaded, so that none of its code runs); as
 /// distrib_registry::add_form() when the program has already one of its forms.
 loaded_law_plugin load_law_plugin(const std::filesystem::path& file);
+
+/// \ingroup model_law_plugins
+/// \brief Loads a library of compiled laws and checks each of its laws by check_law().
+///
+/// The library must have been compiled with `LAPLACE_CHECK_LAWS` defined. A wrong law can stop the process or never return,
+/// and a library that was loaded stays in memory: call it in a process of its own.
+/// \param file The path of the library, as for load_law_plugin().
+/// \param step Called with the name of each check before it is made.
+/// \return One row for each check of each law.
+/// \throw laplace::model::model_error As load_law_plugin() and check_law(); with code `not_applicable` when the library was
+/// compiled without its checks, or was loaded before.
+std::vector<law_check_row> check_law_library(const std::filesystem::path& file, const law_check_step& step = {});
 
 /// \ingroup model_law_plugins
 /// \brief The C++ source file of a unit, to be compiled in a library that load_law_plugin() loads.

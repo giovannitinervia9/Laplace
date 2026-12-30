@@ -161,6 +161,20 @@ int laplace_read_law_library(const char* file, laplace_tables** out) {
   });
 }
 
+int laplace_check_law_library(const char* file, laplace_law_check_function step, void* user, laplace_tables** out) {
+  if (out) *out = nullptr;
+  return laplace::c_interface::guarded([&] {
+    const char& path = laplace::c_interface::required(file, "laplace_check_law_library", "file");
+    const laplace::c_interface::computing hold("laplace_check_law_library");
+    writer checks("checks", {"law", "check", "passed", "reason"});
+    for (const lm::law_check_row& row : lm::check_law_library(reinterpret_cast<const char8_t*>(&path), [&](const std::string& check) {
+           if (step) step(check.c_str(), user);
+         }))
+      checks << row.law << row.check << row.passed << row.reason;
+    if (out) *out = laplace::c_interface::finish_tables({std::move(checks.table)});
+  });
+}
+
 int laplace_law_unit_source(const char* unit, laplace_tables** out) {
   if (out) *out = nullptr;
   return laplace::c_interface::guarded([&] {

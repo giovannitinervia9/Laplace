@@ -1292,7 +1292,9 @@ endif()
 laplace_add_law_plugin(test_no_law)
 laplace_add_law_plugin(test_unknown_law model/law_plugins/unknown_law.cpp)
 set(laplace_tests_law_plugin_sources model/test_law_plugin.cpp model/test_read_law_library.cpp
-  model/test_law_plugin_fit.cpp model/law_plugin_list_fit.cpp)
+  model/test_law_plugin_fit.cpp model/law_plugin_list_fit.cpp model/test_check_law_line.cpp
+  model/test_check_law_positive.cpp model/test_check_law_shapes.cpp model/test_check_law_counts.cpp
+  model/test_check_law_wrong.cpp model/test_check_law_vector.cpp)
 laplace_kokkos_sources(model/law_plugins/other_build.cpp ${laplace_tests_law_plugin_sources})
 add_library(test_other_build MODULE model/law_plugins/other_build.cpp)
 target_include_directories(test_other_build PRIVATE ${PROJECT_BINARY_DIR})

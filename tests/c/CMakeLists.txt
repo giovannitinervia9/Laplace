@@ -56,6 +56,27 @@ if(TARGET laplace_test_transformed_unit)
 endif()
 target_link_libraries(test_c_transformed_law PRIVATE $<$<BOOL:${UNIX}>:m>)
 
+# the check of a law that a user wrote, in a process of its own: a right law, one with a wrong derivative of order 3, one
+# whose derivative ends the process, one whose derivative never returns
+set(law_checks ${CMAKE_CURRENT_SOURCE_DIR}/../model/law_checks)
+add_executable(check_law_program ${law_checks}/check_program.c)
+set_target_properties(check_law_program PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+target_link_libraries(check_law_program PRIVATE laplace_c)
+set(step "step: the derivatives of order 3 of the log-density in the parameters")
+function(add_check_of_law kind result expected limit)
+  laplace_add_law_plugin(test_written_${kind} ${law_checks}/written_law.cpp)
+  target_compile_definitions(test_written_${kind} PRIVATE LAPLACE_CHECK_LAWS ${ARGN})
+  set_target_properties(test_written_${kind} PROPERTIES LIBRARY_OUTPUT_DIRECTORY ${LAPLACE_TEST_PLUGIN_DIR})
+  add_dependencies(check_law_program test_written_${kind})
+  add_test(NAME laplace_test_law_check_${kind} COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:check_law_program>
+    -DLIBRARY=$<TARGET_FILE:test_written_${kind}> -DRESULT=${result} "-DEXPECT=${expected}" -DLIMIT=${limit}
+    -P ${law_checks}/check_process.cmake)
+endfunction()
+add_check_of_law(right 0 "passed: the density.*passed: the first derivatives of the mean and the variance" 100)
+add_check_of_law(wrong 1 "${step} / (.* / )?code: 120.*`waiting_time`.*`mu`, `mu`, `mu`" 100 LAPLACE_TEST_WRONG)
+add_check_of_law(ends 3 "${step} / $" 100 LAPLACE_TEST_ENDS)
+add_check_of_law(endless timeout "${step} / $" 20 LAPLACE_TEST_ENDLESS)
+
 # a process that has started the library always ends, and with its own code
 add_test(NAME laplace_test_c_exit COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:test_c_start>
   -P ${CMAKE_CURRENT_SOURCE_DIR}/check_exit.cmake)

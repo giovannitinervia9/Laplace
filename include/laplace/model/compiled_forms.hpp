@@ -6,6 +6,7 @@
 
 #include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -21,6 +22,8 @@ struct row_model_spec;
 }  // namespace laplace::engine
 
 namespace laplace::model {
+
+class checkable_law;  // check_law.hpp
 
 /// \ingroup model_compiled_forms
 /// \brief What wraps a law in one compiled type.
@@ -93,6 +96,8 @@ struct distrib_compiled_form {
   /// The instance that `unit_operations` reads, from a description and the dimension of the response. The constant bounds
   /// that go in the window of a windowed form are not in it. Empty when `unit_operations` is null.
   std::function<engine::row_distrib_instance(const distrib_description&, int)> unit_instance{};
+  /// The law inside the wrappers, for check_law(); null unless the unit was compiled with `LAPLACE_CHECK_LAWS`.
+  std::shared_ptr<const checkable_law> check{};
   /// \brief Whether two are the same, the functions left out.
   bool operator==(const distrib_compiled_form& o) const {
     return form == o.form && capabilities == o.capabilities && operations == o.operations && devices == o.devices &&

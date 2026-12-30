@@ -84,6 +84,7 @@ int main(void) {
       {114, "invalid_formula"},
       {118, "invalid_text"},
       {119, "invalid_file"},
+      {120, "law_check_failed"},
       {201, "out_of_memory"},
       {202, "invalid_argument"},
       {203, "not_started"},

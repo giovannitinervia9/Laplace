@@ -23,6 +23,9 @@
 #include <laplace/engine/unit_law_operations.hpp>
 #include <laplace/model/distrib_catalogue.hpp>
 #include <laplace/model/make_catalogue_entry.hpp>
+#ifdef LAPLACE_CHECK_LAWS
+#include <laplace/model/check_law.hpp>
+#endif
 #include <laplace/pdmat/unit_diagonal_scaled.hpp>
 #include <laplace/pdmat/unstructured.hpp>
 
@@ -266,6 +269,10 @@ bool enter_law_form(const std::string& name) {
   f.unit_instance = [](const distrib_description& law, int dimension) {
     return engine::make_row_distrib_instance(detail_register::form_of<unit_law>::instance(law, dimension));
   };
+#ifdef LAPLACE_CHECK_LAWS
+  using inner = typename read::law;
+  f.check = std::make_shared<checkable_law_of<inner>>(detail_register::form_of<inner>::instance({}, 2));
+#endif
   using component = typename detail_register::one_component<T>::type;
   if constexpr (!std::is_void_v<component>) {
     if constexpr (engine::detail_inner_start::distrib_declares_start<typename read::law>)
@@ -300,6 +307,9 @@ bool enter_law(const std::string& name, const T& law = detail_register::inner_la
   if constexpr (!distrib::distrib_is_censored<T>() && !distrib::detail_truncated::is_unit_truncated<T>::value) {
     f.unit_operations = &engine::unit_law_operations_on<T>();
     f.unit_instance = [law](const distrib_description&, int) { return engine::make_row_distrib_instance(law); };
+#ifdef LAPLACE_CHECK_LAWS
+    f.check = std::make_shared<checkable_law_of<T>>(law);
+#endif
   }
   distrib_catalogue().add_form(name, std::move(f));
   return true;

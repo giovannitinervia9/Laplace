@@ -109,6 +109,8 @@ if (laplace_load_laws("build/laplace_laws.dll", NULL)) printf("%s\n", laplace_la
 
 The two libraries must come from the same version of Laplace, the same compiler and the same Kokkos; another library is refused with `LAPLACE_INCOMPATIBLE_LIBRARY`, and the text of the error says what differs. After the load the table `forms` of laplace_catalogue() has the new forms too. Loading a library runs its code, so load only files that you trust.
 
+For a law that a user wrote, laplace_check_law_library() loads a library compiled with `-DLAPLACE_CHECK_LAWS` and compares the functions of each of its laws with one another. It takes a \ref laplace_law_check_function callback, called with the name of each check before it is made, and returns a table `checks` with the columns `law`, `check`, `passed` (0 when a check could not be made) and `reason`. At the first disagreement it returns `LAPLACE_LAW_CHECK_FAILED` with the values and the two numbers in laplace_last_error(); a library compiled without the checks, or loaded before, is refused with `LAPLACE_NOT_APPLICABLE`. Because a wrong law can end the process or never return, call it in a process of its own.
+
 Two functions need no start and run nothing of the library. laplace_read_law_library() tells how a library was built, which forms it holds, and whether laplace_load_laws() would accept its build. laplace_law_unit_source() gives the C++ source file of a unit, which the compiler and the kit described in \ref model_law_plugins make into a library without the source of Laplace.
 
 ## Check and fit

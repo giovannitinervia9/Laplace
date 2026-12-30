@@ -12,6 +12,7 @@
 
 #include <Kokkos_Core.hpp>
 
+#include <set>
 #include <utility>
 
 namespace laplace::model {
@@ -122,6 +123,29 @@ loaded_law_plugin load_law_plugin(const std::filesystem::path& file) {
   catalogue.add_all(own);
   open_plugins().push_back({library, answer, threads});
   return answer;
+}
+
+std::vector<law_check_row> check_law_library(const std::filesystem::path& file, const law_check_step& step) {
+  std::set<const checkable_law*> known;  // those of other libraries
+  const auto each_check = [](const auto& use) {
+    for (const std::string& name : distrib_catalogue().names())
+      for (const distrib_compiled_form& form : distrib_catalogue().entry(name).forms)
+        if (form.check && use(name, *form.check)) break;  // one check for each name
+  };
+  each_check([&](const std::string&, const checkable_law& law) { return known.insert(&law), false; });
+  const loaded_law_plugin loaded = load_law_plugin(file);
+  std::vector<law_check_row> rows;
+  each_check([&](const std::string& name, const checkable_law& law) {
+    if (known.contains(&law)) return false;
+    const std::vector<law_check_row> of_law = check_law(name, law, step);
+    rows.insert(rows.end(), of_law.begin(), of_law.end());
+    return true;
+  });
+  if (rows.empty())
+    throw model_error(model_error_code::not_applicable, {},
+                      path_text(loaded.file) + " has no law to check: it was compiled without the checks, or it was loaded before",
+                      "Compile it with the macro LAPLACE_CHECK_LAWS and check it in a new process");
+  return rows;
 }
 
 }  // namespace laplace::model

@@ -60,6 +60,7 @@ const char* name_of(model::model_error_code c) noexcept {
     LAPLACE_C_CODE(LAPLACE_INCOMPATIBLE_LIBRARY, incompatible_library);
     LAPLACE_C_CODE(LAPLACE_INVALID_TEXT, invalid_text);
     LAPLACE_C_CODE(LAPLACE_INVALID_FILE, invalid_file);
+    LAPLACE_C_CODE(LAPLACE_LAW_CHECK_FAILED, law_check_failed);
   }
 #undef LAPLACE_C_CODE
   return "";

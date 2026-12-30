@@ -50,7 +50,8 @@ enum class model_error_code : int {
   library_not_loaded = 116,       ///< A file is not a library of compiled laws, or the system does not load it.
   incompatible_library = 117,     ///< A library of compiled laws was built otherwise than the program.
   invalid_text = 118,             ///< The text of a description, or of the options of a fit, is not of the known form.
-  invalid_file = 119              ///< A file or its bytes are not a fitted model, or the file cannot be read or written.
+  invalid_file = 119,             ///< A file or its bytes are not a fitted model, or the file cannot be read or written.
+  law_check_failed = 120          ///< Two functions of a law that a user wrote disagree.
 };
 
 /**

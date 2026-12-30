@@ -57,6 +57,39 @@ for (const std::string& form : plugin.entered) std::puts(form.c_str());
 - A library that was entered stays loaded until the program ends. Loading its file again gives the first answer.
 - A library that is refused is given back to the system.
 
+## Checking a law that you wrote
+
+A law written by hand is many functions that must agree. \ref laplace::model::check_law_library "check_law_library(file, step)" loads the library as \ref laplace::model::load_law_plugin "load_law_plugin()" does and compares the functions of each of its laws with one another. The source is compiled with `LAPLACE_CHECK_LAWS` defined (`-DLAPLACE_CHECK_LAWS`); a library compiled without it is refused with the code `not_applicable`. A fit needs no such library: compile the law again without it if the size matters.
+
+\code{.cpp}
+const auto rows = lm::check_law_library("build/my_law.dll", [](const std::string& check) {
+  std::printf("checking %s\n", check.c_str());
+});
+for (const lm::law_check_row& row : rows)
+  std::printf("%s: %s\n", row.check.c_str(), row.passed ? "agrees" : row.reason.c_str());
+\endcode
+
+| What is checked | Against what |
+|---|---|
+| density or probabilities | their integral or sum is 1 |
+| derivatives of the log-density of each order, 1 to 6, in the parameters, and in the response too | central differences of the order below |
+| expected information | the expectation of the products of the first derivatives |
+| derivatives of the expected information | central differences |
+| cumulative function and its complement | the integral of the density between the values |
+| derivatives of the cumulative function and its complement | central differences |
+| quantiles | the cumulative function at the quantile |
+| mean and variance | integrals |
+| first derivatives of the cumulative function, of the quantiles, and of the mean and variance | central differences |
+| draws | 20000 draws at each point against the cumulative function |
+
+The parameters take \f$2P + 3\f$ points inside the declared domains, where \f$P\f$ is the number of parameters, and the response up to six values around the centre of the law. The ends of the domains are not visited: a law that loses accuracy there is not caught.
+
+A function that the law does not declare, and that Laplace computes from the density, gives a row with `passed` false and the reason. A check may also be passed with a `reason`, which says what the differences or an integral could not decide at some values. A check that fails throws \ref laplace::model::model_error "model_error" with the code `law_check_failed`; the message names the law, the check, the parameters, the response and the two numbers. For the derivatives it also gives the difference that is allowed.
+
+For a law of several numbers, the checks cover the density of two numbers on the whole plane, and the derivatives of order 1 and 2, of order 3 along one direction and of order 4 along two, each against central differences of the order below. Its draws are not checked.
+
+A law with a mistake can end the process or never return. Run the check in a process of its own, with a limit of time; `step` receives the name of each check before it is made, so the last name says where it stopped.
+
 ## Reading a library without loading it
 
 \ref laplace::model::read_law_library "read_law_library()" reads the build description and the compiled forms of a library from its bytes, without loading it or running any of its code. Kokkos need not be running, and a library built for another program returns a description rather than throwing.
