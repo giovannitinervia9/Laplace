@@ -221,6 +221,7 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_window_form_betabinom.cpp
   distrib/test_window_form_negbin.cpp
   distrib/test_window_form_pig.cpp
+  distrib/test_window_form_powerexp.cpp
   distrib/test_censored_negbin2_window_mass.cpp
   distrib/test_censored_truncated_negbin2.cpp
   distrib/test_censored_truncated_negbin2_order2.cpp
@@ -243,6 +244,7 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_mcp_scad_info.cpp
   distrib/test_mcp_scad_tails.cpp
   distrib/test_powerexp.cpp
+  distrib/test_powerexp_cdf.cpp
   distrib/test_mvgaussian.cpp
   distrib/test_mvgaussian_s0.cpp
   distrib/test_mvgaussian_s1.cpp
@@ -463,6 +465,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_censored_weibull_fit.cpp
   engine/test_censored_weibull_criterion.cpp
   engine/test_censored_gauss_fit.cpp
+  engine/test_censored_powerexp_fit.cpp
   engine/test_censored_gauss_criterion.cpp
   engine/test_censored_poisson_fit.cpp
   engine/test_censored_poisson_criterion.cpp

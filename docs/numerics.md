@@ -25918,7 +25918,7 @@ With an open window the errors are 0 for every law. The starting values are equa
 
 A limit exactly at the corner of `laplace1` or `laplace2` is left out: the derivatives in the location differ on its two sides, and the two forms are on different sides of it.
 
-**What is left out.** `powerexp`: the derivatives of its distribution function in `mu` are not available (the quadrature returns NaN for a parameter that moves a point where the density has a corner), so a truncated `powerexp` has no gradient in either form. `vonmises` has no window.
+**What is left out.** `vonmises` has no window. `powerexp` has its comparison in "The derivatives of log F of the power exponential law".
 
 **Not measured.** The card.
 ## Outer passes of gas_pq and gas_joint with coefficients read from values (2026-12-30)
@@ -26073,3 +26073,42 @@ The 12 fits that do not converge did not converge before either: when the consta
 **The other numbers** are those of the fit without the rows of the level of zeros: estimates and standard errors within 1e-5 for a Poisson response, and within 1e-4 and 1e-3 with a random effect (tests/model/test_fit_infinite.cpp). When level 1 has only zeros, the means of the others read the constant and an effect that both go to infinity. In the fits of the table the variance of such a sum was between 2.2e-8 and 1.1e-7 of the sum of the two variances with the coefficients on the criterion, and between 1.9e-15 and 9.0e-11 with integrated ones; for the mean of level 1 it was all of it. Below 1e-4 the mean keeps its standard error, within 1e-3 of that of the smaller fit in the tests. Below 1e-13 the difference has no correct digits and there is no standard error: 61 of the 561 means with integrated coefficients.
 
 **Time**, one thread, the best of 5: with a variable that separates the response the two steps take 2.1 to 2.7 per cent of the fit, for 1000 to 1000000 rows; for a Poisson response with ten explanatory variables 0.5 per cent or less.
+
+## The derivatives of log F of the power exponential law (2026-12-30)
+
+**What.** `powerexp_distrib` has the derivatives of `log F` and `log(1 - F)` in `(mu, sigma, p)` in closed form, orders 1 to 6: `log_cdf_dk()`, `log_ccdf_dk()`. Before, the general route by quadrature answered for them. It returns NaN for a parameter that moves a point where the density has a kink, so every component with a derivative in `mu` was NaN, at every point and for every `p`: 1 of 3 at order 1, 15 of 21 at order 5. A model with limits or censored observations had no gradient, and its fit stopped at the starting value. Among the 34 laws whose `log F` was scanned at orders 1 to 5, only the penalty laws `mcp` and `scad` have the same gap; they take no limits.
+
+**How.** With `t = |z|^p`, for `t >= 0.5` the logarithm of the smaller tail, `Q(1/p, t)/2`, is composed by the chain rule from the partial derivatives of `log Q` in its two arguments; the other side follows from `1 - S`. For `t < 0.5` the components with a derivative in `mu` or `sigma` are made of those of the log-density, and those in `p` alone come from the power series of the integral of the density from `mu`. At `y = mu` the limits are returned, some of them infinite from order 3 on, as in the log-density.
+
+**The threshold.** Largest error over the orders 1 to 6, in units of 2.2e-16 of the largest component of its order at the point (76 points, `p` from 0.4 to 7.5, both sides, `|y - mu|` from 0.03 to 7 standard deviations):
+
+| `t` where the routes meet | `p = 0.75` | `p = 1` | `p = 1` against `laplace1` | `p = 2` against `gaussian1` |
+| --- | --- | --- | --- | --- |
+| 0.25 | 110 | 241 | 5150 | 196 |
+| **0.5** | 110 | 241 | 18 | 196 |
+| 1 | 884 | 241 | 18 | 56 |
+| 1.5 | 884 | 1440 | 18 | 56 |
+
+The density's route loses digits as `t` grows, the other one as `t` decreases.
+
+**Errors with 0.5**, the same unit, the same for the two sides:
+
+| `p` | order 1 | 2 | 3 | 4 | 5 | 6 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0.4 | 19 | 76 | 193 | 722 | 870 | 477 |
+| 0.75 | 12 | 26 | 21 | 61 | 91 | 110 |
+| 1 | 10 | 11 | 10 | 28 | 87 | 241 |
+| 1.5 | 20 | 18 | 21 | 17 | 11 | 19 |
+| 2 | 58 | 58 | 59 | 59 | 61 | 61 |
+| 3 | 186 | 182 | 180 | 177 | 174 | 171 |
+| 7.5 | 12 | 12 | 12 | 11 | 11 | 11 |
+
+At `p = 2` and `p = 3` the error is that of `exp(-t)` where `t` is large and `log F` is close to 0. At `p = 0.4` it is in the derivatives of `log Q` in its first argument.
+
+**References.** `tools/reference/distrib_powerexp_cdf.py`: `F` by mpmath's incomplete gamma function, checked at every point against the quadrature of the density to 1e-25, and forward differences at 230 and 250 digits with steps 1e-30 and 1e-33, which agree to 1e-22 for all 6300 rows.
+
+**A window in every row** (`test_window_form_powerexp.cpp`, as for the other laws): at most 2.9 units up to order 4 and 18 at order 5; 0 with an open window. Five rows with `y` or a limit at `mu` are left out, where derivatives are infinite.
+
+**A fit** (`test_censored_powerexp_fit.cpp`): 600 rows, observed exactly, censored on the right, on the left and in intervals, with and without a window in each row. The value agrees with a log-likelihood written in the test within 1.1e-15 relative, the gradient with its differences within 4e-11 and the curvature within 1.3e-11 of the largest entry; the fit ends in 6 and 4 iterations, where the differences of that log-likelihood are below 3e-6. The derivatives are compared at `p = 4.5`: for a smaller `p` the differences meet the kink of the density.
+
+**Not measured.** The card; the time.

@@ -12,6 +12,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -223,9 +224,11 @@ void window_form_kernel(int n, const table& in, const table& w, const table& r, 
       });
 }
 
+// at_kink: how many rows of each class have y or a bound where a derivative of the law is infinite; they are left out.
 template <class D>
 void compare_window_form(const char* name, const std::vector<std::vector<double>>& thetas,
-                         const double (&bound)[3][6], double field = 0.0) {
+                         const double (&bound)[3][6], double field = 0.0,
+                         const std::array<int, 3>& at_kink = {}) {
   constexpr int P = D::n_params;
   constexpr int Q = ld::distrib_n_data<D>();
   using flat = ld::detail_atom_mixture::flat_tensors<P, 5>;
@@ -336,7 +339,7 @@ void compare_window_form(const char* name, const std::vector<std::vector<double>
 
   for (int cls = 0; cls < 3; ++cls) {
     INFO("law = " << std::string(name) << ", class = " << std::string(class_name[cls]));
-    CHECK(not_finite_reference[cls] == 0);
+    CHECK(not_finite_reference[cls] == at_kink[cls]);
     CHECK(not_finite_form[cls] == 0);
     for (int K = 0; K < 6; ++K) {
       INFO("K = " << K);

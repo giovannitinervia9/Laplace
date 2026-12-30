@@ -119,11 +119,15 @@
 //   F(y) = 1/2 + sgn(z) P(1/p, t) / 2,
 //
 // so the far tail is half the upper regularized function and no side is formed as a difference. The
-// quantile inverts the same relation (gamma_p_inv, gamma_q_inv). The derivative TENSORS of log F
-// and log(1 - F) in the parameters are not supplied: they would need the derivatives of P(1/p, t)
-// in its shape mixed with those in t, and incomplete_gamma_deriv.hpp carries the shape derivatives
-// to order five, one short of the six the three parameters need. The generic quadrature route
-// (generic_cdf.hpp) answers for them.
+// quantile inverts the same relation (gamma_p_inv, gamma_q_inv). The parameter derivatives of log F
+// and log(1 - F) up to order 6 are closed by two routes split at t = 0.5: for t >= 0.5, the mixed
+// partials of log Q(1/p, t) in (a, x) are composed through w = log t and the inner maps
+// (mu, sigma, p) -> (1/p, w), and the larger side converts log-derivatives to ratios, scales by
+// -S / G and converts back; for t < 0.5, the ratios (d G)/G are built from the density ratios
+// (d f)/f up to order K - 1 (for mu and sigma) and a convergent power series for the half-integral
+// (for pure p), then converted to derivatives of log G. At y = mu, odd derivatives in mu of f count
+// as 0 (the mean of the two sides), even ones are finite or infinite according to p, and pure sigma
+// and p derivatives of G vanish; when t overflows, the small side returns NaN and the large side 0.
 //
 // THE EXPECTED INFORMATION is closed. With a = 1/p and q = |z|^p, which is Gamma(a, 1) under the
 // law, the scores in the natural parametrization (mu, s, p) are (p/s)|z|^(p-1) sgn(z), (p q - 1)/s
@@ -150,6 +154,7 @@
 
 #include <laplace/core/config.hpp>
 #include <laplace/distrib/core.hpp>
+#include <laplace/distrib/detail/gamma_cdf.hpp>
 #include <laplace/distrib/detail/power_prox.hpp>
 #include <laplace/math/elementary.hpp>
 #include <laplace/math/faa_di_bruno.hpp>
@@ -430,6 +435,309 @@ LAPLACE_HD void factorial_table(double p, int step, double* T) {
 // the multinomial coefficient c! / (i! j! k!), i + j + k = c <= 6, exact in a double
 LAPLACE_HD_FORCEINLINE double multinomial(int c, int i, int j, int k) {
   return fact(c) / (fact(i) * fact(j) * fact(k));
+}
+
+// All the tensors of orders 0 to 6 in one array: order k begins at k(k+1)(k+2)/6, and within it the component
+// (a, b, c) is at m(m+1)/2 + c with m = b + c, which is pos3(a, b, c).
+LAPLACE_HD_FORCEINLINE constexpr int flat3(int a, int b, int c) {
+  const int k = a + b + c, m = b + c;
+  return k * (k + 1) * (k + 2) / 6 + m * (m + 1) / 2 + c;
+}
+LAPLACE_HD_FORCEINLINE constexpr int flat3_count(int K) { return (K + 1) * (K + 2) * (K + 3) / 6; }
+LAPLACE_HD_FORCEINLINE constexpr double choose(int n, int k) { return fact(n) / (fact(k) * fact(n - k)); }
+// 0 times an infinite limit counts as 0: at the location the vanishing factor is of higher order
+LAPLACE_HD_FORCEINLINE double limit_product(double x, double y) { return x == 0.0 || y == 0.0 ? 0.0 : x * y; }
+
+// From u[flat3] = derivatives of log G (orders 1..K), builds R[flat3] = (derivative of G)/G (orders 0..K).
+template <int K>
+LAPLACE_HD void ratios_from_logs(const double* u, double* R) {
+  R[0] = 1.0;
+  for (int n = 1; n <= K; ++n) {
+    for (int b = 0; b <= n; ++b) {
+      for (int c = 0; b + c <= n; ++c) {
+        const int a = n - b - c;
+        const int ea = a > 0 ? 1 : 0;
+        const int eb = (a == 0 && b > 0) ? 1 : 0;
+        const int ec = (a == 0 && b == 0) ? 1 : 0;
+        const int a0 = a - ea, b0 = b - eb, c0 = c - ec;
+        double s = 0.0;
+        for (int i = 0; i <= a0; ++i) {
+          const double ci = choose(a0, i);
+          for (int j = 0; j <= b0; ++j) {
+            const double cij = ci * choose(b0, j);
+            for (int k = 0; k <= c0; ++k) {
+              s += cij * choose(c0, k) *
+                   limit_product(u[flat3(i + ea, j + eb, k + ec)], R[flat3(a0 - i, b0 - j, c0 - k)]);
+            }
+          }
+        }
+        R[flat3(a, b, c)] = s;
+      }
+    }
+  }
+}
+
+// Inverse of ratios_from_logs: from R[flat3] = (derivative of G)/G, builds u[flat3] = derivatives of log G.
+template <int K>
+LAPLACE_HD void logs_from_ratios(const double* R, double* u) {
+  u[0] = 0.0;
+  for (int n = 1; n <= K; ++n) {
+    for (int b = 0; b <= n; ++b) {
+      for (int c = 0; b + c <= n; ++c) {
+        const int a = n - b - c;
+        const int idx = flat3(a, b, c);
+        if (Kokkos::isinf(R[idx])) {
+          u[idx] = R[idx];
+          continue;
+        }
+        const int ea = a > 0 ? 1 : 0;
+        const int eb = (a == 0 && b > 0) ? 1 : 0;
+        const int ec = (a == 0 && b == 0) ? 1 : 0;
+        const int a0 = a - ea, b0 = b - eb, c0 = c - ec;
+        double s = 0.0;
+        for (int i = 0; i <= a0; ++i) {
+          const double ci = choose(a0, i);
+          for (int j = 0; j <= b0; ++j) {
+            const double cij = ci * choose(b0, j);
+            for (int k = 0; k <= c0; ++k) {
+              if (i == a0 && j == b0 && k == c0) continue;
+              s += cij * choose(c0, k) *
+                   limit_product(u[flat3(i + ea, j + eb, k + ec)], R[flat3(a0 - i, b0 - j, c0 - k)]);
+            }
+          }
+        }
+        u[idx] = R[idx] - s;
+      }
+    }
+  }
+}
+
+// E[m], m = 0..K: m-th derivative in p at fixed L of exp(g(p)) sum_{n>=0} (-1)^n t^n / (n! (p n + 1)),
+// used for t < 0.5 and r != 0. A and B are the arrays returned by shape_derivs<K>.
+template <int K>
+LAPLACE_HD void half_integral_shape(double p, double L, double logc, const double* A, const double* B, double* E) {
+  double w[K + 1];
+  w[0] = 0.0;
+  if constexpr (K >= 1) w[1] = L + A[1];
+  for (int m = 2; m <= K; ++m) w[m] = A[m];
+  const double T = math::exp(p * (L - logc));
+  double s[K + 1] = {};
+  double Tn = 1.0;
+  for (int n = 0; n <= 32; ++n) {
+    if (n > 0) Tn *= T / double(n);
+    double X[K + 1];
+    X[0] = 1.0;
+    for (int m = 1; m <= K; ++m) {
+      double acc = 0.0;
+      for (int i = 0; i < m; ++i) acc += choose(m - 1, i) * (double(n) * w[i + 1]) * X[m - 1 - i];
+      X[m] = acc;
+    }
+    const double inv_d = 1.0 / (p * double(n) + 1.0);
+    double V[K + 1];
+    double term = inv_d;
+    V[0] = term;
+    for (int m = 1; m <= K; ++m) {
+      term *= -double(m) * double(n) * inv_d;
+      V[m] = term;
+    }
+    const double sn = sign_of_power(n) * Tn;
+    for (int m = 0; m <= K; ++m) {
+      double acc = 0.0;
+      for (int i = 0; i <= m; ++i) acc += choose(m, i) * X[i] * V[m - i];
+      s[m] += sn * acc;
+    }
+    if (n >= 4) {
+      const double dn = double(n);
+      const double dn3 = dn * dn * dn;
+      if (Tn * dn3 * dn3 < 1e-20) break;
+    }
+  }
+  double Y[K + 1];
+  Y[0] = 1.0;
+  for (int m = 1; m <= K; ++m) {
+    double acc = 0.0;
+    for (int i = 0; i < m; ++i) acc += choose(m - 1, i) * B[i + 1] * Y[m - 1 - i];
+    Y[m] = acc;
+  }
+  const double eB = math::exp(B[0]);
+  for (int m = 0; m <= K; ++m) Y[m] *= eB;
+  for (int m = 0; m <= K; ++m) {
+    double acc = 0.0;
+    for (int i = 0; i <= m; ++i) acc += choose(m, i) * Y[i] * s[m - i];
+    E[m] = acc;
+  }
+}
+
+// Overwrites the entries with a > 0 of R[flat3] with the limits of (derivative of f)/f at r = 0, orders up to K.
+template <int K>
+LAPLACE_HD void density_ratios_at_location(double p, double sigma, double A0, double* R) {
+  for (int n = 1; n <= K; ++n) {
+    for (int a = 1; a <= n; ++a) {
+      for (int b = 0; a + b <= n; ++b) {
+        const int c = n - a - b;
+        if (a % 2 != 0) {
+          R[flat3(a, b, c)] = 0.0;
+          continue;
+        }
+        double v = 0.0;
+        for (int j = 1; double(j) * p <= double(a); ++j) {
+          const double q = double(j) * p;
+          const double sj = sign_of_power(j);
+          if (q == double(a) && c == 0) {
+            double prod = 1.0;
+            for (int m = 1; m <= b; ++m) prod *= double(a + m);
+            double isk = 1.0;
+            for (int m = 0; m < a + b; ++m) isk /= sigma;
+            v += sj / fact(j) * fact(a) * math::exp(double(j) * A0) * sign_of_power(b) * prod * isk;
+          } else {
+            double T[7 * 7];
+            factorial_table<6>(q, -1, T);
+            int i_found = -1;
+            for (int i = 0; i <= c; ++i) {
+              if (T[a * 7 + i] != 0.0) {
+                i_found = i;
+                break;
+              }
+            }
+            if (i_found >= 0) {
+              const double sgn_d = T[a * 7 + i_found] > 0.0 ? 1.0 : -1.0;
+              v = sj * sign_of_power(b) * sign_of_power(c - i_found) * sgn_d * distrib_infinity;
+              break;
+            }
+          }
+        }
+        R[flat3(a, b, c)] = v;
+      }
+    }
+  }
+}
+
+LAPLACE_HD_FORCEINLINE constexpr int st_size(int K) {
+  int total = 0;
+  for (int n = 0; n <= K; ++n)
+    total += ((n + 1) * (n + 2) / 2) * ((K - n + 1) * (K - n + 2) / 2);
+  return total;
+}
+
+LAPLACE_HD_FORCEINLINE int st_idx(const int* block_off, const int* stride,
+                                  int a, int b, int c, int i, int j) {
+  const int n = a + b + c, m = b + c, s = i + j;
+  return block_off[n] + (m * (m + 1) / 2 + c) * stride[n] + s * (s + 1) / 2 + j;
+}
+
+// u[flat3], orders 1..K, of log Q(1/p, t) in (mu, sigma, p), for t >= 0.5.
+template <int K>
+LAPLACE_HD void log_tail_derivatives(double r, double sigma, double p, double L, double t,
+                                     const double* A, double* u) {
+  double Q_[K + 1][K + 1] = {};
+  const double a_arg = 1.0 / p;
+  {
+    double v[K + 1];
+    detail_gamma_cdf::mixed_order<1>(false, a_arg, t, v);
+    for (int j = 0; j <= 1; ++j) Q_[1 - j][j] = v[j];
+    if constexpr (K >= 2) {
+      detail_gamma_cdf::mixed_order<2>(false, a_arg, t, v);
+      for (int j = 0; j <= 2; ++j) Q_[2 - j][j] = v[j];
+    }
+    if constexpr (K >= 3) {
+      detail_gamma_cdf::mixed_order<3>(false, a_arg, t, v);
+      for (int j = 0; j <= 3; ++j) Q_[3 - j][j] = v[j];
+    }
+    if constexpr (K >= 4) {
+      detail_gamma_cdf::mixed_order<4>(false, a_arg, t, v);
+      for (int j = 0; j <= 4; ++j) Q_[4 - j][j] = v[j];
+    }
+    if constexpr (K >= 5) {
+      detail_gamma_cdf::mixed_order<5>(false, a_arg, t, v);
+      for (int j = 0; j <= 5; ++j) Q_[5 - j][j] = v[j];
+    }
+    if constexpr (K >= 6) {
+      detail_gamma_cdf::mixed_order<6>(false, a_arg, t, v);
+      for (int j = 0; j <= 6; ++j) Q_[6 - j][j] = v[j];
+    }
+  }
+  double g[7];
+  g[0] = 0.0;
+  for (int m = 1; m <= 6; ++m) g[m] = t;
+
+  int block_off[K + 1], stride[K + 1];
+  int total = 0;
+  for (int n = 0; n <= K; ++n) {
+    block_off[n] = total;
+    stride[n] = (K - n + 1) * (K - n + 2) / 2;
+    total += ((n + 1) * (n + 2) / 2) * stride[n];
+  }
+  double St[st_size(K)];
+  St[0] = 0.0;
+  for (int s = 1; s <= K; ++s) {
+    for (int j = 0; j <= s; ++j) {
+      const int i = s - j;
+      double val = 0.0;
+      if (j == 0) {
+        val = Q_[i][0];
+      } else {
+        for (int q = 1; q <= j; ++q) val += detail_gamma_cdf::bell0(j, q, g) * Q_[i][q];
+      }
+      St[s * (s + 1) / 2 + j] = val;
+    }
+  }
+
+  double da[K + 1], wp[K + 1], wm[K + 1], ws[K + 1];
+  {
+    double pw_p = a_arg * a_arg;
+    const double ir = 1.0 / r, isg = 1.0 / sigma;
+    double pw_r = ir, pw_s = isg;
+    for (int m = 1; m <= K; ++m, pw_p *= a_arg, pw_r *= ir, pw_s *= isg) {
+      da[m] = sign_of_power(m) * fact(m) * pw_p;
+      wp[m] = (m == 1) ? L + A[1] : A[m];
+      wm[m] = -fact(m - 1) * pw_r;
+      ws[m] = sign_of_power(m) * fact(m - 1) * pw_s;
+    }
+  }
+
+  for (int n = 1; n <= K; ++n) {
+    for (int b = 0; b <= n; ++b) {
+      for (int c = 0; b + c <= n; ++c) {
+        const int a = n - b - c;
+        for (int s = 0; s <= K - n; ++s) {
+          for (int j = 0; j <= s; ++j) {
+            const int i = s - j;
+            double acc = 0.0;
+            if (a > 0) {
+              for (int k = 1; k <= a; ++k) {
+                double inner = p * St[st_idx(block_off, stride, a - k, b, c, i, j + 1)];
+                if (c > 0) inner += double(c) * St[st_idx(block_off, stride, a - k, b, c - 1, i, j + 1)];
+                acc += choose(a - 1, k - 1) * wm[k] * inner;
+              }
+            } else if (b > 0) {
+              for (int k = 1; k <= b; ++k) {
+                double inner = p * St[st_idx(block_off, stride, 0, b - k, c, i, j + 1)];
+                if (c > 0) inner += double(c) * St[st_idx(block_off, stride, 0, b - k, c - 1, i, j + 1)];
+                acc += choose(b - 1, k - 1) * ws[k] * inner;
+              }
+            } else {
+              for (int m = 1; m <= c; ++m) {
+                acc += choose(c - 1, m - 1) *
+                       (da[m] * St[st_idx(block_off, stride, 0, 0, c - m, i + 1, j)] +
+                        wp[m] * St[st_idx(block_off, stride, 0, 0, c - m, i, j + 1)]);
+              }
+            }
+            St[st_idx(block_off, stride, a, b, c, i, j)] = acc;
+          }
+        }
+      }
+    }
+  }
+
+  u[0] = 0.0;
+  for (int n = 1; n <= K; ++n) {
+    for (int b = 0; b <= n; ++b) {
+      for (int c = 0; b + c <= n; ++c) {
+        const int a = n - b - c;
+        u[flat3(a, b, c)] = St[st_idx(block_off, stride, a, b, c, 0, 0)];
+      }
+    }
+  }
 }
 
 }  // namespace detail_powerexp
@@ -736,6 +1044,188 @@ struct powerexp_distrib {
     if (y > mu) return -0.69314718055994530942 + math::log_gamma_q(1.0 / p, t);
     return -0.69314718055994530942 + Kokkos::log1p(math::gamma_p(1.0 / p, t));
   }
+
+  /**
+   * \ingroup distrib_powerexp
+   * \brief Evaluate order-\f$K\f$ parameter derivatives of \f$\log F(y)\f$ (\c upper false) or
+   *        \f$\log(1 - F(y))\f$ (\c upper true) in \f$(\mu, \sigma, p)\f$.
+   *
+   * At \f$y = \mu\f$, an odd number of derivatives in \f$\mu\f$ of \f$f\f$ counts as 0, the mean
+   * of the two sides; an even number is finite or infinite according to \f$p\f$.
+   * \tparam K Derivative order (\f$1 \le K \le 6\f$).
+   * \param y Observation point \f$y \in (-\infty, \infty)\f$.
+   * \param upper If \c true, differentiate \f$\log(1 - F(y))\f$; otherwise \f$\log F(y)\f$.
+   * \return Packed symmetric tensor \c sym_tensor<3, K> of derivatives.
+   * \see log_cdf_dk, log_ccdf_dk
+   */
+  template <int K>
+  LAPLACE_HD sym_tensor<3, K> log_cdf_side_dk(double y, bool upper) const {
+    double A[K + 1], B[K + 1], logc;
+    detail_powerexp::shape_derivs<K>(p, A, B, logc);
+    const double r = y - mu;
+    const double az = Kokkos::fabs(r) / sigma;
+    const double L = az == 0.0 ? -distrib_infinity : math::log(az);
+    const double t = az == 0.0 ? 0.0 : math::exp(p * (L - logc));
+    const bool small = upper ? (r > 0.0) : (r < 0.0);
+
+    sym_tensor<3, K> out;
+    if (Kokkos::isinf(t)) {
+      const double fill = small ? math::detail::quiet_nan() : 0.0;
+      for (int i = 0; i < sym_tensor<3, K>::size; ++i) out[i] = fill;
+      return out;
+    }
+
+    constexpr int NF = detail_powerexp::flat3_count(K);
+    double u[NF];
+    if (t >= 0.5) {
+      detail_powerexp::log_tail_derivatives<K>(r, sigma, p, L, t, A, u);
+      if (!small) {
+        double R[NF];
+        detail_powerexp::ratios_from_logs<K>(u, R);
+        const double logG = upper ? log_ccdf(y) : log_cdf(y);
+        const double fac = -math::exp(-0.69314718055994530942 + math::log_gamma_q(1.0 / p, t) - logG);
+        for (int idx = 1; idx < NF; ++idx) R[idx] *= fac;
+        detail_powerexp::logs_from_ratios<K>(R, u);
+      }
+      const int off = K * (K + 1) * (K + 2) / 6;
+      for (int i = 0; i < sym_tensor<3, K>::size; ++i) out[i] = u[off + i];
+      return out;
+    }
+
+    constexpr int NF_prev = detail_powerexp::flat3_count(K - 1);
+    double l[NF_prev], H[NF_prev];
+    l[0] = 0.0;
+    if constexpr (K >= 2) {
+      const auto t1 = logpdf_dk<1>(y);
+      for (int i = 0; i < sym_tensor<3, 1>::size; ++i) l[1 + i] = t1[i];
+    }
+    if constexpr (K >= 3) {
+      const auto t2 = logpdf_dk<2>(y);
+      for (int i = 0; i < sym_tensor<3, 2>::size; ++i) l[4 + i] = t2[i];
+    }
+    if constexpr (K >= 4) {
+      const auto t3 = logpdf_dk<3>(y);
+      for (int i = 0; i < sym_tensor<3, 3>::size; ++i) l[10 + i] = t3[i];
+    }
+    if constexpr (K >= 5) {
+      const auto t4 = logpdf_dk<4>(y);
+      for (int i = 0; i < sym_tensor<3, 4>::size; ++i) l[20 + i] = t4[i];
+    }
+    if constexpr (K >= 6) {
+      const auto t5 = logpdf_dk<5>(y);
+      for (int i = 0; i < sym_tensor<3, 5>::size; ++i) l[35 + i] = t5[i];
+    }
+    detail_powerexp::ratios_from_logs<K - 1>(l, H);
+    if (az == 0.0) detail_powerexp::density_ratios_at_location<K - 1>(p, sigma, A[0], H);
+
+    const double s = upper ? 1.0 : -1.0;
+    const double logG = upper ? log_ccdf(y) : log_cdf(y);
+    const double h = s * math::exp(logpdf(y) - logG);
+    double E[K + 1] = {};
+    double Gval = 0.0;
+    if (az != 0.0) {
+      detail_powerexp::half_integral_shape<K>(p, L, logc, A, B, E);
+      Gval = upper ? ccdf(y) : cdf(y);
+    }
+
+    double R[NF];
+    R[0] = 1.0;
+    for (int n = 1; n <= K; ++n) {
+      for (int b = 0; b <= n; ++b) {
+        for (int c = 0; b + c <= n; ++c) {
+          const int a = n - b - c;
+          double val = 0.0;
+          if (a >= 1) {
+            const double Hv = H[detail_powerexp::flat3(a - 1, b, c)];
+            val = Hv == 0.0 ? 0.0 : h * Hv;
+          } else if (b >= 1) {
+            if (az != 0.0) {
+              double sum = 0.0;
+              double inv_s = 1.0 / sigma;
+              for (int j = 0; j < b; ++j, inv_s /= sigma) {
+                const double coef = detail_powerexp::choose(b - 1, j) *
+                                    detail_powerexp::sign_of_power(j) * detail_powerexp::fact(j) * inv_s;
+                sum += coef * H[detail_powerexp::flat3(0, b - 1 - j, c)];
+              }
+              val = h * r * sum;
+            }
+          } else {
+            if (az != 0.0) val = -s * (r / sigma) * E[c] / Gval;
+          }
+          R[detail_powerexp::flat3(a, b, c)] = val;
+        }
+      }
+    }
+    detail_powerexp::logs_from_ratios<K>(R, u);
+    const int off = K * (K + 1) * (K + 2) / 6;
+    for (int i = 0; i < sym_tensor<3, K>::size; ++i) out[i] = u[off + i];
+    return out;
+  }
+  /**
+   * \ingroup distrib_powerexp
+   * \brief Evaluate order-\f$K\f$ parameter derivatives of \f$\log F(y)\f$ in \f$(\mu, \sigma, p)\f$.
+   * \tparam K Derivative order (\f$1 \le K \le 6\f$).
+   * \param y Observation value \f$y \in \mathbb{R}\f$.
+   * \return Symmetric tensor of partial derivatives of order \f$K\f$.
+   * \see log_cdf_side_dk, log_cdf, log_cdf_d1
+   */
+  template <int K>
+  LAPLACE_HD sym_tensor<3, K> log_cdf_dk(double y) const { return log_cdf_side_dk<K>(y, false); }
+  /**
+   * \ingroup distrib_powerexp
+   * \brief Evaluate order-\f$K\f$ parameter derivatives of \f$\log(1 - F(y))\f$ in
+   *        \f$(\mu, \sigma, p)\f$.
+   * \tparam K Derivative order (\f$1 \le K \le 6\f$).
+   * \param y Observation value \f$y \in \mathbb{R}\f$.
+   * \return Symmetric tensor of partial derivatives of order \f$K\f$.
+   * \see log_cdf_side_dk, log_ccdf, log_ccdf_d1
+   */
+  template <int K>
+  LAPLACE_HD sym_tensor<3, K> log_ccdf_dk(double y) const { return log_cdf_side_dk<K>(y, true); }
+  /**
+   * \name Log-CDF parameter derivatives by order
+   * \ingroup distrib_powerexp
+   * \brief Shorthand accessors calling `log_cdf_dk<K>(y)` for \f$K = 1, \dots, 6\f$.
+   * \param y Observation value \f$y \in \mathbb{R}\f$.
+   * \return Symmetric tensor of partial derivatives of the corresponding order.
+   * \see log_cdf_dk
+   * @{
+   */
+  /// First-order derivatives of \f$\log F\f$.
+  LAPLACE_HD sym_tensor<3, 1> log_cdf_d1(double y) const { return log_cdf_dk<1>(y); }
+  /// Second-order derivatives of \f$\log F\f$.
+  LAPLACE_HD sym_tensor<3, 2> log_cdf_d2(double y) const { return log_cdf_dk<2>(y); }
+  /// Third-order derivatives of \f$\log F\f$.
+  LAPLACE_HD sym_tensor<3, 3> log_cdf_d3(double y) const { return log_cdf_dk<3>(y); }
+  /// Fourth-order derivatives of \f$\log F\f$.
+  LAPLACE_HD sym_tensor<3, 4> log_cdf_d4(double y) const { return log_cdf_dk<4>(y); }
+  /// Fifth-order derivatives of \f$\log F\f$.
+  LAPLACE_HD sym_tensor<3, 5> log_cdf_d5(double y) const { return log_cdf_dk<5>(y); }
+  /// Sixth-order derivatives of \f$\log F\f$.
+  LAPLACE_HD sym_tensor<3, 6> log_cdf_d6(double y) const { return log_cdf_dk<6>(y); }
+  /** @} */
+  /**
+   * \name Log-CCDF parameter derivatives by order
+   * \ingroup distrib_powerexp
+   * \brief Shorthand accessors calling `log_ccdf_dk<K>(y)` for \f$K = 1, \dots, 6\f$.
+   * \param y Observation value \f$y \in \mathbb{R}\f$.
+   * \return Symmetric tensor of partial derivatives of the corresponding order.
+   * \see log_ccdf_dk
+   * @{
+   */
+  /// First-order derivatives of \f$\log(1 - F)\f$.
+  LAPLACE_HD sym_tensor<3, 1> log_ccdf_d1(double y) const { return log_ccdf_dk<1>(y); }
+  /// Second-order derivatives of \f$\log(1 - F)\f$.
+  LAPLACE_HD sym_tensor<3, 2> log_ccdf_d2(double y) const { return log_ccdf_dk<2>(y); }
+  /// Third-order derivatives of \f$\log(1 - F)\f$.
+  LAPLACE_HD sym_tensor<3, 3> log_ccdf_d3(double y) const { return log_ccdf_dk<3>(y); }
+  /// Fourth-order derivatives of \f$\log(1 - F)\f$.
+  LAPLACE_HD sym_tensor<3, 4> log_ccdf_d4(double y) const { return log_ccdf_dk<4>(y); }
+  /// Fifth-order derivatives of \f$\log(1 - F)\f$.
+  LAPLACE_HD sym_tensor<3, 5> log_ccdf_d5(double y) const { return log_ccdf_dk<5>(y); }
+  /// Sixth-order derivatives of \f$\log(1 - F)\f$.
+  LAPLACE_HD sym_tensor<3, 6> log_ccdf_d6(double y) const { return log_ccdf_dk<6>(y); }
+  /** @} */
   /**
    * \ingroup distrib_powerexp
    * \brief Evaluates the quantile function \f$F^{-1}(u)\f$.

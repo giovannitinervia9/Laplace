@@ -94,7 +94,15 @@ Below the location the distribution function is therefore \f$Q(1/p, t)/2\f$, and
 
 The quantile inverts the same relation. For \f$u < 1/2\f$ it solves \f$Q(1/p, t) = 2u\f$, and for \f$u \ge 1/2\f$ it solves \f$P(1/p, t) = 2u - 1\f$. The quantile is then \f$\mu - s\, t^{1/p}\f$ below the location and \f$\mu + s\, t^{1/p}\f$ above it, with \f$s = \sigma c(p)\f$.
 
-The derivative tensors of \f$\log F\f$ and of \f$\log(1 - F)\f$ in the parameters are not supplied here. They would need the derivatives of \f$P(1/p, t)\f$ in its shape, mixed with those in \f$t\f$. The shape derivatives of the incomplete gamma function are carried to order five, and a parameter tensor of order six needs one more. The generic quadrature route answers for them (\ref distrib_generic "the generic routes").
+The derivatives of \f$\log F\f$ and of \f$\log(1 - F)\f$ in \f$(\mu, \sigma, p)\f$ are closed up to order six: `log_cdf_dk()` and `log_ccdf_dk()`. Let \f$S = Q(1/p, t)/2\f$ be the probability of the tail beyond \f$y\f$, on the side where \f$y\f$ lies.
+
+- For \f$t \ge 1/2\f$, \f$\log S\f$ is a function of \f$a = 1/p\f$ and of \f$w = \log t = p\,(\log|y - \mu| - \log\sigma - \log c(p))\f$. The chain rule joins the partial derivatives of \f$\log Q(a, e^w)\f$ with those of \f$a\f$ and \f$w\f$ in the parameters. The probability of the other side is \f$1 - S\f$: its derivatives are those of \f$-S\f$, and divided by \f$1 - S\f$ they give those of its logarithm.
+- For \f$t < 1/2\f$, the derivatives come from the density \f$f\f$, because \f$\partial F/\partial\mu = -f\f$ and \f$\partial F/\partial\sigma = -(y - \mu) f/\sigma\f$. Every component with a derivative in \f$\mu\f$ or in \f$\sigma\f$ is made of the derivatives of \f$\log f\f$. Those in \f$p\f$ alone come from the series
+\f[
+\int_0^{|z|} e^{-v^p}\, \mathrm{d}v = |z| \sum_{n \ge 0} \frac{(-1)^n t^n}{n!\,(pn + 1)}.
+\f]
+
+At \f$y = \mu\f$ the derivatives are the limits of the density's. An odd number of derivatives of \f$f\f$ in \f$\mu\f$ counts as zero, the mean of the two sides. An even number is finite or infinite according to \f$p\f$, as for the log-density. The first two orders are finite for every \f$p\f$. Where \f$t\f$ overflows, the smaller side has no derivatives (NaN) and those of the larger side are zero.
 
 ## Expected information
 
@@ -178,7 +186,7 @@ void eval_powerexp(Kokkos::View<const double*> y, Kokkos::View<double*> out,
 
 ## Members
 
-Struct \ref laplace::distrib::powerexp_distrib "powerexp_distrib" implements \ref distrib_core "distrib_core" for `n_params = 3`. Its members are `mu`, `sigma`, `p`, `kind`, `n_params`, `y_regularity`, `params`, `log_scale_ratio()`, `natural_scale()`, `logpdf()`, `prox_y()`, `logpdf_d1()` to `logpdf_d6()`, `logpdf_dk()`, `logpdf_dy_dk()`, `cdf()`, `ccdf()`, `log_cdf()`, `log_ccdf()`, `quantile()`, `expected_info()`, `support_lower()`, `support_upper()`, `center()`, `scale()`, `param_kinks()`, `y_kinks()`, `kink_order()`, `kurtosis_of_shape()`, and `start_value()`.
+Struct \ref laplace::distrib::powerexp_distrib "powerexp_distrib" implements \ref distrib_core "distrib_core" for `n_params = 3`. Its members are `mu`, `sigma`, `p`, `kind`, `n_params`, `y_regularity`, `params`, `log_scale_ratio()`, `natural_scale()`, `logpdf()`, `prox_y()`, `logpdf_d1()` to `logpdf_d6()`, `logpdf_dk()`, `logpdf_dy_dk()`, `cdf()`, `ccdf()`, `log_cdf()`, `log_ccdf()`, `log_cdf_dk()`, `log_ccdf_dk()`, `log_cdf_d1()` to `log_cdf_d6()`, `log_ccdf_d1()` to `log_ccdf_d6()`, `quantile()`, `expected_info()`, `support_lower()`, `support_upper()`, `center()`, `scale()`, `param_kinks()`, `y_kinks()`, `kink_order()`, `kurtosis_of_shape()`, and `start_value()`.
 
 ## References
 
