@@ -1400,6 +1400,7 @@ inner_fit_report fit_inner_from_starts(Objective& objective, const std::vector<n
       total.expected_not_finite += r.kernels.expected_not_finite;
       total.expected_unavailable += r.kernels.expected_unavailable;
       total.complete_data_fallbacks += r.kernels.complete_data_fallbacks;
+      total.observed_kept += r.kernels.observed_kept;
       total.reused += r.kernels.reused;
       total.accumulator_route_used = r.kernels.accumulator_route_used;
       const bool ok = optimizers::optimizer_succeeded(r.optimizer.status);

@@ -1592,6 +1592,7 @@ class laplace_marginal_criterion {
     counts_.inner_kernels.expected_not_finite += r.kernels.expected_not_finite;
     counts_.inner_kernels.expected_unavailable += r.kernels.expected_unavailable;
     counts_.inner_kernels.complete_data_fallbacks += r.kernels.complete_data_fallbacks;
+    counts_.inner_kernels.observed_kept += r.kernels.observed_kept;
     counts_.inner_kernels.reused += r.kernels.reused;
     counts_.inner_kernels.accumulator_route_used = detail_scratch::rows_route(*model_);  // the model's, whether or not this fit launched
     counts_.inner_iterations += r.optimizer.iterations;

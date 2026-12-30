@@ -21,7 +21,12 @@
 // an expected information with a non-finite entry is never written, H then
 // keeps the observed one and the optimizer's rule for a matrix without a
 // factor applies: the eigenvalue correction of a dense H, the scaled shift of
-// a sparse one, its decrement certified through the floor). The penalties add their
+// a sparse one, its decrement certified through the floor). In a search of
+// fit_inner() with a Newton optimizer, observed_else_expected keeps the
+// observed information once expected_fallbacks reaches
+// inner_expected_information_limit, and a search that converges where the
+// observed information has no factor continues from there with the shifted
+// observed information. The penalties add their
 // Hessian in beta to every one of them; every penalty of this objective is at
 // least C2 in beta (beta_regularity() >= 2), and a penalty below goes to
 // row_model_composite_objective.
@@ -78,6 +83,18 @@ namespace laplace::engine {
 enum class row_curvature : int { observed = 0, expected = 1, observed_else_expected = 2 };
 
 /**
+ * \ingroup engine_inner_fit
+ * \brief Steps with the expected information in place of an observed one without a factor before fit_inner() keeps the observed one.
+ *
+ * The number of steps with the expected information in place of an observed one without a factor after which
+ * a search of fit_inner() keeps the observed one, shifted by the optimizer. A search that only crosses a
+ * region where H is indefinite leaves it in fewer steps, while one that needs more creeps.
+ *
+ * \see row_model_objective, fit_inner(), \ref engine
+ */
+inline constexpr int inner_expected_information_limit = 20;
+
+/**
  * \ingroup engine_inner_objective
  * \brief Counts of row-kernel calls, elapsed assembly time, fallbacks, and cache hits on a row_model_objective.
  *
@@ -94,6 +111,7 @@ struct row_kernel_counts {
   long expected_not_finite = 0;  ///< of those, times the expected information was not finite and the observed one was kept
   long expected_unavailable = 0;  ///< observed_else_expected: times the observed information had no factor in a model whose response comes through a node or whose recursion is a regime2 or regime chain or that has a latent class per group, or whose distrib has no expected information (row_curvature), and the observed one was kept
   long complete_data_fallbacks = 0;  ///< of the expected_unavailable ones in a model with a latent class per group, times the complete-data information had a positive definite factor and replaced the observed one
+  long observed_kept = 0;  ///< observed_else_expected in fit_inner(): times the observed information had no factor and was kept, because the search had left the expected one (inner_expected_information_limit)
   long reused = 0;              ///< calls answered from the last assembly
   row_accumulator_route accumulator_route_used = row_accumulator_route::stack;  ///< where the last launch kept a block's sums
 };
@@ -513,6 +531,10 @@ std::vector<double> natural_start(const row_model& m) {
 
 }  // namespace detail_inner_start
 
+namespace detail_inner_search {
+struct search_scope;
+}  // namespace detail_inner_search
+
 /**
  * \ingroup engine_inner_fit
  * \brief A start of the inner fit read from the model's declarations and its data, without a fit.
@@ -790,7 +812,10 @@ class row_model_objective {
    * group the complete-data information is assembled in its place and written when it has a positive definite
    * factor, which increments `counts().complete_data_fallbacks`); when an entry of the expected
    * information is not finite, `H` keeps the
-   * observed matrix and `counts().expected_not_finite` is incremented.
+   * observed matrix and `counts().expected_not_finite` is incremented. In a search of fit_inner()
+   * with a Newton optimizer, once `counts().expected_fallbacks` reaches
+   * `inner_expected_information_limit` (or after the search has left the expected information),
+   * `H` keeps the observed matrix and `counts().observed_kept` is incremented.
    *
    * \param x Host coordinate vector of length \f$N\f$.
    * \param g Writable host vector of length \f$N\f$ receiving the gradient.
@@ -800,6 +825,7 @@ class row_model_objective {
   double value_gradient_curvature(const optimizers::optimizer_point& x, const optimizers::optimizer_vector& g,
                                   curvature_type& H) {
     check_current_ = false;
+    without_factor_ = false;
     assemble(x, curvature_ == row_curvature::expected ? 3 : 2);
     write_gradient(x, g);
     write_curvature(x, H);
@@ -825,6 +851,12 @@ class row_model_objective {
             write_curvature(x, H);
           }
         }
+      } else if (without_factor_ = true;
+                 keep_observed_ || (in_search_ && counts_.expected_fallbacks >= inner_expected_information_limit)) {
+        // The search creeps with the expected information: H keeps the observed one from here on, and the
+        // optimizer's rule for a matrix without a factor shifts it.
+        keep_observed_ = true;
+        ++counts_.observed_kept;
       } else {
         assemble(x, 3);
         ++counts_.expected_fallbacks;
@@ -892,6 +924,7 @@ class row_model_objective {
 
  private:
   friend struct detail_inner_start::model_access;
+  friend struct detail_inner_search::search_scope;
   const row_model* model_;
   int n_;
   penalty_set pen_;
@@ -900,6 +933,9 @@ class row_model_objective {
   row_model_view::dview xd_;
   typename optimizers::curvature_solver_for<Curvature>::type check_;
   bool check_current_ = false;  // check_ holds the factor of the H last written by value_gradient_curvature()
+  bool in_search_ = false;       // inside a search of fit_inner() with a Newton optimizer (search_scope)
+  bool keep_observed_ = false;   // the search has left the expected information
+  bool without_factor_ = false;  // the observed information of the last value_gradient_curvature() had no factor and an expected one exists
   row_assembly last_;
   std::vector<double> x_last_;
   int last_level_ = -1;  // 0 value, 1 gradient, 2 observed, 3 expected, 4 complete data
@@ -1396,6 +1432,70 @@ void polish(Objective& objective, inner_fit_report& r) {
 
 }  // namespace detail_inner_polish
 
+namespace detail_inner_search {
+
+// Marks a search of fit_inner() on the objective: only inside it the objective leaves the expected information
+// (inner_expected_information_limit). The destructor restores the objective, also after an exception.
+struct search_scope {
+  template <class Objective>
+  static void begin(Objective& o) {
+    o.in_search_ = true;
+    o.keep_observed_ = false;
+  }
+  template <class Objective>
+  static void end(Objective& o) {
+    o.in_search_ = false;
+    o.keep_observed_ = false;
+  }
+  template <class Objective>
+  static void leave_expected(Objective& o) {
+    o.keep_observed_ = true;
+  }
+  template <class Objective>
+  static bool without_factor(const Objective& o) {
+    return o.without_factor_;
+  }
+};
+
+template <class Objective>
+struct search_guard {
+  Objective& objective;
+  explicit search_guard(Objective& o) : objective(o) { search_scope::begin(o); }
+  ~search_guard() { search_scope::end(objective); }
+  search_guard(const search_guard&) = delete;
+  search_guard& operator=(const search_guard&) = delete;
+};
+
+// A search that converged where the observed information has no factor has not found a minimum: the decrement was
+// read from the expected information, or through the floor of the sparse certificate, 1e-8 max |H_jj|, which can
+// exceed a negative eigenvalue. It goes on from there with the shifted observed information and what is left of the
+// budget. The floor falls to rounding, so that the decrement counts only where H has a factor or is singular
+// within rounding.
+template <class Objective, class Newton>
+void continue_with_observed(Objective& objective, const Newton& newton, optimizers::optimizer_report& r) {
+  if (!optimizers::optimizer_succeeded(r.status) || !search_scope::without_factor(objective)) return;
+  search_scope::leave_expected(objective);
+  Newton next = newton;
+  next.sparse_floor = std::min(newton.sparse_floor, std::numeric_limits<double>::epsilon());
+  next.max_iterations = std::max(0, newton.max_iterations - r.iterations);
+  next.max_value_evaluations = std::max(0L, newton.max_value_evaluations - r.value_evaluations);
+  const optimizers::optimizer_report first = r;
+  r = optimizers::minimize(next, objective, optimizers::optimizer_point(first.point));
+  r.iterations += first.iterations;
+  r.value_evaluations += first.value_evaluations;
+  r.gradient_evaluations += first.gradient_evaluations;
+  r.curvature_evaluations += first.curvature_evaluations;
+  r.damped_coordinates += first.damped_coordinates;
+  r.eigen_modified_iterations += first.eigen_modified_iterations;
+  r.floored_iterations += first.floored_iterations;
+  r.shifted_iterations += first.shifted_iterations;
+  r.floor_certified_iterations += first.floor_certified_iterations;
+  r.held_restricted_iterations += first.held_restricted_iterations;
+  r.elapsed_seconds += first.elapsed_seconds;
+}
+
+}  // namespace detail_inner_search
+
 /**
  * \ingroup engine_inner_fit
  * \brief Minimizes `objective` from starting point `x0` using Newton's method on the host.
@@ -1404,7 +1504,13 @@ void polish(Objective& objective, inner_fit_report& r) {
  * for a `row_model_objective` with a `newton_optimizer` whose run succeeded, takes one polishing step
  * (a plain Newton step with the curvature at the optimum, kept only when it lowers the Euclidean
  * norm of the gradient), because Newton's line search stops once the predicted decrease is below
- * the resolution of the objective. The step solves with the factor of the curvature that the
+ * the resolution of the objective. On a `row_model_objective` with a `newton_optimizer` and
+ * `row_curvature::observed_else_expected`, the search leaves the expected information once
+ * `expected_fallbacks` reaches `inner_expected_information_limit`, and if it converges where the
+ * observed information has no factor it continues from there with the shifted observed information
+ * and a rounding floor. When it continues, `iterations`, the evaluation counts, the shift counts and
+ * `elapsed_seconds` in the optimizer report are the sums of both parts. The step solves with the
+ * factor of the curvature that the
  * objective computed at the optimum (`row_model_objective::factorized_curvature()`) when it has
  * one, and factorizes the curvature itself otherwise. `polishing_steps`,
  * `gradient_norm_before_polishing` and `gradient_norm_after_polishing` report the step; the
@@ -1434,15 +1540,22 @@ inner_fit_report fit_inner(Objective& objective, const optimizers::optimizer_poi
   }
   objective.reset_counts();
   inner_fit_report r;
-  r.optimizer = optimizers::minimize(newton, objective, x0);
-  if constexpr (detail_inner_polish::is_row_model_objective<Objective>::value ||
-                detail_inner_polish::is_row_model_composite_objective<Objective>::value) {
+  if constexpr (detail_inner_polish::is_row_model_objective<Objective>::value &&
+                detail_inner_polish::is_newton_optimizer<Newton>::value) {
+    const detail_inner_search::search_guard<Objective> guard(objective);
+    r.optimizer = optimizers::minimize(newton, objective, x0);
+    detail_inner_search::continue_with_observed(objective, newton, r.optimizer);
     if (!std::isfinite(r.optimizer.value))
       detail_inner_start::check_formula_values(detail_inner_start::model_access::of(objective), x0);
-  }
-  if constexpr (detail_inner_polish::is_row_model_objective<Objective>::value &&
-                detail_inner_polish::is_newton_optimizer<Newton>::value)
     detail_inner_polish::polish(objective, r);
+  } else {
+    r.optimizer = optimizers::minimize(newton, objective, x0);
+    if constexpr (detail_inner_polish::is_row_model_objective<Objective>::value ||
+                  detail_inner_polish::is_row_model_composite_objective<Objective>::value) {
+      if (!std::isfinite(r.optimizer.value))
+        detail_inner_start::check_formula_values(detail_inner_start::model_access::of(objective), x0);
+    }
+  }
   r.kernels = objective.counts();
   return r;
 }
@@ -1479,6 +1592,7 @@ inner_fit_report fit_inner_starts(Objective& objective, const Newton& newton) {
       total.expected_not_finite += r.kernels.expected_not_finite;
       total.expected_unavailable += r.kernels.expected_unavailable;
       total.complete_data_fallbacks += r.kernels.complete_data_fallbacks;
+      total.observed_kept += r.kernels.observed_kept;
       total.reused += r.kernels.reused;
       total.accumulator_route_used = r.kernels.accumulator_route_used;
       const bool ok = optimizers::optimizer_succeeded(r.optimizer.status);

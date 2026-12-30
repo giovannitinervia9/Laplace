@@ -25807,3 +25807,43 @@ These come from positions beyond the data and from tied rows, where the probabil
 The new sum takes 4 to 4.5 times less. With it the intervals of the average positions are half of a fit by maximum likelihood with 12 subjects, 14 to 15 s of 28 to 29, and three fifths with 100.
 
 The criterion of the 12 subjects is the same within 1.7e-9 and the estimates within 1.9e-7; with 100 subjects both agree to the ten or more digits printed.
+
+## The inner search where the observed information has no factor
+
+**What.** `fit_inner()` minimizes with Newton steps on H, the observed information of the log-likelihood plus the second derivative of the penalties. Where H has no factor, `row_curvature::observed_else_expected` put the expected information in place of the observed one, for the whole model. One group with an indefinite block then changed the matrix of all the coefficients, and the search crept, up to its budget of 200 steps. It could also end with the status `converged` where H is indefinite, because the decrement was read from the expected information. Two rules are new, for a smooth objective and the Newton optimizer:
+
+- after 20 such steps in a search (`inner_expected_information_limit`) H stays the observed one, and the optimizer shifts it by its own rule;
+- a search that meets its tolerance where H has no factor goes on from there with the shifted H and what is left of its budget. It ends well only where H has a factor, or is singular within rounding.
+
+Objectives with kinks, laws without an expected information and direct calls of `minimize()` are as before.
+
+**Why 20.** Uses of the expected information in each of the 94944 searches of `laplace_tests_fit`, by the rule before:
+
+| uses in a search | 0 | 1 to 4 | 5 to 9 | 10 to 19 | 20 or more |
+|---|---|---|---|---|---|
+| searches | 88495 | 6148 | 170 | 76 | 55 |
+
+A search that only crosses a region where H is indefinite needs few of them; the longest searches used 116, 188 and 200.
+
+**Measured**, gcc, one thread, in a program that has both rules; the machine was in use, so the seconds are rough.
+
+One gamma model, four random effects for each group, 600 simulated sets of 8 groups by 12 rows:
+
+| | before | now |
+|---|---|---|
+| inner searches | 201120 | 108576 |
+| Newton steps | 3061283 | 970616 |
+| steps of a search, mean | 15.2 | 8.9 |
+| searches of 60 steps or more | 12607 | 64 |
+| searches that end on the budget | 3404 | 3 |
+| searches that stall | 236 | 2370 |
+| time of the 600 fits, s | 468 | 163 |
+| fits that converge or end at a boundary | 537 | 536 |
+
+The 535 fits that end well by both rules have the same log-likelihood within 1e-6. Two end well only by the rule before: set 128 of those with a standard deviation of 0.2 for the effects, and set 119 of those with 0.5. One ends well only by the new one, set 92 with 0.5: it now ends at a boundary, at 374.096, and stalled at 363.990 before.
+
+The whole of `laplace_tests_fit`, 122 files: every test passes by both rules. The searches change in 7 files. In the 21 fits of the criterion where they do, the end is the same: status, steps and value, to 1.2e-13. The Newton steps of the whole go from 151904 to 163265. The rise is in the fits of `test_fit_plateau.cpp`, 5815 to 15386 steps: 133 searches that were called converged at an indefinite H now go on, and stall or spend the budget. Without that file they go from 146089 to 147879.
+
+The three cases of `test_inner_fit_indefinite.cpp`: a search of 118 steps takes 30 and reaches the same point within 1.4e-11; one that was called converged 0.51 above the minimum reaches it in 17 steps; one with fewer than 20 uses keeps its trace to the last digit.
+
+**Limits.** The rules make the search shorter; they do not give a model a maximum. For one model of a real set, 50 animals with four effects each and a gamma response, no regular maximum of the criterion was found from six starts. For another model of the same set the criterion is lower at a point where H is almost singular than at either of its two regular optima: there the Laplace approximation is not valid, and where a search ends depends on the start. One of the two lost fits above, 0.5 and 119, is such a case: it now stalls where the criterion, which is minimized, is 410.79, and by the rule before it ended regularly at 422.41. The other, 0.2 and 128, stalls at 355.740 and ended at 355.845. CUDA was not run.
