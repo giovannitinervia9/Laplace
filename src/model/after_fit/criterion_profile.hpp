@@ -238,7 +238,6 @@ class profile_search final : public profile_walk {
                      moved < d.u.size() - d.on_criterion.size() ? longest_hyper_step : infinite),
         c_(c), moved_(moved), progress_(progress) {
     newton_.stop_rule.tolerance = tolerance_;
-    newton_.modified_step_growth = 1.0;  // as the search of the fit
     newton_.max_iterations = request.iteration_budget;
     const double variance = d.criterion_covariance.empty() ? 0.0 : d.criterion_covariance[moved * (d.u.size() + 1)];
     const profile_place at = place_at(d.u, false);  // already a minimum

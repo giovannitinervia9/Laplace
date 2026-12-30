@@ -156,7 +156,7 @@ TEST_CASE("fit: the Laplace criterion of two Student t effects, by hand") {
       for (int ls = 0; ls < 40; ++ls) {
         double tg1 = 0.0, tg2 = 0.0, th11 = 0.0, th12 = 0.0, th22 = 0.0;
         next_h = eval(b1 - step * d1, b2 - step * d2, tg1, tg2, th11, th12, th22);
-        if (next_h <= h) break;
+        if (next_h <= h + 1e-13 * std::fabs(h)) break;  // near the minimum the decrease is below the rounding of h
         step *= 0.5;
       }
       b1 -= step * d1;

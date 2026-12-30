@@ -361,6 +361,7 @@ set(LAPLACE_TEST_SOURCES
   dense/test_dense.cpp
   optimizers/test_optimizers.cpp
   optimizers/test_quasi_newton.cpp
+  optimizers/test_newton_own_units.cpp
   optimizers/test_newton_component_step.cpp
   optimizers/test_newton_modified_step.cpp
   optimizers/test_conjugate_gradient.cpp
@@ -1114,7 +1115,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     model/test_joint_covariance.cpp model/test_prediction_errors.cpp model/test_fit_comparison.cpp
     model/test_save_tables.cpp model/test_save_structures.cpp model/test_save_damaged.cpp model/test_save_files.cpp
     model/test_save_effect_laws.cpp
-    model/test_fit_plateau.cpp model/test_fit_shared_coefficients.cpp
+    model/test_fit_plateau.cpp model/test_fit_units.cpp model/test_fit_shared_coefficients.cpp
     model/test_fit_student_effects.cpp
     model/test_fit_known_precision.cpp)
   if("mvgaussian-scaled" IN_LIST LAPLACE_LAW_UNIT_NAMES)

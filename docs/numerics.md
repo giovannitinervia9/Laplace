@@ -25231,9 +25231,59 @@ With growth 1 the 160 fits and the battery print the same results as the code be
 
 **Chosen.** Growth 4: over the two sets it converges as often as 10 within one fit each (392 against 393, 141 against 142), it does not end at a worse optimum, and its largest step after k whole steps is smaller.
 
-**Where the bound stays fixed.** The searches of the marginal criterion in `fit()`, in its profiles and in the fits with common break-points keep growth 1. Their coordinates are mostly logarithms of standard deviations and of penalty weights, for which 1 is already a long step. With growth 4 a Gaussian model with a random slope and a smooth whose curve is a straight line, started from a standard deviation of 0.3, left the end that the other starts reach: with one thread the search ended with three hyperparameters at a boundary instead of one, and with 4 threads its end was not a boundary (`test_fit_plateau.cpp`, sample 42). The searches of the coefficients keep growth 4, and so does `fit_marginal()` of the engine unless its caller says otherwise.
+**Where the bound stayed fixed.** The searches of the marginal criterion in `fit()`, in its profiles and in the fits with common break-points kept growth 1 until the next day (section "The step of the searches over the hyperparameters does not depend on the units"). Their coordinates are mostly logarithms of standard deviations and of penalty weights, for which 1 is already a long step. With growth 4 a Gaussian model with a random slope and a smooth whose curve is a straight line, started from a standard deviation of 0.3, left the end that the other starts reach: with one thread the search ended with three hyperparameters at a boundary instead of one, and with 4 threads its end was not a boundary (`test_fit_plateau.cpp`, sample 42). The searches of the coefficients keep growth 4, and so does `fit_marginal()` of the engine unless its caller says otherwise.
 
 **Open.** Four of the 396 fits still end on the budget, all with 6 variables whose units are 1e6 apart; three of them also with growth 10, where they end 85 to 95 above the best objective known. A change of units inside the fit, so that every coordinate moves on a scale of 1, would cure them and is not written. CUDA was not run.
+## The step of the searches over the hyperparameters does not depend on the units (2026-12-28)
+
+**What.** In the searches of the marginal criterion V some coordinates are logarithms or other transformed parameters, whose step is bounded (5, or the `max_outer_step` of the hyperparameter), and some are coefficients (maximum likelihood, the equation of a hyperparameter), in the units of the data and without a bound: `max_component_step(i)` is infinite. Where the Hessian matrix H of V has no Cholesky factor, a coordinate i of the second kind is now measured in units of |H_ii|^(-1/2). The eigendecomposition, its floor and the bound of the modified step are in these units; the bound starts at 1 and grows by 4 (`modified_step_growth`) when it was a coefficient that cut the step. A coordinate of the first kind keeps its own unit, and a modified step moves it by at most 1. The three searches in `fit()`, in its profiles and in the fits with common break-points no longer set the growth to 1.
+
+**Why.** With the fixed bound of 1 a coefficient at 20000 is reached by 20000 steps. In the trace of a Gaussian model whose response is in units 1e4 times smaller, the slope moves by exactly 1 per iteration until the budget of 200 ends; now the search takes about 6 modified steps.
+
+**The fits.** 25 groups of 10 rows, 10 samples of each kind, y or x multiplied by a unit U. Kinds by maximum likelihood: Gaussian with a constant scale and with an equation for the scale (U on x, U on y), Student t (y), random slopes, gamma, Bernoulli, Poisson and negative binomial (x), a smooth that is flat (y), a Bernoulli response separated by x; by restricted likelihood: Poisson and random slopes. 560 fits, one thread. The rules:
+
+- 0: the bound 1, as it was;
+- 1: one bound for every coordinate, which grows by 4;
+- 2: it grows for the coefficients, 1 for the others;
+- 3: rule 2 with the coefficients in units of |H_ii|^(-1/2);
+- 4: rule 3 without a bound on the coefficients.
+
+| rule | 0 | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|---|
+| converge, U = 1, of 140; evaluations of V per fit | 140; 16.4 | 140; 18.2 | 140; 18.0 | 140; 18.8 | 140; 16.8 |
+| U = 1e-4 | 140; 20.7 | 140; 20.9 | 140; 20.7 | 140; 18.8 | 140; 16.7 |
+| U = 1e2 | 139; 130.5 | 140; 21.4 | 140; 21.1 | 140; 18.8 | 140; 16.6 |
+| U = 1e4 | 69; 219.1 | 139; 32.3 | 140; 32.1 | 140; 18.8 | 140; 16.7 |
+| fits whose evaluations change with the units, of 420 | 240 | 230 | 229 | 0 | 4 |
+
+The kinds on which the bound acts, rule 0 (fits that converge of 10; evaluations per fit), and rule 3, whose counts are the same in every unit:
+
+| kind (what is multiplied by U) | U = 1 | U = 1e2 | U = 1e4 | rule 3, every U |
+|---|---|---|---|---|
+| Gaussian (x; y the same) | 10; 13 | 10; 255 | 0; 401 | 10; 19 |
+| Gaussian, equation for the scale (x; y the same) | 10; 14 | 10; 256 | 0; 401 | 10; 20 |
+| Student t (y) | 10; 16 | 9; 238 | 0; 401 | 10; 19 |
+| random slopes (x) | 10; 16 | 10; 325 | 0; 401 | 10; 17 |
+| gamma (x) | 10; 17 | 10; 23 | 9; 68 | 10; 18 |
+| Bernoulli (x) | 10; 11 | 10; 14 | 10; 108 | 10; 11 |
+| flat smooth (y) | 10; 30 | 10; 120 | 0; 401 | 10; 31 |
+
+With rules 1 to 4 no fit that converged under rule 0 is lost, and none ends at a larger V. In natural units rule 3 takes more evaluations than rule 0 in some kinds: Gaussian 19.3 against 13.2, equation for the scale 20.4 against 13.8, Student t 19.3 against 16.4, random slopes 17.0 against 15.6, and 15.2 against 11.5 by restricted likelihood.
+
+**The equation of the standard deviation of the effects**, which `fit()` does not take, through the engine, 120 fits, U = 1, 1e2 and 1e4: 85 converge under rule 0 (170 evaluations per fit), 115 under rules 1 and 2 (41), 120 under rules 3 and 4 (27), with the same evaluations in every unit.
+
+**The outer searches of the engine**, Poisson and negative binomial with random effects from far starts, 20 fits each: all converge with every rule; evaluations 13.5 and 18.4 under rule 0, 13.5 and 18.7 under rule 3; no V ends above that of rule 0 by more than 5.9e-7.
+
+**Chosen: rule 3.** `laplace_tests_fit` passes whole under rules 0 and 3, the case of `test_fit_plateau.cpp` that kept the bound fixed included. Under rule 4 a model with two hidden states ends at another estimate (the logits of its transitions 1.44 and 1.51 from the true ones, against a limit of 0.7), and four fits take a number of evaluations that changes with the units: in a Student t one the line search accepts 0.05 of a step with y in units of 1e2 and 0.025 in the other units, after the same six steps. Rule 4 takes fewer evaluations in most kinds; the bound is the price of a search that does not jump far where V is not convex.
+
+**Boundaries.** A coordinate is reported at a boundary where V is flat along it. The second derivative h was compared with 200 tolerances, and V was read two units further on, for a coefficient in the units of the data: with x or y in units of 1e4, ordinary coefficients were reported (39 in the 560 fits under rule 0, 140 under the others). For a coefficient the unit is now (10 e / h)^(1/2) / 2, where e is the rise that the check accepts, the larger of 10 tolerances and 200 times the rounding of V: around a minimum with second derivative h, V rises by 5 e two units away. The rounding is measured with moves in the same unit. A coefficient is examined where h is below 200 tolerances or where it is below a tenth of its standard error, h u^2 < 0.01, since one that goes to infinity has a standard error that grows faster. After it no ordinary coefficient is reported in any unit, and the separated Bernoulli reports the same 12 boundaries in every unit (10 of the 12 with x in units of 1e-4 when only h was examined). The factor 5 matters: with a unit of 5 (tolerance / h)^(1/2), whatever e, a lasso on ten orthogonal columns, whose criterion has a true minimum at a constant of 0.0036 (h = 82.4; V rises by 0.0041 at 0.01, by 0.39 to 0.44 at 0.1), was reported at a boundary: V rises by 5e-11 at the points read, less than the 200 roundings accepted when the rounding was measured with moves in raw units.
+
+**The restart after a stall** limited every coordinate to steps of 1. Now it limits the transformed parameters alone, and goes back towards the start by a fifth of the distance for a coefficient. 60 fits made to stall on a flat part: with y in units of 1e4, 56 converged with the limit on every coordinate; 60 converge now, as in the other units. These are the fits whose evaluations still depend on the units, 5, 4 and 5 of 60 at U = 1e-4, 1e2 and 1e4, since where V is flat the search follows its rounding; one of them reports another number of boundaries at 1e2 and one at 1e4.
+
+**Tests.** `tests/optimizers/test_newton_own_units.cpp`; `tests/model/test_fit_units.cpp`: a linear mixed model by maximum likelihood with y and x in units of 1e-4, 1e2 and 1e4 and a Bernoulli one with x in these units take the same evaluations as in natural units, their estimates and errors agree within 8.1e-15 standard errors and V within 9.1e-13; a separated Bernoulli reports the same boundaries.
+
+**Open.** Why the line search of rule 4 accepts another step in the Student t fit was not traced. The fits that stall on a flat part still depend on the units through rounding. CUDA was not run.
+
 ## The end of a search by restricted likelihood with random break-points: next round from the lowest value, and the limit of the approximation (2026-12-28)
 
 **What.** Two changes in `fit_break_points()`. A round of the search whose line search ended against refused trials now starts the next one from the lowest value found, where the nodes are placed again; it started from the last point that the optimizer had accepted, and met the same refusal with the same nodes. And an end where the random draws give the Laplace approximation an error above 0.5 in size is no longer the fit: of two ends the one within the limit is taken, and without one the estimates are those of maximum likelihood, not converged, with the error in the message and in the certificate. Before, the fit kept such an end and only said that it had not converged.

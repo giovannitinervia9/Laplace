@@ -195,7 +195,7 @@ TEST_CASE("fit: a large lambda that has an estimate is not a boundary") {
 
 // The tolerance is below what rounding lets the criterion show: no point of the plateau ends the search.
 TEST_CASE("fit: a search that no nearer point can end stays not converged") {
-  const auto f = lm::fit(random_slope_model(), straight_curve_sample(24), {.outer_tolerance = 1e-12});
+  const auto f = lm::fit(random_slope_model(), straight_curve_sample(24), {.outer_tolerance = 1e-14});
   CHECK(f.certificate().state == lm::certificate_state::not_converged);
   CHECK(f.certificate().boundary.empty());
   CHECK(moved_back(f) == 0);

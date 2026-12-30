@@ -25,7 +25,13 @@
 // line search shortened, never below max_modified_step: with the bound fixed
 // at 1 (growth 1) a minimum far away in the units of x cost one iteration per
 // unit (Brown badly scaled 184 iterations, 12 now). A Newton step, taken where H
-// has a Cholesky factor, is never cut by this bound. Where g' d
+// has a Cholesky factor, is never cut by this bound. An objective that bounds
+// its own coordinates (component_step_objective) tells two kinds apart. Those
+// with a finite bound have a scale of their own (logarithms): each moves by at
+// most max_modified_step in a step of this branch, which does not grow. Those
+// without one are in the units of the data: the direction is computed, and the
+// growing bound read, in the units |H_ii|^(-1/2), so that a run does not depend
+// on the units of the data. Where g' d
 // is not negative (g = 0 at a saddle) the step along the negative curvature
 // is accepted on f(x + s d) - f(x) <= c1 s^2 d' H d / 2, halving s.
 //
@@ -170,6 +176,31 @@ class eigen_modified_direction {
     return max_abs(d) > 0.0 || n == 0;
   }
 
+  // The direction in the units |H_ii|^(-1/2) of the coordinates without a bound of the objective: these move by at most
+  // `cap` units, the others by at most `limited_cap`. `at_cap`: one of the first kind has cut the direction.
+  template <component_step_objective O>
+  bool compute_in_own_units(const O& objective, const dense_curvature_matrix& H, const optimizer_point& g, double eigen_floor,
+                            double limited_cap, double cap, const optimizer_vector& d, bool& at_cap) {
+    const int n = static_cast<int>(g.extent(0));
+    const auto limited = [&](int i) { return std::isfinite(objective.max_component_step(i)); };
+    const optimizer_vector unit("unit", n), scaled_g("scaled_g", n);
+    const dense_curvature_matrix scaled_H("scaled_H", n, n);
+    for (int i = 0; i < n; ++i) unit(i) = limited(i) || H(i, i) == 0.0 ? 1.0 : 1.0 / std::sqrt(std::abs(H(i, i)));
+    for (int j = 0; j < n; ++j) {
+      scaled_g(j) = unit(j) * g(j);
+      for (int i = j; i < n; ++i) scaled_H(i, j) = scaled_H(j, i) = unit(i) * unit(j) * H(i, j);
+    }
+    at_cap = false;
+    if (!compute(scaled_H, scaled_g, eigen_floor, std::numeric_limits<double>::infinity(), d)) return false;
+    double scale = 1.0;
+    for (int i = 0; i < n; ++i) {
+      const double limit = limited(i) ? limited_cap : cap;
+      if (std::abs(d(i)) * scale > limit) scale = limit / std::abs(d(i)), at_cap = !limited(i);
+    }
+    for (int i = 0; i < n; ++i) d(i) *= scale * unit(i);
+    return true;
+  }
+
  private:
   Kokkos::View<double*, Kokkos::HostSpace> eigenvalues_;
   dense_curvature_matrix eigenvectors_;
@@ -268,7 +299,17 @@ concept factorized_curvature_objective = curvature_objective<O> && requires(O& o
  * every run. A step cut to the bound and accepted at \f$s = 1\f$ multiplies the
  * bound by `modified_step_growth`; a modified step accepted at \f$s < 1\f$
  * multiplies it by \f$s\f$, never below `max_modified_step`. A Newton step is
- * not subject to this bound. If the eigendecomposition
+ * not subject to this bound.
+ *
+ * For a component_step_objective, let \f$D\f$ be the diagonal matrix with
+ * \f$D_{ii} = |H_{ii}|^{-1/2}\f$ for a coordinate without a bound of its own
+ * (\f$1\f$ where \f$H_{ii} = 0\f$) and \f$D_{ii} = 1\f$ for the others. The
+ * modified direction is that of \f$D H D\f$ and \f$D g\f$, multiplied by
+ * \f$D\f$. It is scaled down so that \f$|d_i| / D_{ii}\f$ is at most the
+ * growing bound for a coordinate without a bound of its own, and \f$|d_i|\f$ at
+ * most `max_modified_step` for the others. The bound grows after a step cut by
+ * a coordinate of the first kind. The points then do not depend on the units of
+ * these coordinates. If the eigendecomposition
  * fails, the direction falls back to \f$-g\f$ scaled down so that
  * \f$\max_i |d_i|\f$ is at most \f$1\f$.
  *
@@ -594,19 +635,24 @@ struct newton_optimizer {
         break;
       }
 
-      bool eigen_step = false;
-      if constexpr (dense) eigen_step = !newton_step && eigen.compute(H, g, eigen_floor, modified_cap, d);
+      bool eigen_step = false, at_modified_cap = false;
+      if constexpr (dense && component_step_objective<O>)
+        eigen_step = !newton_step && eigen.compute_in_own_units(objective, H, g, eigen_floor, max_modified_step, modified_cap, d, at_modified_cap);
+      else if constexpr (dense)
+        eigen_step = !newton_step && eigen.compute(H, g, eigen_floor, modified_cap, d);
       if (!newton_step && !eigen_step) {
         // no usable curvature: steepest descent with a largest component of 1
         for (int i = 0; i < n; ++i) d(i) = -g(i);
         detail::cap_largest_component(d, 1.0);
       }
+      const double uncut = detail::max_abs(d);
       detail::cap_largest_component(d, max_step);
       if constexpr (component_step_objective<O>) {
         detail::cap_components(objective, d);
       }
       // cut to the bound of the eigen route, and not further by another one
-      const bool at_modified_cap = eigen_step && detail::max_abs(d) >= modified_cap * (1.0 - 1e-12);
+      if constexpr (component_step_objective<O>) at_modified_cap = at_modified_cap && detail::max_abs(d) == uncut;
+      else at_modified_cap = eigen_step && detail::max_abs(d) >= modified_cap * (1.0 - 1e-12);
 
       line_search_result s = line_search.search(objective, x, f, g, d, 1.0, x_trial);
       if constexpr (dense) {

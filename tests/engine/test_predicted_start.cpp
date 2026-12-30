@@ -79,7 +79,7 @@ TEST_CASE("predicted start: a search refuses the points that would start too far
 }
 
 TEST_CASE("predicted start: the value far from a fit is that of a new criterion") {
-  const scale_model sm(1);
+  const scale_model sm(3);  // a sample whose search refuses a trial
   auto c = sm.make();
   const auto r = le::fit_marginal(c, vec(u0));
   REQUIRE(lo::optimizer_succeeded(r.optimizer.status));

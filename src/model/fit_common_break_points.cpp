@@ -190,7 +190,6 @@ common_place_problem common_place_problem_of(fit_setup& s, const model_plan& pla
   const fit_outcome tolerances;
   o.inner.stop_rule.tolerance = options.inner_tolerance.value_or(tolerances.inner_tolerance);
   o.outer.stop_rule.tolerance = options.outer_tolerance.value_or(tolerances.outer_tolerance);
-  o.outer.modified_step_growth = 1.0;  // as in maximize_marginal()
   if (options.iteration_budget) o.inner.max_iterations = o.outer.max_iterations = o.round_limit = *options.iteration_budget;
   o.configure = [budget = options.iteration_budget, planned = plan.options](engine::law_criterion& c) {
     if (budget) c.set_inner_iteration_budget(*budget);

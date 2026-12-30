@@ -151,17 +151,21 @@ void read_inverse(const fit_setup& s, fit_outcome& o, Entry&& entry, Times&& tim
 // Below this many tolerances the second derivative of the criterion is that of a flat direction.
 constexpr double flat_curvature_multiple = 200.0;
 
+// A coefficient that goes to infinity is small beside its standard error: below this, the curvature times its square.
+constexpr double small_beside_error = 0.01;
+
 // Far out on a flat part a value of the criterion can be wrong by more than its rounding as criterion_rounding() measures it:
 // two values are different when this many times that rounding is between them.
 constexpr double different_values_multiple = 200.0;
 
 // The rounding of the criterion at u: its largest change under moves of the coordinates too small to change it,
-// infinite when it has no value there.
-double criterion_rounding(engine::law_criterion& c, const numbers& u, double value, const std::vector<std::size_t>& moved) {
+// infinite when it has no value there. `unit`: the length of one unit of each coordinate moved; empty: 1.
+double criterion_rounding(engine::law_criterion& c, const numbers& u, double value, const std::vector<std::size_t>& moved,
+                          const numbers& unit = {}) {
   double rounding = 0.0;
   for (const double h : {1e-8, -1e-8, 3e-8, -3e-8}) {
     numbers near = u;
-    for (const std::size_t a : moved) near[a] += h;
+    for (std::size_t k = 0; k < moved.size(); ++k) near[moved[k]] += unit.empty() ? h : unit[k] * h;
     const double change = std::abs(c.value(host_copy(near)) - value);
     rounding = std::isnan(change) ? std::numeric_limits<double>::infinity() : std::max(rounding, change);
   }
@@ -172,20 +176,21 @@ double criterion_rounding(engine::law_criterion& c, const numbers& u, double val
 // nor the way of the search, which can have begun beyond the point where it ended, tells it. Away from the boundary V changes
 // more than towards it, up or down, so its changes on the two sides are compared, further and further away until one is well
 // above the rounding. If none is, the boundary is on the side where the rounding is larger.
-int flat_side(engine::law_criterion& c, const numbers& u, double value, std::size_t a) {
-  const double here = criterion_rounding(c, u, value, {a});
+// `unit` is the length of one unit of the coordinate.
+int flat_side(engine::law_criterion& c, const numbers& u, double value, std::size_t a, double unit) {
+  const double here = criterion_rounding(c, u, value, {a}, {unit});
   numbers other = u;
-  const auto away = [&](double h) { other[a] = u[a] + h; return c.value(host_copy(other)); };
+  const auto away = [&](double h) { other[a] = u[a] + unit * h; return c.value(host_copy(other)); };
   for (const double h : {4.0, 8.0, 16.0}) {
     double change[2] = {};
     for (const int k : {0, 1}) {
       const double v = away(k == 0 ? -h : h);
       const double size = std::abs(v - value);
-      if (size > different_values_multiple * here && size > different_values_multiple * criterion_rounding(c, other, v, {a})) change[k] = size;
+      if (size > different_values_multiple * here && size > different_values_multiple * criterion_rounding(c, other, v, {a}, {unit})) change[k] = size;
     }
     if (change[0] != change[1]) return change[0] > change[1] ? 1 : -1;
   }
-  const auto rounding = [&](double h) { const double v = away(h); return criterion_rounding(c, other, v, {a}); };
+  const auto rounding = [&](double h) { const double v = away(h); return criterion_rounding(c, other, v, {a}, {unit}); };
   return rounding(16.0) > rounding(-16.0) ? 1 : -1;
 }
 
@@ -199,7 +204,8 @@ int flat_side(engine::law_criterion& c, const numbers& u, double value, std::siz
 std::optional<double> move_back_from_plateau(engine::law_criterion& c, optimizers::newton_optimizer<> outer, const numbers& start,
                                              engine::marginal_fit_report& r) {
   using enum optimizers::optimizer_status;
-  outer.max_step = 1.0;
+  c.limit_component_steps(1.0);
+  const std::size_t hypers = static_cast<std::size_t>(c.n_hyperparameters());
   const double tolerance = outer.stop_rule.tolerance;
   const double stalled_value = r.optimizer.value;
   double rounding = 0.0;  // where the first search stalled
@@ -213,17 +219,31 @@ std::optional<double> move_back_from_plateau(engine::law_criterion& c, optimizer
     for (std::size_t a = 0; a < u.size(); ++a)
       if (start[a] != u[a]) away.push_back(a);
     r.criterion_at_optimum = false;  // the evaluations below move the criterion
-    const double here = criterion_rounding(c, u, last.optimizer.value, away);
+    // a coefficient is in the units of the data: ten of its units take it back to its start
+    numbers unit(u.size(), 1.0);
+    for (std::size_t a = hypers; a < u.size(); ++a) unit[a] = std::abs(u[a] - start[a]) / 10.0;
+    const auto units_of = [&](const std::vector<std::size_t>& which) {
+      numbers v;
+      for (const std::size_t a : which) v.push_back(unit[a]);
+      return v;
+    };
+    const double here = criterion_rounding(c, u, last.optimizer.value, away, units_of(away));
     if (round == 0) rounding = here;
     const double flat_curvature = std::max(flat_curvature_multiple * tolerance, 10.0 * here);  // the curvature has the rounding of V
-    std::ranges::copy_if(away, std::back_inserter(flat), [&](std::size_t a) { return !(last.outer_hessian[a * (u.size() + 1)] >= flat_curvature); });
+    const auto is_flat = [&](std::size_t a) {
+      const double curvature = last.outer_hessian[a * (u.size() + 1)];
+      if (a < hypers) return !(curvature >= flat_curvature);
+      const double size = std::max(std::abs(u[a]), std::abs(u[a] - start[a]));
+      return !(curvature * size * size >= std::max(small_beside_error, 1000.0 * here));
+    };
+    std::ranges::copy_if(away, std::back_inserter(flat), is_flat);
     if (flat.empty()) return {};
-    const auto distance = [&](std::size_t a) { return std::abs(u[a] - start[a]); };
+    const auto distance = [&](std::size_t a) { return unit[a] > 0.0 ? std::abs(u[a] - start[a]) / unit[a] : 0.0; };
     for (;;) {
       const std::size_t a = *std::ranges::max_element(flat, {}, distance);
       if (distance(a) == 0.0) break;
-      u[a] += std::clamp(start[a] - u[a], -2.0, 2.0);
-      if (criterion_rounding(c, u, c.value(host_copy(u)), flat) <= 0.01 * tolerance) break;
+      u[a] += std::clamp(start[a] - u[a], -2.0 * unit[a], 2.0 * unit[a]);
+      if (criterion_rounding(c, u, c.value(host_copy(u)), flat, units_of(flat)) <= 0.01 * tolerance) break;
     }
     engine::marginal_fit_report again = engine::fit_marginal(c, host_copy(u), outer);
     again.optimizer.iterations += last.optimizer.iterations;
@@ -250,7 +270,6 @@ fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const 
   optimizers::newton_optimizer<> inner, outer;
   inner.stop_rule.tolerance = o.inner_tolerance;
   outer.stop_rule.tolerance = o.outer_tolerance;
-  outer.modified_step_growth = 1.0;  // hyperparameters are logarithms: a longer step on a flat criterion ends at another boundary
   if (options.iteration_budget) outer.max_iterations = *options.iteration_budget;
   inner.trace = progress.trace(fit_phase::coefficient_search);
   outer.trace = progress.trace(fit_phase::criterion_search);
@@ -366,15 +385,25 @@ fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const 
   if (optimizers::optimizer_succeeded(r.optimizer.status) && !o.criterion_hessian.empty()) {
     const double tolerance = o.outer_tolerance;
     for (std::size_t a = 0; a < o.u.size(); ++a) {
-      const double g = o.criterion_gradient[a];
-      if (!(o.criterion_hessian[a * (o.u.size() + 1)] < flat_curvature_multiple * tolerance) || g == 0.0) continue;
-      const int direction = flat_side(c, o.u, o.value, a);
+      const double g = o.criterion_gradient[a], curvature = o.criterion_hessian[a * (o.u.size() + 1)];
+      // A coefficient is in the units of the data, so that the size of the second derivative does not say whether V is flat
+      // along it. One that goes to infinity is small beside its standard error, in any unit: this too makes it a candidate, and
+      // V is read so far away that its rise around a minimum with this second derivative is seen: 5 times what is allowed below.
+      const bool coefficient = a >= s.penalties.coordinates.size();
+      const bool candidate = curvature < flat_curvature_multiple * tolerance || (coefficient && curvature * o.u[a] * o.u[a] < small_beside_error);
+      if (!candidate || g == 0.0) continue;
+      double unit = 1.0;
+      if (coefficient && curvature > 0.0) {
+        const double allowed = std::max(10.0 * tolerance, different_values_multiple * criterion_rounding(c, o.u, o.value, {a}, {1.0 / std::sqrt(curvature)}));
+        if (std::isfinite(allowed)) unit = 0.5 * std::sqrt(10.0 * allowed / curvature);
+      }
+      const int direction = flat_side(c, o.u, o.value, a, unit);
       numbers further = o.u;
-      further[a] += 2.0 * direction;
+      further[a] += 2.0 * unit * direction;
       const double v = c.value(host_copy(further));
       const auto no_larger = [&](double error) { return v <= o.value + error; };
-      if (!no_larger(10.0 * tolerance) && !no_larger(different_values_multiple * criterion_rounding(c, further, v, {a})) &&
-          !no_larger(different_values_multiple * criterion_rounding(c, o.u, o.value, {a})))
+      if (!no_larger(10.0 * tolerance) && !no_larger(different_values_multiple * criterion_rounding(c, further, v, {a}, {unit})) &&
+          !no_larger(different_values_multiple * criterion_rounding(c, o.u, o.value, {a}, {unit})))
         continue;
       o.boundary.push_back({.direction = direction});
       o.boundary_index.push_back(static_cast<int>(a));

@@ -483,6 +483,17 @@ class laplace_marginal_criterion {
   }
   /**
    * \ingroup engine_marginal_laplace
+   * \brief Lowers the bounds of max_component_step() that are finite to at most `limit`, which must be positive. The coordinates
+   *        in the units of the data keep none.
+   * \param limit The largest change of a hyperparameter in one step.
+   */
+  void limit_component_steps(double limit) {
+    if (!(limit > 0.0)) throw std::invalid_argument("laplace_marginal_criterion: the limit of a step must be positive");
+    for (double& s : max_outer_step_)
+      if (std::isfinite(s)) s = std::min(s, limit);
+  }
+  /**
+   * \ingroup engine_marginal_laplace
    * \brief Number \f$K\f$ of outer hyperparameters.
    * \return Number of hyperparameters.
    */
