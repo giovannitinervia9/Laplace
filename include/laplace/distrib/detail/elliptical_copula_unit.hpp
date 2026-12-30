@@ -484,7 +484,7 @@ struct gaussian_unit_kernel : gaussian_unit_types<Law>::chain_type {
    * its first number: the derivatives of the matrix are then computed again only when \f$\eta\f$ changed.
    * \return Prepared `unit_type` valid while `y`, `par`, and `w` remain alive.
    */
-  LAPLACE_HD unit_type prepare(const double* y, const double* par, int order, int A, double* w,
+  LAPLACE_HD_NOINLINE unit_type prepare(const double* y, const double* par, int order, int A, double* w,
                                bool reuse = false) const {
     unit_type u{};
     u.y = y;
@@ -729,12 +729,12 @@ struct gaussian_unit_kernel : gaussian_unit_types<Law>::chain_type {
   }
 
   /// Attach the \f$A\f$ outer contraction directions \f$\xi_0, \dots, \xi_{A-1}\f$ (\f$A \times P\f$, row-major).
-  LAPLACE_HD void set_directions(unit_type& u, const double* xi) const {
+  LAPLACE_HD_NOINLINE void set_directions(unit_type& u, const double* xi) const {
     chain_type::set_directions(inner_kernel(u.d, u.scaled), u, xi);
   }
 
   /// Evaluate contracted third derivatives `c3` (length \f$P\f$) and `C` (\f$A \times P \times P\f$).
-  LAPLACE_HD void d3_contracted(const unit_type& u, const double* M, double* c3, double* C) const {
+  LAPLACE_HD_NOINLINE void d3_contracted(const unit_type& u, const double* M, double* c3, double* C) const {
     chain_type::d3_contracted(inner_kernel(u.d, u.scaled), u, M, c3, C);
   }
 
@@ -744,7 +744,7 @@ struct gaussian_unit_kernel : gaussian_unit_types<Law>::chain_type {
    * Precondition: must be called after `d3_contracted()` with the same matrix `M`, whose
    * intermediate products are reused from `u`.
    */
-  LAPLACE_HD void d4_contracted(const unit_type& u, const double* M, double* n) const {
+  LAPLACE_HD_NOINLINE void d4_contracted(const unit_type& u, const double* M, double* n) const {
     chain_type::d4_contracted(inner_kernel(u.d, u.scaled), u, M, n);
   }
 

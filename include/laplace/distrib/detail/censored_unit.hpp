@@ -39,6 +39,10 @@
 // covariance to m'_i = m_i E_i and V'_ij = V_ij E_i E_j (E_i = 1 otherwise),
 // so psi(m', V') is read on the narrow-box rule when it applies, and the chain
 // rule composes the raw derivatives (m_A, V_A) with those of E_i and E_i E_j.
+//
+// The functions marked LAPLACE_HD_NOINLINE here and in elliptical_copula_unit.hpp are the large ones that a kernel
+// calls in many places. Copied into each place, the outer pass of a censored copula, which holds the plain and the
+// scaled form of this law, needs more than 20 GB of nvcc; called, it needs about 2.
 #pragma once
 
 #include <laplace/core/config.hpp>
@@ -99,7 +103,7 @@ struct rect_log_table {
 
   // log F of (lo, hi], limits relative to the mean, V packed; out[size()], out[0] = log F.
   // With F = 0 the derivatives are NaN.
-  LAPLACE_HD double fill(const double* lo, const double* hi, const double* V, double* out, double* w,
+  LAPLACE_HD_NOINLINE double fill(const double* lo, const double* hi, const double* V, double* out, double* w,
                          bool narrow = false) const {
     if (narrow) {
       const double width = math::mvn_narrow_rect_width(k, lo, hi, V);
@@ -340,7 +344,7 @@ struct censored_gaussian {
     return lower == -inf && upper == inf ? 2 : 1;
   }
 
-  LAPLACE_HD unit_type prepare(const double* y, const double* par, const double* g, int order, double* w) const {
+  LAPLACE_HD_NOINLINE unit_type prepare(const double* y, const double* par, const double* g, int order, double* w) const {
     namespace mn = math::detail_mvnormal;
     double* p = w + base.unit_size(order);
     auto take = [&p](int c) {
@@ -548,7 +552,7 @@ struct censored_gaussian {
     node(u, S, x, v, vec);
   }
 
-  LAPLACE_HD double derivative(const unit_type& u, int S, const double* const* x, const double* const* dir,
+  LAPLACE_HD_NOINLINE double derivative(const unit_type& u, int S, const double* const* x, const double* const* dir,
                                const double* const* v, double* tmp) const {
     if (!u.valid) return math::detail::quiet_nan();
     const double l = base.derivative(u, S, x, dir, v, tmp);
@@ -672,7 +676,7 @@ struct censored_gaussian {
     return s;
   }
 
-  LAPLACE_HD void node(const unit_type& u, int S, const double* const* x, const double* const* v, double* vec) const {
+  LAPLACE_HD_NOINLINE void node(const unit_type& u, int S, const double* const* x, const double* const* v, double* vec) const {
     if (!u.valid) return;
     if (S & (S - 1)) base.subset(u, S, x, nullptr, v, vec);
     else base.single(u, x[base_type::first_bit(S)], nullptr, vec);

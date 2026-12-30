@@ -25445,3 +25445,32 @@ A Gaussian response with a known standard deviation sigma has the quantile in cl
 **Time.** Two quantiles (0.025 and 0.975) of 10000 rows with their covariances, after a fit to 200 rows, with 1 and with 3 threads, on a machine that was also compiling: Gaussian with two equations 2.3 s and 1.7 s, gamma with two equations 6.6 s and 3.2 s, Poisson 1.3 s and 0.6 s. The plain quantiles with their standard errors take 0.03 s to 0.15 s.
 
 **Limits.** With four directions or more and standard errors of the equations near 1 the finest rule may not be enough: the row is then NaN with the reason. The test of two rules is an estimate of the error, not a bound. CUDA was not run.
+## The censored copula compiles for the card (2026-12-28)
+
+**What went wrong.** Three units of the engine tests, the observed information and the outer passes of order 3 and 4 of a censored Gaussian copula, did not compile under nvcc on a machine with 32 GB of memory, so the two cases of that law never ran on the card. The value and the gradient compiled, in more than 20 minutes each.
+
+**Cause.** Each unit is one kernel, so more units do not help. The kernel calls the unit kernel of the copula in two or three places, one for each way in which the parameters read the predictors. The copula holds two censored Gaussian kernels, the plain one and the one with scales for the intervals, and each of them holds the table of the probability of a rectangle with its derivatives and, in many places, the rules of the derivatives. nvcc copied all of it into each place.
+
+**Now.** Eight functions are marked `LAPLACE_HD_NOINLINE`: `fill`, `prepare`, `derivative` and `node` of the censored Gaussian (`detail/censored_unit.hpp`), and `prepare`, `set_directions`, `d3_contracted` and `d4_contracted` of the copula (`detail/elliptical_copula_unit.hpp`). nvcc compiles each once per form and calls it. The formulas do not change.
+
+nvcc 13.1, `sm_89`, relocatable device code. Before: the build of 3d83fc1, several units at the same time. After: one unit at a time.
+
+| unit | before | after | largest process after |
+|---|---|---|---|
+| value | 1277 s | 405 s | 2.1 GB |
+| gradient | 1360 s | 369 s | 2.1 GB |
+| observed information | stopped above 16.6 GB | 408 s | 2.1 GB |
+| outer pass, order 3 | stopped above 21.3 GB | 449 s | 2.2 GB |
+| outer pass, order 4 | stopped at 34 GB | 441 s | 2.2 GB |
+
+**Cost on the CPU.** gcc, one thread, copula of a Gaussian and a binary component, 2000 units, best of 30 runs in two rounds on a machine in use. Microseconds per unit before, and the ratio after over before:
+
+| Gaussian component | value | gradient | information | outer 3 | outer 4 |
+|---|---|---|---|---|---|
+| observed | 0.57, 1.01 | 1.55, 1.00 | 4.07, 1.02 | 13.7, 0.98 | 27.9, 0.98 |
+| censored on the right | 0.94, 1.00 | 3.09, 0.99 | 6.40, 1.00 | 20.5, 0.95 | 54.1, 0.93 |
+| in an interval | 1.64, 1.00 | 5.48, 0.99 | 11.2, 1.02 | 38.7, 0.98 | 90.0, 0.92 |
+
+The two rounds of the old headers differ by up to 25 per cent on one pass, so no cost is visible. A weighted sum of the output of each pass has the same bits before and after.
+
+**Open.** The two cases and the time of the passes on the card.
