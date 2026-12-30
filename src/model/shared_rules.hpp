@@ -73,8 +73,15 @@ std::set<std::pair<std::string, std::string>> free_parts_of(const std::vector<pl
 hyper_settings curve_settings(hyper_settings said, const std::vector<std::string>& variables,
                               const std::vector<std::string>& levels, const std::string& level);
 
-// Refuses what the law of a Box-Cox response cannot have.
-void check_box_cox(const response_description& r, const distrib_description& law);
+// The name of the response transform with an exponent, or nullptr when the response has none.
+inline const char* transform_name(response_kind kind) {
+  return kind == response_kind::box_cox       ? "Box-Cox"
+         : kind == response_kind::yeo_johnson ? "Yeo-Johnson"
+                                              : nullptr;
+}
+
+// Refuses what the law of a transformed response cannot have.
+void check_transform(const response_description& r, const distrib_description& law);
 
 // A term where it stands, with the equation that has its coefficients: that of a named value for the terms of one.
 struct placed_term {

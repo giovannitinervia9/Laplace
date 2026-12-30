@@ -176,12 +176,13 @@ int main() {
     table.add_column("y", std::vector<double>(values.y, values.y + ROWS));
     table.add_column("x", std::vector<double>(values.x, values.x + ROWS));
     table.add_column("count", std::vector<double>(values.count, values.count + ROWS));
+    table.add_column("signed_y", std::vector<double>(values.signed_y, values.signed_y + ROWS));
     std::vector<std::int32_t> codes(values.g, values.g + ROWS);
     for (std::int32_t& c : codes) --c;
     std::vector<std::string> labels;
     for (int i = 1; i <= LEVELS; ++i) labels.push_back((i < 10 ? "g0" : "g") + std::to_string(i));
     table.add_factor("g", codes, labels);
-    for (const char* text : {REGRESSION, GROUPS, COUNTS, SMOOTH, CANDIDATES}) compare(text, data, table);
+    for (const char* text : {REGRESSION, GROUPS, COUNTS, SMOOTH, CANDIDATES, YEO_JOHNSON}) compare(text, data, table);
     compare(CANDIDATES, data, table,
             "{\"format\": 1, \"selection\": {\"kind\": \"information_criterion\", \"criterion\": \"conditional_bic\", "
             "\"observations\": 12}}");

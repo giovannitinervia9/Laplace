@@ -179,7 +179,7 @@ void check_rows(const fitted_model_data& d) {
   const bool chain = components && components->kind == component_kind::hidden_states;
   need(d.probabilities.size() == (!components ? 0u : chain ? 3u : 1u), "the probabilities of the components");
   const std::vector<lowered_parameter> parameters = detail_fit::row_parameters(d.lowered);
-  // the exponent of a Box-Cox transform is the last parameter, and no parameter of the law
+  // the exponent of a Box-Cox or Yeo-Johnson transform is the last parameter, and no parameter of the law
   const std::size_t count = parameters.size() - (!parameters.empty() && parameters.back().name == "exponent");
   need(!d.link_values.empty() && d.link_values.size() == count, "the parameters of the rows");
   for (std::size_t p = 0; p < count; ++p) {

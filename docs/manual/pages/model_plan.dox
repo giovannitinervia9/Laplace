@@ -47,7 +47,7 @@ The function is in the CMake target `Laplace::model` and uses the standard libra
 | In the model | What the form must have |
 |---|---|
 | a smooth of a value | `smooth_of_value` |
-| a Box-Cox response | `response_through_node` |
+| a Box-Cox or Yeo-Johnson response | `response_through_node` |
 | a score-driven recursion | `score_recursion` |
 | hidden states, latent classes | `hidden_states`, `latent_classes`, with their exact number |
 | the law of a vector | `vector_response` |
@@ -151,7 +151,7 @@ A default is refused where the same rule named by the user would be. A rule with
 |---|---|
 | `marginal_criterion_rule()` | a law that is not on the marginal criterion (`scad`, `mcp`, `group_lasso`, `mvpowerexp`, `mvpowerexp2`, `powerexp`); the method `penalized_likelihood` |
 | `information_criterion()` | a name other than `conditional_aic` and `conditional_bic`; a law whose kink is radial or may have an infinite slope, for which the degrees of freedom are not computed; a number of observations that is not positive |
-| `cross_validation()` | a score-driven recursion, hidden states, latent classes or a Box-Cox response; fewer than 2 parts, or more than there are rows, or levels of `by` |
+| `cross_validation()` | a score-driven recursion, hidden states, latent classes or a Box-Cox or Yeo-Johnson response; fewer than 2 parts, or more than there are rows, or levels of `by` |
 
 `marginal_aic` and `marginal_bic` are refused as names: they count the same parameters for every candidate, so they order the candidates as the marginal criterion does. The column `by` of a cross-validation is a factor, and its missing values are treated like those of the columns of the model. `one_standard_error` takes the strongest of several values, and with candidates for two hyperparameters none is the strongest: it is refused.
 
@@ -163,7 +163,7 @@ A default is refused where the same rule named by the user would be. A rule with
 
 - **Not in this version**: effects joined by a coupling; more than one score-driven recursion.
 - **Penalties with kinks on the marginal criterion**: `group_lasso`, `mvpowerexp1` and `mvpowerexp2`, whose kink is radial; `scad` and `mcp`, which have no normalizing constant; `powerexp`, whose kink may have an infinite slope. The penalized likelihood takes them with every hyperparameter held.
-- **Together, not verified**: a formula or curve with hidden states or latent classes; weights of the rows with latent classes or a Box-Cox response; a penalty with kinks with hidden states or latent classes; a score-driven recursion with a censored response or limits by row; effects of crossed groupings with hidden states or a Box-Cox response; effects that depend on each other across the levels of their grouping on the marginal criterion; a block without a grouping in the equations of several parameters unless its law is `flat_law()`; a block with that law and a score-driven recursion; an equation of a hyperparameter with a score-driven recursion, hidden states, latent classes or the law of a vector.
+- **Together, not verified**: a formula or curve with hidden states or latent classes; weights of the rows with latent classes or a Box-Cox or Yeo-Johnson response; a penalty with kinks with hidden states or latent classes; a score-driven recursion with a censored response or limits by row; effects of crossed groupings with hidden states or a Box-Cox or Yeo-Johnson response; effects that depend on each other across the levels of their grouping on the marginal criterion; a block without a grouping in the equations of several parameters unless its law is `flat_law()`; a block with that law and a score-driven recursion; an equation of a hyperparameter with a score-driven recursion, hidden states, latent classes or the law of a vector.
 - **Options** that have no effect on the model, that contradict it, or that the engine does not take for it, such as the expected information with a recursion.
 - **Starting values** for an equation or a term that the model does not have, and a law that computes none when the user gives none.
 

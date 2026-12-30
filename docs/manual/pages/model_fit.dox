@@ -68,7 +68,7 @@ The likelihood of a model with components can have several maxima, and one searc
 
 `starts` replaces any of these numbers in every start. Two components that start equal are refused: the derivatives do not tell them apart, and the search would keep them equal. They start equal when every parameter of the law is the same function of the data in both at the starting values; two means that read one named value through different links are different functions. These shares cannot separate components that differ only in a slope.
 
-The steps of a search take the observed information of the log-likelihood, and the expected one where that is not positive definite. For a mixture of a continuous law the expected information needs an integral for each row, so a likelihood fit of such a mixture takes the observed one alone. A Box-Cox response has no expected information: where the observed one is not positive definite, it is changed into a matrix that is. `fit_options::inner_curvature` replaces this choice, and `planned_options::inner_curvature` shows it.
+The steps of a search take the observed information of the log-likelihood, and the expected one where that is not positive definite. For a mixture of a continuous law the expected information needs an integral for each row, so a likelihood fit of such a mixture takes the observed one alone. A Box-Cox or Yeo-Johnson response has no expected information: where the observed one is not positive definite, it is changed into a matrix that is. `fit_options::inner_curvature` replaces this choice, and `planned_options::inner_curvature` shows it.
 
 \code{.cpp}
 m.response("count", lm::named_distrib("poisson").mixture(2));

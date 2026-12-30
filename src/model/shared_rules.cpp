@@ -134,11 +134,13 @@ hyper_settings curve_settings(hyper_settings said, const std::vector<std::string
   return said;
 }
 
-void check_box_cox(const response_description& r, const distrib_description& law) {
-  const auto refuse = [](const std::string& what) {
+void check_transform(const response_description& r, const distrib_description& law) {
+  const char* const name = transform_name(r.kind);
+  if (!name) return;
+  const auto refuse = [&](const std::string& what) {
     throw model_error(model_error_code::unsupported_combination, {},
-                      "a Box-Cox response with " + what + ": the law is that of the transform, whose scale moves with "
-                      "`exponent`",
+                      std::string("a ") + name + " response with " + what +
+                          ": the law is that of the transform, whose scale moves with `exponent`",
                       "Transform the column before the model, or leave the transform out");
   };
   if (!r.entry_column.empty() || !r.exit_column.empty()) refuse("a limit of the observed values by row");

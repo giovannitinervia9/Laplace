@@ -163,7 +163,8 @@ class plan_check : public detail_validate::model_check {
   const fit_options& options_;
   model_plan plan_;
 
-  bool recursion_ = false, chain_ = false, classes_ = false, vector_ = false, box_cox_ = false, weights_ = false;
+  bool recursion_ = false, chain_ = false, classes_ = false, vector_ = false, weights_ = false;
+  const char* transform_ = nullptr;
   bool windowed_ = false;                      // the response is censored or has limits by row
   bool by_subject_ = false;                    // a break-point term has a place for each subject
   // with break-points of each subject: the coefficients that feed the location are integrated too
@@ -171,7 +172,7 @@ class plan_check : public detail_validate::model_check {
   bool jump_integrated_ = false;               // a jump at a place common to all the rows has integrated coefficients
   int formulas_ = 0, value_smooths_ = 0;
 
-  described_parameter exponent_;                       // of a Box-Cox response, which is not in the law
+  described_parameter exponent_;                       // of a transformed response, which is not in the law
   std::vector<law_row> rows_;
   std::map<std::size_t, counted_value> counted_rows_;
   std::string owner_;                                  // the row of the law whose equation is being counted

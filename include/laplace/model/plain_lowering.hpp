@@ -61,7 +61,7 @@ struct held_coordinate {
 };
 
 /// \ingroup model_lowering
-/// \brief A parameter of the law of the response, or the exponent of its Box-Cox transform. The value that feeds a
+/// \brief A parameter of the law of the response, or the exponent of its Box-Cox or Yeo-Johnson transform. The value that feeds a
 ///        parameter of the law is in `spec.param_value`.
 struct lowered_parameter {
   std::string name;            ///< its name
@@ -340,7 +340,7 @@ lowered_model lower_new_rows(const model_description& model, const lowered_model
 ///
 /// The likelihood does not change. Each row gets an infinite window, narrowed to the constant bounds of the law, which
 /// leave `law` unless it has points of mass.
-/// \param model A lowered model whose response is one number, without a window and without a Box-Cox transform.
+/// \param model A lowered model whose response is one number, without a window and without a Box-Cox or Yeo-Johnson transform.
 /// \throw std::invalid_argument For another response.
 void window_exact_response(lowered_model& model);
 

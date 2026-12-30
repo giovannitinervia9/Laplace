@@ -28,7 +28,8 @@ enum class response_kind {
   interval,        ///< an interval that contains the value
   right_censored,  ///< a time, and whether the event happened or the value is larger
   left_censored,   ///< a time, and whether the event happened or the value is smaller
-  box_cox          ///< a column transformed by a Box-Cox map whose exponent is the parameter `exponent`
+  box_cox,         ///< a column transformed by a Box-Cox map whose exponent is the parameter `exponent`
+  yeo_johnson      ///< a column transformed by a Yeo-Johnson map whose exponent is the parameter `exponent`
 };
 
 /// \ingroup model_whole
@@ -96,6 +97,11 @@ inline response_description left_censored_response(std::string time, std::string
 /// \brief The Box-Cox transform of a column, whose exponent is the parameter `exponent` of the model.
 inline response_description box_cox_response(std::string column) {
   return detail_description::make_response(response_kind::box_cox, {std::move(column)});
+}
+/// \ingroup model_whole
+/// \brief The Yeo-Johnson transform of a column, for values of any sign, whose exponent is the parameter `exponent` of the model.
+inline response_description yeo_johnson_response(std::string column) {
+  return detail_description::make_response(response_kind::yeo_johnson, {std::move(column)});
 }
 
 // ---------------------------------------------------------------- what a model holds

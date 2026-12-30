@@ -3,6 +3,7 @@
 
 #include "../engine_map.hpp"
 #include "../name_list.hpp"
+#include "../shared_rules.hpp"
 
 #include <laplace/model/compiled_forms.hpp>
 #include <laplace/model/link_value.hpp>
@@ -194,9 +195,9 @@ unit_laws laws_of_rows(const fitted_model_data& f, const std::vector<numbers>& r
 }
 
 numbers means_and_variances(const fitted_model_data& f, const unit_laws& laws) {
-  if (f.description.content().response->kind == response_kind::box_cox)
+  if (const char* const name = detail_shared::transform_name(f.description.content().response->kind))
     throw model_error(model_error_code::not_applicable, {},
-                      "a response with a Box-Cox transform has no mean and no variance in this version",
+                      std::string("a response with a ") + name + " transform has no mean and no variance in this version",
                       "Ask for the parameters, which are those of the transformed response");
   if (!laws.operations->abilities().means_and_variances)
     throw model_error(model_error_code::not_applicable, {},

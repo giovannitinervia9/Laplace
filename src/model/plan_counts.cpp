@@ -82,7 +82,7 @@ void plan_check::find_rows() {
   };
   for (const described_parameter& p : table_)
     if (p.role == described_parameter_role::law || p.role == described_parameter_role::atom_mass) add(p);
-  if (box_cox_) {
+  if (transform_) {
     exponent_.name = "exponent";
     exponent_.default_link = identity_map();
     add(exponent_);
@@ -709,10 +709,10 @@ void plan_check::count() {
     ++(smooth ? smooths : formulas);
     if (smooth && !smooth->options.by.empty()) ++formulas;  // the product
   }
-  const std::int64_t nodes = static_cast<std::int64_t>(links_.size()) + formulas + smooths + (box_cox_ ? 2 : 0);
+  const std::int64_t nodes = static_cast<std::int64_t>(links_.size()) + formulas + smooths + (transform_ ? 2 : 0);
   detail = text(static_cast<std::int64_t>(links_.size())) + " for links, " + text(formulas) +
            " for formulas, curves and sums that contain them, " + text(smooths) + " for smooths of a value" +
-           (box_cox_ ? ", 2 for the Box-Cox transform" : "");
+           (transform_ ? std::string(", 2 for the ") + transform_ + " transform" : "");
   add_count("nodes", nodes, vector_ ? std::nullopt : std::optional<std::int64_t>(detail_validate::node_limit),
             nodes ? detail : "");
   if (!vector_ && nodes > detail_validate::node_limit)

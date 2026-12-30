@@ -20,9 +20,12 @@
   RESPONSE("y", "gaussian1") MU("{\"kind\": \"random\", \"grouping\": \"g\", \"columns\": [\"1\"], \"hyper\": " \
                                 "{\"sd\": {\"state\": \"candidates\", \"values\": [0.125, 0.25, 0.5]}}}")
 #define SMOOTH RESPONSE("y", "gaussian1") MU("{\"kind\": \"smooth\", \"column\": \"x\", \"dimension\": 8}")
+#define YEO_JOHNSON \
+  "{\"format\": 1, \"response\": {\"kind\": \"yeo_johnson\", \"columns\": [\"signed_y\"], \"distrib\": {\"name\": \"gaussian1\"}}, " \
+  MU(LINEAR("\"x\""))
 
 typedef struct test_data {
-  double y[ROWS], x[ROWS], count[ROWS];
+  double y[ROWS], x[ROWS], count[ROWS], signed_y[ROWS];
   int32_t g[ROWS];
 } test_data;
 
@@ -32,6 +35,7 @@ static inline void fill(test_data* d) {
     d->x[i] = (i % 24) / 24.0;
     d->g[i] = i % LEVELS + 1;
     d->y[i] = 1 + 2 * d->x[i] + 0.4 * ((d->g[i] * 5) % LEVELS - 5.5) / 5.5 + 0.7 * ((i * 7919) % 101) / 101.0 - 0.35;
+    d->signed_y[i] = d->y[i] - 2.0;
     d->count[i] = (i * 31 + 3 * (i % 24)) % 7;
   }
 }
@@ -47,6 +51,8 @@ static inline laplace_data* data_of(const test_data* d) {
   CHECK_CODE(laplace_data_add_column(out, "x", &v), LAPLACE_OK);
   v.data = d->count;
   CHECK_CODE(laplace_data_add_column(out, "count", &v), LAPLACE_OK);
+  v.data = d->signed_y;
+  CHECK_CODE(laplace_data_add_column(out, "signed_y", &v), LAPLACE_OK);
   v.data = d->g, v.element = LAPLACE_INT32, v.stride = 4;
   CHECK_CODE(laplace_data_add_factor(out, "g", &v, 1, labels, LEVELS), LAPLACE_OK);
   return out;

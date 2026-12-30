@@ -625,6 +625,7 @@ void read_response(const json_node& at, model_content& out) {
       }
       break;
     case response_kind::box_cox:
+    case response_kind::yeo_johnson:
       if (const auto cols = object.find("columns")) {
         read(*cols, resp.columns);
       } else {

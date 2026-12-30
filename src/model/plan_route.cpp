@@ -716,7 +716,8 @@ void plan_check::check_kinks() {
 // what keeps the expected information out of the determinant and of the inner fit; empty: nothing
 std::string plan_check::part_without_expected() const {
   return recursion_ ? "a score-driven recursion" : chain_ ? "hidden states" : classes_ ? "latent classes"
-         : box_cox_ ? "a Box-Cox response" : windowed_ ? "a censored response, or one with limits by row" : "";
+         : transform_ ? std::string("a ") + transform_ + " response"
+         : windowed_  ? "a censored response, or one with limits by row" : "";
 }
 
 void plan_check::check_numbers() {

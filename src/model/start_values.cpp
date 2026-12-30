@@ -63,9 +63,11 @@ class start_finder {
       : low_(lowered), build_(build), nodes_(lowered.spec.nodes) {
     engine::row_model_spec& s = low_.spec;
     transformed_ = s.response_value >= 0;
-    if (transformed_) {  // at exponent 1 the transform is y - 1
+    if (transformed_) {  // at exponent 1 Box-Cox is y - 1 and Yeo-Johnson is y
+      const bool box_cox = node(s, s.response_value).kind == pointwise_node_kind::box_cox_of_data;
       s.response_value = s.contribution_value = -1;
-      for (double& y : s.y) y -= 1.0;
+      if (box_cox)
+        for (double& y : s.y) y -= 1.0;
     }
     // The engine's start of the law takes no parameter fed by a formula, so a link stands there. Its value is never finite,
     // and nothing is placed on it, unless the formula is a sum of coefficients and smooths: then it leads to the first part.

@@ -26,7 +26,7 @@ struct centred_intercept {
 
 // What the laws of the rows used are compared with, in the order of the engine.
 struct observed_rows {
-  std::vector<double> response;           // by rows; the lower end of a censored one; that of a Box-Cox response transformed
+  std::vector<double> response;           // by rows; the lower end of a censored one; that of a Box-Cox or Yeo-Johnson response transformed
   std::vector<double> upper;              // the upper end of each row; empty when no row is censored
   std::vector<double> window;             // by rows, the two ends, the bounds of the law included; empty when all are infinite
   std::vector<std::vector<double>> data;  // the data fields of the law, by field; of a multinomial the trials

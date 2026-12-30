@@ -36,7 +36,7 @@ struct planned_law {
   engine::law_capabilities needed;             ///< what the model needs of the kernels
   bool windowed = false;                       ///< the response is censored or has a window per row
   std::vector<std::string> held_by_offset;     ///< the held parameters, each fed by a linear predictor of its own
-  bool expected_information = false;           ///< the form has an expected information; false for a Box-Cox response
+  bool expected_information = false;           ///< the form has an expected information; false for a transformed response
   bool operator==(const planned_law&) const = default;
 };
 

@@ -335,6 +335,7 @@ void model_check::check_scalar_response() {
     }
     value_interval s = values_[0];
     if (r.kind == response_kind::box_cox) s = {0.0, infinity};  // the law holds on the scale of the transform
+    else if (r.kind == response_kind::yeo_johnson) s = {-infinity, infinity};
     if (size) s.upper = std::min(s.upper, (*size)[i]), s.with_upper = s.with_upper || s.upper == (*size)[i];
     const std::vector<atom_description>& atoms = m_.distrib->atoms;
     if (exact) {

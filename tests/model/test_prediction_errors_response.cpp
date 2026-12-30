@@ -304,3 +304,51 @@ TEST_CASE("prediction errors: averaged over the law of the effects") {
     CHECK(p.text("no_error_because")[i].empty());
   }
 }
+
+// The exponent of a transform is a parameter of the model that the law does not read: predict() must not ask for its links.
+TEST_CASE("prediction errors: covariances of the links of a transformed response") {
+  for (const auto kind : {lm::response_kind::box_cox, lm::response_kind::yeo_johnson}) {
+    const bool positive = kind == lm::response_kind::box_cox;
+    CAPTURE(positive);
+    et::rng r(203);
+    numbers y, x;
+    for (int i = 0; i < 150; ++i) {
+      x.push_back(2.0 * r.unif() - 1.0);
+      const double z = 3.0 + 0.5 * x.back() + 0.4 * r.norm();
+      y.push_back(positive ? (1.0 + 0.5 * z) * (1.0 + 0.5 * z) : z - 3.0);
+    }
+    lm::data_table t;
+    t.add_column("y", std::move(y)), t.add_column("x", std::move(x));
+    lm::model_description m;
+    m.response(positive ? lm::box_cox_response("y") : lm::yeo_johnson_response("y"), lm::named_distrib("gaussian1"));
+    m.parameter("mu") = lm::intercept_term() + lm::linear_term("x");
+    const lm::fitted_model f = lm::fit(m, t, tight);
+    REQUIRE(f.certificate().state == lm::certificate_state::converged);
+
+    const lm::named_covariance c = f.covariance(joint);
+    const std::size_t n = c.names.row_count();
+    REQUIRE(n == 4);
+    std::size_t intercept = n, slope = n, log_sigma = n;
+    for (std::size_t j = 0; j < n; ++j) {
+      const std::string equation = c.names.text("equation")[j], label = c.names.text("label")[j];
+      if (equation == "mu") (label == "x" ? slope : intercept) = j;
+      if (equation == "sigma") log_sigma = j;
+    }
+    REQUIRE((intercept < n && slope < n && log_sigma < n));
+
+    const lm::data_table at = at_x();
+    const lm::result_table p = f.predict(at, {.covariance = joint, .link_covariances = true});
+    int covariances = 0;
+    for (const lm::result_column& column : p.columns()) covariances += column.name.starts_with("link_covariance(");
+    CHECK(covariances == 1);  // of mu and sigma, and none of the exponent
+    const numbers at_values{-0.8, 0.1, 0.9};
+    for (std::size_t i = 0; i < 3; ++i)
+      check_close("covariance of the links", p.numbers("link_covariance(mu, sigma)")[i],
+                  c.values[intercept * n + log_sigma] + at_values[i] * c.values[slope * n + log_sigma], 1e-10);
+
+    const lm::model_error e = fit_test::error_of(
+        [&] { (void)f.predict(at, {.quantities = {lm::predicted_predictive_quantile(0.9)}, .covariance = joint}); });
+    CHECK(e.code() == lm::model_error_code::not_applicable);
+    CHECK(std::string(e.what()).find(positive ? "Box-Cox transform" : "Yeo-Johnson transform") != std::string::npos);
+  }
+}

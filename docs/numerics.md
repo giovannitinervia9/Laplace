@@ -25652,3 +25652,22 @@ The routes by blocks, by the union and with scratch memory give the same errors.
 | --- | --- | --- |
 | merged histories | 0.1 | 0.3 to 0.8 |
 | weighted points | 20 to 21 | 63 to 121 |
+
+
+## The Yeo-Johnson transform of the response with an estimated exponent
+
+**What.** The derivatives in the exponent lambda, to order 5, of the Yeo-Johnson transform z(lambda, y) of a response of any sign, and of its log-Jacobian (`pointwise_node.hpp`).
+
+**How.** With L = log1p(|y|) and B(e, L) = (exp(e L) - 1) / e, z = B(lambda, L) for y >= 0 and -B(2 - lambda, L) for y < 0. The derivative of order k is B_k(lambda, L), or (-1)^(k + 1) B_k(2 - lambda, L) for y < 0, where B_k is the derivative of order k of B in its first argument. These are the functions of the Box-Cox node, with L in place of log y, so an exponent near 0, or near 2 for y < 0, needs nothing more. The log-Jacobian is (lambda - 1) sign(y) L, linear in lambda.
+
+**Reference.** mpmath with 60 digits, from B_k(e, L) = L^(k + 1) times the integral of u^k exp(e L u) over [0, 1] (`tools/reference/engine_yeo_johnson.py`): 15 exponents from -1.3 to 3.1, with 0 and 2 and points at 1e-9 and 1e-3 from them, and 13 values of y from -1e4 to 1e4, with 0. The integral is taken over [0, 1] because the error of `mp.quad` is absolute: over [0, L] the reference of order 5 at |y| = 1e-9, about 1e-55, was wrong by 1.1e-13.
+
+**Accuracy** (gcc, the same at 1 and at 4 threads), largest relative error:
+
+| order | 0 | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|---|
+| error | 3.8e-15 | 4.0e-15 | 3.9e-15 | 4.0e-15 | 4.4e-15 | 4.4e-15 |
+
+All six are at lambda = 0.001, y = -1e4. At y = 0 every order is exactly 0. The transform and the log-Jacobian agree with those of the bijector `yeo_johnson` within 6.4e-16, and each order with central differences of the one below within 7.3e-13.
+
+**In a model.** The gradient and the Hessian of the marginal criterion agree with central differences within 1.5e-10 and 3.5e-11, with the exponent among the inner or the outer coordinates. A positive response has the value, the gradient and the information of the Box-Cox model of 1 + y within 3.4e-16. Changing the signs of the response and of the mean, with 2 - lambda in place of lambda, leaves the value of the log-density exactly the same.

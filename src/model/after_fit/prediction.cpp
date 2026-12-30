@@ -7,6 +7,7 @@
 #include "row_laws.hpp"
 #include "../category_probabilities.hpp"
 #include "../name_list.hpp"
+#include "../shared_rules.hpp"
 
 #include "../break_point_values.hpp"
 #include "../lower_plain.hpp"
@@ -58,8 +59,8 @@ bool asks_predictive_quantile(const std::vector<predicted_quantity>& quantities)
 
 // The refusals of a quantile or a predictive one.
 void check_quantile(const fitted_model_data& f, const predicted_quantity& q, const engine::unit_law_abilities& can) {
-  if (f.description.content().response->kind == response_kind::box_cox)
-    refuse_quantity("a response with a Box-Cox transform has no quantiles and no probabilities in this version",
+  if (const char* const name = detail_shared::transform_name(f.description.content().response->kind))
+    refuse_quantity(std::string("a response with a ") + name + " transform has no quantiles and no probabilities in this version",
                     "Ask for the parameters, which are those of the transformed response");
   if (!(q.argument >= 0.0 && q.argument <= 1.0))
     throw model_error(model_error_code::invalid_number, {},
@@ -133,8 +134,8 @@ void add_quantity_of_law(const fitted_model_data& f, const predicted_quantity& q
     add("quantile(" + value + ")", values, slope);
     return;
   }
-  if (f.description.content().response->kind == response_kind::box_cox)
-    refuse_quantity("a response with a Box-Cox transform has no quantiles and no probabilities in this version",
+  if (const char* const name = detail_shared::transform_name(f.description.content().response->kind))
+    refuse_quantity(std::string("a response with a ") + name + " transform has no quantiles and no probabilities in this version",
                     "Ask for the parameters, which are those of the transformed response");
   if (std::isnan(q.argument))
     throw model_error(model_error_code::invalid_number, {}, "the bound of a probability is NaN");

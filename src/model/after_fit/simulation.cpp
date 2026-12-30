@@ -4,6 +4,7 @@
 
 #include "../break_point_values.hpp"
 #include "../name_list.hpp"
+#include "../shared_rules.hpp"
 
 #include <laplace/distrib/generic_rng.hpp>
 #include <laplace/math/normal.hpp>
@@ -142,8 +143,9 @@ result_table fitted_model::simulate(const data_table& data, int draws, std::uint
   const fitted_model_data& f = *data_;
   const response_description& response = *f.description.content().response;
   if (draws < 1) throw model_error(code::invalid_number, {}, "a simulation needs at least one draw, and this asks for " + std::to_string(draws));
-  if (response.kind == response_kind::box_cox)
-    throw model_error(code::not_applicable, {}, "a response with a Box-Cox transform is not simulated in this version");
+  if (const char* const name = detail_shared::transform_name(response.kind))
+    throw model_error(code::not_applicable, {},
+                      std::string("a response with a ") + name + " transform is not simulated in this version");
   std::vector<std::string> names;
   for (const lowered_column& c : f.lowered.columns) names.push_back(c.name);
   for (const std::string& limit : {response.entry_column, response.exit_column})

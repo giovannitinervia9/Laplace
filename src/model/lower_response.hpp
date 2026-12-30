@@ -1,4 +1,4 @@
-// The forms of a response: censored rows, windows, the Box-Cox transform. Private to src/model.
+// The forms of a response: censored rows, windows, the Box-Cox or Yeo-Johnson transform. Private to src/model.
 #pragma once
 
 #include <laplace/model/distrib_catalogue.hpp>
@@ -15,10 +15,10 @@ namespace laplace::model::detail_lowering {
 using column_reader = std::function<const std::vector<double>&(const std::string&)>;
 
 // The parameter that the transform adds after those of the law.
-described_parameter box_cox_exponent();
+described_parameter transform_exponent(response_kind kind);
 
 // The nodes of the transform; its exponent is the last of `param_value`, which loses it.
-void add_box_cox_nodes(engine::row_model_spec& s);
+void add_transform_nodes(engine::row_model_spec& s, response_kind kind);
 
 // From the first column of the response in `out.spec.y` to the interval and the window of each row.
 void lower_observed_intervals(const response_description& r, const column_reader& column, lowered_model& out);

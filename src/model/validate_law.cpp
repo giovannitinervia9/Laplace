@@ -2,6 +2,7 @@
 #include "map_values.hpp"
 #include "name_list.hpp"
 #include "ordinal_response.hpp"
+#include "shared_rules.hpp"
 #include "validate_checks.hpp"
 
 #include <algorithm>
@@ -436,8 +437,10 @@ void model_check::check_response() {
   if (is_circular(*entry_) && (two || window))
     refuse(model_error_code::not_applicable, at, law + " is the law of an angle: it is neither censored nor limited to a "
                                                        "window");
-  if (r.kind == response_kind::box_cox && entry_->kind == distrib_value_kind::discrete)
-    refuse(model_error_code::not_applicable, at, law + " is a discrete law, and a Box-Cox transform is continuous");
+  if (const char* const name = detail_shared::transform_name(r.kind);
+      name && entry_->kind == distrib_value_kind::discrete)
+    refuse(model_error_code::not_applicable, at,
+           law + " is a discrete law, and a " + name + " transform is continuous");
 
   for (const distrib_data_field& field : entry_->data_fields) {
     const auto column = r.fields.find(field.name);
@@ -494,7 +497,7 @@ std::vector<std::string> model_check::parameter_names() const {
     add(p.bare_name);
     add(p.name);
   }
-  if (m_.response && m_.response->kind == response_kind::box_cox) add("exponent");
+  if (m_.response && detail_shared::transform_name(m_.response->kind)) add("exponent");
   return names;
 }
 

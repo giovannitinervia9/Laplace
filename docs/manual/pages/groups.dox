@@ -408,7 +408,7 @@ parent here, in tree order; the module pages define their groups without
 \brief A search on a grid that starts the inner fit of a model with a nonlinear curve. */
 /** \defgroup engine_nodes_response Response through a node
 \ingroup engine_nodes
-\brief A response transformed by a node, with Box-Cox as the first transformation. */
+\brief A response transformed by a node, with Box-Cox and Yeo-Johnson as the transformations. */
 /** \defgroup engine_nodes_recursion Recursive node
 \ingroup engine_nodes
 \brief A state carried from one unit to the next of a series by a score-driven step, as a reduction kind of the model. */

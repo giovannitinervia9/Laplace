@@ -559,7 +559,7 @@ void write(json_writer& w, const score_driven_recursion& v) {
 void response_members(json_writer& w, const response_description& v) {
   static constexpr const char* interval_keys[] = {"lower", "upper"};
   static constexpr const char* censored_keys[] = {"time", "event"};
-  static constexpr const char* box_cox_keys[] = {"column"};
+  static constexpr const char* transform_keys[] = {"column"};
   const char* const* keys = nullptr;
   std::size_t n = 0;
   switch (v.kind) {
@@ -567,7 +567,8 @@ void response_members(json_writer& w, const response_description& v) {
     case response_kind::interval: keys = interval_keys, n = 2; break;
     case response_kind::right_censored:
     case response_kind::left_censored: keys = censored_keys, n = 2; break;
-    case response_kind::box_cox: keys = box_cox_keys, n = 1; break;
+    case response_kind::box_cox:
+    case response_kind::yeo_johnson: keys = transform_keys, n = 1; break;
   }
   if (v.kind != response_kind::columns) member(w, "kind", v.kind);
   if (keys != nullptr && v.columns.size() == n) {

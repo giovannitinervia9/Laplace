@@ -33,6 +33,19 @@ Both forms were derived and checked with SymPy (Meurer and others, 2017) in `too
 | \f$2.5\f$ | \f$3.46 \times 10^{-15}\f$ | \f$2.75 \times 10^{-15}\f$ |
 | \f$3.0\f$ | \f$1.06 \times 10^{-14}\f$ | \f$2.13 \times 10^{-15}\f$ |
 
+The library also provides two Yeo-Johnson node kinds (Yeo and Johnson, 2000) in `<laplace/engine/pointwise_node.hpp>`, both reading a data column \f$y\f$ that can have any finite value (`data_column_positive` is `false`):
+- `yeo_johnson_of_data` (\ref laplace::engine::yeo_johnson_of_data_node_type "yeo_johnson_of_data_node_type"): takes input \f$\lambda\f$ and evaluates the Yeo-Johnson transform of \f$y\f$, which is \f$y\f$ itself at \f$\lambda = 1\f$.
+- `yeo_johnson_log_jacobian` (\ref laplace::engine::yeo_johnson_log_jacobian_node_type "yeo_johnson_log_jacobian_node_type"): takes input \f$\lambda\f$ and evaluates \f$(\lambda - 1)\,\mathrm{sgn}(y) L\f$, which is linear in \f$\lambda\f$, with \f$L = \log(1 + |y|)\f$ and \f$\mathrm{sgn}(y) = 1\f$ for \f$y \ge 0\f$ and \f$-1\f$ for \f$y < 0\f$.
+
+With \f$L = \log(1 + |y|)\f$ and \f$B(e, L) = (\exp(e L) - 1)/e\f$ (extended by \f$L\f$ at \f$e = 0\f$), \ref laplace::engine::yeo_johnson_derivatives "yeo_johnson_derivatives()" evaluates the transform and its derivatives of orders \f$k = 0\f$ to \f$5\f$ in \f$\lambda\f$:
+\f[
+\begin{aligned}
+B^{(k)}(\lambda, L), && y &\ge 0, \\
+(-1)^{k+1} B^{(k)}(2 - \lambda, L), && y &< 0.
+\end{aligned}
+\f]
+With \f$e = \lambda\f$ for \f$y \ge 0\f$ and \f$e = 2 - \lambda\f$ for \f$y < 0\f$, both branches evaluate \f$B^{(k)}(e, L)\f$ by the same two forms as Box-Cox, summing the power series where \f$|e L| < 2.5\f$ and evaluating the closed form elsewhere.
+
 The engine refuses the following cases with `std::invalid_argument` or `std::logic_error` and a message:
 - expected information with a response through a node (in both the row kernels and the outer passes);
 - a response node combined with a `smooth_of_value` node;
@@ -46,11 +59,12 @@ On the Box-Cox Gaussian model with a group random intercept (\f$n = 120\f$, \f$1
 
 ## Accuracy and tests
 
-The test suites `tests/engine/test_box_cox_node.cpp` and `tests/engine/test_box_cox_response.cpp` run on gcc with \f$1, 2, 4, 8\f$, and \f$16\f$ threads and measure relative errors. The response tests use a Gaussian model with response \f$h(\lambda; y)\f$, mean on a linear predictor, log standard deviation on a second predictor, \f$\lambda\f$ on a third coordinate, and the `box_cox_log_jacobian` node as contribution, checking \f$30\f$ units against mpmath at \f$60\f$ digits (`tools/reference/engine_box_cox.py`) and \f$120\f$ units in \f$12\f$ groups with a Gaussian prior for the marginal criterion.
+The test suites `tests/engine/test_box_cox_node.cpp` and `tests/engine/test_box_cox_response.cpp` run on gcc with \f$1, 2, 4, 8\f$, and \f$16\f$ threads and measure relative errors. The response tests use a Gaussian model with response \f$h(\lambda; y)\f$, mean on a linear predictor, log standard deviation on a second predictor, \f$\lambda\f$ on a third coordinate, and the `box_cox_log_jacobian` node as contribution, checking \f$30\f$ units against mpmath at \f$60\f$ digits (`tools/reference/engine_box_cox.py`) and \f$120\f$ units in \f$12\f$ groups with a Gaussian prior for the marginal criterion. The test suites `tests/engine/test_yeo_johnson_node.cpp` and `tests/engine/test_yeo_johnson_response.cpp` check the Yeo-Johnson node of orders \f$0\f$ to \f$5\f$ against mpmath (`tools/reference/engine_yeo_johnson.py`) and against differences, and check the Yeo-Johnson Gaussian response model's criterion gradient and Hessian against central differences, its equality with Box-Cox on \f$1 + y\f$ for positive data, and its symmetry under negation.
 
 | Check | Measured | Bound |
 |---|---|---|
 | Box-Cox node, orders \f$0\f$ to \f$5\f$, both branches, against mpmath | \f$4.06 \times 10^{-15}\f$ | \f$6.1 \times 10^{-15}\f$ |
+| Yeo-Johnson node, orders \f$0\f$ to \f$5\f$, both signs, against mpmath | \f$4.42 \times 10^{-15}\f$ | \f$6.7 \times 10^{-15}\f$ |
 | Row kernels (value, gradient, observed information) against mpmath, two points (one with \f$\lambda = 10^{-7}\f$) | \f$1.57 \times 10^{-16}\f$ | \f$2.4 \times 10^{-16}\f$ |
 | Run-time form forced against the compile-time form (rows, outer passes of orders \f$3\f$ to \f$5\f$) | \f$7.83 \times 10^{-17}\f$ | \f$1.2 \times 10^{-16}\f$ |
 | Marginal criterion, \f$\lambda\f$ inner or outer, gradient against central differences | \f$1.18 \times 10^{-10}\f$ | \f$1.8 \times 10^{-10}\f$ |
@@ -61,4 +75,8 @@ The test suites `tests/engine/test_box_cox_node.cpp` and `tests/engine/test_box_
 | Model without a contribution against the same likelihood written by hand | \f$4.19 \times 10^{-16}\f$ | \f$6.3 \times 10^{-16}\f$ |
 
 On models without a response node, every output of the row kernels and of the outer passes and the start across six models (\f$6286\f$ numbers) are byte-equal to the previous version on gcc at one thread.
+
+## References
+
+- I.-K. Yeo and R. A. Johnson (2000), A new family of power transformations to improve normality or symmetry, Biometrika, 87(4), 954–959. https://doi.org/10.1093/biomet/87.4.954
 */

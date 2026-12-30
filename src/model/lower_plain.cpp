@@ -185,7 +185,7 @@ class plain_lowering {
     if (rows_.empty()) throw model_error(model_error_code::missing_value, {}, "no row is given");
     if (!m_.response || !m_.distrib) throw model_error(model_error_code::missing_statement, {}, "the model has no response");
     const response_description& r = *m_.response;
-    if (r.kind == response_kind::box_cox) detail_shared::check_box_cox(r, *m_.distrib);
+    if (detail_shared::transform_name(r.kind)) detail_shared::check_transform(r, *m_.distrib);
     // the rules of the model, which the fit has kept, and of the data of the fit; check_new_columns() has those of new rows
     if (!fitted_) detail_shared::check_break_points(m_, data_, rows_, [](const model_error& e) { throw e; });
   }
@@ -319,7 +319,7 @@ class plain_lowering {
       if (fitted_->windowed) detail_lowering::lower_unobserved_rows(rows_.size(), out_);
       return;
     }
-    const bool exact = r.kind == response_kind::columns || r.kind == response_kind::box_cox;
+    const bool exact = r.kind == response_kind::columns || detail_shared::transform_name(r.kind) != nullptr;
     if (!exact || !r.entry_column.empty() || !r.exit_column.empty())
       detail_lowering::lower_observed_intervals(
           r, [this](const std::string& name) -> const numbers& { return column_of_response(name); }, out_);
@@ -350,8 +350,8 @@ class plain_lowering {
       free.margins[k].parameters.clear();
     }
     std::vector<described_parameter> table = described_parameters(free, out_.response_coordinates);
-    const bool box_cox = m_.response->kind == response_kind::box_cox;
-    if (box_cox) table.push_back(detail_lowering::box_cox_exponent());
+    const bool transformed = detail_shared::transform_name(m_.response->kind) != nullptr;
+    if (transformed) table.push_back(detail_lowering::transform_exponent(m_.response->kind));
     engine::row_model_spec& s = out_.spec;
     limited_ = !vector;
     predictor_limit_ = vector ? engine::row_vector_predictor_capacity : engine::row_predictor_capacity;
@@ -471,7 +471,7 @@ class plain_lowering {
     }
     if (chain_)
       detail_lowering::check_chain_predictors(*components, s.n_predictors);
-    if (box_cox) detail_lowering::add_box_cox_nodes(s);
+    if (transformed) detail_lowering::add_transform_nodes(s, m_.response->kind);
     check_nodes();
   }
 
@@ -692,13 +692,15 @@ class plain_lowering {
     const auto count = [&](engine::pointwise_node_kind kind) {
       return std::to_string(std::ranges::count(s.nodes, kind, &engine::pointwise_node::kind));
     };
+    const char* const transform = detail_shared::transform_name(m_.response->kind);
     throw model_error(model_error_code::capacity_exceeded,
                       {.capacity = exceeded_capacity("nodes", s.nodes.size(), engine::row_node_capacity)},
                       "the model needs " + std::to_string(s.nodes.size()) + " nodes and the engine holds " +
                           std::to_string(engine::row_node_capacity) + ": " + count(engine::pointwise_node_kind::link) +
                           " for links, " + count(engine::pointwise_node_kind::formula) +
                           " for formulas, curves and sums that contain them, " +
-                          count(engine::pointwise_node_kind::smooth_of_value) + " for smooths of a value" + (s.response_value >= 0 ? ", 2 for the Box-Cox transform" : ""),
+                          count(engine::pointwise_node_kind::smooth_of_value) + " for smooths of a value" +
+                          (s.response_value >= 0 ? std::string(", 2 for the ") + transform + " transform" : ""),
                       "Write a formula that is read by another inside it, or give a parameter the link `identity`");
   }
 

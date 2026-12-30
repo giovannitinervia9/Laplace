@@ -268,7 +268,7 @@ void model_check::check_equations() {
 
 void model_check::check_parameter(const std::string& name, const parameter_description& p) {
   const check_place at{"parameter " + quoted(name), name, {}, true};
-  const bool exponent = name == "exponent" && m_.response && m_.response->kind == response_kind::box_cox;
+  const bool exponent = name == "exponent" && m_.response && detail_shared::transform_name(m_.response->kind);
   const std::vector<const described_parameter*> rows = rows_of(name);
   const int count = exponent ? 0 : component_count();
   if (has_parameter_table() && rows.empty() && !exponent) {
@@ -1560,7 +1560,8 @@ void model_check::check_combinations() {
   const response_kind kind = m_.response ? m_.response->kind : response_kind::columns;
   const bool recursion = with_recursion_, chain = components(component_kind::hidden_states);
   const bool classes = components(component_kind::latent_classes), vector = entry_ && entry_->vector;
-  const bool box_cox = kind == response_kind::box_cox, weights = !m_.weights.empty();
+  const char* const transform_kind = detail_shared::transform_name(kind);
+  const bool transformed = transform_kind != nullptr, weights = !m_.weights.empty();
   const bool coupled = std::ranges::any_of(m_.blocks, [](const auto& b) { return b.second.coupling.has_value(); });
   struct pair {
     bool together;
@@ -1569,19 +1570,20 @@ void model_check::check_combinations() {
   const char* const levels = "a score-driven recursion";
   const char* const states = "hidden states";
   const char* const latent = "latent classes";
-  const char* const transform = "a Box-Cox response";
+  const std::string transform_text = transformed ? std::string("a ") + transform_kind + " response" : std::string();
+  const char* const transform = transform_text.c_str();
   const char* const curve = "a smooth of a value of the model";
   const char* const breaks = "a break-point term";
   for (const pair& p : {pair{recursion && chain, levels, states}, pair{recursion && classes, levels, latent},
-                        pair{recursion && vector, levels, "the law of a vector"}, pair{recursion && box_cox, levels, transform},
+                        pair{recursion && vector, levels, "the law of a vector"}, pair{recursion && transformed, levels, transform},
                         pair{recursion && with_smooth_of_, levels, curve}, pair{recursion && weights, levels, "weights of the rows"},
-                        pair{chain && box_cox, states, transform}, pair{chain && with_smooth_of_, states, curve},
-                        pair{chain && weights, states, "weights of the rows"}, pair{classes && box_cox, latent, transform},
-                        pair{classes && with_smooth_of_, latent, curve}, pair{box_cox && with_smooth_of_, transform, curve},
+                        pair{chain && transformed, states, transform}, pair{chain && with_smooth_of_, states, curve},
+                        pair{chain && weights, states, "weights of the rows"}, pair{classes && transformed, latent, transform},
+                        pair{classes && with_smooth_of_, latent, curve}, pair{transformed && with_smooth_of_, transform, curve},
                         pair{with_break_point_ && recursion, breaks, levels}, pair{with_break_point_ && chain, breaks, states},
                         pair{with_break_point_ && classes, breaks, latent},
                         pair{with_break_point_ && vector, breaks, "the law of a vector"},
-                        pair{with_break_point_ && box_cox, breaks, transform},
+                        pair{with_break_point_ && transformed, breaks, transform},
                         pair{coupled && with_kinks_, "effects joined by a coupling", "a penalty with kinks"}})
     if (p.together)
       refuse(model_error_code::unsupported_combination, {},

@@ -101,7 +101,7 @@ void plan_check::check_selection() {
   } else {
     // the fit without a part gives its rows the weight 0
     const std::string with = recursion_ ? "a score-driven recursion" : chain_ ? "hidden states" : classes_ ? "latent classes"
-                             : box_cox_ ? "a Box-Cox response" : "";
+                             : transform_ ? std::string("a ") + transform_ + " response" : "";
     if (!with.empty())
       refuse(code::unsupported_combination, at,
              "cross-validation leaves rows out by their weights, which this version does not take with " + with);

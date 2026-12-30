@@ -5,6 +5,7 @@
 
 #include "fit_setup.hpp"
 #include "name_list.hpp"
+#include "shared_rules.hpp"
 #include "validate_checks.hpp"
 
 #include <laplace/model/distrib_catalogue.hpp>
@@ -136,8 +137,9 @@ result_table simulate(const model_description& model, const data_table& data, co
   model_content& m = observed.content();
   if (!m.response || !m.distrib) validate(model);  // refuses it
   response_description& r = *m.response;
-  if (r.kind == response_kind::box_cox)
-    throw model_error(code::not_applicable, {}, "a response with a Box-Cox transform is not simulated in this version");
+  if (const char* const name = detail_shared::transform_name(r.kind))
+    throw model_error(code::not_applicable, {},
+                      std::string("a response with a ") + name + " transform is not simulated in this version");
   if (r.kind != response_kind::columns && !r.columns.empty()) r.kind = response_kind::columns, r.columns.resize(1);
   for (std::string* limit : {&r.entry_column, &r.exit_column})
     if (!limit->empty() && !data.has_column(*limit)) limit->clear();

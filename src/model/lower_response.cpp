@@ -1,6 +1,7 @@
 // The forms of a response in the engine's terms. A censored row is a closed interval [y, upper], a window is (entry, exit],
-// and a Box-Cox transform is a pair of nodes that read the exponent and a column with the response.
+// and a Box-Cox or Yeo-Johnson transform is a pair of nodes that read the exponent and a column with the response.
 #include "lower_response.hpp"
+#include "shared_rules.hpp"
 
 #include <laplace/model/compiled_forms.hpp>
 
@@ -49,28 +50,31 @@ void window_exact_response(lowered_model& model) {
 
 namespace detail_lowering {
 
-described_parameter box_cox_exponent() {
+described_parameter transform_exponent(response_kind kind) {
   described_parameter p;
   p.name = "exponent";
   p.lower = -infinity, p.upper = infinity;
   p.default_link = identity_map();
-  p.meaning = "exponent of the Box-Cox transform";
+  p.meaning = std::string("exponent of the ") + detail_shared::transform_name(kind) + " transform";
   return p;
 }
 
-void add_box_cox_nodes(engine::row_model_spec& s) {
+void add_transform_nodes(engine::row_model_spec& s, response_kind kind) {
   engine::pointwise_node node;
   node.input[0] = s.param_value.back();
   s.param_value.pop_back();
   node.data_column = static_cast<int>(s.data_column.size());
   s.data_column.push_back(s.y);
-  const auto add = [&](engine::pointwise_node_kind kind) {
-    node.kind = kind;
+  const auto add = [&](engine::pointwise_node_kind node_kind) {
+    node.kind = node_kind;
     s.nodes.push_back(node);
     return s.n_predictors + static_cast<int>(s.nodes.size()) - 1;
   };
-  s.response_value = add(engine::pointwise_node_kind::box_cox_of_data);
-  s.contribution_value = add(engine::pointwise_node_kind::box_cox_log_jacobian);
+  const bool box_cox = kind == response_kind::box_cox;
+  s.response_value = add(box_cox ? engine::pointwise_node_kind::box_cox_of_data
+                                 : engine::pointwise_node_kind::yeo_johnson_of_data);
+  s.contribution_value = add(box_cox ? engine::pointwise_node_kind::box_cox_log_jacobian
+                                     : engine::pointwise_node_kind::yeo_johnson_log_jacobian);
 }
 
 void lower_observed_intervals(const response_description& r, const column_reader& column, lowered_model& out) {

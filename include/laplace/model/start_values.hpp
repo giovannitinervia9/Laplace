@@ -35,7 +35,7 @@ using row_model_builder = std::function<engine::row_model(lowered_model&)>;
 /// Several starts of a search give as many vectors. A recursion has the four starts of the engine, each with the result of the searches.
 /// The parameters of a law of several columns, a copula with its margins included, start from the law, but no formula or curve
 /// is searched there: each of its parameters needs a start in the description.
-/// With a Box-Cox response the search reads \f$y - 1\f$, and the exponent starts at 1.
+/// With a Box-Cox response the search reads \f$y - 1\f$, with a Yeo-Johnson response \f$y\f$, and the exponent starts at 1.
 /// \param lowered The model.
 /// \param penalties The laws of its coefficients.
 /// \param build Builds a model for the engine.

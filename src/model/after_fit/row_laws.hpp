@@ -31,7 +31,7 @@ numbers natural_derivatives(const std::vector<lowered_parameter>& parameters, co
 // The data fields of the law on the rows of a lowering, by field; none for a vector law.
 std::vector<numbers> law_data(const lowered_model& model);
 
-// What the fit keeps of its rows; `transformed` is the response of a Box-Cox model, and empty in the others.
+// What the fit keeps of its rows; `transformed` is the response of a Box-Cox or Yeo-Johnson model, and empty in the others.
 observed_rows observed_of(const lowered_model& model, const numbers& transformed);
 
 // The parameters on the rows of the fit as the law reads them, by parameter.

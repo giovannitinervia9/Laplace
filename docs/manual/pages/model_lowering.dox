@@ -61,7 +61,7 @@ The constant bounds of the law are intersected with the window of each row and l
 
 \ref laplace::model::window_exact_response "window_exact_response()" writes a response observed exactly in the same form, with the same likelihood, for a law that is compiled only there.
 
-The Box-Cox transform of a response reads its exponent from one more parameter, `exponent`, which follows those of the law in `parameters`. It has an equation as the others do, a constant when none is given, and the identity as its default link. `spec.param_value` lists the parameters of the law alone. Two nodes follow all the others: `spec.response_value` names the transformed response and `spec.contribution_value` the logarithm of the derivative of the transform, which makes the likelihood that of the response as observed. The law is that of the transformed values.
+A Box-Cox or Yeo-Johnson transform of a response reads its exponent from one more parameter, `exponent`, which follows those of the law in `parameters`. It has an equation as the others do, a constant when none is given, and the identity as its default link. `spec.param_value` lists the parameters of the law alone. Two nodes follow all the others: `spec.response_value` names the transformed response and `spec.contribution_value` the logarithm of the derivative of the transform, which makes the likelihood that of the response as observed. The law is that of the transformed values.
 
 ## Formulas, curves and values
 
@@ -114,7 +114,7 @@ A model without formulas and curves has the engine's starts from the law. Otherw
 - A coefficient with a law starts at zero, and a held one at its value.
 - With a recursion there are the four starts of the engine, each with the result of the search, which does not read the recursion.
 - The parameters of a law of several columns start from the law: in a copula each margin starts from its own column, the correlations at 0 and the degrees of freedom at 5. The search does not take such a response, so every parameter of a formula or a curve in a margin needs its `start`.
-- With a Box-Cox response the search reads \f$y - 1\f$, the transform at exponent 1, and the exponent starts there.
+- With a Box-Cox or Yeo-Johnson response, the search reads \f$y - 1\f$ for Box-Cox and \f$y\f$ for Yeo-Johnson, the transform at exponent \f$1\f$, and the exponent starts there.
 
 A mixture, latent classes and hidden states have no starting values from the data, with or without formulas, and are refused with the code `missing_statement`: at a start with the same parameters for every component the derivatives of the likelihood cannot separate them. Their starts come from the options of the fit, also when every parameter of a formula has its `start`.
 
@@ -328,7 +328,7 @@ Every new row has the response of the first row of the fit in place of its own, 
 
 A model outside these is refused with a \ref laplace::model::model_error "model_error" of code `unsupported_combination`: a periodic basis for a smooth of a value, a second such smooth with the law of a vector, a parameter chosen among candidates and a share held at a value. A Fourier basis with an even number of functions, a basis of one function and a degree that the basis does not have give `invalid_number`. A formula that cannot be read gives `invalid_formula`, with the reason. A model with more than 32 linear predictors or 8 nodes, links included, gives `capacity_exceeded`.
 
-A Box-Cox response is refused with a window, with a truncated law and with points of mass. These are numbers on the scale of the response, and the scale of the law moves with the exponent.
+A Box-Cox or Yeo-Johnson response is refused with a window, with a truncated law and with points of mass. These are numbers on the scale of the response, and the scale of the law moves with the exponent.
 
 A recursion is refused when the model has two of them, when a coefficient has an equation and the step is not `gas`, when nothing moves a level, and when the model exceeds what the engine holds: 4 linear predictors, 16 coefficients, and largest lags of the levels that sum to 8. It is refused too when the constant that goes inside the step is read by another equation, when a coefficient on the scale of the chart is read from a declared value, and when `scaling` is not zero with a censored response or limits by row, whose law has no expected information.
 

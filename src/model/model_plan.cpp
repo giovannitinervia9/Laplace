@@ -111,7 +111,7 @@ void plan_check::find_parts() {
   vector_ = entry_->vector;
   weights_ = !m_.weights.empty();
   const response_description& r = *m_.response;
-  box_cox_ = r.kind == response_kind::box_cox;
+  transform_ = detail_shared::transform_name(r.kind);
   windowed_ = r.kind == response_kind::interval || r.kind == response_kind::right_censored ||
               r.kind == response_kind::left_censored || !r.entry_column.empty() || !r.exit_column.empty();
 }
@@ -124,7 +124,7 @@ void plan_check::choose_form() {
   law.windowed = windowed_;
   law.needed = {.rows = true,
                 .smooth_of_value = value_smooths_ > 0,
-                .response_through_node = box_cox_,
+                .response_through_node = transform_ != nullptr,
                 .score_recursion = recursion_,
                 .hidden_states = chain_ ? component_count() : 0,
                 .latent_classes = classes_ ? component_count() : 0,
@@ -158,8 +158,8 @@ void plan_check::choose_form() {
     law.held_by_offset = choice.held_by_offset;
     // a scalar law without an expected information of its own has it by sums or integrals; a vector law does not. The engine has
     // none for a response through a node; choose_options() refuses the options that ask for it
-    law.expected_information = !box_cox_ && !choice.form.form.windowed && (!entry_->vector || entry_->has_expected_info);
-    if (!law.expected_information && !box_cox_ &&
+    law.expected_information = !transform_ && !choice.form.form.windowed && (!entry_->vector || entry_->has_expected_info);
+    if (!law.expected_information && !transform_ &&
         (options_.determinant_information == information_kind::expected || options_.inner_curvature == curvature_kind::expected))
       refuse(code::unsupported_combination, {},
              "the expected information is asked for, and " + quoted(law.law) + " in the form " + quoted(law.form) + " has none",
@@ -173,7 +173,7 @@ void plan_check::choose_form() {
 // ---------------------------------------------------------------- what does not go together
 
 void plan_check::refuse_combinations() {
-  if (box_cox_) attempt({}, [&] { detail_shared::check_box_cox(*m_.response, *m_.distrib); });
+  if (transform_) attempt({}, [&] { detail_shared::check_transform(*m_.response, *m_.distrib); });
   detail_shared::check_break_points(m_, *data_, kept_, [&](const model_error& e) {
     refuse(e.code(), {}, e.sentence(), e.remedy(), e.place());
   });
@@ -181,12 +181,13 @@ void plan_check::refuse_combinations() {
     if (together)
       refuse(code::unsupported_combination, {}, first + " and " + second + " in one model: not verified in this version");
   };
-  const std::string chain = "hidden states", classes = "latent classes", transform = "a Box-Cox response",
+  const std::string chain = "hidden states", classes = "latent classes",
+                    transform = transform_ ? std::string("a ") + transform_ + " response" : std::string(),
                     formula = "a formula or curve", weights = "weights of the rows", kinks = "a penalty with kinks";
   not_verified(chain_ && formulas_ > 0, formula, chain);
   not_verified(classes_ && formulas_ > 0, formula, classes);
   not_verified(classes_ && weights_, weights, classes);
-  not_verified(box_cox_ && weights_, weights, transform);
+  not_verified(transform_ && weights_, weights, transform);
   not_verified(chain_ && !kinks_.empty(), kinks, chain);
   not_verified(classes_ && !kinks_.empty(), kinks, classes);
   not_verified(equations_ && (recursion_ || chain_ || classes_ || vector_), "an equation of a hyperparameter",
@@ -204,7 +205,7 @@ void plan_check::refuse_combinations() {
     });
   };
   std::string crossed;
-  if (chain_ || box_cox_)
+  if (chain_ || transform_)
     for (auto a = groupings_.begin(); a != groupings_.end(); ++a)
       for (auto b = std::next(a); b != groupings_.end(); ++b)
         if (crossed.empty() && !inside(*a, *b) && !inside(*b, *a))

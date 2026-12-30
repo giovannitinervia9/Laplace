@@ -31,20 +31,41 @@ namespace laplace::engine {
  * Selects whether a pointwise_node evaluates the inverse of a scalar bijector (`link`),
  * a basis expansion of one input value (`smooth_of_value`), the Box-Cox transform of a
  * positive data column (`box_cox_of_data`), the log-Jacobian of that transform
- * (`box_cox_log_jacobian`), or a compiled formula expression (`formula`).
+ * (`box_cox_log_jacobian`), a compiled formula expression (`formula`), the Yeo-Johnson
+ * transform of a real data column (`yeo_johnson_of_data`), or the log-Jacobian of that
+ * transform (`yeo_johnson_log_jacobian`).
  * A `box_cox_of_data` node evaluates \f$(y^\lambda - 1)/\lambda\f$ for data value \f$y > 0\f$
  * and input \f$\lambda\f$. A `box_cox_log_jacobian` node evaluates \f$(\lambda - 1)\log y\f$
  * for data value \f$y > 0\f$ and input \f$\lambda\f$.
+ * A `yeo_johnson_of_data` node evaluates \f$((y + 1)^\lambda - 1)/\lambda\f$ for \f$y \ge 0\f$
+ * and \f$-((1 - y)^{2 - \lambda} - 1)/(2 - \lambda)\f$ for \f$y < 0\f$. A
+ * `yeo_johnson_log_jacobian` node evaluates \f$(\lambda - 1)\,\mathrm{sgn}(y)\log(1 + |y|)\f$
+ * with \f$\mathrm{sgn}(y) = 1\f$ for \f$y \ge 0\f$ and \f$-1\f$ for \f$y < 0\f$.
  *
- * \see pointwise_node, smooth_of_value_node_type, box_cox_of_data_node_type, box_cox_log_jacobian_node_type, formula_node_type, \ref engine
+ * \see pointwise_node, smooth_of_value_node_type, box_cox_of_data_node_type, box_cox_log_jacobian_node_type, formula_node_type, yeo_johnson_of_data_node_type, yeo_johnson_log_jacobian_node_type, is_response_transform(), \ref engine
  */
 enum class pointwise_node_kind : int {
   link = 0,
   smooth_of_value = 1,
   box_cox_of_data = 2,
   box_cox_log_jacobian = 3,
-  formula = 4
+  formula = 4,
+  yeo_johnson_of_data = 5,
+  yeo_johnson_log_jacobian = 6
 };
+
+/**
+ * \ingroup engine_nodes_response
+ * \brief Whether `kind` is one of the nodes that feed the response or its log-Jacobian.
+ * \param kind Kind of a pointwise node.
+ * \return `true` for `box_cox_of_data`, `box_cox_log_jacobian`, `yeo_johnson_of_data`, and
+ *         `yeo_johnson_log_jacobian`.
+ * \see pointwise_node_kind, \ref engine
+ */
+LAPLACE_HD constexpr bool is_response_transform(pointwise_node_kind kind) {
+  return kind == pointwise_node_kind::box_cox_of_data || kind == pointwise_node_kind::box_cox_log_jacobian ||
+         kind == pointwise_node_kind::yeo_johnson_of_data || kind == pointwise_node_kind::yeo_johnson_log_jacobian;
+}
 
 /**
  * \ingroup engine_nodes_smooth
@@ -118,8 +139,9 @@ struct smooth_of_value_block {
  * its smooth_of_value_block (basis selected by `smooth_of_value_block::basis` and
  * coefficients starting at `smooth_of_value_block::coefficient_first`); `box_cox_of_data` and
  * `box_cox_log_jacobian` read `input[0]` as \f$\lambda\f$ together with positive data column
- * `data_column`; a `formula` node reads its parameters and data columns from its
- * `formula_node_spec` at index `formula`.
+ * `data_column`; `yeo_johnson_of_data` and `yeo_johnson_log_jacobian` read `input[0]` as
+ * \f$\lambda\f$ together with real data column `data_column`; a `formula` node reads its
+ * parameters and data columns from its `formula_node_spec` at index `formula`.
  *
  * \see pointwise_node_kind, smooth_basis_kind, smooth_of_value_block, smooth_of_value_node_type, \ref bijector_scalar "Scalar bijectors", \ref engine
  */
@@ -132,7 +154,7 @@ struct pointwise_node {
 
   /**
    * \ingroup engine_nodes
-   * \brief Number of value inputs read by this node (`1` for `link`, `smooth_of_value`, `box_cox_of_data`, and `box_cox_log_jacobian`; `0` for `formula`, whose inputs live in its specification).
+   * \brief Number of value inputs read by this node (`1` for `link`, `smooth_of_value`, `box_cox_of_data`, `box_cox_log_jacobian`, `yeo_johnson_of_data`, and `yeo_johnson_log_jacobian`; `0` for `formula`, whose inputs live in its specification).
    * \return Input count for `kind`.
    */
   LAPLACE_HD int n_inputs() const;
@@ -153,25 +175,23 @@ inline constexpr double box_cox_series_threshold = 2.5;
 
 /**
  * \ingroup engine_nodes_response
- * \brief Evaluates the Box-Cox transform \f$h(\lambda) = (y^\lambda - 1)/\lambda\f$ and its derivatives in \f$\lambda\f$ to order \f$K\f$.
+ * \brief Evaluates \f$B(\lambda, L) = (\exp(\lambda L) - 1)/\lambda\f$ and its derivatives in \f$\lambda\f$ to order \f$K\f$.
  *
- * Writes \f$h^{(0)}(\lambda), \dots, h^{(K)}(\lambda)\f$ into `h[0..K]` for \f$y > 0\f$ and
- * \f$0 \le K \le 5\f$, with \f$L = \log y\f$. When \f$L = 0\f$, every derivative is zero. When
- * \f$|\lambda L| <\f$ `box_cox_series_threshold`, each order \f$k\f$ sums the power series
+ * Writes \f$B^{(0)}(\lambda, L), \dots, B^{(K)}(\lambda, L)\f$ into `h[0..K]` for \f$0 \le K \le 5\f$.
+ * When \f$L = 0\f$, every derivative is zero. When \f$|\lambda L| <\f$ `box_cox_series_threshold`,
+ * each order \f$k\f$ sums the power series
  * \f$\sum_{m \ge 0} L^{m+k+1}\lambda^m / ((m + k + 1)\,m!)\f$ until the term is at most
  * \f$4\varepsilon\f$ times the running sum or \f$m = 60\f$. Otherwise it evaluates the closed form
- * \f$y^\lambda \sum_{j=0}^{k} (-1)^{k-j} (k!/j!) L^j \lambda^{j-k-1} - (-1)^k k! \lambda^{-k-1}\f$
- * with \f$y^\lambda = \exp(\lambda L)\f$.
+ * \f$\exp(\lambda L) \sum_{j=0}^{k} (-1)^{k-j} (k!/j!) L^j \lambda^{j-k-1} - (-1)^k k! \lambda^{-k-1}\f$.
  *
  * \param lambda Transform exponent \f$\lambda\f$.
- * \param y Positive data value \f$y > 0\f$.
+ * \param L Logarithm argument \f$L\f$.
  * \param K Highest derivative order to compute (\f$0 \le K \le 5\f$).
  * \param h Output array of length at least `K + 1`.
  *
- * \see box_cox_value(), box_cox_series_threshold, box_cox_of_data_node_type, \ref engine
+ * \see box_cox_derivatives(), yeo_johnson_derivatives(), box_cox_series_threshold, \ref engine
  */
-LAPLACE_HD void box_cox_derivatives(double lambda, double y, int K, double* h) {
-  const double L = Kokkos::log(y);
+LAPLACE_HD void box_cox_derivatives_of_log(double lambda, double L, int K, double* h) {
   if (L == 0.0) {
     for (int k = 0; k <= K; ++k) h[k] = 0.0;
     return;
@@ -207,6 +227,50 @@ LAPLACE_HD void box_cox_derivatives(double lambda, double y, int K, double* h) {
       h[k] = (yl * P - sgn_fact) * inv_lam_pow;
     }
   }
+}
+
+/**
+ * \ingroup engine_nodes_response
+ * \brief Evaluates the Box-Cox transform \f$h(\lambda) = (y^\lambda - 1)/\lambda\f$ and its derivatives in \f$\lambda\f$ to order \f$K\f$.
+ *
+ * Writes \f$h^{(0)}(\lambda), \dots, h^{(K)}(\lambda)\f$ into `h[0..K]` for \f$y > 0\f$ and
+ * \f$0 \le K \le 5\f$ by calling box_cox_derivatives_of_log() with \f$L = \log y\f$.
+ *
+ * \param lambda Transform exponent \f$\lambda\f$.
+ * \param y Positive data value \f$y > 0\f$.
+ * \param K Highest derivative order to compute (\f$0 \le K \le 5\f$).
+ * \param h Output array of length at least `K + 1`.
+ *
+ * \see box_cox_derivatives_of_log(), box_cox_value(), box_cox_series_threshold, box_cox_of_data_node_type, \ref engine
+ */
+LAPLACE_HD void box_cox_derivatives(double lambda, double y, int K, double* h) {
+  box_cox_derivatives_of_log(lambda, Kokkos::log(y), K, h);
+}
+
+/**
+ * \ingroup engine_nodes_response
+ * \brief Evaluates the Yeo-Johnson transform and its derivatives in \f$\lambda\f$ to order \f$K\f$.
+ *
+ * Writes \f$h^{(0)}(\lambda), \dots, h^{(K)}(\lambda)\f$ into `h[0..K]` for any real \f$y\f$ and
+ * \f$0 \le K \le 5\f$, with \f$L = \log(1 + |y|)\f$. For \f$y \ge 0\f$, \f$h^{(k)}(\lambda) =
+ * B^{(k)}(\lambda, L)\f$; for \f$y < 0\f$, \f$h^{(k)}(\lambda) = (-1)^{k+1} B^{(k)}(2 - \lambda, L)\f$,
+ * evaluated through box_cox_derivatives_of_log().
+ *
+ * \param lambda Transform exponent \f$\lambda\f$.
+ * \param y Real data value \f$y\f$.
+ * \param K Highest derivative order to compute (\f$0 \le K \le 5\f$).
+ * \param h Output array of length at least `K + 1`.
+ *
+ * \see box_cox_derivatives_of_log(), yeo_johnson_of_data_node_type, \ref engine
+ */
+LAPLACE_HD void yeo_johnson_derivatives(double lambda, double y, int K, double* h) {
+  const double L = Kokkos::log1p(Kokkos::fabs(y));
+  if (y >= 0.0) {
+    box_cox_derivatives_of_log(lambda, L, K, h);
+    return;
+  }
+  box_cox_derivatives_of_log(2.0 - lambda, L, K, h);
+  for (int k = 0; k <= K; k += 2) h[k] = -h[k];
 }
 
 /**
@@ -613,21 +677,39 @@ struct smooth_of_value_node_type {
   }
 };
 
+namespace detail_node {
+struct box_cox_of_column {
+  static constexpr bool positive = true;
+  LAPLACE_HD static void derivatives(double lambda, double t, int K, double* h) {
+    box_cox_derivatives(lambda, t, K, h);
+  }
+  LAPLACE_HD static double slope(double t) { return Kokkos::log(t); }
+};
+
+struct yeo_johnson_of_column {
+  static constexpr bool positive = false;
+  LAPLACE_HD static void derivatives(double lambda, double t, int K, double* h) {
+    yeo_johnson_derivatives(lambda, t, K, h);
+  }
+  LAPLACE_HD static double slope(double t) { return t >= 0.0 ? Kokkos::log1p(t) : -Kokkos::log1p(-t); }
+};
+}  // namespace detail_node
+
 /**
  * \ingroup engine_nodes_response
- * \brief Node type descriptor for the Box-Cox transform of a positive data column, \f$o = (t^\lambda - 1)/\lambda\f$.
+ * \brief Node type descriptor template for a parameterized transform of a data column.
  *
- * Reads one input \f$\lambda\f$ (`x[0]`) and a positive data column \f$t > 0\f$, evaluating
- * \f$h(\lambda) = (t^\lambda - 1)/\lambda\f$ (extended at \f$\lambda = 0\f$ by \f$\log t\f$) and
- * its derivatives in \f$\lambda\f$ up to order 5 through box_cox_value() and
- * box_cox_derivatives(). Uses the power series when \f$|\lambda \log t| <\f$
- * `box_cox_series_threshold` and the closed form otherwise.
+ * Reads one input \f$\lambda\f$ (`x[0]`) and a data column \f$t\f$, evaluating `Map::derivatives`
+ * up to order 5. `Map::positive` declares whether the data column must be positive.
  *
- * \see pointwise_node, box_cox_value(), box_cox_derivatives(), box_cox_series_threshold, node_declaration, node_input_declaration, \ref engine
+ * \tparam Map Map descriptor providing `positive`, `derivatives()`, and `slope()`.
+ * \tparam Kind Matching `pointwise_node_kind` enumerator.
+ * \see pointwise_node, box_cox_of_data_node_type, yeo_johnson_of_data_node_type, node_declaration, node_input_declaration, \ref engine
  */
-struct box_cox_of_data_node_type {
-  /// Node kind tag matching `pointwise_node_kind::box_cox_of_data`.
-  static constexpr pointwise_node_kind kind = pointwise_node_kind::box_cox_of_data;
+template <class Map, pointwise_node_kind Kind>
+struct transform_of_data_node_type {
+  /// Node kind tag matching `Kind`.
+  static constexpr pointwise_node_kind kind = Kind;
   /// Number of value inputs (`1`, for \f$\lambda\f$).
   static constexpr int n_inputs = 1;
   /// Maximum derivative order implemented (`5`).
@@ -636,8 +718,8 @@ struct box_cox_of_data_node_type {
   static constexpr node_locality locality = node_locality::by_row;
   /// Reads the data column `t` (`true`).
   static constexpr bool reads_data_column = true;
-  /// Requires every value of the data column `t` to be positive (`true`).
-  static constexpr bool data_column_positive = true;
+  /// Whether every value of the data column `t` must be positive (`Map::positive`).
+  static constexpr bool data_column_positive = Map::positive;
   /// Not invertible from the output alone (`false`).
   static constexpr bool has_inverse = false;
   /// Number of joint kinks of groups of inputs (`0`).
@@ -658,88 +740,94 @@ struct box_cox_of_data_node_type {
 
   /**
    * \ingroup engine_nodes_response
-   * \brief Evaluates box_cox_value() at `(x[0], t)`.
+   * \brief Evaluates `Map::derivatives` at `(x[0], t)` with order 0.
    * \param x Input array of length 1 holding \f$\lambda\f$.
-   * \param t Positive data value \f$t > 0\f$.
-   * \return Transform value \f$(t^\lambda - 1)/\lambda\f$.
+   * \param t Data value \f$t\f$.
+   * \return Transform value.
    */
-  LAPLACE_HD static double value(const pointwise_node&, const double* x, double t) { return box_cox_value(x[0], t); }
+  LAPLACE_HD static double value(const pointwise_node&, const double* x, double t) {
+    double h0 = 0.0;
+    Map::derivatives(x[0], t, 0, &h0);
+    return h0;
+  }
   /**
    * \ingroup engine_nodes_response
    * \brief Evaluates the first derivative in \f$\lambda\f$ into `f[0]`.
    * \param x Input array of length 1 holding \f$\lambda\f$.
-   * \param t Positive data value \f$t > 0\f$.
+   * \param t Data value \f$t\f$.
    * \param f Output array of length 1.
    */
   LAPLACE_HD static void d1(const pointwise_node&, const double* x, double t, double* f) {
     double h[2];
-    box_cox_derivatives(x[0], t, 1, h);
+    Map::derivatives(x[0], t, 1, h);
     f[0] = h[1];
   }
   /**
    * \ingroup engine_nodes_response
    * \brief Evaluates the second derivative in \f$\lambda\f$ into `f[0]`.
    * \param x Input array of length 1 holding \f$\lambda\f$.
-   * \param t Positive data value \f$t > 0\f$.
+   * \param t Data value \f$t\f$.
    * \param f Output array of length 1.
    */
   LAPLACE_HD static void d2(const pointwise_node&, const double* x, double t, double* f) {
     double h[3];
-    box_cox_derivatives(x[0], t, 2, h);
+    Map::derivatives(x[0], t, 2, h);
     f[0] = h[2];
   }
   /**
    * \ingroup engine_nodes_response
    * \brief Evaluates the third derivative in \f$\lambda\f$ into `f[0]`.
    * \param x Input array of length 1 holding \f$\lambda\f$.
-   * \param t Positive data value \f$t > 0\f$.
+   * \param t Data value \f$t\f$.
    * \param f Output array of length 1.
    */
   LAPLACE_HD static void d3(const pointwise_node&, const double* x, double t, double* f) {
     double h[4];
-    box_cox_derivatives(x[0], t, 3, h);
+    Map::derivatives(x[0], t, 3, h);
     f[0] = h[3];
   }
   /**
    * \ingroup engine_nodes_response
    * \brief Evaluates the fourth derivative in \f$\lambda\f$ into `f[0]`.
    * \param x Input array of length 1 holding \f$\lambda\f$.
-   * \param t Positive data value \f$t > 0\f$.
+   * \param t Data value \f$t\f$.
    * \param f Output array of length 1.
    */
   LAPLACE_HD static void d4(const pointwise_node&, const double* x, double t, double* f) {
     double h[5];
-    box_cox_derivatives(x[0], t, 4, h);
+    Map::derivatives(x[0], t, 4, h);
     f[0] = h[4];
   }
   /**
    * \ingroup engine_nodes_response
    * \brief Evaluates the fifth derivative in \f$\lambda\f$ into `f[0]`.
    * \param x Input array of length 1 holding \f$\lambda\f$.
-   * \param t Positive data value \f$t > 0\f$.
+   * \param t Data value \f$t\f$.
    * \param f Output array of length 1.
    */
   LAPLACE_HD static void d5(const pointwise_node&, const double* x, double t, double* f) {
     double h[6];
-    box_cox_derivatives(x[0], t, 5, h);
+    Map::derivatives(x[0], t, 5, h);
     f[0] = h[5];
   }
 };
 
 /**
  * \ingroup engine_nodes_response
- * \brief Node type descriptor for the log-Jacobian of the Box-Cox transform, \f$o = (\lambda - 1)\log t\f$.
+ * \brief Node type descriptor template for the log-Jacobian of a parameterized transform of a data column.
  *
- * Reads one input \f$\lambda\f$ (`x[0]`) and a positive data column \f$t > 0\f$, evaluating
- * \f$(\lambda - 1)\log t\f$ directly for all \f$\lambda\f$ (no series branch is needed). Its
- * first derivative in \f$\lambda\f$ is \f$\log t\f$ and all derivatives of orders 2 through 5
- * are zero; the input is declared linear.
+ * Reads one input \f$\lambda\f$ (`x[0]`) and a data column \f$t\f$, evaluating
+ * \f$(\lambda - 1)\,\mathrm{Map::slope}(t)\f$. Its first derivative in \f$\lambda\f$ is
+ * `Map::slope(t)` and all derivatives of orders 2 through 5 are zero; the input is declared linear.
  *
- * \see pointwise_node, box_cox_of_data_node_type, node_declaration, node_input_declaration, \ref engine
+ * \tparam Map Map descriptor providing `positive`, `derivatives()`, and `slope()`.
+ * \tparam Kind Matching `pointwise_node_kind` enumerator.
+ * \see pointwise_node, box_cox_log_jacobian_node_type, yeo_johnson_log_jacobian_node_type, node_declaration, node_input_declaration, \ref engine
  */
-struct box_cox_log_jacobian_node_type {
-  /// Node kind tag matching `pointwise_node_kind::box_cox_log_jacobian`.
-  static constexpr pointwise_node_kind kind = pointwise_node_kind::box_cox_log_jacobian;
+template <class Map, pointwise_node_kind Kind>
+struct transform_log_jacobian_node_type {
+  /// Node kind tag matching `Kind`.
+  static constexpr pointwise_node_kind kind = Kind;
   /// Number of value inputs (`1`, for \f$\lambda\f$).
   static constexpr int n_inputs = 1;
   /// Maximum derivative order implemented (`5`).
@@ -748,8 +836,8 @@ struct box_cox_log_jacobian_node_type {
   static constexpr node_locality locality = node_locality::by_row;
   /// Reads the data column `t` (`true`).
   static constexpr bool reads_data_column = true;
-  /// Requires every value of the data column `t` to be positive (`true`).
-  static constexpr bool data_column_positive = true;
+  /// Whether every value of the data column `t` must be positive (`Map::positive`).
+  static constexpr bool data_column_positive = Map::positive;
   /// Not invertible from the output alone (`false`).
   static constexpr bool has_inverse = false;
   /// Number of joint kinks of groups of inputs (`0`).
@@ -774,19 +862,19 @@ struct box_cox_log_jacobian_node_type {
 
   /**
    * \ingroup engine_nodes_response
-   * \brief Evaluates \f$(\lambda - 1)\log t\f$ at `(x[0], t)`.
+   * \brief Evaluates \f$(\lambda - 1)\,\mathrm{Map::slope}(t)\f$ at `(x[0], t)`.
    * \param x Input array of length 1 holding \f$\lambda\f$.
-   * \param t Positive data value \f$t > 0\f$.
-   * \return Log-Jacobian \f$(\lambda - 1)\log t\f$.
+   * \param t Data value \f$t\f$.
+   * \return Log-Jacobian value.
    */
-  LAPLACE_HD static double value(const pointwise_node&, const double* x, double t) { return (x[0] - 1.0) * Kokkos::log(t); }
+  LAPLACE_HD static double value(const pointwise_node&, const double* x, double t) { return (x[0] - 1.0) * Map::slope(t); }
   /**
    * \ingroup engine_nodes_response
-   * \brief Evaluates the first derivative \f$\log t\f$ into `f[0]`.
-   * \param t Positive data value \f$t > 0\f$.
+   * \brief Evaluates the first derivative `Map::slope(t)` into `f[0]`.
+   * \param t Data value \f$t\f$.
    * \param f Output array of length 1.
    */
-  LAPLACE_HD static void d1(const pointwise_node&, const double*, double t, double* f) { f[0] = Kokkos::log(t); }
+  LAPLACE_HD static void d1(const pointwise_node&, const double*, double t, double* f) { f[0] = Map::slope(t); }
   /**
    * \ingroup engine_nodes_response
    * \brief Evaluates the second derivative (`0.0`) into `f[0]`.
@@ -812,6 +900,38 @@ struct box_cox_log_jacobian_node_type {
    */
   LAPLACE_HD static void d5(const pointwise_node&, const double*, double, double* f) { f[0] = 0.0; }
 };
+
+/**
+ * \ingroup engine_nodes_response
+ * \brief Node type descriptor for the Box-Cox transform of a positive data column, \f$o = (t^\lambda - 1)/\lambda\f$.
+ * \see transform_of_data_node_type, box_cox_derivatives(), \ref engine
+ */
+struct box_cox_of_data_node_type
+    : transform_of_data_node_type<detail_node::box_cox_of_column, pointwise_node_kind::box_cox_of_data> {};
+
+/**
+ * \ingroup engine_nodes_response
+ * \brief Node type descriptor for the log-Jacobian of the Box-Cox transform, \f$o = (\lambda - 1)\log t\f$.
+ * \see transform_log_jacobian_node_type, box_cox_of_data_node_type, \ref engine
+ */
+struct box_cox_log_jacobian_node_type
+    : transform_log_jacobian_node_type<detail_node::box_cox_of_column, pointwise_node_kind::box_cox_log_jacobian> {};
+
+/**
+ * \ingroup engine_nodes_response
+ * \brief Node type descriptor for the Yeo-Johnson transform of a real data column, \f$o = ((t + 1)^\lambda - 1)/\lambda\f$ for \f$t \ge 0\f$ and \f$-((1 - t)^{2 - \lambda} - 1)/(2 - \lambda)\f$ for \f$t < 0\f$.
+ * \see transform_of_data_node_type, yeo_johnson_derivatives(), \ref engine
+ */
+struct yeo_johnson_of_data_node_type
+    : transform_of_data_node_type<detail_node::yeo_johnson_of_column, pointwise_node_kind::yeo_johnson_of_data> {};
+
+/**
+ * \ingroup engine_nodes_response
+ * \brief Node type descriptor for the log-Jacobian of the Yeo-Johnson transform, \f$o = (\lambda - 1)\,\mathrm{sgn}(t)\log(1 + |t|)\f$.
+ * \see transform_log_jacobian_node_type, yeo_johnson_of_data_node_type, \ref engine
+ */
+struct yeo_johnson_log_jacobian_node_type
+    : transform_log_jacobian_node_type<detail_node::yeo_johnson_of_column, pointwise_node_kind::yeo_johnson_log_jacobian> {};
 
 /**
  * \ingroup engine_nodes
@@ -878,14 +998,16 @@ struct node_type_list {};
  *
  * Checked at compile time to follow `pointwise_node_kind` order (`link_node_type`,
  * `smooth_of_value_node_type`, `box_cox_of_data_node_type`,
- * `box_cox_log_jacobian_node_type`, `formula_node_type`). Kernels and host helpers dispatch from
+ * `box_cox_log_jacobian_node_type`, `formula_node_type`, `yeo_johnson_of_data_node_type`,
+ * `yeo_johnson_log_jacobian_node_type`). Kernels and host helpers dispatch from
  * `pointwise_node::kind` through this list.
  *
- * \see node_type_list, link_node_type, smooth_of_value_node_type, box_cox_of_data_node_type, box_cox_log_jacobian_node_type, formula_node_type, visit_node_type(), \ref engine
+ * \see node_type_list, link_node_type, smooth_of_value_node_type, box_cox_of_data_node_type, box_cox_log_jacobian_node_type, formula_node_type, yeo_johnson_of_data_node_type, yeo_johnson_log_jacobian_node_type, visit_node_type(), \ref engine
  */
 using library_node_types =
     node_type_list<link_node_type, smooth_of_value_node_type, box_cox_of_data_node_type,
-                   box_cox_log_jacobian_node_type, formula_node_type>;
+                   box_cox_log_jacobian_node_type, formula_node_type, yeo_johnson_of_data_node_type,
+                   yeo_johnson_log_jacobian_node_type>;
 
 namespace detail_node {
 template <class... Ts>

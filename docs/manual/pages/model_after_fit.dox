@@ -134,7 +134,7 @@ These four quantities belong to the law with its bounds, points of mass and comp
 - They do not include the limits of a row (`entry` and `exit`), and when the law has bounds, components or points of mass, the mean is not the parameter `mu`.
 - An infinite moment is infinite, and a moment that does not exist is NaN.
 - For new rows of a multinomial law, the mean needs the number of trials in the column of its field `size`; a response that is a factor has one trial.
-- A vector response has no quantiles and no probability of a bound, and a response with a Box-Cox transform has none of the four. An angle, a transformed law and a Gaussian copula may lack the mean and the variance. Each refusal has the code `not_applicable`.
+- A vector response has no quantiles and no probability of a bound, and a response with a Box-Cox or Yeo-Johnson transform has none of the four. An angle, a transformed law and a Gaussian copula may lack the mean and the variance. Each refusal has the code `not_applicable`.
 
 With separate coefficients, the thresholds of a cumulative ordinal law are in order in the rows of the fit, and can cross in new rows. The \f$K\f$ probabilities of such a row do not exist and are NaN, while `mu[k]` and `link(mu[k])` are given as computed; the other rows are not touched. The plan has a remark when a model can do this. A fit that ends without converging where two thresholds almost meet, with a difference below \f$10^{-6}\f$, has the event `thresholds_meet` in its certificate, with the row and the category; the state of the certificate does not depend on it.
 
@@ -222,7 +222,7 @@ const lm::result_table pearson = f.residual_table(lm::residual_kind::pearson);
   It gives the columns `residual`, `probability_below` and `probability_at_most`. For a continuous law the two probabilities are equal and \f$v\f$ has no part. A row censored to the interval \f$[a, b]\f$ takes \f$F(a^-)\f$ and \f$F(b)\f$ in their place. If the model is right the residuals are independent standard Gaussian numbers, apart from the estimation of the coefficients. The quantile is computed from the logarithms of the two tails, so that a row far in a tail keeps a finite residual. The number \f$v\f$ depends on `seed` and on the place of the row in the data only.
 - The kind `response` is \f$y\f$ minus the mean, and `pearson` is the same divided by the standard deviation, both within the limits of the row. They give `residual`, or `residual(y1)`, ... for a vector response, and NaN for a censored row.
 
-Quantile residuals of a vector response, and all residuals of latent classes (whose rows are not independent given the class), are refused. The kinds `response` and `pearson` are refused after a Box-Cox transform, where the quantile residuals are available.
+Quantile residuals of a vector response, and all residuals of latent classes (whose rows are not independent given the class), are refused. The kinds `response` and `pearson` are refused after a Box-Cox or Yeo-Johnson transform, where the quantile residuals are available.
 
 ## New rows
 
@@ -330,7 +330,7 @@ const lm::result_table s = f.simulate(data, 100, 1);  // 100 columns draw[1], dr
 - A draw depends on `seed` and on its number only: the first draws are the same when more are asked, and with any number of threads.
 - With new effects, `data` can have levels that the fit does not have, at most as many levels as the fit.
 
-Refusals include new effects whose law is not Gaussian with mean zero or has explanatory variables, a law without draws, and a Box-Cox response. What `predict()` refuses, such as recursions and hidden states, is refused as well.
+Refusals include new effects whose law is not Gaussian with mean zero or has explanatory variables, a law without draws, and a Box-Cox or Yeo-Johnson response. What `predict()` refuses, such as recursions and hidden states, is refused as well.
 
 ### Without a fit
 

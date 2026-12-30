@@ -86,7 +86,7 @@ inline void check_vector_model(const char* who, const row_model_view& M, int P, 
     }
     if (v >= M.R) {
       const auto kind = M.node(v - M.R).kind;
-      if (kind == pointwise_node_kind::box_cox_of_data || kind == pointwise_node_kind::box_cox_log_jacobian) {
+      if (is_response_transform(kind)) {
         throw std::invalid_argument(std::string(who) + ": param_value[" + std::to_string(j) +
                                     "] must not be a node of the response");
       }
@@ -98,7 +98,7 @@ inline void check_vector_model(const char* who, const row_model_view& M, int P, 
     for (int k = 0; k < M.n_nodes; ++k) {
       if (!tables.used[static_cast<std::size_t>(M.R + k)]) continue;
       const auto kind = M.node(k).kind;
-      if (kind == pointwise_node_kind::box_cox_of_data || kind == pointwise_node_kind::box_cox_log_jacobian) {
+      if (is_response_transform(kind)) {
         throw std::invalid_argument(std::string(who) + ": a parameter must not be a node of the response");
       }
     }
