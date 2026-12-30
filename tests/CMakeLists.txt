@@ -754,6 +754,8 @@ set(LAPLACE_TEST_SOURCES
   engine/test_recursion_coef_joint.cpp
   engine/test_recursion_coef_regime.cpp
   engine/test_recursion_coef_refusals.cpp
+  engine/test_recursion_value_gaspq.cpp
+  engine/test_recursion_value_joint.cpp
   engine/test_recursion_predictor_count.cpp
   engine/test_recursion_coef_outer_gaspq.cpp
   engine/test_recursion_coef_outer_joint.cpp

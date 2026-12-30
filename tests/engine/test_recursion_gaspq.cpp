@@ -640,11 +640,11 @@ TEST_CASE("engine: gas_pq refusals") {
     CHECK_THROWS_WITH_AS((void)le::build_row_model(s, 2, 16), doctest::Contains("1 to 4"), std::invalid_argument);
   }
 
-  // gas_pq with non-empty step_value
+  // gas_pq with step_value of the wrong length
   {
     le::row_model_spec s = gaspq_reference_spec("p2q1_free", 0.0);
     s.reduction.recursion.step_value = {0, 1};
-    CHECK_THROWS_WITH_AS((void)le::build_row_model(s, 2, 16), doctest::Contains("leave step_value empty"),
+    CHECK_THROWS_WITH_AS((void)le::build_row_model(s, 2, 16), doctest::Contains("one entry per coefficient"),
                          std::invalid_argument);
   }
 

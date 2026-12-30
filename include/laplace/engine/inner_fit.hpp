@@ -568,7 +568,8 @@ inline constexpr double row_recursion_start_values[4][2] = {{0.05, 0.0}, {0.05, 
  * With `gas_joint` (`m.rec.step == 2`), \f$\kappa_0\f$ goes onto the slot of every lag-1 own-score term
  * (`source_kind == score`, `source_index == target`, `lag == 1`) and \f$\xi_0\f$ goes onto the slot of every
  * lag-1 own-level term (`source_kind == level`, `source_index == target`, `lag == 1`), while every other term
- * keeps the base start (0).
+ * keeps the base start (0). A coefficient of `gas_pq` or `gas_joint` read from a value takes its natural value through the
+ * placing rule of `gas`.
  *
  * Throws `std::invalid_argument` when row_model_start_value() refuses, or when either step value's chain
  * ends on a linear predictor that has no intercept.
@@ -588,8 +589,26 @@ std::vector<std::vector<double>> row_model_start_values(const row_model& m) {
   if (m.rec.step == 3 || m.rec.step == 4)
     throw std::invalid_argument("row_model_start_values: a regime2 or regime model has no start; give x0 (a start "
                                 "with the components at one point is a stationary point of the likelihood)");
+  std::vector<int> intercept;
+  std::vector<double> offset_mean;
+  detail_inner_start::model_intercepts(m, intercept, offset_mean);
+  const auto& V = m.view;
+  const int R = V.R;
+  const auto check_step_value = [&](int k) {
+    int cur = k;
+    while (cur >= R) {
+      const auto& nd = V.nodes[cur - R];
+      if (nd.kind == pointwise_node_kind::smooth_of_value) break;
+      if (!declare_node(nd).has_inverse)
+        detail_inner_start::refuse("a node's input is the output of nonlinear node " + std::to_string(cur - R) +
+                                   ", which has no inverse");
+      cur = nd.input[0];
+    }
+    if (cur < R && intercept[cur] < 0)
+      detail_inner_start::refuse("the recursion's step value " + std::to_string(k) + " reaches linear predictor " +
+                                 std::to_string(cur) + ", which has no intercept to start from");
+  };
   if (m.rec.step == 1 || m.rec.step == 2) {
-    const auto& V = m.view;
     auto set_slot = [&](std::vector<double>& x, int l, double val) {
       if (l < V.n_global) {
         x[static_cast<std::size_t>(l)] = val;
@@ -604,44 +623,35 @@ std::vector<std::vector<double>> row_model_start_values(const row_model& m) {
       for (int g = 0; g < V.grouping_groups[k]; ++g)
         x[static_cast<std::size_t>(V.grouping_coordinate[k] + g * V.grouping_width[k] + offset)] = val;
     };
+    // coefficient e of the step at the natural value a
+    auto set_coefficient = [&](std::vector<double>& x, int e, double a) {
+      const int k = m.rec.term_value[e];
+      if (k < 0) {
+        set_slot(x, m.rec.term_slot[e], a);
+        return;
+      }
+      check_step_value(k);
+      detail_inner_start::place_model_value(V, intercept, offset_mean, x, k, a);
+    };
     std::vector<std::vector<double>> xs(4, base);
     for (int s = 0; s < 4; ++s) {
       if (m.rec.step == 1) {
-        set_slot(xs[s], m.rec.step_slot[0], row_recursion_start_values[s][0]);
-        set_slot(xs[s], m.rec.step_slot[m.rec.score_lags], row_recursion_start_values[s][1]);
+        set_coefficient(xs[s], 0, row_recursion_start_values[s][0]);
+        set_coefficient(xs[s], m.rec.score_lags, row_recursion_start_values[s][1]);
       } else {
         for (int e = 0; e < m.rec.n_terms; ++e) {
           if (m.rec.term_lag[e] != 1 || m.rec.term_source[e] != m.rec.term_target[e]) continue;
           if (m.rec.term_source_kind[e] == 1)
-            set_slot(xs[s], m.rec.term_slot[e], row_recursion_start_values[s][0]);
+            set_coefficient(xs[s], e, row_recursion_start_values[s][0]);
           else
-            set_slot(xs[s], m.rec.term_slot[e], row_recursion_start_values[s][1]);
+            set_coefficient(xs[s], e, row_recursion_start_values[s][1]);
         }
       }
       xs[s] = row_model_chart_free(m, xs[s]);
     }
     return xs;
   }
-  std::vector<int> intercept;
-  std::vector<double> offset_mean;
-  detail_inner_start::model_intercepts(m, intercept, offset_mean);
-  const auto& V = m.view;
-  const int R = V.R;
-  for (int j = 0; j < 2; ++j) {
-    const int k = m.rec.step_value[j];
-    int cur = k;
-    while (cur >= R) {
-      const auto& nd = V.nodes[cur - R];
-      if (nd.kind == pointwise_node_kind::smooth_of_value) break;
-      if (!declare_node(nd).has_inverse)
-        detail_inner_start::refuse("a node's input is the output of nonlinear node " + std::to_string(cur - R) +
-                                   ", which has no inverse");
-      cur = nd.input[0];
-    }
-    if (cur < R && intercept[cur] < 0)
-      detail_inner_start::refuse("the recursion's step value " + std::to_string(k) + " reaches linear predictor " +
-                                 std::to_string(cur) + ", which has no intercept to start from");
-  }
+  for (int j = 0; j < 2; ++j) check_step_value(m.rec.step_value[j]);
   std::vector<std::vector<double>> xs(4, base);
   for (int s = 0; s < 4; ++s) {
     detail_inner_start::place_model_value(V, intercept, offset_mean, xs[s], m.rec.step_value[0],

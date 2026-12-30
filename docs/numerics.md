@@ -25606,3 +25606,22 @@ Measured on a run of `regime` with 4 states, 36 directions, 81 local slots and 5
 **Why the pairs are not split in blocks.** A pass over blocks of pairs would need less memory, but repeats the sweeps for each block. With 4 states, 36 directions and 81 local slots one pass takes about 0.1 s for a unit at one thread, and 36 passes of 8 directions are estimated at about 0.3 s. At 608 KB for a unit, 16 GB hold about 27000 units, whose single pass takes at least 45 minutes at one thread: the time ends before the memory. A store that does not fit is still refused.
 
 CUDA was not run.
+
+## Coefficients of gas_pq and gas_joint read from values of the model (2026-12-28)
+
+**What.** `row_recursion::step_value` with the steps `gas_pq` and `gas_joint`: a coefficient of the step may be a value of the model, a linear predictor or a node, as the two coefficients of `gas` are, so that kappa = exp(eta) or xi = tanh(eta) with explanatory variables and random effects in eta. Value, gradient, information and the four starts; the outer passes refuse such a model.
+
+**How.** A coefficient read from a value moves with the linear predictors, as a score does: its derivatives are added to the predictor leaves of the step, and its own leaf has derivative 0 and no row. The value may read the predictor that holds the state, whose derivative then goes through the coefficient too. The passes are those of `gas_joint`, for `gas_pq` as well; a model without such a coefficient takes the same passes as before.
+
+**Reference.** `tools/reference/engine_recursive_value.py`: the recursion written from its definition and differentiated by mpmath at 60 digits, which agrees with 40 digits to 2.8e-41. Largest relative errors on gcc, at 1 and at 4 threads:
+
+| model | value | gradient | information |
+|---|---|---|---|
+| `gas_pq(2, 2)`, kappa_1 = exp(eta_2), xi_1 = tanh(eta_3), d = 0 and 1 | 2.4e-16 | 1.9e-15 | 1.9e-15 |
+| `gas_joint`, two levels, a persistence that reads the predictor of its own level, a cross loading of lag 2, a coefficient term on another coefficient | 0 | 1.1e-15 | 6.4e-15 |
+
+The routes by blocks, by the union and with scratch memory give the same errors. Bound 5e-14, that of the other recursions.
+
+**Twin.** `gas_pq(1, 1)` whose two coefficients are values is `gas`: difference 0 in value, gradient, information and starts, for d = 0, 0.5 and 1, with series inside the groups and across them, and with units without a response; 3.0e-15 where kappa reads the predictor of the state. The units of a `gas_joint` add up to its value exactly.
+
+**Limits.** No outer pass, so no marginal criterion. Speed was not measured. CUDA was not run.

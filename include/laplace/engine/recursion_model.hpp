@@ -121,7 +121,7 @@ struct row_recursion_coefficient_term {
  * With `level_slot` >= 0 the step adds the level \f$\omega_t\f$, the coordinate of that slot in the unit's block.
  * With `step` = 1 (`gas_pq`), `score_lags` is \f$p\f$ and `state_lags` is \f$q\f$ (each 1 to 4), the state is a vector
  * of \f$S = \max(p, q)\f$ numbers whose first enters \f$G\f$, and the step reads its \f$p + q\f$ coordinates
- * \f$(\kappa_1, \dots, \kappa_p, \xi_1, \dots, \xi_q)\f$ from `step_slot` (gas_pq_step_type), leaving `step_value` empty.
+ * \f$(\kappa_1, \dots, \kappa_p, \xi_1, \dots, \xi_q)\f$ from `step_slot` (gas_pq_step_type).
  * With `step` = 2 (`gas_joint`), \f$K\f$ levels are filtered at once, each added to its predictor in
  * `filtered_predictors` and moved by `terms` (reading scores of `filtered_predictors` then `driver_predictors`),
  * with optional per-level intercepts (`level_slots`), free starts (`start_slots`), and exogenous covariates
@@ -136,6 +136,9 @@ struct row_recursion_coefficient_term {
  * With `step` = 1, 2 or 4, `coefficient_terms` add explanatory variables and random effects to the step's
  * coefficients. The coefficient applied to the state and the score of unit \f$t\f$ is the one of unit \f$t\f$, whatever
  * the lag of the term: in a `gas_pq` the term of lag \f$j\f$ adds \f$\kappa_{j,t+1-j} u_{t+1-j}\f$ to \f$z_{t+1}\f$.
+ * With `step` = 1 or 2, `step_value` lets a coefficient be a value of the model, a linear predictor or a node, as those
+ * of `gas` are: it has one entry per coefficient, the index of the value, or -1 for a coefficient read from its slot. The
+ * slot of a coefficient read from a value is -1. The value may read the predictor of the state.
  * \see row_reduction, gas_step_type, gas_pq_step_type, gas_joint_step_type, \ref engine_nodes_recursion
  */
 struct row_recursion {
@@ -144,7 +147,7 @@ struct row_recursion {
   int lag = 1;                  ///< the lag of the state; only 1
   int step = 0;                 ///< the step type (recursion_step_kind): 0 `gas`, 1 `gas_pq`, 2 `gas_joint`, 3 `regime2`, 4 `regime`
   int state_predictor = -1;     ///< \f$G\f$: the linear predictor the state enters, with coefficient 1
-  std::vector<int> step_value;  ///< `gas`: the values feeding \f$\kappa\f$, \f$\xi\f$; empty with `gas_pq` and `gas_joint`
+  std::vector<int> step_value;  ///< `gas`: the values feeding \f$\kappa\f$, \f$\xi\f$; `gas_pq`, `gas_joint`: empty, or one per coefficient, -1 for its slot
   double score_power = 0.0;     ///< \f$d\f$ of the score \f$\mathcal{I}_{GG}^{-d}\nabla_G\ell\f$, any finite real; 0 by default
   row_recursion_start start = row_recursion_start::stationary;      ///< the start of the state
   row_leaf_matrix expected = row_leaf_matrix::expected_given_past;  ///< what the expected information computes
@@ -220,6 +223,8 @@ struct recursion_view {
   int score_predictor[4] = {0, 0, 0, 0};              // G_1 .. G_K then the drivers
   int level_offset[4] = {0, 0, 0, 0}, level_states[4] = {1, 1, 1, 1};
   int term_target[16] = {}, term_source_kind[16] = {}, term_source[16] = {}, term_lag[16] = {}, term_slot[16] = {};
+  bool has_term_values = false;  // gas_pq, gas_joint: some coefficient is a value of the model
+  int term_value[16] = {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};  // the value of each, or -1
   int level_slot_of[4] = {-1, -1, -1, -1}, start_slot_of[4] = {-1, -1, -1, -1};
   int n_exog = 0, n_exog_terms = 0;
   int exog_level[16] = {}, exog_covariate[16] = {}, exog_slot[16] = {};
@@ -248,12 +253,14 @@ LAPLACE_HD bool is_added_unit(const recursion_view& rv, int i) { return rv.has_m
 LAPLACE_HD bool is_silent_unit(const recursion_view& rv, int i) { return rv.has_marks && rv.mark(i) != 0; }
 
 // Entry c of the row of coefficient e at sorted position i: theta_{e,i} = sum_c value_c x[slot_c]. Entry 0 is the
-// coefficient's own slot with value 1; the others are its explanatory-variable terms.
+// coefficient's own slot with value 1; the others are its explanatory-variable terms. A coefficient read from a value of
+// the model has no row: its derivatives go through the predictors.
 struct coefficient_row_entry {
   int slot = -1;
   double value = 1.0;
 };
 LAPLACE_HD int coefficient_row_size(const recursion_view& rv, int e) {
+  if (rv.term_value[e] >= 0) return 0;
   return rv.n_coefficient_terms > 0 ? 1 + rv.coefficient_begin(e + 1) - rv.coefficient_begin(e) : 1;
 }
 LAPLACE_HD coefficient_row_entry coefficient_row(const recursion_view& rv, int i, int e, int c) {
@@ -503,6 +510,22 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
     }
     if (c.level_slot < -1 || c.level_slot >= L) refuse_recursion("level_slot must be -1 or name a local slot");
   }
+  // gas_pq, gas_joint: whether coefficient e is read from a value; from_value checks the entries, of n_coef coefficients
+  const auto from_value = [&](std::size_t e) { return !c.step_value.empty() && c.step_value[e] >= 0; };
+  const auto check_step_values = [&](std::size_t n_coef) {
+    if (!c.step_value.empty() && c.step_value.size() != n_coef)
+      refuse_recursion("step_value must be empty or have one entry per coefficient of the step");
+    for (int v : c.step_value)
+      if (v < -1 || v >= n_values)
+        refuse_recursion("a step value must name a value of the model, or be -1 for a coefficient read from its slot");
+  };
+  const auto check_step_slot = [&](std::size_t e, int slot, const char* message) {
+    if (from_value(e)) {
+      if (slot != -1) refuse_recursion("a coefficient read from a value has slot -1");
+    } else if (slot < 0 || slot >= L) {
+      refuse_recursion(message);
+    }
+  };
   if (c.step == 0 || c.step == 3) {
     if (c.step_value.size() != 2)
       refuse_recursion(c.step == 0 ? "gas reads two step values (kappa, xi)"
@@ -514,11 +537,11 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
   } else if (c.step == 1) {
     if (c.score_lags < 1 || c.score_lags > 4 || c.state_lags < 1 || c.state_lags > 4)
       refuse_recursion("score_lags and state_lags must be 1 to 4");
-    if (!c.step_value.empty()) refuse_recursion("gas_pq reads its coordinates from step_slot: leave step_value empty");
     if (static_cast<int>(c.step_slot.size()) != c.score_lags + c.state_lags)
       refuse_recursion("step_slot needs score_lags + state_lags local slots");
-    for (int sl : c.step_slot)
-      if (sl < 0 || sl >= L) refuse_recursion("a step slot must name a local slot");
+    check_step_values(c.step_slot.size());
+    for (std::size_t e = 0; e < c.step_slot.size(); ++e)
+      check_step_slot(e, c.step_slot[e], "a step slot must name a local slot");
   } else if (c.step == 2) {
     const int K_lev = static_cast<int>(c.filtered_predictors.size());
     const int J_drv = static_cast<int>(c.driver_predictors.size());
@@ -540,13 +563,13 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
     }
     if (c.state_predictor != c.filtered_predictors[0])
       refuse_recursion("gas_joint requires state_predictor to equal filtered_predictors[0]");
-    if (!c.step_value.empty()) refuse_recursion("gas_joint reads its coordinates from terms: leave step_value empty");
     if (!c.step_slot.empty()) refuse_recursion("gas_joint reads its coordinates from terms: leave step_slot empty");
     if (c.score_lags != 1 || c.state_lags != 1)
       refuse_recursion("score_lags and state_lags are not read by gas_joint: leave them at 1");
     if (c.level_slot != -1 || c.start_slot != -1)
       refuse_recursion("level_slot and start_slot are not read by gas_joint: use level_slots and start_slots");
     if (c.terms.empty() || c.terms.size() > 16) refuse_recursion("gas_joint requires 1 to 16 terms");
+    check_step_values(c.terms.size());
     int Sk[4] = {0, 0, 0, 0};
     for (std::size_t e = 0; e < c.terms.size(); ++e) {
       const auto& tm = c.terms[e];
@@ -561,7 +584,7 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
           refuse_recursion("a score-source term's source_index must be in [0, K + J)");
       }
       if (tm.lag < 1 || tm.lag > 8) refuse_recursion("a term lag must be 1 to 8");
-      if (tm.slot < 0 || tm.slot >= L) refuse_recursion("a term slot must name a local slot");
+      check_step_slot(e, tm.slot, "a term slot must name a local slot");
       for (std::size_t e2 = 0; e2 < e; ++e2) {
         const auto& prev = c.terms[e2];
         if (prev.target == tm.target && prev.source_kind == tm.source_kind && prev.source_index == tm.source_index &&
@@ -622,6 +645,9 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
     for (const auto& ct : c.coefficient_terms) {
       if (ct.coefficient < 0 || ct.coefficient >= n_coef)
         refuse_recursion("a coefficient term must name a coefficient of the step");
+      if (c.step != 4 && from_value(static_cast<std::size_t>(ct.coefficient)))
+        refuse_recursion("coefficient_terms on a coefficient read from a value: put the explanatory variables in the "
+                         "value's linear predictor");
       if (ct.covariate < -1 || ct.covariate >= c.n_coefficient_covariates)
         refuse_recursion("a coefficient term covariate must be -1 or in [0, n_coefficient_covariates)");
       if (ct.slot < 0 || ct.slot >= L) refuse_recursion("a coefficient term slot must name a local slot");
@@ -683,6 +709,11 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
   rv.step = c.step;
   rv.state_predictor = c.state_predictor;
   rv.score_power = c.score_power;
+  if (c.step == 1 || c.step == 2)
+    for (std::size_t e = 0; e < c.step_value.size(); ++e) {
+      rv.term_value[e] = c.step_value[e];
+      rv.has_term_values = rv.has_term_values || c.step_value[e] >= 0;
+    }
   if (c.step == 0 || c.step == 3) {
     rv.step_value[0] = c.step_value[0], rv.step_value[1] = c.step_value[1];
   } else if (c.step == 1) {

@@ -784,7 +784,7 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
       }
       if constexpr (!chain_only_v<D>) {
         if (!regime_step) {
-          for (int s = 0; s < S; ++s) joint_step_leaf_d2<E>(rv, f1, du, hu, s, Phi2 + s * NQP);
+          for (int s = 0; s < S; ++s) joint_step_leaf_d2<E>(rv, f1, du, hu, val, s, Phi2 + s * NQP);
         }
       }
       for (int j = 0; j < n_u; ++j) {
@@ -1529,6 +1529,9 @@ template <class D, int E>
 void vector_outer_recursive_at(const row_model& m, const D& instance, const xview& x,
                                const Kokkos::View<const double*, row_model_view::mem>& Hi, const outer_matrix_view& V,
                                int A, const row_model_view::dview& acc) {
+  if (m.rec.has_term_values)
+    throw std::invalid_argument(
+        "assemble_outer_row_model: a gas_pq or gas_joint coefficient read from a value has no outer pass in this version");
   const row_model_view& M = m.view;
   const recursion_view& rv = m.rec;
   const int S = rv.n_states;

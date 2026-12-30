@@ -7,6 +7,7 @@
 // z_{t,o_k} .. z_{t,o_k+S_k-1} sum to S components, z_{t,o_k} entering predictor G_k, and n_th term coefficients
 // read from local slots: a coefficient is its slot's coordinate plus its explanatory-variable terms
 // (step_coefficient), and its row of K_t (coefficient_row) holds 1 on its slot and the variables on theirs.
+// A coefficient read from a value of the model (term_value) has no row and enters through the predictors (joint_coefficient).
 //
 // The log-density l_t depends only on the leaves that read a predictor: a < E with c(a) = a, and E + o_k with
 // c(E + o_k) = G_k. The step Phi_s(w_t) = (LV_s + SH_s) + SC_s (gas_joint_step_type, the levels and exogenous terms
@@ -207,6 +208,14 @@ LAPLACE_HD double regime_input_dz(int j, int l, int held) {
   return (detail_regime::regimek_input_state(j, held) == l ? 1.0 : 0.0) - (l == held ? 1.0 : 0.0);
 }
 
+// Coefficient e of the joint step at sorted position i of block b: a value of the model (val, the values that
+// joint_unit_forward() wrote) or step_coefficient()
+template <class Val>
+LAPLACE_HD double joint_coefficient(const row_model_view& M, const recursion_view& rv, const xview& x, const Val* val, int i,
+                                    int e, int b) {
+  return rv.term_value[e] >= 0 ? val[rv.term_value[e]].v : step_coefficient(M, rv, x, i, e, b);
+}
+
 // The step's inputs: for regime, w = (u_0 .. u_S, theta) (K log terms and n_theta coefficients; z is not read);
 // otherwise w = (z_0 .. z_{S-1}, u_0 .. u_{n_u-1}, theta_0 .. theta_{n_th-1}) in the order of gas_joint_step_type
 template <int E>
@@ -226,9 +235,10 @@ LAPLACE_HD void joint_step_inputs(const recursion_view& rv, const double* z, con
   for (int e = 0; e < n_theta; ++e) w[S + n_u + e] = x_theta[e];
 }
 
-// First partial derivatives of Phi in the NQ = E + S + n_theta leaves: P[s * NQ + a], s < S, a < NQ
-template <int E>
-LAPLACE_HD void joint_step_leaf_d1(const recursion_view& rv, const double* f1, const double* du, double* P) {
+// First partial derivatives of Phi in the NQ = E + S + n_theta leaves: P[s * NQ + a], s < S, a < NQ. A coefficient read
+// from a value moves with the predictors, as a score does, and its own leaf has derivative 0; val holds the values.
+template <int E, class Val>
+LAPLACE_HD void joint_step_leaf_d1(const recursion_view& rv, const double* f1, const double* du, const Val* val, double* P) {
   const int S = rv.n_states;
   const int n_u = rv.n_scores;
   const int n_theta = rv.n_terms;
@@ -240,18 +250,22 @@ LAPLACE_HD void joint_step_leaf_d1(const recursion_view& rv, const double* f1, c
       double v = 0.0;
       if (ca >= 0) {
         for (int j = 0; j < n_u; ++j) v += f1[s * n + S + j] * du[j * E + ca];
+        if (rv.has_term_values) {
+          for (int e = 0; e < n_theta; ++e)
+            if (rv.term_value[e] >= 0) v += f1[s * n + S + n_u + e] * val[rv.term_value[e]].d1[ca];
+        }
       }
       if (a >= E && a < E + S) v += f1[s * n + (a - E)];
-      if (a >= E + S) v += f1[s * n + S + n_u + (a - E - S)];
+      if (a >= E + S && rv.term_value[a - E - S] < 0) v += f1[s * n + S + n_u + (a - E - S)];
       P[s * NQ + a] = v;
     }
   }
 }
 
 // Second partial derivatives of Phi_s in the NQ leaves, packed on sorted leaf pairs (packed_pair(a, b, NQ), a <= b)
-template <int E>
+template <int E, class Val>
 LAPLACE_HD void joint_step_leaf_d2(const recursion_view& rv, const double* f1, const double* du, const double* hu,
-                                   int s, double* Hk) {
+                                   const Val* val, int s, double* Hk) {
   constexpr int NQC = joint_caps<E>::NQC;
   constexpr int NP = E * (E + 1) / 2;
   const int S = rv.n_states;
@@ -270,6 +284,10 @@ LAPLACE_HD void joint_step_leaf_d2(const recursion_view& rv, const double* f1, c
       const int ab = packed_pair(a, b, NQ);
       const int cab = sorted_pair(ca, cb, E);
       for (int j = 0; j < n_u; ++j) Hk[ab] += f1[s * n + S + j] * hu[j * NP + cab];
+      if (rv.has_term_values) {
+        for (int e = 0; e < n_theta; ++e)
+          if (rv.term_value[e] >= 0) Hk[ab] += f1[s * n + S + n_u + e] * val[rv.term_value[e]].d2[cab];
+      }
     }
   }
   int dk[gas_joint_step_type::max_d2_entries];
@@ -281,14 +299,19 @@ LAPLACE_HD void joint_step_leaf_d2(const recursion_view& rv, const double* f1, c
     if (dk[m] != s) continue;
     double dwj[NQC], dwl[NQC];
     const int in_j = dj[m], in_l = dl[m];
+    // the derivative of coefficient e of the step in leaf a, which reads predictor ca
+    const auto coefficient_d1 = [&](int e, int a, int ca) {
+      if (rv.term_value[e] >= 0) return ca >= 0 ? val[rv.term_value[e]].d1[ca] : 0.0;
+      return a == E + S + e ? 1.0 : 0.0;
+    };
     for (int a = 0; a < NQ; ++a) {
       const int ca = joint_leaf_predictor(a, E, rv);
       if (in_j < S) dwj[a] = a == E + in_j ? 1.0 : 0.0;
       else if (in_j < S + n_u) dwj[a] = ca >= 0 ? du[(in_j - S) * E + ca] : 0.0;
-      else dwj[a] = a == E + S + (in_j - S - n_u) ? 1.0 : 0.0;
+      else dwj[a] = coefficient_d1(in_j - S - n_u, a, ca);
       if (in_l < S) dwl[a] = a == E + in_l ? 1.0 : 0.0;
       else if (in_l < S + n_u) dwl[a] = ca >= 0 ? du[(in_l - S) * E + ca] : 0.0;
-      else dwl[a] = a == E + S + (in_l - S - n_u) ? 1.0 : 0.0;
+      else dwl[a] = coefficient_d1(in_l - S - n_u, a, ca);
     }
     const double v = dv[m];
     for (int a = 0; a < NQ; ++a) {
@@ -391,7 +414,8 @@ LAPLACE_HD void regime_add_lambda_d2(const recursion_view& rv, const double* w, 
 
 // The gas_pq fast path: passes A and B and the unit terms of gas_pq_step_type on its own fields (state_predictor,
 // step_slot, level_slot, start_slot) and the smaller vector_caps arrays, without the joint route's term list and
-// level lookups; vector_path_pass, vector_step_gradient_pass and vector_unit_terms send rv.step == 1 here.
+// level lookups; vector_path_pass, vector_step_gradient_pass and vector_unit_terms send rv.step == 1 here, unless a coefficient is
+// read from a value of the model.
 
 // Pass A: the vector path z_t of every series, stored at columns cols.z .. cols.z + S - 1; returns F = -sum_t l_t
 template <class D, int E>
@@ -544,7 +568,7 @@ LAPLACE_HD double pq_unit_terms(const row_model_view& M, const recursion_view& r
 template <class D, int E>
 double vector_path_pass(const row_model_view& M, const recursion_view& rv, const D& instance, const xview& x) {
   if constexpr (!chain_only_v<D>) {
-    if (rv.step == 1) return pq_path_pass<D, E>(M, rv, instance, x);
+    if (rv.step == 1 && !rv.has_term_values) return pq_path_pass<D, E>(M, rv, instance, x);
   }
   constexpr int P = D::n_params;
   constexpr int SC = joint_caps<E>::SC, TC = joint_caps<E>::TC, UC = joint_caps<E>::UC, INC = joint_caps<E>::INC;
@@ -589,7 +613,7 @@ double vector_path_pass(const row_model_view& M, const recursion_view& rv, const
             break;
           }
           const int bi = rv.block_of(i);
-          for (int t = 0; t < n_theta; ++t) x_theta[t] = step_coefficient(M, rv, x, i, t, bi);
+          for (int t = 0; t < n_theta; ++t) x_theta[t] = joint_coefficient(M, rv, x, val, i, t, bi);
           joint_step_inputs<E>(rv, z, u, x_theta, w);
           vector_step_value(rv, g, w, zn);
           for (int lk = 0; lk < rv.n_levels; ++lk) {
@@ -608,7 +632,7 @@ double vector_path_pass(const row_model_view& M, const recursion_view& rv, const
 template <class D, int E>
 void vector_step_gradient_pass(const row_model_view& M, const recursion_view& rv, const D& instance, const xview& x) {
   if constexpr (!chain_only_v<D>) {
-    if (rv.step == 1) {
+    if (rv.step == 1 && !rv.has_term_values) {
       pq_step_gradient_pass<D, E>(M, rv, instance, x);
       return;
     }
@@ -638,10 +662,10 @@ void vector_step_gradient_pass(const row_model_view& M, const recursion_view& rv
         for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
         (void)response_inputs<E, P, 1>(rv, i, d, rec[0], pin, out, u, du, nullptr, sw);
         const int bi = rv.block_of(i);
-        for (int t = 0; t < n_theta; ++t) x_theta[t] = step_coefficient(M, rv, x, i, t, bi);
+        for (int t = 0; t < n_theta; ++t) x_theta[t] = joint_coefficient(M, rv, x, val, i, t, bi);
         joint_step_inputs<E>(rv, z, u, x_theta, w);
         vector_step_d1(rv, g, w, f1);
-        joint_step_leaf_d1<E>(rv, f1, du, Pmat);
+        joint_step_leaf_d1<E>(rv, f1, du, val, Pmat);
         for (int k = 0; k < S; ++k)
           for (int a = 0; a < NQ; ++a) rv.store(i, cols.P + k * NQ + a) = Pmat[k * NQ + a];
         for (int lk = 0; lk < rv.n_levels; ++lk) rv.store(i, cols.lz + lk) = out.d1[rv.score_predictor[lk]];
@@ -730,7 +754,7 @@ template <class D, int E, row_quantity Q>
 LAPLACE_HD double vector_unit_terms(const row_model_view& M, const recursion_view& rv, const D& instance,
                                     const xview& x, int i, double* xl, double* g, double* Mt) {
   if constexpr (!chain_only_v<D>) {
-    if (rv.step == 1) return pq_unit_terms<D, E, Q>(M, rv, instance, x, i, xl, g, Mt);
+    if (rv.step == 1 && !rv.has_term_values) return pq_unit_terms<D, E, Q>(M, rv, instance, x, i, xl, g, Mt);
   }
   constexpr int P = D::n_params;
   constexpr int SC = joint_caps<E>::SC, TC = joint_caps<E>::TC, UC = joint_caps<E>::UC;
@@ -781,7 +805,7 @@ LAPLACE_HD double vector_unit_terms(const row_model_view& M, const recursion_vie
       (void)response_inputs<E, P, 2>(rv, i, d, rec[0], pin, out, u, du, hu, sw);
       double x_theta[TC], w[INC], f1[SC * INC], Hk[NQPC];
       const int bi = rv.block_of(i);
-      for (int t = 0; t < n_theta; ++t) x_theta[t] = step_coefficient(M, rv, x, i, t, bi);
+      for (int t = 0; t < n_theta; ++t) x_theta[t] = joint_coefficient(M, rv, x, val, i, t, bi);
       joint_step_inputs<E>(rv, z, u, x_theta, w);
       vector_step_d1(rv, joint_layout(rv), w, f1);
       if (chain_only_v<D> || rv.step == 4) {
@@ -791,7 +815,7 @@ LAPLACE_HD double vector_unit_terms(const row_model_view& M, const recursion_vie
       } else if constexpr (!chain_only_v<D>) {
         for (int k = 0; k < S; ++k) {
           const double lamk = rv.store(i, cols.lam + k);
-          joint_step_leaf_d2<E>(rv, f1, du, hu, k, Hk);
+          joint_step_leaf_d2<E>(rv, f1, du, hu, val, k, Hk);
           for (int q = 0; q < NQP; ++q) Mt[q] += lamk * Hk[q];
         }
       }
