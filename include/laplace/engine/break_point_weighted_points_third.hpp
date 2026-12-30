@@ -40,12 +40,11 @@ LAPLACE_HD bool break_point_law_derivative(const P& law, const typename P::state
   bool any = law.template value_dbeta_dk<J, K>(st, b, idx, out, w);
   if constexpr (break_point_has_criterion_term<P>) {
     if (law.template criterion_term_dbeta_dk<J, K>(st, b, idx, extra, w)) {
-      const auto tuples = [&](int l) { return J == 1 ? l : J == 2 ? l * (l + 1) / 2 : l * (l + 1) * (l + 2) / 6; };
+      const auto tuples = [](int l) { return l < 1 ? 0 : distrib::sym_tensor_size(l, J); };  // sorted J-tuples of l
       if (!any)
         for (int q = 0; q < (J == 0 ? 1 : tuples(L)); ++q) out[q] = 0.0;
       if (J == 0) out[0] += extra[0];
-      for (int a = 0; a < (J == 0 ? 0 : L); ++a)
-        out[J == 1 ? a : J == 2 ? tuples(a) + a : tuples(L) - tuples(L - a)] += extra[a];
+      for (int a = 0; a < (J == 0 ? 0 : L); ++a) out[J == 1 ? a : J == 2 ? tuples(a) + a : tuples(L) - tuples(L - a)] += extra[a];
       any = true;
     }
   }

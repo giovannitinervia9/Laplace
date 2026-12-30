@@ -1,11 +1,11 @@
-// Second and third derivatives of the log-density of a subject from given points against mpmath
+// Second, third and fourth derivatives of the log-density of a subject from given points against mpmath
 // (tools/reference/engine_break_point_points_second.py).
 
 #include "break_point_positions_cases.hpp"
 
 #include <laplace/distrib/mvgaussian1.hpp>
 #include <laplace/engine/break_point_weighted_points_second.hpp>
-#include <laplace/engine/break_point_weighted_points_third.hpp>
+#include <laplace/engine/break_point_weighted_points_fourth.hpp>
 #include <laplace/pdmat/diagonal.hpp>
 #include <laplace/penalty/distrib_penalty.hpp>
 
@@ -28,6 +28,7 @@ namespace break_point_points_second_test {
 using namespace break_point_positions_test;
 
 constexpr double bound = 1e-14;  // relative to the largest second derivative; 6.4e-16 measured
+constexpr double bound_fourth = 1e-13;  // 1.2e-14 measured, in the same design
 constexpr double bound_third = 1e-13;  // 1.7e-14 measured, where terms larger than the sum cancel
 
 struct count_rows {  // Poisson, the logarithm of the mean
@@ -40,6 +41,10 @@ struct count_rows {  // Poisson, the logarithm of the mean
   void third(int j, const double* eta, double* d, double* d3) const {
     (void)(*this)(j, eta, d);
     d3[0] = d[1];
+  }
+  void fourth(int j, const double* eta, double* d, double* d3, double* d4) const {
+    third(j, eta, d, d3);
+    d4[0] = d[1];
   }
 };
 struct scale_rows {  // Gaussian, the mean and the logarithm of the standard deviation
@@ -54,6 +59,12 @@ struct scale_rows {  // Gaussian, the mean and the logarithm of the standard dev
     const double r = y[j] - eta[0], e = std::exp(-2.0 * eta[1]);
     const double by_log_sd[4] = {0.0, 2.0 * e, 4.0 * r * e, 4.0 * r * r * e};  // by the number of derivatives in it
     for (int a = 0; a < 8; ++a) d3[a] = by_log_sd[(a & 1) + (a >> 1 & 1) + (a >> 2)];
+  }
+  void fourth(int j, const double* eta, double* d, double* d3, double* d4) const {
+    third(j, eta, d, d3);
+    const double r = y[j] - eta[0], e = std::exp(-2.0 * eta[1]);
+    const double by_log_sd[5] = {0.0, 0.0, -4.0 * e, -8.0 * r * e, -8.0 * r * r * e};
+    for (int a = 0; a < 16; ++a) d4[a] = by_log_sd[(a & 1) + (a >> 1 & 1) + (a >> 2 & 1) + (a >> 3)];
   }
 };
 
@@ -116,13 +127,39 @@ void check(const std::string& name, const fields& f) {
   }
   MESSAGE("MEASURE " << name << " third " << error << " of " << largest);
   CHECK(error < bound_third);
+
+  const std::size_t M = static_cast<std::size_t>(m), K = static_cast<std::size_t>(twice), pairs = K * (K + 1) / 2;
+  numbers first(M), third(M * pairs), fourth(M * (M + 1) / 2);
+  work.assign(le::break_point_points_fourth_work_size(s, law, N, m, twice), 0.0);
+  const auto q = le::break_point_points_log_density_fourth(s, rows, law, st, N, f.at("points").data(), log_g.data(), along, r_k,
+                                                           f.at("star").data(), {first.data(), third.data(), fourth.data()}, work.data());
+  CHECK(q.log_density == r.log_density);
+  const auto compare = [&](const std::string& what, const numbers& got, const numbers& expected) {
+    REQUIRE(got.size() == expected.size());
+    largest = error = 0.0;
+    for (const double v : expected) largest = std::max(largest, std::abs(v));
+    for (std::size_t i = 0; i < got.size(); ++i)
+      if (!(std::abs(got[i] - expected[i]) / largest <= error)) error = std::abs(got[i] - expected[i]) / largest;
+    MESSAGE("MEASURE " << name << " " << what << " " << error << " of " << largest);
+    CHECK(error < bound_fourth);
+  };
+  compare("third in pairs", third, f.at("third_pairs"));
+  compare("fourth", fourth, f.at("fourth"));
+  // The sum of the third derivatives twice along each, once more, now less the second ones along star.
+  numbers less = f.at("third"), second_along(M);
+  for (std::size_t a = 0; a < M; ++a) {
+    double sum = first[a];
+    for (std::size_t k = 0; k < K; ++k) sum += f.at("star")[k] * f.at("second_along")[a * K + k];
+    second_along[a] = sum;
+  }
+  compare("first", second_along, less);
 }
 
 }  // namespace break_point_points_second_test
 
 using namespace break_point_points_second_test;
 
-TEST_CASE("break_point_weighted_points: second and third derivatives at given points against mpmath") {
+TEST_CASE("break_point_weighted_points: derivatives of orders 2, 3 and 4 at given points against mpmath") {
   const auto cases = read_cases("engine_break_point_points_second.csv");
   REQUIRE(cases.size() == 5);
   for (const auto& [name, f] : cases) {

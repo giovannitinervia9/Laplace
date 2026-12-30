@@ -585,7 +585,7 @@ struct normal_score_penalty_body {
   }
 
   /**
-   * \brief Derivatives of the criterion term \f$C\f$: order `J` in \f$\beta\f$ and order `K` in \f$\theta\f$ along `idx` (\f$1 \le J + K \le 2\f$, and orders \f$(3, 0)\f$ and \f$(2, 1)\f$).
+   * \brief Derivatives of the criterion term \f$C\f$: order `J` in \f$\beta\f$ and order `K` in \f$\theta\f$ along `idx` (\f$1 \le J + K \le 4\f$, \f$K \le 2\f$).
    *
    * Because \f$C\f$ is a sum over coordinates, mixed \f$\beta\f$-derivatives vanish: `J = 0` writes one scalar,
    * and `J >= 1` writes `dim()` values (the diagonal \f$\partial^J C / \partial b_k^J\f$ for \f$k = 0 \dots d - 1\f$).
@@ -602,8 +602,8 @@ struct normal_score_penalty_body {
   template <int J, int K>
   LAPLACE_HD bool criterion_term_dbeta_dk(const state_type& st, const double* beta, const int* idx, double* out,
                                           double* w) const {
-    static_assert(J >= 0 && K >= 0 && J + K >= 1 && J + K <= (J >= 2 ? 3 : 2),
-                  "normal_score_penalty::criterion_term_dbeta_dk requires 1 <= J + K <= 2, or <3, 0> or <2, 1>");
+    static_assert(J >= 0 && K >= 0 && J + K >= 1 && J + K <= 4 && J <= 4 && K <= 2,
+                  "normal_score_penalty::criterion_term_dbeta_dk requires 1 <= J + K <= 4 and K <= 2");
     (void)w;
     if constexpr (K == 0) {
       need_b<J + 1>(st, beta);
@@ -619,7 +619,7 @@ struct normal_score_penalty_body {
         if (m1 != m0) return false;
       }
       if constexpr (J == 0 && K == 1) need_first(st, beta);
-      else need_full<4>(st, beta);
+      else need_full<(J + K <= 3) ? 4 : 6>(st, beta);
       if constexpr (J >= 1) {
         for (int i = 0; i < dim(); ++i) out[i] = 0.0;
       }
@@ -630,7 +630,7 @@ struct normal_score_penalty_body {
           out[J == 0 ? 0 : k] = -ord.w1(J, p0);
         } else {
           const int pq = detail_normal_score_penalty::sym_pair_index(P, p0 <= p1 ? p0 : p1, p0 <= p1 ? p1 : p0);
-          out[0] = -ord.w2(0, pq);
+          out[J == 0 ? 0 : k] = -ord.w2(J, pq);
         }
       });
       return true;

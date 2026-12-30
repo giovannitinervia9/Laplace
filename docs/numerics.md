@@ -25474,3 +25474,16 @@ nvcc 13.1, `sm_89`, relocatable device code. Before: the build of 3d83fc1, sever
 The two rounds of the old headers differ by up to 25 per cent on one pass, so no cost is visible. A weighted sum of the output of each pass has the same bits before and after.
 
 **Open.** The two cases and the time of the passes on the card.
+## Fourth derivatives of the log-density of a subject with random break-points by weighted points (2026-12-28)
+
+**What.** `break_point_points_log_density_fourth()` gives, with the points held, what the second derivatives of a restricted likelihood need from a subject: the third derivatives in one entry and along two of the directions r_k, and the sum over k of the fourth derivatives twice along r_k in two entries, less given numbers t_k times the third ones once along r_k. The entries move the offset of the predictors, the constant part of the effects and the parameters of their law. `break_point_subjects::fourth_derivatives()` has now both routes and returns nothing. The criterion term of `normal_score_penalty` has all the orders up to 4 in total, at most 2 in the hyperparameters; the new ones are read from derivatives that it already kept.
+
+**How.** Each quantity is a joint cumulant, over the points, of derivatives of the terms at a point, and the derivative of a cumulant along an entry adds the first derivative of the logarithm of the weight as one more variable. The first pass keeps, at each point, the first derivatives along the r_k and along the entries, and the number c of the third derivatives, less the t_k times the first ones along r_k. The second pass has the second and third derivatives at a point; of the products, those by a centred first derivative need no other centring, and the others are centred from the means after the pass. The terms of the rows are contracted with the r_k first, so for each row what depends on a pair of entries is one bilinear form. The kernel is compiled once, for any law of the response and number of predictors.
+
+**Against mpmath, 80 digits** (`tools/reference/engine_break_point_points_second.py`, the five designs of the orders below, two directions r_k, four entries), relative to the largest: the fourth derivatives within 1.2e-14, and within 2.2e-15 in four of the five; the third ones along two directions within 5.7e-16.
+
+**Against differences of the orders below**, of the fourth order with a step of 1e-3, relative to the largest entry: the fourth derivatives within 5.6e-8 and the third ones within 5.5e-9, for changes of slope and jumps, one and two break-points, random and common changes, an effect that hardly varies, and two terms with gamma effects, one of them in the logarithm of the standard deviation of the units. The new orders of the criterion term, on the penalty of three laws of its test, are within 2.6e-12.
+
+**Time**, 40 subjects with 18 rows, 4 threads, rough, because the machine was in use: the fourth derivatives take 14 to 20 gradients of the log-likelihood (0.4 to 0.5 s with 1024 points for each subject, 1.7 to 2.1 s with 4096), with one and two break-points and 10 entries; the third ones take 3.3 to 4.6. They are needed once, at the end of a fit.
+
+**Open.** The restricted likelihood by weighted points stays refused: its search does not use these derivatives yet.

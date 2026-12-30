@@ -124,7 +124,7 @@ class restricted_likelihood {
       std::copy_n(&D_[i * n], n, &E[a * n]);
     }
     for (std::size_t o = 0; o < n; ++o) E[static_cast<std::size_t>(searched_[o]) * n + o] = 1.0;
-    if (!c_.fourth_derivatives(as_view(u_), coefficients, root_, star, third.data(), pair.data())) return false;
+    c_.fourth_derivatives(as_view(u_), coefficients, root_, star, third.data(), pair.data());
     vec along(n * pp, 0.0), half(A * n, 0.0);
     for (std::size_t a = 0; a < A; ++a)
       for (std::size_t o = 0; o < n; ++o) {
