@@ -491,6 +491,17 @@ class fitted_model {
   /// number needs.
   /// \throw laplace::model::model_error With break-points of each subject (code `not_applicable`).
   result_table degrees_of_freedom_table() const;
+  /// \brief The test that each term is zero, with all the others in the model: a row for each term of each equation.
+  ///
+  /// Columns: `equation`, `term`; `kind`, such as `intercept`, `linear`, `smooth`, `tensor_smooth`, `random`, `penalized`,
+  /// `block`, `smooth_of`, `recursion` or `break_point`; `statistic`; `reference`, its law without the term;
+  /// `reference_degrees_of_freedom`; `p_value`; `method`; and `no_test_because`, the reason of a row without a test, whose numbers are NaN.
+  /// The rows are not a sequence: no test depends on the order of the terms.
+  ///
+  /// The method `wald`, for coefficients without a penalty, has the covariance of coefficient_table() and a chi-squared law. The
+  /// method `score`, for coefficients with a Gaussian law, is that of \ref model_fit "the page of the fit"; it makes no new fit.
+  /// \throw laplace::model::model_error If the fit has not converged (code `not_applicable`).
+  result_table term_test_table() const;
   /// \brief The information criteria, one row each.
   ///
   /// Columns: `criterion`, `log_likelihood`, `degrees_of_freedom` and `value`. `conditional_aic` and `conditional_bic`

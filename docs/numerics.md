@@ -25695,3 +25695,57 @@ All six are at lambda = 0.001, y = -1e4. At y = 0 every order is exactly 0. The 
 The derivatives of the log-likelihood written in the test are below 5.6e-6 at the estimates.
 
 **Limits.** The hidden Markov chains do not take explanatory variables in the start. Speed was not measured. CUDA was not run.
+
+
+## Tests of the terms of a fitted model (2026-12-28)
+
+**What.** `fitted_model::term_test_table()`: for each term of each equation, the test that it is zero with all the others in the model, without a new fit. Coefficients without a penalty have the joint Wald statistic; those with a Gaussian law have a score statistic whose weights have a fixed total of 2 beside the free directions.
+
+**How.** With A the information of the log-likelihood on the coefficients of the term, once the others are integrated, S the curvature of the penalty and b the estimate, u = (A + S) b has the covariance A when the term is absent. The statistic is u'(A + c S)^-1 u. A comes from the information of the log-likelihood and not from the inverse of a covariance less S, which loses the free directions when the penalty is very strong. The law of a ratio of quadratic forms is the inverse transform along a vertical line through the saddle point.
+
+**The parameters that are held.** The observed information joins a coefficient of the mean of a Gaussian response to log sigma by its own score, that is by the estimate of the term. With this part in A the statistic was wrong by 2 to 13 per cent. Where the expected information joins the first parameter to none of the others, these are held at their estimates. The zeros were read from `expected_info()` for 16 laws; for `pseudohuber`, which has none, they follow from its symmetry.
+
+**The correction for a dispersion estimated with the term in the model.** It is too small when the term is absent: with the dispersion held at its true value 4.6, 5.3 and 5.0 per cent of the p-values of a grouping of 40 levels with 5 rows were below 5 per cent for a gamma, a negative binomial and a Student t response, and 7.5, 8.8 and 6.4 with the estimate and no correction (2000 samples). One Gaussian variance has the exact ratio of quadratic forms. For `gamma1`, `invgauss`, `negbin2` and `student_t1` the same ratio has D = 2 / (g' H^-1 g) degrees of freedom, with H the information of the other parameters and g the derivative in them of the log of u'A^-1 u. For Student's t the score does not follow the information: g is -2 (nu - 1) / ((nu + 5) sigma) and 1/(nu + 1) + 1/(nu + 3) - 2 (nu + 2) / (nu (nu + 5)). The derivative of log W alone, -2 / sigma, made the size 2.3. For every other law with estimated parameters a term with more than one coefficient for 20 rows has a reason and no test.
+
+**Reference.** mpmath at 200 bits, from the projections and the inversion formula of Gil-Pelaez, with g of Student's t by quadrature from its definition (`tools/reference/model_term_tests.py`).
+
+**Accuracy** (gcc), relative where the value is above 1.
+
+| case | statistic | p-value |
+|---|---|---|
+| Wald: a constant, a slope, a factor | 8.4e-16 | 4.4e-16 |
+| curve, Gaussian response | 3.2e-8 | 5.3e-9 |
+| effects of a grouping, Gaussian response | 1.4e-7 | 6.0e-8 |
+| effects with an estimated variance of zero | 1.4e-13 | 2.8e-15 |
+| curve estimated as a line | 6.5e-9 | 1.9e-9 |
+| sigma linear in an explanatory variable | 4.3e-12 | 1.1e-12 |
+| gamma, negative binomial and Student t, with the correction | 2.2e-14 | 4.3e-15 |
+| Poisson response | 2.4e-14 | 2.2e-14 |
+
+The errors above 1e-9 are those of the search for the hyperparameters, at an outer tolerance of 1e-9.
+
+**Size.** Per cent of p-values below 5 per cent when the term is absent; 200 rows, another curve in the model. The standard error is 0.34 with 4000 samples and 0.28 with 6000.
+
+| response | curve | 40 groups of 5 rows | 10 groups of 20 rows |
+|---|---|---|---|
+| Gaussian | 4.5 (4000) | 5.0 (4000) | 5.2 (6000) |
+| Poisson | 4.5 (4000) | 5.0 (4000) | 4.8 (6000) |
+| gamma | 4.9 (4000) | 4.1 (4000) | 4.9 (4000) |
+| negative binomial | 5.0 (4000) | 5.8 (4000) | 4.4 (4000) |
+| Student t, 6 degrees of freedom | 5.7 (4000) | 5.7 (4000) | 6.6 (4000); 5.4 with sigma and nu held (6000) |
+
+Gaussian response: effects of 40 groups with crossed effects in the model 5.2 (4000); a curve in log sigma 5.7 (6000); a curve in a variable of the groups, with their effects in the model, 6.3 (6000), where the Wald test of a line in its place has 5.7 (6000).
+
+**Power** at 5 per cent, 4000 samples, 40 groups of 5, against the likelihood ratio with its mixture of chi-squared laws:
+
+| response | standard deviation of the effects | this test | likelihood ratio |
+|---|---|---|---|
+| Gaussian | 0.3 | 44.1 | 42.3 |
+| Poisson | 0.2 | 42.2 | 38.0 |
+| gamma | 0.25 | 60.0 | 60.1 |
+| negative binomial | 0.25 | 27.7 | 24.0 |
+| Student t | 0.3 | 32.4 | 26.7 |
+
+**A case without a test.** A random slope beside a random constant of the same groups, as two terms, was rejected in 10.3 per cent of 4000 samples without the slope: the variance of the constant is estimated with the slope in the model, and is too small without it. Both terms have a reason in place of a test.
+
+**Limits.** The variances of the other terms are taken as known, which shows where they and the term explain the same thing, as for a curve in a variable of the groups. With a Student t response and few groups the test rejects a little too often. The size with `invgauss` was not simulated.

@@ -461,6 +461,7 @@ constexpr question questions[] = {
     {"term_curve", false, true, true, term_curve},
     {"transition_probabilities", false, true, true, transition_probabilities},
     {"degrees_of_freedom", false, false, true, member_table<&fm::degrees_of_freedom_table>},
+    {"term_tests", false, false, true, member_table<&fm::term_test_table>},
     {"information_criteria", true, false, true, information_criteria},
     {"information_criterion_comparison", true, false, true, information_criterion_comparison},
     {"likelihood_ratio_test", true, false, true, likelihood_ratio_test},
