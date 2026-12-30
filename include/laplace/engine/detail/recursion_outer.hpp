@@ -148,7 +148,7 @@ struct recursion_outer_columns {
   int c4 = 0;      // AA
   int e = 0;       // AA
   int zeta = 0;    // A * L
-  int zetaab = 0;  // AA * L
+  int gz = 0;      // AA            sum over l of gamma[l] zeta^ab[l]: zeta^ab itself is not stored
   int sig = 0;     // AA
   int dlam = 0;    // A
   int dlamab = 0;  // AA
@@ -189,8 +189,8 @@ struct recursion_outer_columns {
     c += AA;
     zeta = c;
     c += A * L;
-    zetaab = c;
-    c += AA * L;
+    gz = c;
+    c += AA;
     sig = c;
     c += AA;
     dlam = c;
@@ -604,8 +604,11 @@ row_accumulator_route outer_series_pass(const outer_slot_map& map, const outer_m
       if (A > 0) {
         for (int ad = 0; ad < A; ++ad)
           for (int l = 0; l < L; ++l) os(i, cols.zeta + ad * cols.L + l) = zeta[ad * L + l];
-        for (int ab = 0; ab < AA; ++ab)
-          for (int l = 0; l < L; ++l) os(i, cols.zetaab + ab * cols.L + l) = zetaab[ab * L + l];
+        for (int ab = 0; ab < AA; ++ab) {
+          double sum = 0.0;
+          for (int l = 0; l < L; ++l) sum += os(i, cols.gamma + l) * zetaab[ab * L + l];
+          os(i, cols.gz + ab) = sum;
+        }
 
         for (int ad = 0; ad < A; ++ad) {
           for (int bd = ad; bd < A; ++bd) {
@@ -797,8 +800,6 @@ row_accumulator_route outer_final_pass(const outer_slot_map& map,
     for (int ad = 0; ad < A; ++ad) {
       for (int bd = ad; bd < A; ++bd) {
         const int ab = packed_pair(ad, bd, A);
-        double gz = 0.0;
-        for (int l = 0; l < L; ++l) gz += os(i, cols.gamma + l) * os(i, cols.zetaab + ab * cols.L + l);
         double zwz = 0.0;
         for (int l = 0; l < L; ++l) zwz += os(i, cols.zeta + ad * cols.L + l) * wzeta[bd * L + l];
         double my_ba = 0.0, my_ab = 0.0;
@@ -809,7 +810,7 @@ row_accumulator_route outer_final_pass(const outer_slot_map& map,
         }
         const double qab = os(i, cols.c4 + ab) + os(i, cols.sig + ab) * alpha_E + os(i, cols.dlamab + ab) * beta +
                            os(i, cols.dlam + ad) * os(i, cols.phib + bd) +
-                           os(i, cols.dlam + bd) * os(i, cols.phib + ad) + gz + 2.0 * Me_E * zwz + 2.0 * my_ba +
+                           os(i, cols.dlam + bd) * os(i, cols.phib + ad) + os(i, cols.gz + ab) + 2.0 * Me_E * zwz + 2.0 * my_ba +
                            2.0 * my_ab;
         acc(lo.fourth_pair(ab)) += qab;
       }

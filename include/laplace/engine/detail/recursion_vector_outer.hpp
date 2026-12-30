@@ -516,7 +516,7 @@ struct recursion_vector_outer_columns {
   int c4 = 0;      // AA
   int e = 0;       // AA * S
   int zeta = 0;    // A * S * L     zeta^a_j[l] at zeta + (a * S + j) * L + l
-  int zetaab = 0;  // AA * S * L
+  int gz = 0;      // AA            sum over j and l of gamma_j[l] zeta^ab_j[l]: zeta^ab itself is not stored
   int sig = 0;     // AA * S
   int dlam = 0;    // A * S
   int dlamab = 0;  // AA * S
@@ -558,8 +558,8 @@ struct recursion_vector_outer_columns {
     c += AA * S;
     zeta = c;
     c += A * S * L;
-    zetaab = c;
-    c += AA * S * L;
+    gz = c;
+    c += AA;
     sig = c;
     c += AA * S;
     dlam = c;
@@ -1162,9 +1162,12 @@ row_accumulator_route vector_outer_series_pass(const vector_outer_slot_map& map,
         for (int ad = 0; ad < A; ++ad)
           for (int j = 0; j < S; ++j)
             for (int l = 0; l < L; ++l) os(i, cols.zeta + (ad * S + j) * cols.L + l) = zeta[(ad * S + j) * L + l];
-        for (int ab = 0; ab < AA; ++ab)
+        for (int ab = 0; ab < AA; ++ab) {
+          double sum = 0.0;
           for (int j = 0; j < S; ++j)
-            for (int l = 0; l < L; ++l) os(i, cols.zetaab + (ab * S + j) * cols.L + l) = zetaab[(ab * S + j) * L + l];
+            for (int l = 0; l < L; ++l) sum += os(i, cols.gamma + j * cols.L + l) * zetaab[(ab * S + j) * L + l];
+          os(i, cols.gz + ab) = sum;
+        }
 
         for (int ad = 0; ad < A; ++ad) {
           for (int bd = ad; bd < A; ++bd) {
@@ -1459,16 +1462,13 @@ row_accumulator_route vector_outer_final_pass(const vector_outer_slot_map& map,
     for (int ad = 0; ad < A; ++ad) {
       for (int bd = ad; bd < A; ++bd) {
         const int ab = packed_pair(ad, bd, A);
-        double qab = os(i, cols.c4 + ab);
+        double qab = os(i, cols.c4 + ab) + os(i, cols.gz + ab);
         for (int j = 0; j < S; ++j) qab += os(i, cols.sig + ab * S + j) * os(i, cols.alpha + E + j);
         for (int kk = 0; kk < S; ++kk) {
           qab += os(i, cols.dlamab + ab * S + kk) * os(i, cols.beta + kk) +
                  os(i, cols.dlam + ad * S + kk) * os(i, cols.phib + bd * S + kk) +
                  os(i, cols.dlam + bd * S + kk) * os(i, cols.phib + ad * S + kk);
         }
-        for (int j = 0; j < S; ++j)
-          for (int l = 0; l < L; ++l)
-            qab += os(i, cols.gamma + j * cols.L + l) * os(i, cols.zetaab + (ab * S + j) * cols.L + l);
         double zwz_term = 0.0;
         for (int j = 0; j < S; ++j) {
           for (int jp = 0; jp < S; ++jp) {

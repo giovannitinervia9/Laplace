@@ -1,13 +1,13 @@
 // Timing and dump benchmark of the inner and outer passes of hidden Markov chains
 // (recursion_step_kind::regime) with K = 2, 3, 4 states over Poisson emissions:
 //
-//   engine_regime [--reps=5] [--series=5] [--units=40] [--directions=a,b,...] [--dump]
+//   engine_regime [--reps=5] [--series=5] [--units=40] [--directions=a,b,...] [--columns=0] [--dump]
 //
 // Calls assemble_recursive_vector_at<D, E> and vector_outer_recursive_at<D, E> directly at
 // E = 2 K - 1 linear predictors. In timing mode (default), runs each pass once untimed and
 // reps times timed, printing K,quantity,min_ms,median_ms. With --dump, runs on 5 series of
 // 12 units and prints every entry of the accumulator in hexadecimal floating point:
-// K,quantity,index,value.
+// K,quantity,index,value. --columns=J adds J explanatory variables to each state's mean.
 #include <laplace/bijector/scalar.hpp>
 #include <laplace/distrib/finite_mixture.hpp>
 #include <laplace/distrib/poisson.hpp>
@@ -74,7 +74,7 @@ le::pointwise_node link_node(int input) {
 }
 
 template <int K>
-le::row_model_spec make_spec(int n_series, int n_units, std::vector<double>& x_point) {
+le::row_model_spec make_spec(int n_series, int n_units, int n_columns, std::vector<double>& x_point) {
   constexpr int S = K - 1;
   constexpr double b_true[4] = {0.2, 1.2, 2.0, 2.8};
   std::mt19937_64 rng(5);
@@ -118,12 +118,17 @@ le::row_model_spec make_spec(int n_series, int n_units, std::vector<double>& x_p
   le::row_model_spec m;
   m.n_predictors = K + S;
   m.y = std::move(y);
-  m.n_global = K + K * S;
+  m.n_global = K + K * S + K * n_columns;
   m.group = series;
   m.n_groups = n_series;
   m.group_width = 1;
   for (int k = 0; k < K; ++k) m.design.push_back(le::design_column(k, one, k));
   for (int k = 0; k < K; ++k) m.design.push_back(le::design_group_effect(m, k, one, 0));
+  for (int j = 0; j < K * n_columns; ++j) {
+    std::vector<double> values(static_cast<std::size_t>(n));
+    for (int i = 0; i < n; ++i) values[static_cast<std::size_t>(i)] = std::sin(0.7 * i * (j + 1));
+    m.design.push_back(le::design_column(j % K, values, K + K * S + j));
+  }
   for (int k = 0; k < K; ++k) m.nodes.push_back(link_node(k));  // values K + S + k
   m.distrib_instance = le::make_row_distrib_instance(mixture<K>{});
   m.param_value.clear();
@@ -173,13 +178,14 @@ void dump_acc(int K, const std::string& qty, const le::row_model_view::dview& ac
 }
 
 template <int K>
-void run_state_count(int n_series, int n_units, int reps, const std::vector<int>& directions, bool dump) {
+void run_state_count(int n_series, int n_units, int n_columns, int reps, const std::vector<int>& directions,
+                     bool dump) {
   constexpr int E = 2 * K - 1;
   using D = mixture<K>;
   const D instance{};
 
   std::vector<double> x_host;
-  const le::row_model_spec spec = make_spec<K>(n_series, n_units, x_host);
+  const le::row_model_spec spec = make_spec<K>(n_series, n_units, n_columns, x_host);
   const le::row_model m = le::build_row_model(spec, D::n_params);
   const int N = m.n_coordinates();
   const int info_size = m.view.information_size;
@@ -254,6 +260,7 @@ int run(int argc, char** argv) {
   int reps = 5;
   int n_series = 5;
   int n_units = 40;
+  int n_columns = 0;
   bool set_units = false;
   bool dump = false;
   std::vector<int> directions = {0, 1, 2, 3, 4};
@@ -269,6 +276,8 @@ int run(int argc, char** argv) {
     } else if (arg.rfind("--units=", 0) == 0) {
       n_units = parse_int(arg.substr(8), "--units", 1);
       set_units = true;
+    } else if (arg.rfind("--columns=", 0) == 0) {
+      n_columns = parse_int(arg.substr(10), "--columns", 0);
     } else if (arg.rfind("--directions=", 0) == 0) {
       const std::string list = arg.substr(13);
       if (list.empty()) throw std::invalid_argument("missing value for --directions");
@@ -294,9 +303,9 @@ int run(int argc, char** argv) {
     std::printf("K,quantity,min_ms,median_ms\n");
   }
 
-  run_state_count<2>(n_series, n_units, reps, directions, dump);
-  run_state_count<3>(n_series, n_units, reps, directions, dump);
-  run_state_count<4>(n_series, n_units, reps, directions, dump);
+  run_state_count<2>(n_series, n_units, n_columns, reps, directions, dump);
+  run_state_count<3>(n_series, n_units, n_columns, reps, directions, dump);
+  run_state_count<4>(n_series, n_units, n_columns, reps, directions, dump);
   return 0;
 }
 

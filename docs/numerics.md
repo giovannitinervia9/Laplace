@@ -25531,3 +25531,28 @@ The two rounds of the old headers differ by up to 25 per cent on one pass, so no
 **Data sets without a p-value.** They are all Poisson with k = 1: the fit has no estimate, because the data do not locate the place or do not separate its coefficients (in one, the search of the places did not settle), and the test is refused with that reason. In the others at most 16 of the 199 samples were left out.
 
 **Not measured.** Random effects, other laws, more than one break-point in the model, other numbers of samples. The programs ran on the CPU, one thread each. CUDA was not run.
+## The outer passes of a recursion store one sum for each pair of directions (2026-12-28)
+
+**What.** `detail/recursion_vector_outer.hpp`, `detail/recursion_outer.hpp`. The outer pass of order 4 keeps a row of numbers for each unit. Its largest part was zeta^ab, the second derivative of the state along the directions a and b, with one entry for each state, local slot and pair of directions. The last pass reads it only in the sum over states and slots of gamma times zeta^ab, and gamma is already known when zeta^ab is formed. The sweep now stores that sum, one number for each pair. The change holds for `gas`, `gas_pq`, `gas_joint`, `regime2` and `regime`.
+
+**Memory of a unit**, from the formulas of the columns, for `regime` with K states and m smooths in each state (A directions, L local slots):
+
+| K | m | A | L | before | now |
+|---|---|---|---|---|---|
+| 2 | 2 | 14 | 42 | 54 KB | 20 KB |
+| 3 | 2 | 24 | 66 | 448 KB | 140 KB |
+| 4 | 0 | 21 | 21 | 336 KB | 224 KB |
+| 4 | 1 | 28 | 56 | 911 KB | 381 KB |
+| 4 | 2 | 36 | 92 | 2039 KB | 608 KB |
+
+The scalar recursions gain less, because their row has one state: with `gas` on 100000 units (`benchmarks/engine_recursion_outer.cpp`, 4 directions) the store goes from 252 to 212 MB, and with series that cross the groups from 19.3 to 11.2 MB.
+
+Measured on a run of `regime` with 4 states, 36 directions, 81 local slots and 500 units (`engine_regime --reps=1 --units=100 --columns=16 --directions=36`, one thread): the largest working set of the program goes from 913 to 298 MiB. The formulas give the same difference, 615 MiB.
+
+**Same numbers.** On the models of `benchmarks/engine_regime.cpp` with two more explanatory variables in each state (18874 numbers, 0 to 12 directions, one thread) the largest relative difference is 9.4e-14, and 18674 numbers are equal by bytes.
+
+**Time.** No difference above the noise, at one thread, before and after alternated three times on a machine in use: `regime` between 0.84 and 1.20 times the time before (2 to 4 states, 0 to 36 directions), the scalar recursions between 0.94 and 1.08.
+
+**Why the pairs are not split in blocks.** A pass over blocks of pairs would need less memory, but repeats the sweeps for each block. With 4 states, 36 directions and 81 local slots one pass takes about 0.1 s for a unit at one thread, and 36 passes of 8 directions are estimated at about 0.3 s. At 608 KB for a unit, 16 GB hold about 27000 units, whose single pass takes at least 45 minutes at one thread: the time ends before the memory. A store that does not fit is still refused.
+
+CUDA was not run.
