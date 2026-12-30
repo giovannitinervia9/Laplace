@@ -25625,3 +25625,30 @@ The routes by blocks, by the union and with scratch memory give the same errors.
 **Twin.** `gas_pq(1, 1)` whose two coefficients are values is `gas`: difference 0 in value, gradient, information and starts, for d = 0, 0.5 and 1, with series inside the groups and across them, and with units without a response; 3.0e-15 where kappa reads the predictor of the state. The units of a `gas_joint` add up to its value exactly.
 
 **Limits.** No outer pass, so no marginal criterion. Speed was not measured. CUDA was not run.
+
+## Restricted likelihood of random break-points by weighted points (2026-12-30)
+
+**What.** `fit_break_points()` maximizes the restricted likelihood by weighted points too, by the same Laplace approximation as with merged histories and from the exact derivatives of orders 2 to 4. It was refused there. It takes any law of the effects and of the response and any number of break-points, among them the models that merged histories do not take.
+
+**How.** The search is that of merged histories, with the points held in a round. Its end is computed again from another choice of the points, and the points are doubled, up to `max_points`, while an estimate moves by more than `tolerance`; `numerical_error` is that movement in standard errors. A third choice gives the standard errors again, and `standard_error_change` is the largest relative difference.
+
+**Where it is not used.** The points do not determine the standard deviation of a position that is small against the distance between the rows (the table of the gradients in the section on the third derivatives, and the searches after it). So the estimates are those of maximum likelihood where that standard deviation is less than 0.3 of the median distance between two successive rows of a subject (`row_distance()`). It is looked at on the estimates of maximum likelihood, before the search, and at its end. The result has the standard deviation in `narrow_position`, and has not converged when the restricted likelihood was asked for by name.
+
+**Against merged histories, which are exact here** (40 subjects of 18 rows, one break-point, a random level, slope, change and position whose standard deviation is 0.5, 4096 points):
+
+| | jump | change of slope |
+| --- | --- | --- |
+| largest difference of an estimate, in standard errors | 0.005 | 0.011 |
+| largest relative difference of a standard error | 0.004 | 0.011 |
+| difference of the restricted log-likelihood | -0.024 | -0.003 |
+| `numerical_error` | 0.007 | 0.012 |
+| `standard_error_change` | 0.006 | 0.018 |
+
+**Three jumps of each subject** (16 subjects, 512 points), which merged histories do not take: the fit converges, and away from its end the gradient agrees with central differences within 3.9e-6 of the largest entry and the second derivatives within 8.7e-7. The Laplace approximation has an estimated error of -0.005.
+
+**Seconds of a fit**, the 40 subjects above, standard deviations of the position of 0.5 and 0.25, 4 threads, 4096 points, one start, without the intervals of the positions. The machine was in use by other programs.
+
+| | Maximum likelihood | Restricted likelihood |
+| --- | --- | --- |
+| merged histories | 0.1 | 0.3 to 0.8 |
+| weighted points | 20 to 21 | 63 to 121 |

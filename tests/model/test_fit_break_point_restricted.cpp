@@ -261,21 +261,30 @@ TEST_CASE("fit: the restricted likelihood where the position hardly varies or th
   }
 }
 
-TEST_CASE("fit: the restricted likelihood of a break-point: what the engine refuses, and a stop") {
+TEST_CASE("fit: the restricted likelihood of a break-point by weighted points, and a stop" * doctest::test_suite("slow")) {
   const data& d = small();
-  const auto refusal = [&](const lm::random_term_options& effects, bool in_sigma) {
+  const auto by_points = [&](const lm::random_term_options& effects, bool in_sigma) {
     lm::model_description m;
     m.response("y", lm::named_distrib("gaussian1"));
     m.parameter("mu") = lm::intercept_term() + lm::break_point_term("z", {.kind = lm::jump_change})
                                                    .position(lm::intercept_term() + lm::random_term("id", effects));
     if (in_sigma) m.parameter("sigma") = lm::intercept_term() + lm::random_term("id");
-    const lm::model_error e = error_of([&] { (void)lm::fit(m, d.table, restricted()); });
-    CHECK(e.code() == code::unsupported_combination);
-    CHECK(e.remedy().find("Leave `method` out") != std::string::npos);
-    return e.sentence();
+    lm::fit_options o = restricted();
+    o.break_points = lm::break_point_fit_settings{.points = 512, .max_points = 512, .intervals = false};
+    const lm::fitted_model f = lm::fit(m, d.table, o);
+    MESSAGE("MEASURE by points: " << f.certificate().reason_code << " | " << f.certificate().reason << " | "
+                                  << f.certificate().break_points->laplace_error << " " << f.certificate().break_points->numerical_error);
+    CHECK_FALSE(f.certificate().break_points->merged_histories);
+    CHECK(f.criterion().kind == lm::criterion_kind::restricted_likelihood);
+    CHECK(std::isfinite(f.log_likelihood().value));
+    CHECK(std::abs(f.certificate().break_points->laplace_error) < 0.1);
+    CHECK(f.certificate().break_points->numerical_error <= 0.1);
+    return f;
   };
-  CHECK(refusal({.law = lm::named_distrib("student_t1").hold("mu", 0.0).hold("nu", 5.0)}, false).ends_with("effects whose law is not Gaussian"));
-  CHECK(refusal({}, true).ends_with("an effect of the subject in another predictor"));
+  const lm::fitted_model student = by_points({.law = lm::named_distrib("student_t1").hold("mu", 0.0).hold("nu", 5.0)}, false);
+  CHECK(student.certificate().state == lm::certificate_state::converged);
+  // the units of a subject vary as those of the others here: the standard deviation of the effect in sigma goes to zero
+  CHECK(by_points({}, true).certificate().state == lm::certificate_state::boundary);
 
   // a stop during the second search, which comes after the intervals by maximum likelihood
   bool intervals = false;

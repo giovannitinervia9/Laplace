@@ -561,6 +561,27 @@ class break_point_subjects {
     start_of_law(design(subjects_[0], w, false), law_of(subjects_[0], w), positive.get(), centre.data(), sd.data(), w.work.data());
     return sd[at] / start_widening;
   }
+  /**
+   * \brief Median distance between two successive different values that the explanatory variable of a term takes in the
+   *        rows of a subject, over all the subjects.
+   * \param term Index of the break_point_term.
+   * \return The distance; 0 when no subject has two different values.
+   */
+  double row_distance(int term) const {
+    const vec& z = terms_[static_cast<std::size_t>(term)].z;
+    vec gaps, own;
+    for (const subject& s : subjects_) {
+      own.clear();
+      for (int j = 0; j < s.n_rows; ++j) own.push_back(z[static_cast<std::size_t>(model_->order[static_cast<std::size_t>(s.first + j)])]);
+      std::sort(own.begin(), own.end());
+      for (std::size_t j = 1; j < own.size(); ++j)
+        if (own[j] > own[j - 1]) gaps.push_back(own[j] - own[j - 1]);
+    }
+    if (gaps.empty()) return 0.0;
+    const auto middle = gaps.begin() + static_cast<std::ptrdiff_t>(gaps.size() / 2);
+    std::nth_element(gaps.begin(), middle, gaps.end());
+    return *middle;
+  }
   /// \return Threads used by an evaluation.
   int n_threads() const { return memory_.n_threads; }
 

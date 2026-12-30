@@ -1,4 +1,4 @@
-// Restricted likelihood of break-point models: the models that are refused, what is done without a request, an end that is not used.
+// Restricted likelihood of break-point models: a model that is refused, what is done without a request, an end that is not used.
 #include "break_point_slopes.hpp"
 
 #include <algorithm>
@@ -54,22 +54,8 @@ std::string refusal(const problem& p, le::break_point_route route) {
 
 }  // namespace
 
-TEST_CASE("the restricted likelihood asked for by name of models that it does not take" * doctest::skip(on_device)) {
-  const std::string by_points = refusal(slopes(1023, 40, 0.35), points);
-  CHECK(says(by_points, "This model goes by weighted points"));
-  CHECK(says(by_points, "standard deviation of a position is small"));
-  CHECK(says(by_points, "Ask for break_point_criterion::maximum_likelihood."));
-  for (const int K : {2, 3})
-    for (const auto route : {points, histories, le::break_point_route::automatic}) {
-      if (K == 2 && route != points) continue;  // computed
-      const std::string why = refusal(several_changes(K), route);
-      if (K == 3 && route == histories) {  // refused before any criterion is looked at
-        CHECK(says(why, "weighted_points"));
-        continue;
-      }
-      CHECK(says(why, "This model goes by weighted points"));
-      CHECK(says(why, "Ask for break_point_criterion::maximum_likelihood."));
-    }
+TEST_CASE("three break-points by merged histories are refused, and the message names the weighted points" * doctest::skip(on_device)) {
+  CHECK(says(refusal(several_changes(3), histories), "weighted_points"));
 }
 
 TEST_CASE("an end of the restricted likelihood where the approximation is far off is not the fit" * doctest::test_suite("slow") * doctest::skip(on_device)) {
@@ -90,21 +76,6 @@ TEST_CASE("an end of the restricted likelihood where the approximation is far of
   const fitted ml(p, histories, o);
   CHECK(ml.r.converged);
   CHECK(f.r.estimate == ml.r.estimate);
-}
-
-TEST_CASE("by weighted points without a criterion asked for: the maximum likelihood, and the message says why" * doctest::test_suite("slow") * doctest::skip(on_device)) {
-  // With the variances held and few points the fit is short.
-  const problem p = several_changes(2);
-  le::break_point_fit_options o;
-  o.level_intervals = false;
-  o.held = {{0, p.start[0]}, {1, p.start[1]}};
-  o.search_points = 64;
-  o.first_points = o.last_points = o.max_points = 256;
-  const fitted f(p, points, o);
-  CHECK(f.r.criterion == le::break_point_criterion::maximum_likelihood);
-  CHECK(f.r.integrated.empty());
-  CHECK(says(f.r.message, "The criterion is the maximum likelihood: the restricted likelihood is computed by merged histories only. "
-                          "This model goes by weighted points"));
 }
 
 TEST_CASE("two break-points without a criterion asked for: the restricted likelihood, and its gradient" * doctest::test_suite("slow") * doctest::skip(on_device)) {

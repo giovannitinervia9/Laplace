@@ -30,8 +30,8 @@ namespace laplace::engine {
  * \brief Criterion maximized by fit_break_points().
  */
 enum class break_point_criterion : int {
-  automatic,              ///< `restricted_likelihood` for a model by merged histories, `maximum_likelihood` otherwise; `message` says why
-  restricted_likelihood,  ///< restricted likelihood (REML) by Laplace approximation, by merged histories; refused elsewhere
+  automatic,              ///< `restricted_likelihood`; by weighted points `maximum_likelihood` where a position varies too little among the subjects, and `message` says so
+  restricted_likelihood,  ///< restricted likelihood (REML) by Laplace approximation
   maximum_likelihood      ///< marginal likelihood
 };
 
@@ -198,6 +198,9 @@ struct break_point_fit_result {
   double laplace_error_se = 0.0;             ///< standard error of `laplace_error`
   double laplace_effective_share = 1.0;      ///< effective share of the random draws used to check the restricted likelihood
   int laplace_draws = 0;                     ///< number of random draws used to check the restricted likelihood
+  /// By weighted points: the standard deviation, among the subjects, of a position that varies too little for the
+  /// restricted likelihood, whose estimates are then not used; NaN where there is none.
+  double narrow_position = std::numeric_limits<double>::quiet_NaN();
   double smallest_curvature = 1.0;           ///< smallest eigenvalue of the correlation-scaled Hessian of the integrated coefficients
   int weakest_entry = -1;                    ///< entry of the outer vector with the largest component in the direction of `smallest_curvature`
   double search_ends_se = std::numeric_limits<double>::quiet_NaN();  ///< standard error of the difference of the corrected values of `search_ends`, from the same draws at both
@@ -1531,18 +1534,35 @@ std::string steadiest_position(break_point_subjects<List>& c, const std::vector<
          number(least) + ": by points the second derivatives are not reliable where it is small.";
 }
 
-// The standard errors again, from a second choice of the points that owes nothing to the first.
+// Least standard deviation of a position, in distances between two rows of a subject, for a restricted likelihood by
+// weighted points: below it the points do not determine the entry of that standard deviation.
+constexpr double least_position_deviation = 0.3;
+
+// Why the restricted likelihood is not used at u by weighted points; empty where it is.
 template <class List>
-void compare_standard_errors(break_point_subjects<List>& c, break_point_fit_result& out, const break_point_fit_options& o) {
-  search<List> s(c, o);
-  for (const int e : out.held) s.fix(static_cast<std::size_t>(e));
-  for (const int e : out.at_limit) s.stay(static_cast<std::size_t>(e));
-  c.set_accuracy(out.n_points, c.n_normals());
-  c.place_points(search<List>::view(out.estimate), false, 3);  // the fit uses the seeds 1 and 2
-  s.measure(out.estimate);
+std::string narrow_position(break_point_subjects<List>& c, const std::vector<double>& u, double& deviation) {
+  if (c.route() != break_point_route::weighted_points) return {};
+  for (std::size_t i = 0; i < c.terms().size(); ++i) {
+    const double least = least_position_deviation * c.row_distance(static_cast<int>(i));
+    for (int k = 0; k < c.terms()[i].n_break_points; ++k) {
+      const double sd = c.position_deviation(search<List>::view(u), static_cast<int>(i), k);
+      if (sd >= least) continue;
+      deviation = sd;
+      return "the position of break-point " + std::to_string(k + 1) + " of term " + std::to_string(i + 1) +
+             " has a standard deviation of " + number(sd) + " among the subjects, less than " + number(least_position_deviation) +
+             " of the distance between two rows of a subject (" + number(least) + "), and by weighted points the restricted "
+             "likelihood is not reliable there.";
+    }
+  }
+  return {};
+}
+
+// What a second choice of the points, with the standard errors `again`, says of those of the result.
+template <class List>
+void judge_standard_errors(break_point_subjects<List>& c, break_point_fit_result& out, const std::vector<double>& again) {
   double change = 0.0;
   for (std::size_t a = 0; a < out.standard_error.size(); ++a) {
-    const double first = out.standard_error[a], second = s.standard_errors()[a];
+    const double first = out.standard_error[a], second = again[a];
     if (std::isfinite(first) != std::isfinite(second)) change = std::numeric_limits<double>::infinity();
     else if (std::isfinite(first)) change = std::max(change, std::max(first, second) / std::min(first, second) - 1.0);
   }
@@ -1566,6 +1586,18 @@ void compare_standard_errors(break_point_subjects<List>& c, break_point_fit_resu
     wald_limits(level, out, confidence_root(level.request.level));
     level.message = level_sentence(level, false) + " No Wald interval: the fit gives no standard error of this combination.";
   }
+}
+
+// The standard errors again, from a second choice of the points that owes nothing to the first.
+template <class List>
+void compare_standard_errors(break_point_subjects<List>& c, break_point_fit_result& out, const break_point_fit_options& o) {
+  search<List> s(c, o);
+  for (const int e : out.held) s.fix(static_cast<std::size_t>(e));
+  for (const int e : out.at_limit) s.stay(static_cast<std::size_t>(e));
+  c.set_accuracy(out.n_points, c.n_normals());
+  c.place_points(search<List>::view(out.estimate), false, 3);  // the fit uses the seeds 1 and 2
+  s.measure(out.estimate);
+  judge_standard_errors(c, out, s.standard_errors());
 }
 
 template <class List>
@@ -1720,8 +1752,10 @@ void restrict_fit(break_point_subjects<List>& c, break_point_fit_result& out, co
     if (!has(I, a) && !has(out.held, a) && !has(out.at_limit, a)) O1.push_back(a);
 
   // 4. Accuracy.
-  const int normals = out.n_points;
-  c.set_accuracy(c.n_points(), normals);
+  const bool by_points = c.route() == break_point_route::weighted_points;
+  int points = out.n_points;  // of a subject, or normals of a history
+  const auto set_points = [&] { by_points ? c.set_accuracy(points, c.n_normals()) : c.set_accuracy(c.n_points(), points); };
+  set_points();
 
   search<List> reporter(c, o);
   reporter.stage(break_point_stage::restricted);
@@ -1850,13 +1884,36 @@ void restrict_fit(break_point_subjects<List>& c, break_point_fit_result& out, co
     out.standard_error.assign(static_cast<std::size_t>(A), nan);
     out.covariance_root.clear();
     out.log_likelihood_error = numerical_error(c);
-    out.n_points = normals;
+    out.n_points = points;
     out.rounds += reporter.rounds();
     out.subjects = c.reports();
     out.maximum_likelihood = ml;
     out.message = "NOT converged. Stopped on request during the search of the restricted likelihood: the estimates are "
                   "the best so far, and nothing was checked. The fit by maximum likelihood is in maximum_likelihood.";
   };
+
+  // By points, where a position varies too little: the maximum likelihood, which is what `automatic` asks for there.
+  const auto too_narrow = [&](const vec& u) {
+    double deviation = nan;
+    const std::string why = narrow_position(c, u, deviation);
+    if (why.empty()) return false;
+    out = *ml;
+    out.narrow_position = deviation;
+    out.rounds += reporter.rounds();
+    if (o.criterion == break_point_criterion::restricted_likelihood) {
+      out.converged = false;
+      if (out.message.rfind("Converged.", 0) == 0) out.message.replace(0, 10, "NOT converged.");
+      out.message += " The restricted likelihood was not maximized: " + why + " The estimates are "
+                     "those of maximum likelihood; break_point_criterion::maximum_likelihood asks for them.";
+    } else {
+      out.message += " The criterion is the maximum likelihood: " + why;
+    }
+    points = out.n_points;
+    set_points();
+    c.place_points(search<List>::view(out.estimate), true, 1);
+    return true;
+  };
+  if (too_narrow(ml->estimate)) return;
 
   // 6. Starts.
   vec u1 = ml->estimate;
@@ -1956,6 +2013,8 @@ void restrict_fit(break_point_subjects<List>& c, break_point_fit_result& out, co
                    "those of maximum likelihood; break_point_criterion::maximum_likelihood asks for them.";
     if (ends.size() == 2) out.message += " The ends of its two searches are in search_ends.";
     out.rounds += reporter.rounds();
+    points = out.n_points;
+    set_points();
     c.place_points(search<List>::view(out.estimate), true, 1);
   };
   const std::string no_place = "at the start of its search it cannot be computed.";
@@ -2016,85 +2075,123 @@ void restrict_fit(break_point_subjects<List>& c, break_point_fit_result& out, co
       return give_up("with the entries " + list_of(new_limits) + " put at their limit it cannot be computed any more.");
   }
 
-  // Final evaluation and G at the last estimate.
-  c.place_points(search<List>::view(res.u), true, 1);
-  rl_type rl(c, I, O, o.keep_share);
-  const std::size_t n = O.size();
-  const std::size_t p = I.size();
-  vec theta_final(n), g_final;
-  for (std::size_t i = 0; i < n; ++i) theta_final[i] = res.u[static_cast<std::size_t>(O[i])];
-  double V_final = inf;
-  vec G(n * n, 0.0);
-  if (rl.begin(res.u)) {
-    V_final = rl.value_gradient(theta_final, g_final);
-    if (std::isfinite(V_final) && n > 0) (void)rl.curvature(G);
+  // 8. By points: the end again from another choice of them, with twice as many while the two differ.
+  double moved_by = 0.0;
+  if (by_points) {
+    reporter.stage(break_point_stage::check);
+    for (;;) {
+      const search_result again = restricted_search(res.u, O, 2, 0.005);
+      if (reporter.stopped()) {
+        halt();
+        return;
+      }
+      if (!std::isfinite(again.value)) return give_up("with another choice of the points it cannot be computed at its end.");
+      moved_by = moved_over(res.u, again.u, O, I, ml->standard_error);
+      res = {again.u, again.value, res.settled && again.settled};
+      if (moved_by <= o.tolerance || 2 * points > o.max_points) break;
+      points *= 2;
+      set_points();
+      res = restricted_search(res.u, O, 1, 0.005);
+      if (reporter.stopped()) {
+        halt();
+        return;
+      }
+      if (!std::isfinite(res.value)) return give_up("with more points it cannot be computed at its end.");
+    }
+    if (too_narrow(res.u)) return;
   }
 
-  if (!std::isfinite(V_final)) return give_up("at the end of its search it cannot be computed again.");
-
-  // 9. Result.
-  bool G_ok = std::isfinite(V_final);
-  vec K_inv_T;
-  if (G_ok && n > 0) {
+  // Evaluation at the last estimate, second derivatives in the searched entries and a root of the covariance matrix of all.
+  const std::size_t n = O.size();
+  const std::size_t p = I.size();
+  vec G(n * n, 0.0);
+  const auto evaluate_end = [&](rl_type& rl, const vec& u, vec& errors, vec& root) {
+    vec theta_final(n), g_final, K, K_inv_T;
+    for (std::size_t i = 0; i < n; ++i) theta_final[i] = u[static_cast<std::size_t>(O[i])];
+    errors.assign(static_cast<std::size_t>(A), nan);
+    root.assign(static_cast<std::size_t>(A * A), 0.0);
+    std::fill(G.begin(), G.end(), 0.0);
+    double V = inf;
+    if (rl.begin(u)) V = rl.value_gradient(theta_final, g_final);
+    if (!std::isfinite(V)) return std::pair{V, false};
+    if (n > 0) (void)rl.curvature(G);
+    if (n > 0) {
     vec K;
-    K.reserve(n * (n + 1) / 2);
-    for (std::size_t i = 0; i < n; ++i)
-      for (std::size_t j = 0; j <= i; ++j) K.push_back(G[i * n + j]);
-    G_ok = detail_weighted_points::cholesky(K.data(), static_cast<int>(n));
-    if (G_ok) {
+      for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t j = 0; j <= i; ++j) K.push_back(G[i * n + j]);
+      if (!detail_weighted_points::cholesky(K.data(), static_cast<int>(n))) return std::pair{V, false};
       vec eye(n * n, 0.0);
       for (std::size_t i = 0; i < n; ++i) eye[i * n + i] = 1.0;
       K_inv_T = detail_break_point_restricted::right_solve_transpose(eye, K, n);
     }
-  }
-
-  out.undetermined.clear();
-  out.standard_error.assign(static_cast<std::size_t>(A), nan);
-  out.covariance_root.assign(static_cast<std::size_t>(A * A), 0.0);
-  if (G_ok) {
     const vec& D = rl.movement();
     const vec& R_I = rl.root();
     const std::size_t Au = static_cast<std::size_t>(A);
     for (std::size_t col = 0; col < n; ++col) {
       for (std::size_t i = 0; i < n; ++i)
-        out.covariance_root[static_cast<std::size_t>(O[i]) * Au + col] = K_inv_T[i * n + col];
+        root[static_cast<std::size_t>(O[i]) * Au + col] = K_inv_T[i * n + col];
       for (std::size_t i = 0; i < p; ++i) {
         double s = 0.0;
         for (std::size_t j = 0; j < n; ++j) s += D[i * n + j] * K_inv_T[j * n + col];
-        out.covariance_root[static_cast<std::size_t>(I[i]) * Au + col] = s;
+        root[static_cast<std::size_t>(I[i]) * Au + col] = s;
       }
     }
     for (std::size_t j = 0; j < p; ++j)
       for (std::size_t i = 0; i < p; ++i)
-        out.covariance_root[static_cast<std::size_t>(I[i]) * Au + (n + j)] = R_I[i * p + j];
+        root[static_cast<std::size_t>(I[i]) * Au + (n + j)] = R_I[i * p + j];
     const auto row_se = [&](int a) {
       double s2 = 0.0;
       for (std::size_t col = 0; col < n + p; ++col) {
-        const double v = out.covariance_root[static_cast<std::size_t>(a) * Au + col];
+        const double v = root[static_cast<std::size_t>(a) * Au + col];
         s2 += v * v;
       }
-      out.standard_error[static_cast<std::size_t>(a)] = std::sqrt(s2);
+      errors[static_cast<std::size_t>(a)] = std::sqrt(s2);
     };
     for (const int a : O) row_se(a);
     for (const int a : I) row_se(a);
-  } else if (n > 0) {
+    return std::pair{V, true};
+  };
+
+  vec errors_again, root_again;
+  if (by_points) {  // from a third choice of the points that owes nothing to the others
+    c.place_points(search<List>::view(res.u), false, 3);
+    rl_type again(c, I, O, o.keep_share);
+    (void)evaluate_end(again, res.u, errors_again, root_again);
+  }
+  c.place_points(search<List>::view(res.u), !by_points, 1);
+  rl_type rl(c, I, O, o.keep_share);
+  vec errors, root;
+  const auto [V_final, G_ok] = evaluate_end(rl, res.u, errors, root);
+  if (!std::isfinite(V_final)) return give_up("at the end of its search it cannot be computed again.");
+
+  // 9. Result.
+  out.standard_error = std::move(errors);
+  out.covariance_root = std::move(root);
+  out.undetermined.clear();
+  if (!G_ok && n > 0) {
     for (std::size_t i = 0; i < n; ++i)
       if (!(G[i * n + i] > 1e-6)) out.undetermined.push_back(O[i]);
     if (out.undetermined.empty()) out.undetermined = O;
   }
 
   out.settled = res.settled;
-  out.estimate = std::isfinite(V_final) ? rl.at() : res.u;
+  out.estimate = rl.at();
   c.place_points(search<List>::view(out.estimate), true, 1);
   out.log_likelihood = -c.value(search<List>::view(out.estimate));
   out.log_likelihood_error = numerical_error(c);
-  out.numerical_error = 0.0;  // the nodes are not random
+  out.numerical_error = moved_by;  // the nodes of merged histories are not random
   out.subjects = c.reports();
   out.not_finite = -1;
   for (int g = c.n_subjects(); g-- > 0;)
     if (!std::isfinite(out.subjects[static_cast<std::size_t>(g)].log_density)) out.not_finite = g;
   out.doubtful.clear();
-  out.n_points = normals;
+  double least = 1.0;
+  for (int g = 0; g < c.n_subjects() && by_points; ++g) {
+    const double share = out.subjects[static_cast<std::size_t>(g)].effective_share;
+    least = std::min(least, share);
+    if (share * points < o.min_effective_points) out.doubtful.push_back(g);
+  }
+  out.n_points = points;
   out.rounds += reporter.rounds();
   out.criterion = break_point_criterion::restricted_likelihood;
   out.criterion_value = -V_final;
@@ -2127,7 +2224,7 @@ void restrict_fit(break_point_subjects<List>& c, break_point_fit_result& out, co
   }
   const bool flagged = std::abs(chk.error) > 0.1 || chk.effective_share < 0.1;
   const bool finite = std::isfinite(out.criterion_value) && std::isfinite(out.log_likelihood);
-  out.converged = out.settled && G_ok && out.undetermined.empty() && finite;
+  out.converged = out.settled && G_ok && out.undetermined.empty() && finite && out.numerical_error <= o.tolerance;
 
   // Message.
   out.message = out.converged ? "Converged." : "NOT converged.";
@@ -2135,7 +2232,8 @@ void restrict_fit(break_point_subjects<List>& c, break_point_fit_result& out, co
   if (ends.size() == 2) out.message += two_ends_sentence(ends[0].chosen ? ends[0] : ends[1], ends[0].chosen ? ends[1] : ends[0], ends_se);
   if (!out.settled)
     out.message += " The search did not settle: its last steps were refused, or the estimates still moved when the points were chosen again.";
-  append_fit_notes(out.message, out, 0.01, 1.0, normals);
+  append_numerical_error(out.message, !by_points, G_ok, false, out.numerical_error, o.tolerance);
+  append_fit_notes(out.message, out, 0.01, least, points);
   if (flagged) {
     if (std::abs(chk.error) <= 0.1)
       out.message += " The check of the restricted likelihood is not reliable: only " + number(chk.effective_share) +
@@ -2170,33 +2268,20 @@ void restrict_fit(break_point_subjects<List>& c, break_point_fit_result& out, co
         level.message += " The estimate by the restricted likelihood, " + number(est_r) +
                          ", is outside this interval, which is by maximum likelihood.";
     }
-    out.message += level.message;
   }
+  out.standard_error_change = nan;
+  if (by_points && G_ok) judge_standard_errors(c, out, errors_again);
+  for (const auto& level : out.levels) out.message += level.message;
   if (!o.level_intervals) out.message += " The intervals of the average positions were left out (level_intervals is false).";
   if (!out.levels.empty() && !wald)
     out.message += " The intervals of the average positions are by maximum likelihood.";
-}
-
-// Why the restricted likelihood is not computed for a model; empty where it is, or where nothing is integrated.
-template <class List>
-std::string no_restricted_likelihood(const break_point_subjects<List>& c, const break_point_fit_options& o) {
-  if (c.route() == break_point_route::merged_histories && c.n_break_points() < 3) return {};
-  const auto kept = [&](int q) {
-    return std::find(o.on_criterion.begin(), o.on_criterion.end(), q) != o.on_criterion.end() ||
-           std::any_of(o.held.begin(), o.held.end(), [&](const auto& h) { return h.entry == c.n_hyperparameters() + q; });
-  };
-  const auto shared = c.predictor_coefficients();
-  if (std::all_of(shared.begin(), shared.end(), kept)) return {};  // nothing to integrate: it is the likelihood
-  const std::string why = "the restricted likelihood is computed by merged histories only. ";
-  return why + "This model goes by weighted points" + (c.no_histories().empty() ? std::string() : " (" + c.no_histories() + ")") +
-         ", and by points the criterion and its gradient are not reliable where the standard deviation of a position is small.";
 }
 
 }  // namespace detail_break_point_fit
 
 /**
  * \ingroup engine_break_point_subjects
- * \brief Maximizes the restricted likelihood (by default, by merged histories) or the marginal likelihood of a model with random break-points.
+ * \brief Maximizes the restricted likelihood (by default) or the marginal likelihood of a model with random break-points.
  *
  * One search is a sequence of rounds: the points of the subjects are chosen at the current estimates and held
  * fixed while bfgs_optimizer moves the outer vector, then they are chosen again. A trial at which a subject keeps
@@ -2216,16 +2301,18 @@ std::string no_restricted_likelihood(const break_point_subjects<List>& c, const 
  *
  * With `break_point_criterion::restricted_likelihood` the fit continues from the maximum-likelihood estimates by
  * integrating out the shared coefficients that enter the predictors of the terms (excluding `on_criterion` and `held`)
- * through the Laplace approximation, checking it by importance sampling. It takes the models by merged histories.
- * `break_point_criterion::automatic` maximizes the marginal likelihood of any other model, and `message` says why;
- * asked for by name, the restricted likelihood of such a model is refused.
+ * through the Laplace approximation, checking it by importance sampling. By weighted points its end is computed again
+ * with other points, as that of the likelihood is, and it is not used where the standard deviation of a position is
+ * below 0.3 of the distance between two rows of a subject (break_point_subjects::row_distance()), at the estimates of
+ * maximum likelihood or at its own: the points do not determine that standard deviation there. The estimates are then
+ * those of maximum likelihood and `message` names the position; the fit has not converged when the restricted
+ * likelihood was asked for by name.
  *
  * \param c The model; its number of points is changed.
  * \param starts One outer vector or more, for example from break_point_starts().
  * \param o Settings.
  * \throws std::invalid_argument without a start of the right length, for an invalid `interval` request, or for an
  *   entry of `on_criterion` outside the global coordinates.
- * \throws break_point_refusal when the restricted likelihood is asked for by name and the model goes by weighted points.
  */
 template <class List>
 break_point_fit_result fit_break_points(break_point_subjects<List>& c, const std::vector<std::vector<double>>& starts,
@@ -2235,15 +2322,10 @@ break_point_fit_result fit_break_points(break_point_subjects<List>& c, const std
   for (const int q : o.on_criterion)
     if (q < 0 || q >= n_global)
       throw std::invalid_argument("fit_break_points: on_criterion names a global coordinate that does not exist");
-  const std::string why = o.criterion == break_point_criterion::maximum_likelihood
-                              ? std::string() : detail_break_point_fit::no_restricted_likelihood(c, o);
-  if (o.criterion == break_point_criterion::restricted_likelihood && !why.empty())
-    throw break_point_refusal("fit_break_points: " + why + " Ask for break_point_criterion::maximum_likelihood.");
   auto out = detail_break_point_fit::fit_by_likelihood(c, starts, o);
   out.criterion_value = out.log_likelihood;
   out.route = c.route();
-  if (o.criterion != break_point_criterion::maximum_likelihood && why.empty()) detail_break_point_fit::restrict_fit(c, out, o);
-  if (!why.empty()) out.message += " The criterion is the maximum likelihood: " + why;
+  if (o.criterion != break_point_criterion::maximum_likelihood) detail_break_point_fit::restrict_fit(c, out, o);
   return out;
 }
 

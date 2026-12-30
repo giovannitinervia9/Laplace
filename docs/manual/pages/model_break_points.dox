@@ -53,7 +53,9 @@ The integrated coefficients are those that feed the location: the constant and t
 
 The Laplace approximation has an error here, because the log-likelihood is not a quadratic function of the positions and of the changes together. The engine estimates it by random draws of the integrated coefficients, and `certificate().break_points` has the estimate in `laplace_error`, its standard error in `laplace_error_deviation` and the effective share of the draws in `laplace_effective_share`. Above 0.1 in size, or with a share below 0.1, the event `restricted_likelihood_inexact` reports it. An end of the search with an error above 0.5 is not used: the fit has the estimates of maximum likelihood, is `not_converged`, and the reason of the certificate gives the error found. This happens where the data hardly determine the standard deviation of the positions: compare then with the fit by maximum likelihood.
 
-The restricted likelihood is refused, with the code `unsupported_combination`, with more than one break-point term, and in every case where the effects are integrated by weighted points: more than two break-points, another law than `gaussian1`, weights, effects of the subjects whose law is not Gaussian. By weighted points the derivatives that it needs are not reliable. Without `method` these models are fitted by maximum likelihood.
+The restricted likelihood is refused, with the code `unsupported_combination`, with more than one break-point term, more than two break-points, another law than `gaussian1` or weights: these are not in this version. Without `method` these models are fitted by maximum likelihood.
+
+With effects of the subjects whose law is not Gaussian, or in another equation too, the effects are integrated by weighted points. The restricted likelihood is then not used where the standard deviation of a position is less than \f$0.3\f$ of the distance between two rows of a subject. The fit has the estimates of maximum likelihood there, is `not_converged` with the event `restricted_likelihood_not_computed`, and the reason of the certificate gives the standard deviation.
 
 ## Starting values
 
@@ -241,7 +243,6 @@ What \ref model_plans refuses is refused with the same codes. In addition:
 
 | Code | When |
 |---|---|
-| `unsupported_combination` | the restricted likelihood of effects that the engine integrates by weighted points |
 | `not_compiled` | the program has no compiled unit of kind `breakpoint` for the law of the response |
 | `not_applicable` | `covariance()`, `degrees_of_freedom_table()` or `profile()` on a fit with break-points of each subject; a table with `covariance_kind::with_criterion_uncertainty`; the options `seed` or `outer_tolerance`; a `wald_statistic` interval with `with_criterion_uncertainty` or `satterthwaite` |
 | `invalid_number` | a member of `break_point_fit_settings` outside its range |

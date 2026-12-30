@@ -297,6 +297,11 @@ fit_certificate break_point_certificate(const fit_setup& s, const break_point_so
         "The likelihood is zero or not a number" + who +
             ": a row that the law makes impossible, or break-points that cannot be in order. Give other starts, or look "
             "at its rows.");
+  } else if (given_up && !std::isnan(r.fit.narrow_position)) {
+    say(not_converged, "restricted_likelihood_not_computed",
+        "The position of a break-point varies too little among the subjects for the restricted likelihood by weighted points: "
+        "its standard deviation is " + number_text(r.fit.narrow_position) +
+            ", less than 0.3 of the distance between two rows of a subject. The estimates are those of maximum likelihood.");
   } else if (given_up && std::fabs(r.fit.laplace_error) > 0.5) {
     say(not_converged, "laplace_approximation_inexact",
         "The search of the restricted likelihood has an end that is not used. " + off +
@@ -538,7 +543,7 @@ break_point_problem break_point_problem_of(const fit_setup& s, const break_point
   u.insert(u.end(), s.starts.front().begin(), s.starts.front().begin() + C);
   p.starts = {u};
 
-  p.fit.criterion = engine::break_point_criterion::maximum_likelihood;  // automatic would be the restricted one by merged histories
+  p.fit.criterion = engine::break_point_criterion::maximum_likelihood;  // automatic would be the restricted one
   p.fit.last_points = used.points;
   p.fit.first_points = std::min(p.fit.first_points, used.points);
   p.fit.search_points = std::min(p.fit.search_points, used.points);
@@ -595,12 +600,6 @@ break_point_solution solved(const std::string& law, break_point_problem& p, cons
                       {.capacity = exceeded_capacity("memory_bytes", nan, nan)},
                       "the points of the subjects take more than the option `memory_limit` allows",
                       "Give a larger `memory_limit`, or fewer `points` in the option `break_points`");
-  if (text.find("restricted likelihood") != std::string::npos) {  // the engine's reason is between brackets
-    const std::size_t from = text.find("(") + 1, to = text.find(")", from);
-    throw model_error(model_error_code::unsupported_combination, {},
-                      "the restricted likelihood is computed by merged histories only, which do not take " + text.substr(from, to - from),
-                      "Leave `method` out: the model is then fitted by maximum likelihood");
-  }
   throw_engine_refusal(text, lowered, rows);
 }
 

@@ -626,7 +626,7 @@ void plan_check::remark_common_break_points() {
          "one break-point more is not compared by a likelihood ratio with its usual law.");
 }
 
-// The engine computes it by merged histories only, and says so itself of the law of the effects.
+// The engine also computes it by weighted points; the model layer asks for that only with effects of another law or equation.
 void plan_check::check_restricted_likelihood() {
   int count = 0;
   for (const placed& t : break_points_) count += std::get<break_point_content>(t.term->content).options.count;
