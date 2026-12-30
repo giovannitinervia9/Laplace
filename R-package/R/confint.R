@@ -352,7 +352,7 @@ S7::method(confint, fit_class) <- function(object, parm = NULL, level = 0.95, ..
   }
   # the library has the likelihood ratio intervals of these positions at the level 0.95 from the fit
   of_groups <- rows$name %in% positions$name
-  kept <- of_groups & level == 0.95 & (by_default || test@name == "lr_test")
+  kept <- rows$name %in% positions$name[positions$lower_state != "not_computed"] & level == 0.95 & (by_default || test@name == "lr_test")
   known <- ifelse(kept, match(rows$name, positions$name), NA)
   ends <- c("lower", "upper", "lower_state", "upper_state")
   search <- !kept & !nzchar(none) & (by_fits || by_t)
@@ -397,12 +397,12 @@ without_interval <- function(f, rows, test, positions, common) {
 
 # The likelihood ratio intervals of the positions of the break-points, which the library has at the level 0.95: those of a
 # position that is one number for all the rows, the constant of its equation. NULL without break-points, and with positions
-# without effects of a grouping, for which it has none.
+# without effects of a grouping, for which it has none. After `break_point_intervals = FALSE` they are `not_computed`.
 position_intervals <- function(f, where) {
   t <- ask_fit(f, "break_points", where = where)$break_points
-  if (all(t$lower_state == "not_computed")) return(NULL)
+  if (!fit_traits(f@data$model)$break_points) return(NULL)
   t$name <- paste0(f@names$terms[term_key(t$equation, t$term)], ":psi[", t$break_point, "]:(Intercept)")
-  t[!nzchar(t$note), ]
+  t[!nzchar(t$note) | startsWith(t$note, "The option `intervals`"), ]
 }
 
 # The rows as the user reads them. The library has the standard deviation where the law is written with a precision.

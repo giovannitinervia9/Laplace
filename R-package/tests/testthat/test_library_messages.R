@@ -100,3 +100,10 @@ test_that("the facts of an error say what cannot be used together, and count wha
   )
   expect_no_match(sentence_of(equations, parameters), "errors|11 parameters")
 })
+
+test_that("a copula of effects that are not normal is refused in plain words", {
+  expect_identical(
+    laplace:::plain_words("its coordinates are joined by a coupling, which has no compiled penalty in this version"),
+    "effects joined by `gaussian_copula()` must all be normal in this version"
+  )
+})

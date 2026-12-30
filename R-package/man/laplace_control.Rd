@@ -13,6 +13,7 @@ laplace_control(
   max_iterations = NULL,
   restarts = NULL,
   memory_limit = NULL,
+  break_point_intervals = TRUE,
   keep_data = TRUE,
   progress = NULL
 )
@@ -50,6 +51,11 @@ hidden Markov models, and \code{1} otherwise.}
 
 \item{memory_limit}{An integer of at least \code{1} for the largest amount of working memory, in bytes, that all the
 threads together may use, or \code{NULL}. If \code{NULL}, the default is 4 GiB.}
+
+\item{break_point_intervals}{\code{TRUE} (the default) or \code{FALSE}. It matters only for a model whose break-points have random
+effects (\code{\link{seg}}). With \code{TRUE}, the fit also computes the likelihood ratio interval, at level 0.95, of the
+average position of each break-point. This takes several more fits. With \code{FALSE}, the fit leaves these intervals out and
+ends sooner, and \code{\link{confint.laplace_fit}} computes them when it is called.}
 
 \item{keep_data}{If \code{TRUE}, the fitted model keeps the columns that it read. If \code{FALSE}, it keeps only their ranges
 and factor levels, so methods that need the rows again ask for \code{newdata}.}

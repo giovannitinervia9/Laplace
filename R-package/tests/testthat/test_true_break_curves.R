@@ -15,9 +15,9 @@ test_that("the curve of a term with break-points, on average and for a subject",
   expect_equal(average$estimate, added(average$t), tolerance = 1e-8)
   u <- random_effects(f)
   u <- u[u$level == "3" & u$parameter != "mu", "estimate"]
-  own <- suppressWarnings(term_curve(f, newdata = data.frame(id = factor("3"), t = c(0.2, 0.9))))
+  own <- expect_no_warning(term_curve(f, newdata = data.frame(id = factor("3"), t = c(0.2, 0.9))))
   expect_equal(own$estimate, added(own$t, u), tolerance = 1e-8)
-  expect_warning(term_curve(f, newdata = data.frame(id = factor("3"), t = 0.9)), "no interval for `mu:seg(t)`", fixed = TRUE)
+  expect_true(all(own$se > 0 & own$lower < own$estimate & own$estimate < own$upper))
   # the slope before the break-points and the change after them, by the delta method
   one <- term_curve(f, newdata = data.frame(t = 0.9))
   part <- c("mu:t", "mu:seg(t):gamma[1]:(Intercept)", "mu:seg(t):psi[1]:(Intercept)")
@@ -61,4 +61,18 @@ test_that("standard errors after a group lasso, and the degrees of freedom", {
   on <- grepl("group_lasso", s$name) & s$estimate != 0
   expect_true(any(on) && all(is.finite(s$se[on])))
   expect_true(is.finite(attr(logLik(f), "df")))
+})
+
+test_that("the intervals of the average positions can be left to confint()", {
+  set.seed(4)
+  e <- data.frame(id = gl(10, 8), t = rep(seq(0, 1, length.out = 8), 10))
+  e$y <- 1 + 3 * pmax(e$t - (0.5 + stats::rnorm(10, sd = 0.06)[e$id]), 0) + stats::rnorm(80, sd = 0.1)
+  m <- laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + seg(t, subformulas = list(psi[1] ~ 1 + random(1 | id)))))
+  with <- laplace(model = m, data = e)
+  without <- laplace(model = m, data = e, control = laplace_control(break_point_intervals = FALSE))
+  expect_equal(coef(without), coef(with), tolerance = 1e-8)
+  expect_lt(convergence(without)@seconds, convergence(with)@seconds)
+  psi <- "mu:seg(t):psi[1]:(Intercept)"
+  expect_equal(confint(without, parm = psi), confint(with, parm = psi), tolerance = 1e-6)
+  expect_no_error(summary(without))
 })

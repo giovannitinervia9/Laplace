@@ -400,6 +400,10 @@ check_threads <- function(threads, where, argument = "threads") {
 #'   hidden Markov models, and `1` otherwise.
 #' @param memory_limit An integer of at least `1` for the largest amount of working memory, in bytes, that all the
 #'   threads together may use, or `NULL`. If `NULL`, the default is 4 GiB.
+#' @param break_point_intervals `TRUE` (the default) or `FALSE`. It matters only for a model whose break-points have random
+#'   effects (\code{\link{seg}}). With `TRUE`, the fit also computes the likelihood ratio interval, at level 0.95, of the
+#'   average position of each break-point. This takes several more fits. With `FALSE`, the fit leaves these intervals out and
+#'   ends sooner, and \code{\link{confint.laplace_fit}} computes them when it is called.
 #' @param keep_data If `TRUE`, the fitted model keeps the columns that it read. If `FALSE`, it keeps only their ranges
 #'   and factor levels, so methods that need the rows again ask for `newdata`.
 #' @param progress A function of one argument called after each iteration with a list containing `phase`, `iteration`,
@@ -427,7 +431,7 @@ check_threads <- function(threads, where, argument = "threads") {
 #' @export
 laplace_control <- function(inner_information = NULL, cubic_correction = NULL, orthant_limit = NULL,
                             inner_tolerance = NULL, outer_tolerance = NULL, max_iterations = NULL, restarts = NULL,
-                            memory_limit = NULL, keep_data = TRUE, progress = NULL) {
+                            memory_limit = NULL, break_point_intervals = TRUE, keep_data = TRUE, progress = NULL) {
   exact_arguments("laplace_control")
   where <- "`laplace_control()`"
   if (!is.null(inner_information)) {
@@ -453,6 +457,7 @@ laplace_control <- function(inner_information = NULL, cubic_correction = NULL, o
       max_iterations = number(max_iterations, "max_iterations", lower = 1, whole = TRUE),
       restarts = number(restarts, "restarts", lower = 1, whole = TRUE),
       memory_limit = number(memory_limit, "memory_limit", lower = 1, whole = TRUE),
+      break_point_intervals = check_flag(break_point_intervals, "break_point_intervals", where),
       keep_data = check_flag(keep_data, "keep_data", where),
       progress = progress
     )

@@ -19,7 +19,7 @@
 
 #define FUNCTIONS(X) \
   X(laplace_interface_version) X(laplace_library_version) X(laplace_device) X(laplace_last_error) X(laplace_error_count) \
-  X(laplace_error_at) X(laplace_error_name) X(laplace_error_unit) X(laplace_error_data) X(laplace_start) X(laplace_load_laws) X(laplace_read_law_library) X(laplace_law_unit_source) X(laplace_check_law_library) X(laplace_threads) X(laplace_tables_count) X(laplace_table_describe) \
+  X(laplace_error_at) X(laplace_error_name) X(laplace_error_unit) X(laplace_error_data) X(laplace_start) X(laplace_load_laws) X(laplace_read_law_library) X(laplace_law_unit_source) X(laplace_check_law_library) X(laplace_units_to_compile) X(laplace_threads) X(laplace_tables_count) X(laplace_table_describe) \
   X(laplace_table_column) X(laplace_tables_free) X(laplace_catalogue) X(laplace_data_create) \
   X(laplace_data_add_column) X(laplace_data_add_factor) X(laplace_data_add_matrix) X(laplace_data_add_sparse_matrix) \
   X(laplace_data_add_auxiliary_matrix) X(laplace_data_free) X(laplace_check) X(laplace_simulate) X(laplace_fit) X(laplace_query) \
@@ -532,6 +532,12 @@ SEXP law_unit_source(SEXP unit) {
   return tables_from(lib.laplace_law_unit_source, unit);
 }
 
+/* The units that a model needs and the library lacks, from its description alone. */
+SEXP units_to_compile(SEXP description) {
+  need_library();
+  return tables_from(lib.laplace_units_to_compile, description);
+}
+
 /* The name of each check goes to a file before the check is made, so that it can be read after a law that stops the process. */
 static void write_step(const char* check, void* steps) {
   fprintf((FILE*)steps, "%s\n", check);
@@ -568,6 +574,7 @@ static const R_CallMethodDef entries[] = {{"open_library", (DL_FUNC)&open_librar
                                           {"read_law_library", (DL_FUNC)&read_law_library, 1},
                                           {"law_unit_source", (DL_FUNC)&law_unit_source, 1},
                                           {"check_law_library", (DL_FUNC)&check_law_library, 2},
+                                          {"units_to_compile", (DL_FUNC)&units_to_compile, 1},
                                           {NULL, NULL, 0}};
 
 void R_init_laplace(DllInfo* dll) {

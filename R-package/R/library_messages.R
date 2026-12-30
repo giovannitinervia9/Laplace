@@ -39,9 +39,9 @@ not_available <- function(e) {
     paste0(listed, ", and `load_distribs()` adds the distribs of a file")
   } else if (file.exists(file.path(distrib_folder(), paste0(unit, .Platform$dynlib.ext)))) {
     # a file that fits the library is loaded at its start
-    paste0("It was compiled on this computer for another version of the package: `compile_distrib()` compiles it again, from the same `model` and `data`. ", listed)
+    paste0("It was compiled on this computer for another version of the package: `compile_distrib()` compiles it again, from the same `model`. ", listed)
   } else {
-    paste0("`compile_distrib()` can make what is missing on this computer, from the same `model` and `data`. ", listed)
+    paste0("`compile_distrib()` can make what is missing on this computer, from the same `model`. ", listed)
   }
   if (startsWith(unit, "gaussian_copula-") || startsWith(unit, "student_copula-")) {
     e$sentence <- paste0(
@@ -268,6 +268,8 @@ library_sentences <- c(
     "must be given: a penalty that can set coefficients to 0 has no estimate of it in this version",
   "a hyperparameter has candidate values, and with a break-point term no choice among them is made in this version" =
     "`lasso()` and the other terms that choose their penalty on a path cannot be used with break-points in this version",
+  "its coordinates are joined by a coupling, which has no compiled penalty in this version" =
+    "effects joined by `gaussian_copula()` must all be normal in this version",
   "Give it one value, or let the fit estimate it" = "Give the term one value of `lambda`, or use `ridge()`",
   "a model with a break-point term takes no smooth and no penalized term in this version" =
     "smooths and penalized terms cannot be used with break-points that change from group to group in this version",

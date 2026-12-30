@@ -52,6 +52,7 @@ test_that("compile_distrib() writes nothing for a model that can be fitted, and 
   d <- data.frame(y = c(1.2, 0.7, 2.1, 1.4, 0.9, 1.8), t = 1:6)
   m <- laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1))
   expect_identical(compile_distrib(model = m, data = d), character(0))
+  expect_identical(compile_distrib(model = m), character(0))
   m <- laplace_model(response = y, distrib = truncated_distrib(distrib = gamma1_distrib(), lower = 0.01), formula = list(mu ~ 1 + gas(time = t)))
   expect_error(compile_distrib(model = m, data = d), "`gamma1_distrib()` cannot be used in `truncated_distrib()` and with `gas()`", fixed = TRUE)
   expect_error(compile_distrib(model = m, data = d, compiler = "no such file"), "`compiler` must be the path", fixed = TRUE)

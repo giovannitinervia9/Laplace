@@ -6,7 +6,7 @@
 #'
 #' The compiled library of the package holds the distribs and forms that \code{\link{available_distribs}} lists.
 #' When \code{\link{laplace}} or \code{\link{check_model}} reports that a distrib cannot be fitted, or cannot be used in the
-#' way that the model asks, call `compile_distrib()` with the same `model` and `data`.
+#' way that the model asks, call `compile_distrib()` with the same `model`.
 #' \code{\link{laplace}} compiles what is missing by itself unless `compile = FALSE`; call `compile_distrib()` to do it
 #' beforehand, or to write the file elsewhere.
 #' It generates the source code for each missing part, compiles it with the compiler `g++`, and loads each compiled
@@ -41,8 +41,9 @@
 #' The checks use values away from the ends of each parameter's range, so an error that appears only there is not found.
 #'
 #' @param model A model built by \code{\link{laplace_model}}. Not given with `source`.
-#' @param data A data frame, or a named list of columns with the same number of rows, where a column may be a matrix. Not
-#'   given with `source`.
+#' @param data A data frame, or a named list of columns with the same number of rows, where a column may be a matrix, or
+#'   `NULL` (the default). The compilation does not need the data; with them, the model is also checked as
+#'   \code{\link{check_model}} does before anything is compiled. Not given with `source`.
 #' @param source Path of a C++ file with a distrib that you wrote, or `NULL` (the default) to compile what `model` needs.
 #'   The compiled file takes the name of the C++ file unless `file` is given.
 #' @param file File path where the compiled file is written, or `NULL`. If `NULL` (the default), each file is written in
@@ -65,18 +66,17 @@
 #'   distrib = gumbel_distrib(),
 #'   formula = list(mu ~ 1 + eruptions)
 #' )
-#' compile_distrib(model = m, data = faithful)
+#' compile_distrib(model = m)
 #' laplace(model = m, data = faithful)
 #' }
 #' @export
-compile_distrib <- function(model, data, source = NULL, file = NULL, compiler = NULL) {
+compile_distrib <- function(model, data = NULL, source = NULL, file = NULL, compiler = NULL) {
   exact_arguments("compile_distrib")
   where <- "`compile_distrib()`"
   if (is.null(source)) {
     check_required(missing(model), "model", where)
-    check_required(missing(data), "data", where)
     check_object(model, model_class, "model", where, "laplace_model()")
-  } else if (!missing(model) || !missing(data)) {
+  } else if (!missing(model) || !is.null(data)) {
     stop_laplace("conflict", "`source` is given without `model` and `data`.", where = where, argument = "source")
   }
   one_text <- function(x) is.character(x) && length(x) == 1L && !is.na(x) && nzchar(x)
@@ -87,6 +87,12 @@ compile_distrib <- function(model, data, source = NULL, file = NULL, compiler = 
     stop_laplace("invalid_value", "`compiler` must be the path of `g++`.", where = where, argument = "compiler")
   }
   if (!is.null(source)) return(compile_source(source, file, compiler, where))
+  if (is.null(data)) {
+    need_library()
+    units <- as.character(from_library(.Call(C_units_to_compile, description_text(model)), where)$units$unit)
+    start_library(1L)
+    return(invisible(compile_units(units, file, compiler, where)))
+  }
   request <- fit_request(model = model, data = data, where = where)
   need_library()
   start_library(request$threads)
@@ -100,29 +106,31 @@ compile_distrib <- function(model, data, source = NULL, file = NULL, compiler = 
 # Compiles and loads what the error `refused` says that the library lacks, and gives the paths of the files. The error itself
 # is thrown when a compilation cannot make the model fitted.
 compile_missing <- function(refused, file, compiler, where) {
-  missing_ones <- Filter(function(e) e$code == "not_compiled", refused$errors)
-  units <- vapply(missing_ones, function(e) toString(e$unit), "")
-  missing_ones <- missing_ones[!duplicated(units)]
-  units <- unique(units)
-  if (length(refused$errors) > sum(vapply(refused$errors, function(e) e$code == "not_compiled", TRUE)) ||
-      any(units == "" | endsWith(units, "-breakpoint") | vapply(units, never_fitted, TRUE))) {
-    stop(refused)
-  }
+  units <- unique(vapply(refused$errors, function(e) if (e$code == "not_compiled") toString(e$unit) else "", ""))
+  if (any(!can_be_compiled(units))) stop(refused)
+  compile_units(units, file, compiler, where)
+}
+
+can_be_compiled <- function(units) !(units == "" | endsWith(units, "-breakpoint") | vapply(units, never_fitted, TRUE))
+
+compile_units <- function(units, file, compiler, where) {
+  # what no compilation gives is the error of a fit
+  never <- units[!can_be_compiled(units)]
+  if (length(never) > 0L) stop_library(lapply(never, function(unit) list(code = "not_compiled", sentence = "", unit = unit)), where)
   if (length(units) > 1L && !is.null(file)) {
     stop_laplace(
       "invalid_value", paste0("the model needs ", length(units), " files, and `file` is the name of one."), "Leave `file` out.", where, "file"
     )
   }
-  vapply(seq_along(units), function(i) {
-    unit <- units[i]
+  vapply(units, function(unit) {
     to <- if (is.null(file)) file.path(distrib_folder(), paste0(unit, .Platform$dynlib.ext)) else file
-    lacking <- sub(" cannot be (fitted|used)", "", sub(" in this version of the package$", "", not_available(missing_ones[[i]])$sentence))
+    lacking <- sub(" cannot be (fitted|used)", "", sub(" in this version of the package$", "", not_available(list(sentence = "", unit = unit))$sentence))
     message(toupper(substring(lacking, 1L, 1L)), substring(lacking, 2L), " is not compiled yet.")
     compile_unit(unit, to, compiler, where)
     to <- normalizePath(to)
     from_library(.Call(C_load_laws, to), where)
     to
-  }, "")
+  }, "", USE.NAMES = FALSE)
 }
 
 # The value of `fit()`, after the compilation of the distrib that it lacks when `compile` is TRUE. The library refuses such a

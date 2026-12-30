@@ -178,7 +178,7 @@ LAPLACE_C_API const char* laplace_error_name(int code);
  * progress function cannot change the number (`LAPLACE_BUSY`). The library is never stopped and stays in memory until the
  * process ends.
  * \param threads The number of threads, at most 512. 0, at the first call: that of the environment variable
- * `KOKKOS_NUM_THREADS`, or the one that Kokkos chooses.
+ * `KOKKOS_NUM_THREADS`, without it that of `OMP_NUM_THREADS`, and 1 without both.
  * \return 0 or a code. */
 LAPLACE_C_API int laplace_start(int threads);
 
@@ -496,6 +496,16 @@ typedef struct laplace_fitted laplace_fitted;
  * \return 0 or a code; every error of the model is found at once. */
 LAPLACE_C_API int laplace_check(const char* description, const laplace_data* data, const char* options,
                                 laplace_tables** out);
+
+/** \ingroup c_interface
+ * \brief The units that a model needs and this library lacks, without the data.
+ *
+ * As laplace::model::units_to_compile(). It needs no start.
+ * \param description The model, as in laplace_check(). A factor is written by its name, as any other column.
+ * \param out The table `units`, with the column `unit`: the names that laplace_law_unit_source() takes, and those that end
+ * with `-breakpoint`; no rows when the library has them all. Null after an error. To be freed with laplace_tables_free().
+ * \return 0 or a code; every error of the description is found at once. */
+LAPLACE_C_API int laplace_units_to_compile(const char* description, laplace_tables** out);
 
 /** \ingroup c_interface
  * \brief Fits a model.

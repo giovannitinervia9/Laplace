@@ -44,6 +44,7 @@ int laplace_catalogue(laplace_tables** o) { *o = NULL; return 0; }
 int laplace_load_laws(const char* f, laplace_tables** o) { (void)f; *o = NULL; return 0; }
 int laplace_read_law_library(const char* f, laplace_tables** o) { (void)f; *o = NULL; return 0; }
 int laplace_law_unit_source(const char* u, laplace_tables** o) { (void)u; *o = NULL; return 0; }
+int laplace_units_to_compile(const char* d, laplace_tables** o) { (void)d; *o = NULL; return 0; }
 int laplace_check_law_library(const char* f, laplace_law_check_function s, void* u, laplace_tables** o) { (void)f; (void)s; (void)u; *o = NULL; return 0; }
 
 int laplace_data_create(laplace_data** o) { *o = calloc(1, sizeof **o); ++live_data; return 0; }

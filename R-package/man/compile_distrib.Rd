@@ -4,13 +4,20 @@
 \alias{compile_distrib}
 \title{Compile missing distribs for a model}
 \usage{
-compile_distrib(model, data, source = NULL, file = NULL, compiler = NULL)
+compile_distrib(
+  model,
+  data = NULL,
+  source = NULL,
+  file = NULL,
+  compiler = NULL
+)
 }
 \arguments{
 \item{model}{A model built by \code{\link{laplace_model}}. Not given with \code{source}.}
 
-\item{data}{A data frame, or a named list of columns with the same number of rows, where a column may be a matrix. Not
-given with \code{source}.}
+\item{data}{A data frame, or a named list of columns with the same number of rows, where a column may be a matrix, or
+\code{NULL} (the default). The compilation does not need the data; with them, the model is also checked as
+\code{\link{check_model}} does before anything is compiled. Not given with \code{source}.}
 
 \item{source}{Path of a C++ file with a distrib that you wrote, or \code{NULL} (the default) to compile what \code{model} needs.
 The compiled file takes the name of the C++ file unless \code{file} is given.}
@@ -37,7 +44,7 @@ After compilation, \code{\link{laplace}} can fit the model.
 \details{
 The compiled library of the package holds the distribs and forms that \code{\link{available_distribs}} lists.
 When \code{\link{laplace}} or \code{\link{check_model}} reports that a distrib cannot be fitted, or cannot be used in the
-way that the model asks, call \code{compile_distrib()} with the same \code{model} and \code{data}.
+way that the model asks, call \code{compile_distrib()} with the same \code{model}.
 \code{\link{laplace}} compiles what is missing by itself unless \code{compile = FALSE}; call \code{compile_distrib()} to do it
 beforehand, or to write the file elsewhere.
 It generates the source code for each missing part, compiles it with the compiler \verb{g++}, and loads each compiled
@@ -78,7 +85,7 @@ m <- laplace_model(
   distrib = gumbel_distrib(),
   formula = list(mu ~ 1 + eruptions)
 )
-compile_distrib(model = m, data = faithful)
+compile_distrib(model = m)
 laplace(model = m, data = faithful)
 }
 }

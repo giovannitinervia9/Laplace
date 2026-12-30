@@ -80,6 +80,9 @@ test_that("the numbers of the control keep their value", {
     o <- options_of(plain, control = laplace_control(inner_information = one[[1L]]))
     expect_identical(o$inner_curvature, one[[2L]])
   }
+  # only a model whose positions have random effects has these intervals
+  late <- laplace_control(break_point_intervals = FALSE)
+  expect_identical(options_of(plain, control = late), options_of(plain))
   expect_match(request(groups, control = control)$options, "\"memory_limit\": 34359738368", fixed = TRUE)
 })
 
@@ -265,6 +268,7 @@ test_that("the options print as they are written", {
   expect_identical(shown(cpu_device(threads = 8)), "<cpu_device(threads = 8)>")
   expect_identical(shown(gpu_device()), "<gpu_device()>")
   expect_identical(
-    shown(laplace_control(max_iterations = 50, keep_data = FALSE)), "<laplace_control(max_iterations = 50, keep_data = FALSE)>"
+    shown(laplace_control(max_iterations = 50, keep_data = FALSE)),
+    "<laplace_control(max_iterations = 50, break_point_intervals = TRUE, keep_data = FALSE)>"
   )
 })

@@ -414,6 +414,7 @@ fit_request <- function(model, data, weights = NULL, outer_criterion = ml(), spa
     outer_tolerance = v$outer_tolerance,
     iteration_budget = v$max_iterations,
     restarts = v$restarts,
+    break_points = if (traits$break_points && !v$break_point_intervals) list(intervals = FALSE),
     selection = if (!is.null(rule)) describe_rule(rule, data$by),
     memory_limit = v$memory_limit,
     seed = seed,
