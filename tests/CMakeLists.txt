@@ -207,6 +207,20 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_censored_negbin2_orders56.cpp
   distrib/test_censored_negbin2_window.cpp
   distrib/test_censored_negbin2_window_orders56.cpp
+  distrib/test_window_form_gamma.cpp
+  distrib/test_window_form_gaussian.cpp
+  distrib/test_window_form_student.cpp
+  distrib/test_window_form_exponential.cpp
+  distrib/test_window_form_location_scale.cpp
+  distrib/test_window_form_double_exponential.cpp
+  distrib/test_window_form_beta_invgauss.cpp
+  distrib/test_window_form_pseudohuber.cpp
+  distrib/test_window_form_skewnormal.cpp
+  distrib/test_window_form_skewt.cpp
+  distrib/test_window_form_counts.cpp
+  distrib/test_window_form_betabinom.cpp
+  distrib/test_window_form_negbin.cpp
+  distrib/test_window_form_pig.cpp
   distrib/test_censored_negbin2_window_mass.cpp
   distrib/test_censored_truncated_negbin2.cpp
   distrib/test_censored_truncated_negbin2_order2.cpp
@@ -1085,6 +1099,7 @@ foreach(test "plain_continuous:gamma1-plain,student_t1-plain" "plain_counts:pois
     "regime:poisson-regime2" "vector:mvgaussian-scaled" "window_gaussian1:gaussian1-windowed"
     "window_gaussian1_open:gaussian1-windowed" "window_gaussian1_truncated:gaussian1-windowed"
     "window_poisson:poisson-windowed" "window_poisson_open:poisson-windowed" "window_poisson_truncated:poisson-windowed"
+    "window_binomial_truncated:binomial-windowed"
     "held_gaussian1:gaussian1-plain,gaussian1-windowed" "held_gamma1:gamma1-adjusted")
   string(REGEX MATCH "^([^:]+):(.*)$" matched ${test})
   set(name ${CMAKE_MATCH_1})

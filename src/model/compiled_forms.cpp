@@ -19,8 +19,13 @@ using detail_names::listed_names;
 using detail_names::quoted;
 
 // The laws whose windowed form was compared with the law itself and with its truncation
-// (tests/model/test_catalogue_forms_window_*.cpp). A law is added here with its test.
-constexpr std::string_view window_verified[] = {"gaussian1", "poisson"};
+// (tests/distrib/test_window_form_*.cpp, tests/model/test_catalogue_forms_window_*.cpp). A law is added here with its test.
+// powerexp is not: the derivatives in mu of its log F are not finite, in either form.
+constexpr std::string_view window_verified[] = {
+    "gaussian1", "gaussian2", "gaussian3", "beta", "cauchy", "chisq", "exponential", "gamma1", "gamma2", "gumbel",
+    "invgauss", "laplace1", "laplace2", "logistic", "lognormal1", "lognormal2", "pseudohuber", "skewnormal", "skewt",
+    "student_t1", "student_t2", "weibull", "bernoulli", "betabinom", "binomial", "geometric", "negbin1", "negbin2",
+    "pig", "poisson"};
 
 bool special(const engine::law_capabilities& c) {
   return c.smooth_of_value || c.response_through_node || c.score_recursion || c.hidden_states || c.latent_classes;

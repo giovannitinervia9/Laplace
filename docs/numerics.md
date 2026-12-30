@@ -25879,3 +25879,32 @@ With one weight all the roundings go the same way.
 **The marginal criterion has no such rule.** The smallest ratio at each of the 61113 outer points of `laplace_tests_fit` where the criterion has a value: 1873 are below the limit, of which 1847 in `test_fit_plateau.cpp` (down to 5e-19), 19 in `test_fit_comparison.cpp`, 5 in `test_term_tests.cpp` and 2 in `test_fit_flat_smooth.cpp`. There log|H| holds the logarithm of a rounding. A rule for the criterion would move the searches of these four files.
 
 **Limits.** At a ratio close to the limit the answer can still change with the number of threads. A model with a free direction that is fitted through the marginal criterion can still end differently with the number of threads. CUDA was not run.
+## A window in every row in place of constant limits (2026-12-30)
+
+**What.** A law with constant limits, such as `gamma1` between 1 and 4, is served by its compiled form `windowed` when `truncated` is not compiled: the same limits are written in every row, and the law is `censored(unit_truncated(D))`. The model layer accepts this only for a law whose two forms a test has compared. These were `gaussian1` and `poisson`; the tests `tests/distrib/test_window_form_*.cpp` now compare 28 laws.
+
+**How.** For each law, `censored(unit_truncated(D))` with the same window in every row against `truncated(D)` and, with an open window, against `D`: the value and the parameter derivatives of orders 1 to 5. The windows are in the middle of the law, in each tail, beyond the levels 1e-6 and 1 - 1e-6 and between 1 - 1e-4 and 1 - 1e-8, and, for a continuous law, one is 1e-6 of the distance between the quartiles; the points are at the probabilities 0.1, 0.5 and 0.9 of the truncated law and at the limits. The starting values are compared too.
+
+The lower limit of the constant form is included. That of a row is not, so it is the double below it, and its window has a larger probability by the density at the limit times that distance. The error is the largest difference of an order over the largest component of the law or of the logarithm of the window's probability, or over the change that this excess makes to that order if it is larger. It is in units of eps = 2.2e-16.
+
+Largest errors, gcc, one thread, with three sets of parameter values for each law:
+
+| Law | value | order 1 | 2 | 3 | 4 | 5 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `gamma2` | 1.4 | 4 | 3.8 | 10.2 | 16.7 | 7 |
+| `skewnormal` | 1.8 | 2.8 | 8.8 | 30.7 | 98.8 | 136 |
+| `skewt` | 1.9 | 2.6 | 5.7 | 8 | 10.9 | 10.8 |
+| `student_t1` | 1.3 | 2.9 | 3.1 | 10.4 | 18.2 | 99.2 |
+| `student_t2` | 1.3 | 2.2 | 4.6 | 5.7 | 23.5 | 110 |
+| the other 16 continuous laws | 2.3 | 4.6 | 4.6 | 5.2 | 12.4 | 20.3 |
+| `bernoulli`, `betabinom`, `binomial`, `geometric`, `negbin1`, `negbin2`, `pig` | 0 | 0 | 0 | 0 | 0 | 0 |
+
+The test keeps one set of values for `skewt` and `pseudohuber`, whose distribution functions are integrated numerically (33 and 5 s), with the bounds of all three.
+
+With an open window the errors are 0 for every law. The starting values are equal.
+
+A limit exactly at the corner of `laplace1` or `laplace2` is left out: the derivatives in the location differ on its two sides, and the two forms are on different sides of it.
+
+**What is left out.** `powerexp`: the derivatives of its distribution function in `mu` are not available (the quadrature returns NaN for a parameter that moves a point where the density has a corner), so a truncated `powerexp` has no gradient in either form. `vonmises` has no window.
+
+**Not measured.** The card.
