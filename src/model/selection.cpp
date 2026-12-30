@@ -79,6 +79,7 @@ struct candidate_fit {
   std::string reason;
   double log_likelihood = nan, value = nan;  // the value of what was minimized
   planned_options used;
+  int left_out = 0;  // as in fit_outcome
   bool usable = false;
   double score = nan, error = nan;  // of the rule
 };
@@ -230,7 +231,7 @@ class candidate_search {
       const criterion_covariance w = invert_criterion_hessian(o);
       const fit_certificate c = make_certificate(s_, o, w);
       row.state = c.state, row.reason = c.reason, row.usable = ended_well(c, o);
-      row.log_likelihood = o.conditional, row.value = o.value;
+      row.log_likelihood = o.conditional, row.value = o.value, row.left_out = o.left_out;
       row.x = o.x, row.u = o.u;
       if (row.usable) start_from_point(s_, row.x, row.u);
       if (row.usable && rule_.kind == selection_kind::information_criterion) score_by_information(row, o, c, w);
@@ -269,8 +270,15 @@ class candidate_search {
 
   void score_by_criterion() {
     std::vector<std::pair<std::string, planned_options>> used;
+    int least = std::numeric_limits<int>::max();
+    for (const candidate_fit& row : rows_)
+      if (row.usable) least = std::min(least, row.left_out);
     for (candidate_fit& row : rows_) {
       if (!row.usable) continue;
+      if (row.left_out != least) {  // its criterion is that of a smaller model
+        row.usable = false;
+        continue;
+      }
       used.emplace_back(name_of(row), row.used);
       row.score = row.value;
     }

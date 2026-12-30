@@ -27,6 +27,7 @@ struct named_fitted_model {
 /// of the criterion, or other coefficients, or free parts of smooths, that are integrated without a law. A fit by penalized likelihood without a
 /// penalty counts as one by the marginal criterion that integrates nothing: its marginal criteria read its likelihood and
 /// count its coefficients.
+/// A fit whose criterion leaves directions out (event `free_directions_left_out`) has no marginal criterion.
 /// \param fits The fits.
 /// \param observations As in fitted_model::information_criterion_table(), for every fit.
 /// \throw laplace::model::model_error Without fits (code `missing_statement`); for fits that do not have the same rows,
@@ -57,6 +58,7 @@ result_table information_criterion_comparison(const std::vector<named_fitted_mod
 /// must therefore integrate the same coefficients without a law, and the test is of variances, or of coefficients that have the
 /// role `on_criterion`. Models with other coefficients are compared by `ml`, with that role for every coefficient without a law.
 /// A model fitted by the penalized likelihood without a penalty is fitted by `ml`, and is compared with either kind of `ml` fit.
+/// A fit whose criterion leaves directions out (event `free_directions_left_out`) is refused.
 /// \param smaller The fit of the model that is tested.
 /// \param larger The fit of the model that contains it, to the same rows.
 /// \throw laplace::model::model_error With code `not_applicable`: if a fit has not converged, the rows, the response, its law,

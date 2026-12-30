@@ -237,6 +237,9 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
                             (*o.moved_search_tolerance > o.outer_tolerance
                                  ? ", with ten times the tolerance, because the slope was rounding before the tolerance was reached."
                                  : ".")});
+  if (o.left_out > 0)
+    c.events.push_back({certificate_event_kind::fallback, left_out_directions, o.left_out,
+                        "Directions that neither the data nor the penalties determine, left out of the criterion."});
   for (const int a : o.flat_start) {
     const penalty_coordinate& h = s.penalties.coordinates[static_cast<std::size_t>(a)];
     const penalized_block& block = s.penalties.blocks[static_cast<std::size_t>(h.block)];
@@ -295,7 +298,9 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
     std::vector<std::string> names;
     for (const int j : o.undetermined) names.push_back(coordinate_text(s.lowered.coordinates[static_cast<std::size_t>(j)]));
     say(unknown, "estimates_not_determined",
-        "The data and the penalties do not determine these coefficients apart: " + listed(names));
+        "The data and the penalties do not determine these coefficients apart: " + listed(names) +
+            (o.left_out > 0 ? ". The criterion leaves these directions out, and its value is not to be compared with that of another model"
+                            : ""));
   } else if (marginal && !w.curvature.positive_definite) {
     say(unknown,
         o.criterion_hessian.empty() ? "criterion_curvature_not_computed" : "criterion_curvature_not_positive_definite",

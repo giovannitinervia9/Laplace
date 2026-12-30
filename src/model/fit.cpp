@@ -348,8 +348,56 @@ std::optional<vanishing_mode> find_vanishing_mode(const fit_setup& setup, std::v
   return v;
 }
 
-fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const fit_options& options,
-                              planned_options& used, progress_caller& progress) {
+// The directions that neither the data nor a held penalty determine, whatever the numbers on the criterion are: such as the
+// constant beside effects whose standard deviation is held at a very large value. `moved` has the coordinates that they move,
+// `left_out` one for each direction. A direction under a penalty with an estimated number is not one of them: that of a smooth
+// with a large weight is determined, and only lost to rounding.
+struct free_directions {
+  std::vector<int> left_out, moved;
+};
+
+free_directions free_at_every_point(const fit_setup& s, const std::vector<engine::penalty_term>& terms, const numbers& x) {
+  const std::vector<engine::penalty_hyperparameter> hyper = lowered_outer_hyperparameters(s.penalties);
+  numbers start(hyper.size());
+  for (std::size_t a = 0; a < hyper.size(); ++a) start[a] = hyper[a].map.inverse(s.hyper_start[a]);
+  const auto free_at = [&](const numbers& at) {
+    free_directions f;
+    std::vector<int> held = s.fixed;
+    held.insert(held.end(), s.on_criterion.begin(), s.on_criterion.end());
+    // ponytail: one factorization for each direction; the class could hand out the coordinates that it holds
+    for (;;) {
+      engine::law_composite_objective<optimizers::sparse_curvature_matrix> objective(s.model, terms, start,
+                                                                                     engine::row_curvature::observed, held);
+      const engine::factorized_inner_curvature<engine::law_table> k(objective, optimizer_point(host_copy(at)), held,
+                                                                    engine::free_direction_rule::hold);
+      if (k.undetermined().empty()) break;
+      f.moved.insert(f.moved.end(), k.undetermined().begin(), k.undetermined().end());
+      f.left_out.push_back(k.undetermined().front());
+      held.push_back(f.left_out.back());
+    }
+    std::ranges::sort(f.moved);
+    f.moved.erase(std::ranges::unique(f.moved).begin(), f.moved.end());
+    return f;
+  };
+  try {
+    const free_directions f = free_at(x);
+    for (const penalized_block& b : s.penalties.blocks)
+      if (std::ranges::any_of(b.sources, [](const hyperparameter_source& h) { return !h.value; }))
+        for (const std::vector<int>& copy : b.replicates)
+          for (const int j : copy)
+            if (std::ranges::binary_search(f.moved, j)) return {};
+    // a coefficient of a formula can be free at one point only, as b in a exp(b z) where a is zero
+    numbers other = x;
+    for (std::size_t j = 0; j < x.size(); ++j)
+      if (s.roles[j] == integrated) other[j] += 1e-3 * (1.0 + std::abs(x[j])) * std::sin(static_cast<double>(1 + j));
+    return f.moved.empty() || free_at(other).moved == f.moved ? f : free_directions{};
+  } catch (const std::invalid_argument&) {  // an indefinite curvature: nothing is known
+    return {};
+  }
+}
+
+fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, const model_plan& plan, const fit_options& options,
+                            planned_options& used, progress_caller& progress) {
   fit_outcome o;
   o.inner_tolerance = options.inner_tolerance.value_or(o.inner_tolerance);
   o.outer_tolerance = options.outer_tolerance.value_or(o.outer_tolerance);
@@ -362,7 +410,7 @@ fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const 
   inner.trace = progress.trace(fit_phase::coefficient_search);
   outer.trace = watch.around(progress.trace(fit_phase::criterion_search));
   const std::vector<engine::penalty_term> terms = make_lowered_penalty_terms(s.penalties, 0);
-  engine::law_criterion c(s.model, terms, hyper, s.on_criterion, s.fixed,
+  engine::law_criterion c(s.model, terms, hyper, s.on_criterion, fixed,
                           s.starts.front(), inner);
   if (options.iteration_budget) c.set_inner_iteration_budget(*options.iteration_budget);
   set_criterion_options(c, plan.options);
@@ -531,7 +579,7 @@ fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const 
     if (any_candidate) {
       numbers nat(hyper.size());
       for (std::size_t a = 0; a < hyper.size(); ++a) nat[a] = hyper[a].map.inverse(o.u[a]);
-      std::vector<int> held = s.fixed;
+      std::vector<int> held = fixed;
       held.insert(held.end(), s.on_criterion.begin(), s.on_criterion.end());
       using matrix = optimizers::sparse_curvature_matrix;
       engine::law_objective<matrix> inner_obj(s.model, terms, nat, engine::row_curvature::observed_else_expected, held);
@@ -565,6 +613,29 @@ fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const 
     } catch (const std::invalid_argument&) {
     }
   }
+  return o;
+}
+
+// Where a direction is free at every point, whether the criterion has a value is decided by a rounding, and so by the number of
+// threads. A search that such a direction may have spoilt is done again without it.
+fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const fit_options& options, planned_options& used,
+                              progress_caller& progress) {
+  fit_outcome o = search_marginal(s, s.fixed, plan, options, used, progress);
+  // a coefficient that moves along a free direction can look as if it went to infinity
+  if (progress.stopped() || o.x.empty() ||
+      (optimizers::optimizer_succeeded(o.criterion_search->status) && o.undetermined.empty() && o.infinite.empty()))
+    return o;
+  const free_directions f = free_at_every_point(s, make_lowered_penalty_terms(s.penalties, 0), o.x);
+  if (f.left_out.empty()) return o;
+  std::vector<int> fixed = s.fixed;
+  fixed.insert(fixed.end(), f.left_out.begin(), f.left_out.end());
+  std::ranges::sort(fixed);
+  o = search_marginal(s, fixed, plan, options, used, progress);
+  o.left_out = static_cast<int>(f.left_out.size());
+  o.undetermined.insert(o.undetermined.end(), f.moved.begin(), f.moved.end());
+  std::ranges::sort(o.undetermined);
+  o.undetermined.erase(std::ranges::unique(o.undetermined).begin(), o.undetermined.end());
+  std::erase_if(o.infinite, [&](const infinite_estimate& e) { return std::ranges::binary_search(f.moved, e.coordinate); });
   return o;
 }
 

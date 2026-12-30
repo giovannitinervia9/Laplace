@@ -154,10 +154,16 @@ texts different_free_parts(const fitted_model_data& a, const fitted_model_data& 
   return out;
 }
 
+bool leaves_directions_out(const fitted_model_data& d) {
+  return std::ranges::find(d.certificate.events, detail_fit::left_out_directions, &certificate_event::name) != d.certificate.events.end();
+}
+
 // why the values of the two criteria cannot be compared; empty: they can
 std::string different_criteria(const fitted_model_data& a, const fitted_model_data& b) {
   const auto kind = [](const fitted_model_data& d) { return has_no_integral(d) ? criterion_kind::laplace_marginal : d.criterion.kind; };
   if (kind(a) != kind(b)) return "the fits do not minimize the same kind of criterion";
+  if (leaves_directions_out(a) || leaves_directions_out(b))
+    return "the criterion of a fit leaves out directions that the data and the penalties do not determine";
   if (has_no_integral(a) || has_no_integral(b)) return {};  // the options are of the integral
   const planned_options &p = a.criterion.options, &q = b.criterion.options;
   if (p.determinant_information != q.determinant_information || p.kink_correction != q.kink_correction ||
@@ -363,7 +369,10 @@ result_table likelihood_ratio_test(const fitted_model& smaller, const fitted_mod
   for (const fitted_model_data* d : {&s, &l})
     if (d->criterion.kind == criterion_kind::penalized_likelihood && !has_no_integral(*d))
       throw not_comparable("a penalized likelihood has no likelihood ratio test", "Fit both models with the marginal criterion");
-  if (const std::string reason = different_criteria(s, l); !reason.empty()) throw not_comparable(reason, "Use the same options in both");
+  if (const std::string reason = different_criteria(s, l); !reason.empty())
+    throw not_comparable(reason, leaves_directions_out(s) || leaves_directions_out(l)
+                                     ? "Leave out the coefficients that its certificate names, or give them a law"
+                                     : "Use the same options in both");
 
   const model_parts of_s = parts_of(s), of_l = parts_of(l);
   std::string unknown;

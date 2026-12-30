@@ -27,6 +27,9 @@ namespace laplace::model::detail_fit {
 using numbers = std::vector<double>;
 inline constexpr double nan = std::numeric_limits<double>::quiet_NaN();
 
+// The event of a fit whose criterion leaves out directions that nothing determines; its value is that of no likelihood.
+inline constexpr const char* left_out_directions = "free_directions_left_out";
+
 // What the search for the places common to all the rows found: one entry in `places` for each break-point, term after term.
 struct common_place_search {
   struct place {
@@ -162,6 +165,7 @@ struct fit_outcome {
   std::vector<int> boundary_index;            // in u
   numbers variance;                           // the diagonal of the inverse curvature; NaN where it says nothing
   std::vector<int> undetermined;              // coordinates that data and penalties leave free
+  int left_out = 0;                           // free directions that the criterion does not integrate over: free_at_every_point()
   std::vector<closed_component> closed;       // of a law with components
   std::vector<infinite_estimate> infinite;    // coordinates of the lowered model, in increasing order
   std::vector<centred_intercept> centred;     // of the setup, and those beside a smooth of a value at x

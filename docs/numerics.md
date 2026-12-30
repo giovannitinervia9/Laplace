@@ -25876,9 +25876,22 @@ With one weight all the roundings go the same way.
 
 **A model read after its end.** `fitted_row_derivatives_of_predictor()`, which the search of common break-points uses, gave its objective a temporary model. The objective keeps the address, so the curvature was then assembled from freed memory. It showed when the program allocated more between the two: a break-point beside a lasso stopped with an allocation of 1.7e7 TiB, 6 times of 6, and never without the extra allocations. The model now has a name and lives as long as the objective. It was the only call of this kind.
 
-**The marginal criterion has no such rule.** The smallest ratio at each of the 61113 outer points of `laplace_tests_fit` where the criterion has a value: 1873 are below the limit, of which 1847 in `test_fit_plateau.cpp` (down to 5e-19), 19 in `test_fit_comparison.cpp`, 5 in `test_term_tests.cpp` and 2 in `test_fit_flat_smooth.cpp`. There log|H| holds the logarithm of a rounding. A rule for the criterion would move the searches of these four files.
+**The marginal criterion** integrates every direction, and a free one adds the logarithm of a rounding to log|H|. Of the 61113 outer points of `laplace_tests_fit` where the criterion has a value, 1873 have a ratio below the limit: 1847 in `test_fit_plateau.cpp` (down to 5e-19), 19 in `test_fit_comparison.cpp`, 5 in `test_term_tests.cpp` and 2 in `test_fit_flat_smooth.cpp`. At most of them the direction is the straight line of a smooth whose weight the search has made very large, which the data determine at the estimate. Two rules at every point were tried on these four files. Holding the coordinate moves the criterion at a plateau by -1.12 with 150 rows and by -2.6 with 3000, a step that the search would take for a minimum. Refusing the point loses 3 of 54 fits of `test_fit_plateau.cpp` and fails `test_fit_flat_smooth.cpp`. So the points of the search have no rule.
 
-**Limits.** At a ratio close to the limit the answer can still change with the number of threads. A model with a free direction that is fitted through the marginal criterion can still end differently with the number of threads. CUDA was not run.
+**Directions left out of the criterion** (`free_at_every_point()` in `src/model/fit.cpp`). A direction can also be free whatever the numbers on the criterion are. After a search that did not converge, or that ended with an undetermined coefficient or with one that goes to infinity, the curvature is factorized with `hold` at the coefficients where the search ended, with the hyperparameters at their start, and again at a point 1e-3 away in relative terms. The directions kept are those that move the same coordinates at both points, none of them under a penalty with an estimated number. The search is then repeated with one coordinate held for each. A fit that ends well does nothing more than before.
+
+Measured, gcc, `gaussian1`, 200 rows, 4 groups, at 1, 2, 4, 8 and 16 threads:
+
+| model | before | now, at each number of threads |
+|---|---|---|
+| random constant, standard deviation held at 1e6 | stalled at 4 and 8, named at 1 and 16 | named, V = 259.741624607 |
+| the same, 1e7 | named, V = 252.987 at 4 and 252.437 at 1, 8 and 16 | named, V = 268.951964979 |
+| the same, 1e9 | no admissible start at 1 and 16, named at 4 and 8 | named, V = 287.372645722 |
+| `b * z` beside a linear `z` | no admissible start | named, V = 239.142343749 |
+
+In the first three the standard error of x is 0.0644447733, that of the fit with the standard deviation held at 1e3. The value V is that of a model with one coefficient less, whose level depends on the coordinate held, so the comparisons of fits refuse it. New test: `test_fit_direction_left_out.cpp`, also run at 4 and 8 threads.
+
+**Limits.** At a ratio close to the limit the answer can still change with the number of threads. A direction that is free only at some points is not left out: with `exp(b) * z` beside a linear `z` the search stalls, at a point that depends on the number of threads. CUDA was not run.
 ## A window in every row in place of constant limits (2026-12-30)
 
 **What.** A law with constant limits, such as `gamma1` between 1 and 4, is served by its compiled form `windowed` when `truncated` is not compiled: the same limits are written in every row, and the law is `censored(unit_truncated(D))`. The model layer accepts this only for a law whose two forms a test has compared. These were `gaussian1` and `poisson`; the tests `tests/distrib/test_window_form_*.cpp` now compare 28 laws.
