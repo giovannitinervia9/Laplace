@@ -74,9 +74,11 @@ not_available <- function(e) {
   forms <- forms[forms$cpu == 1 & nzchar(forms$unit), ]
   others <- setdiff(forms$law[forms$unit == paste0(forms$law, "-", kind)], law)
   e$sentence <- paste0(function_of_law(law), " cannot be ", if (nzchar(use)) paste("used", use) else "fitted", version)
-  support <- univariate_laws[[law]]$support
+  never <- base == "response" && identical(univariate_laws[[law]]$support[1L], 0)
+  # what cannot be is not worth a compilation
+  if (never) listed <- "`available_distribs()` lists what each distrib can be used for"
   e$remedy <- paste0(
-    if (base == "response" && identical(support[1L], 0)) {
+    if (never) {
       "The response must be above 0, but its transform can be negative, and this distrib has no negative values. "
     },
     if (nzchar(use) && length(others) > 0L) {
@@ -115,12 +117,9 @@ fault_of_the_package <- function(e) {
 }
 
 other_threads <- function(e) {
-  threads <- regmatches(e$sentence, regexec("runs with ([0-9]+) threads, and ([0-9]+) were asked", e$sentence))[[1L]]
-  if (e$code == "other_start" && length(threads) == 3L) {
-    e$sentence <- paste0(
-      "the number of threads cannot change after the first fit of the session: it is ", threads[2L], ", and ", threads[3L], " are asked"
-    )
-    e$remedy <- "Leave out `threads`, or restart R to change it"
+  if (e$code == "other_start") {
+    e$sentence <- "the number of threads cannot change here: this process is a copy that R made of another one, as in `parallel::mclapply()`"
+    e$remedy <- "Give `threads` at the first fit, before the copies are made"
   }
   e
 }
@@ -293,7 +292,9 @@ library_sentences <- c(
 library_words <- c(
   "laws compiled" = "distribs available", "is not compiled" = "is not available", "not verified in this version" = "not available in this version",
   "a model with a break-point term" = "a model with break-points that change from group to group",
-  "a break-point term" = "break-points",
+  "a break-point term" = "break-points", "the place of (a|the) (break-point|jump)" = "the position of \\1 \\2",
+  "so the place has no" = "so the position has no",
+  "The table of the break-points has the intervals of the average positions" = "`confint()` gives the intervals",
   "score-driven recursions" = "`gas()` recursions that are apart", "a score-driven recursion|a recursion driven by scores|the recursion|a recursion|recursion(?!s)" = "`gas()`",
   "latent classes" = "components for each group", "a latent class" = "a component",
   "points of mass" = "points with a probability of their own", "point of mass" = "point with a probability of its own", "a Box-Cox transform" = "`box_cox_response()`",

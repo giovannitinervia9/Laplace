@@ -72,7 +72,9 @@
 #'   entry.
 #' @param shared A list of character vectors naming quantities from \code{\link{coefficient_names}} that are constrained
 #'   to be equal, or `NULL`. A name without a parameter index applies to all copies of that parameter. Each vector needs
-#'   at least two names of the same kind, and a name can be in one vector only. Names of `gas()` coefficients, single
+#'   at least two names of the same kind, and a name can be in one vector only. The names of two `s()`
+#'   terms, such as `c("mu:s(x)", "sigma:s(z)")`, give one curve, with one smoothing parameter, also when their variables
+#'   differ. Names of `gas()` coefficients, single
 #'   numbered coordinates of a matrix such as `correlation[1]`, and quantities held at different values are refused.
 #' @param fixed A named numeric vector (or named list of single finite numbers) holding coefficients on the link scale or
 #'   hyperparameters (parameters of the penalties) on their natural scale, or `NULL`. Parameters of `distrib`

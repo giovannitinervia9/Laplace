@@ -38,6 +38,8 @@ Let \eqn{b} be the row of basis functions at a grid point, \eqn{m} the mean of t
 \eqn{\hat{\beta}} the term's coefficients.
 For a smooth without \code{by} in an equation whose intercept is estimated (not held), the curve value is
 \eqn{(b - m)^\top \hat{\beta}}, so the curve has mean \code{0} over the fit rows and adds up with the displayed intercept.
+For one curve read at two variables (\code{shared} of \code{\link{laplace_model}}), \eqn{m} is the mean over the rows of both
+variables together, so the curve is the same function in both places.
 For every other term, including curves with \code{by} and equations with a held intercept, the value is
 \eqn{b^\top \hat{\beta}}.
 For a curve multiplied by a numeric variable, such as \code{s(x, by = z)}, \code{z} is set to \code{1} when \code{newdata} is \code{NULL};

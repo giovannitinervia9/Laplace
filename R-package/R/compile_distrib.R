@@ -186,8 +186,10 @@ matching_build <- function(file) {
   !inherits(answer, "library_errors") && isTRUE(as.logical(answer$library$matches[1L]))
 }
 
-# The files that compile_distrib() wrote, at the start of the library. Those made for another version of it are left alone.
+# The distribs in files of their own that the package has beside the library, and those that compile_distrib() wrote, at the
+# start of the library. Those made for another version of it are left alone.
 load_compiled_laws <- function() {
-  files <- list.files(distrib_folder(), pattern = paste0("\\", .Platform$dynlib.ext, "$"), full.names = TRUE)
+  folders <- c(file.path(dirname(library_state$path), "distribs"), distrib_folder())
+  files <- list.files(folders, pattern = paste0("\\", .Platform$dynlib.ext, "$"), full.names = TRUE)
   for (file in files) if (matching_build(file)) .Call(C_load_laws, normalizePath(file))
 }

@@ -33,7 +33,8 @@ test_that("a slope that changes at one place", {
   ends <- confint(f)
   expect_equal(ends$upper[ends$parameter == place], b[[place]] + stats::qnorm(0.975) * se, tolerance = 1e-8)
   expect_true(all(ends$state == "found"))
-  expect_error(profile(f, parameter = "mu:t"), "confint()", fixed = TRUE, class = "laplace_error_not_available")
+  ratio <- confint(f, parm = "mu:t", test = lr_test())
+  expect_equal(profile(f, parameter = "mu:t", points = 5)@interval$lower, ratio$lower, tolerance = 1e-5)
   expect_error(laplace(model = one("y", list(mu ~ 1 + seg(t, npsi = 6))), data = d), "it has 6 break-points and at most 5 are possible", fixed = TRUE)
   expect_error(
     laplace(model = one("y", list(mu ~ 1 + seg(t, npsi = 1, subformulas = list(psi ~ 1 + h)))), data = d),

@@ -10,12 +10,9 @@
 
 \item{parm}{A character vector of estimate names as returned by \code{\link{coef.laplace_fit}} or hyperparameter
 names, or \code{NULL}. If \code{NULL} (the default), selects all unpenalized coefficients and estimated hyperparameters (or only
-coefficients integrated out by Laplace's approximation with \code{\link{satterthwaite_df}}, or only break-point
-positions without explanatory variables when \code{test} is not \code{\link{wald_test}} and the model has
-break-points). Estimates that are held, left out, or chosen among candidates are refused.}
+coefficients integrated out by Laplace's approximation with \code{\link{satterthwaite_df}}). Estimates that are held, left out, or chosen among candidates are refused.}
 
-\item{level}{A finite number strictly between \code{0} and \code{1} for the confidence level. The default is \code{0.95}. For
-the likelihood ratio intervals of break-point positions with random effects, only \code{0.95} is accepted.}
+\item{level}{A finite number strictly between \code{0} and \code{1} for the confidence level. The default is \code{0.95}.}
 
 \item{...}{Additional arguments, which are not used. An argument here is an error.}
 
@@ -23,8 +20,9 @@ the likelihood ratio intervals of break-point positions with random effects, onl
 \code{\link{gradient_test}}, or \code{NULL}. If \code{NULL} (the default), uses \code{wald_test()} (and pre-computed likelihood
 ratio intervals for the positions of \code{jump()} and \code{jseg()}, and for positions with random effects and no
 explanatory variables).
-\code{conditional_covariance()} is refused when break-point positions have random effects, and \code{satterthwaite_df()} is
-refused for hyperparameters and coefficients not integrated out by Laplace's approximation.}
+When break-point positions have random effects, \code{conditional_covariance()} gives the same intervals as
+\code{full_covariance()}. \code{satterthwaite_df()} is
+refused in that case, and for hyperparameters and coefficients not integrated out by Laplace's approximation.}
 }
 \value{
 A data frame with columns \code{parameter}, \code{estimate}, \code{piece}, \code{lower}, \code{upper}, and \code{state}. \code{piece} is \code{1}, except
@@ -63,11 +61,14 @@ again.
 For a \code{seg()} the statistic is compared with the \eqn{\chi^2_1} quantile, for a \code{jump()} with the quantile of the
 distribution found by Hansen (2000), 7.352 at \code{level = 0.95}.
 For a \code{jseg()} that distribution is not known: the quantile of a \code{jump()} is used, with a warning.
-\code{\link{score_test}} and \code{\link{gradient_test}} are only for the positions of \code{seg()}.
+\code{\link{score_test}} and \code{\link{gradient_test}} give no interval for such a position in \code{jump()} and \code{jseg()},
+because the likelihood has no derivative there: the state is \code{"no derivative"}.
 The accepted positions can form separate intervals: each is a row of the result, numbered in \code{piece}.
 For a jump, at most 200 positions, evenly chosen among the values of the variable, are tried first, so with more values
 a very short separate interval can be missed.
-The other estimates of these models have only Wald intervals.
+After \code{\link{reml}}, when the positions have random effects, the three tests that refit the model use the likelihood
+of \code{\link{ml}}. They give intervals for the coefficients of the mean, of the changes, and of the positions; the state
+of the other estimates is \code{"only a Wald interval"}.
 With \code{\link{lr_test}}, \code{\link{score_test}}, and \code{\link{gradient_test}}, the model is refitted at several
 values for each interval. With two or more break-points in a model this can take minutes; press Esc to stop it.
 

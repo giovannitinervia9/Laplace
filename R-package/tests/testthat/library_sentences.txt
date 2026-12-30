@@ -103,7 +103,7 @@ the marginal criterion integrates the coefficients of a jump at a place common t
 The marginal criterion of a law with components has no minimum: it falls without end as a component empties, and the fit looks for a minimum with every component in use.
 The information criteria count one number for each place of a break-point common to all the rows. A model with one break-point more is not compared by a likelihood ratio with its usual law.
 gaussian1 with weights the law the effects of a subject are integrated by weighted points, and by points it is not reliable where the standard deviation of a position is small
-option `method` the restricted likelihood takes one break-point of each subject, the law `gaussian1` and no weights: Leave `method` out: the model is then fitted by maximum likelihood
+option `method` the restricted likelihood takes one term with one or two break-points of each subject, the law `gaussian1` and no weights: Leave `method` out: the model is then fitted by maximum likelihood
 The integral over the effects of a subject is computed by weighted points, and the fit can take minutes: the faster route is for one term with one or two break-points and the law `gaussian1` without weights.
 the law is not on the marginal criterion in this version: Use `method = penalized_likelihood`, with every hyperparameter held
 selection with a break-point term no choice among candidate values is made in this version

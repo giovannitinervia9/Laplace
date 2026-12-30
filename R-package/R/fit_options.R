@@ -319,12 +319,11 @@ auto_info <- function() {
 #' CPU execution device
 #'
 #' Builds a CPU device specification that is passed to `device` of \code{\link{laplace}} and \code{\link{check_model}}.
-#' The first fit of an R session fixes the number of threads. A later fit that asks for another number goes on with that
-#' of the first one, and a warning says so: restart R to change it. The estimates do not depend on the number of threads.
+#' Each fit may ask for its own number of threads. The estimates do not depend on it.
 #'
-#' @param threads An integer of at least `1` for the number of CPU threads, or `NULL`. If `NULL`,
-#'   `getOption("laplace.threads")` is used when set, and otherwise the session's active thread count (or the default
-#'   chosen on the first fit).
+#' @param threads An integer between `1` and `512` for the number of CPU threads, or `NULL`. If `NULL`,
+#'   `getOption("laplace.threads")` is used when set, and otherwise the number of the last fit of the session; the first
+#'   fit then takes that of the environment variable `KOKKOS_NUM_THREADS`, or all the threads of the computer.
 #'
 #' @return A `laplace_device` object.
 #' @seealso \code{\link{gpu_device}}, \code{\link{laplace}}, \code{\link{check_model}}, \code{\link{laplace_control}}
@@ -354,7 +353,7 @@ gpu_device <- function(threads = NULL) {
 }
 
 check_threads <- function(threads, where, argument = "threads") {
-  if (!is.null(threads)) check_number(threads, argument, where, lower = 1, whole = TRUE)
+  if (!is.null(threads)) check_number(threads, argument, where, lower = 1, upper = 512, whole = TRUE)
 }
 
 #' Control options for fitting

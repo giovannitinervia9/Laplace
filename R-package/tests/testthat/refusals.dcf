@@ -1816,7 +1816,7 @@ Words: `nfold` @@ `nfolds`
 
 Call: cpu_device(threads = 0)
 Class: invalid_value
-Words: `threads` @@ at least 1
+Words: `threads` @@ between 1 and 512
 
 Call: laplace_control(inner_tol = 1e-8)
 Class: unknown_argument

@@ -7,17 +7,16 @@
 cpu_device(threads = NULL)
 }
 \arguments{
-\item{threads}{An integer of at least \code{1} for the number of CPU threads, or \code{NULL}. If \code{NULL},
-\code{getOption("laplace.threads")} is used when set, and otherwise the session's active thread count (or the default
-chosen on the first fit).}
+\item{threads}{An integer between \code{1} and \code{512} for the number of CPU threads, or \code{NULL}. If \code{NULL},
+\code{getOption("laplace.threads")} is used when set, and otherwise the number of the last fit of the session; the first
+fit then takes that of the environment variable \code{KOKKOS_NUM_THREADS}, or all the threads of the computer.}
 }
 \value{
 A \code{laplace_device} object.
 }
 \description{
 Builds a CPU device specification that is passed to \code{device} of \code{\link{laplace}} and \code{\link{check_model}}.
-The first fit of an R session fixes the number of threads. A later fit that asks for another number goes on with that
-of the first one, and a warning says so: restart R to change it. The estimates do not depend on the number of threads.
+Each fit may ask for its own number of threads. The estimates do not depend on it.
 }
 \examples{
 cpu_device(threads = 4)

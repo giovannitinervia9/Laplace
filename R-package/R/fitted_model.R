@@ -348,7 +348,8 @@ names_of_model <- function(sentence, f, where) {
   name <- paste0(ifelse(nzchar(hyper$part), paste0(hyper$part, ", "), ""), hyper$name)
   for (i in order(-nchar(name))) {
     for (said in c(sprintf("equation of `%s`, term `%s`, `%s`", hyper$equation[i], hyper$term[i], name[i]),
-                   sprintf("`%s, %s, %s`", hyper$equation[i], hyper$term[i], name[i]))) {
+                   sprintf("`%s, %s, %s`", hyper$equation[i], hyper$term[i], name[i]),
+                   if (!nzchar(hyper$equation[i])) sprintf("`%s`, `%s`", hyper$term[i], name[i]))) {
       sentence <- gsub(said, paste0("`", path[i], "`"), sentence, fixed = TRUE)
     }
   }

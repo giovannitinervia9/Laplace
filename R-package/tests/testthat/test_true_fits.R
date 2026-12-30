@@ -398,13 +398,23 @@ test_that("a model with a break-point", {
   expect_equal(wald$lower, c(s@coefficients$lower, s@hyperparameters$lower), tolerance = 1e-10)
   expect_equal(wald$upper, c(s@coefficients$upper, s@hyperparameters$upper), tolerance = 1e-10)
   expect_equal(i[-3L, ], wald[-3L, ])
-  expect_equal(confint(f, test = lr_test()), i[3L, ], ignore_attr = "row.names")
+  by_ratio <- confint(f, test = lr_test())
+  expect_equal(by_ratio[3L, ], i[3L, ])
+  expect_true(all(by_ratio$lower < i$estimate & by_ratio$upper > i$estimate, na.rm = TRUE))
   for (end in c(i$lower[3L], i$upper[3L])) {
     held <- laplace(model = update(m, fixed = c("mu:seg(t):psi[1]:(Intercept)" = end)), data = e)
     expect_equal(2 * as.numeric(logLik(f) - logLik(held)), stats::qchisq(0.95, 1), tolerance = 1e-3)
   }
-  expect_error(confint(f, level = 0.9), "only for `level = 0.95`", fixed = TRUE, class = "laplace_error_not_available")
-  expect_error(confint(f, test = wald_test(covariance = conditional_covariance())), "only `full_covariance()`", fixed = TRUE)
+  narrow <- confint(f, level = 0.9)[3L, ]
+  held <- laplace(model = update(m, fixed = c("mu:seg(t):psi[1]:(Intercept)" = narrow$upper)), data = e)
+  expect_equal(2 * as.numeric(logLik(f) - logLik(held)), stats::qchisq(0.9, 1), tolerance = 1e-3)
+  expect_equal(confint(f, test = wald_test(covariance = conditional_covariance())), wald)
+  expect_error(confint(f, test = wald_test(df = satterthwaite_df())), "is not available for a model whose break-points", fixed = TRUE)
+  expect_error(profile(f, parameter = names(b)[1L]), "`confint()` gives the intervals", fixed = TRUE)
+  restricted <- laplace(model = m, data = e, outer_criterion = reml())
+  score <- confint(restricted, test = score_test())
+  expect_identical(score$state[score$parameter == "sigma:(Intercept)"], "only a Wald interval")
+  expect_true(all(is.finite(score$lower[1:2])))
   f <- laplace(model = model(mu ~ 1 + seg(`my t`, subformulas = list(psi[1] ~ 1 + random(1 | id)))), data = e)
   expect_true("mu:`my t`" %in% names(coef(f)))
 })
@@ -559,7 +569,7 @@ test_that("a distrib that cannot be used says so without the words of the librar
   expect_identical(conditionMessage(e), paste0(
     "`laplace()`: `gamma1_distrib()` cannot be used with `box_cox_response()` in this version of the package.\n",
     "  The response must be above 0, but its transform can be negative, and this distrib has no negative values. Here you can use `gaussian1_distrib()`. ",
-    "`available_distribs()` lists what each distrib can be used for, and `load_distribs()` adds the distribs of a file."
+    "`available_distribs()` lists what each distrib can be used for."
   ))
   # with a smooth and an effect of the groups, the exponent of exp of a Gaussian is near 0
   set.seed(1)
@@ -636,4 +646,49 @@ test_that("summary() gives the correlations of three effects two by two", {
   expect_equal(shown$V3[1:2], h$se[1:2] * (1 - r[1:2]^2), tolerance = 1e-3)
   expect_equal(shown$V4[1:2], tanh(h$estimate - qnorm(0.95) * h$se)[1:2], tolerance = 1e-3)
   expect_equal(shown$V5[1:2], tanh(h$estimate + qnorm(0.95) * h$se)[1:2], tolerance = 1e-3)
+})
+
+test_that("one curve read at two variables has one smoothing parameter and a table for each variable", {
+  skip_without_library()
+  set.seed(1)
+  d <- data.frame(x = runif(200), z = runif(200))
+  d$y <- sin(6 * d$x) + rnorm(200, 0, exp(-1 + 0.5 * sin(6 * d$z)))
+  m <- laplace_model(
+    response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + s(x), sigma ~ 1 + s(z)),
+    shared = list(c("mu:s(x)", "sigma:s(z)"))
+  )
+  f <- laplace(model = m, data = d)
+  expect_identical(nrow(summary(f)@hyperparameters), 1L)
+  at <- c(0.2, 0.7)
+  first <- term_curve(f, term = "mu:s(x)", newdata = data.frame(x = at))
+  second <- term_curve(f, term = "sigma:s(z)", newdata = data.frame(z = at))
+  expect_equal(first$estimate, second$estimate)
+  p <- predict(f, newdata = data.frame(x = at, z = at), what = parameter_values())
+  expect_equal(diff(log(p$sigma)), diff(second$estimate))
+  expect_equal(diff(p$mu), diff(first$estimate))
+})
+
+test_that("the effects of a group can have a multivariate Student t distribution", {
+  skip_without_library()
+  set.seed(2)
+  g <- rep(1:30, each = 6)
+  b <- matrix(rnorm(60), 30) / sqrt(rchisq(30, 5) / 5)
+  d <- data.frame(id = factor(g), x = rep(0:5 / 5, 30))
+  d$y <- 1 + 2 * d$x + b[g, 1] + b[g, 2] * d$x + rnorm(180, 0, 0.3)
+  of <- function(...) {
+    laplace_model(
+      response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x + random(1 + x | id, block = "u")),
+      blocks = joint_random(block = "u", ...)
+    )
+  }
+  t <- laplace(model = of(distrib = mvstudent_t1_distrib()), data = d)
+  expect_true("nu" %in% sub("^.*:", "", confint(t)$parameter))
+  almost <- laplace(model = of(distrib = mvstudent_t1_distrib(), hyper = c(nu = 1e8)), data = d)
+  gaussian <- laplace(model = of(distrib = mvgaussian1_distrib()), data = d)
+  expect_equal(as.numeric(logLik(almost)), as.numeric(logLik(gaussian)), tolerance = 1e-6)
+  expect_equal(coef(almost), coef(gaussian), tolerance = 1e-5)
+  # with Gaussian effects nu goes to infinity, and the fit says which estimate it is
+  d$y <- 1 + 2 * d$x + rnorm(30)[g] + rnorm(180, 0, 0.3) + stats::qnorm((1:30 - 0.5) / 30)[g] * d$x
+  end <- convergence(laplace(model = of(distrib = mvstudent_t1_distrib()), data = d))
+  if (end@state == "boundary") expect_match(end@reason, "`u:nu`", fixed = TRUE)
 })

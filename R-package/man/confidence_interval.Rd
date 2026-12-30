@@ -17,7 +17,7 @@ A \code{laplace_interval} specification.
 }
 \description{
 Builds a Wald confidence interval specification for \code{interval} of \code{\link{predict.laplace_fit}}.
-This is not a prediction interval for a new observation.
+For the interval of a new response, use \code{\link{prediction_interval}}.
 }
 \details{
 For a quantity with link \eqn{g}, the interval is

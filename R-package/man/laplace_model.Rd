@@ -42,7 +42,9 @@ entry.}
 
 \item{shared}{A list of character vectors naming quantities from \code{\link{coefficient_names}} that are constrained
 to be equal, or \code{NULL}. A name without a parameter index applies to all copies of that parameter. Each vector needs
-at least two names of the same kind, and a name can be in one vector only. Names of \code{gas()} coefficients, single
+at least two names of the same kind, and a name can be in one vector only. The names of two \code{s()}
+terms, such as \code{c("mu:s(x)", "sigma:s(z)")}, give one curve, with one smoothing parameter, also when their variables
+differ. Names of \code{gas()} coefficients, single
 numbered coordinates of a matrix such as \code{correlation[1]}, and quantities held at different values are refused.}
 
 \item{fixed}{A named numeric vector (or named list of single finite numbers) holding coefficients on the link scale or

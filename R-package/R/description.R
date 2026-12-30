@@ -85,8 +85,10 @@ collect_references <- function(book) {
   book$first <- character(0)   # coefficients and hyperparameters that others are equal to
   book$columns <- list()       # by the name of a coefficient in `first`, the columns that share it
   book$by_label <- character(0) # those of `first` that are one level of a factor, or are shared with one
+  book$at_variables <- character(0) # curves read at more than one variable, by the name of their first place
+  book$at_first <- list()      # and their description there
   whole <- of_equations <- character(0)
-  gas <- list()
+  gas <- same_terms <- list()
   root <- NULL
   walk_model(
     m,
@@ -104,12 +106,14 @@ collect_references <- function(book) {
       eq
     },
     on_term = function(tm, paths) {
-      book$read <- c(book$read, tm@values$same_as)
+      first <- tm@values$same_as
       curve <- if (tm@kind %in% c("s", "te")) tm@values$variables
-      if (!is.null(tm@values$same_as) && !identical(book$curves[[tm@values$same_as]], curve)) {
-        no_description(
-          paste0("one curve at two variables, `", tm@values$same_as, "` and `", paths[1L], "`,"), "`shared`"
-        )
+      if (!is.null(first)) {
+        same_terms[[paths[1L]]] <<- first
+        if (!identical(book$curves[[first]], curve)) {
+          if (tm@kind == "te") no_description(paste0("one curve at two sets of variables, `", first, "` and `", paths[1L], "`,"), "`shared`")
+          book$at_variables <- c(book$at_variables, first)
+        }
       }
       book$curves[[paths[1L]]] <- curve
       book$first <- c(book$first, unlist(tm@values$equal))
@@ -126,6 +130,8 @@ collect_references <- function(book) {
       b
     }
   )
+  # one curve read at several variables stays a term of each equation; one with the same variable everywhere is a value
+  book$read <- c(book$read, setdiff(unlist(same_terms), book$at_variables))
   # the column of the first coefficient of each group
   walk_model(
     m,
@@ -436,14 +442,25 @@ describe_terms <- function(eq, columns, terms, path, root, book) {
   })
   rest <- lapply(terms, function(tm) {
     own <- full(tm@label)
-    if (!is.null(tm@values$same_as)) {
-      return(list(value_term(tm@values$same_as)))
+    first <- tm@values$same_as
+    if (!is.null(first)) {
+      if (!(first %in% book$at_variables)) return(list(value_term(first)))
+      again <- book$at_first[[first]]
+      again$column <- tm@values$variables
+      again$identifier <- tm@label
+      book$terms[[term_key(equation_in_library(path, book), tm@label)]] <- own
+      book$smooths[[own]] <- utils::modifyList(book$smooths[[first]], list(variables = tm@values$variables))
+      return(list(again))
     }
     book$holders[[own]] <- if (own %in% book$read) own else equation_in_library(path, book)
     described <- describe_term(tm, own, root, book)
     if (!(tm@kind %in% c("offset", "reference")) && described[[1L]]$kind != "block_coordinate") {
       described[[1L]]$identifier <- tm@label
       book$terms[[term_key(book$holders[[own]], tm@label)]] <- own
+    }
+    if (own %in% book$at_variables) {
+      described[[1L]]$shared_curve <- own
+      book$at_first[[own]] <- described[[1L]]
     }
     if (!(own %in% book$read)) {
       return(described)

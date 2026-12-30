@@ -771,7 +771,7 @@ correlation_values <- function() {
 #' Confidence interval for predicted quantities
 #'
 #' Builds a Wald confidence interval specification for `interval` of \code{\link{predict.laplace_fit}}.
-#' This is not a prediction interval for a new observation.
+#' For the interval of a new response, use \code{\link{prediction_interval}}.
 #'
 #' For a quantity with link \eqn{g}, the interval is
 #' \deqn{g^{-1}\bigl(\hat{\eta} \pm z_{(1 + \mathrm{level})/2}\,\mathrm{se}(\hat{\eta})\bigr),}
@@ -856,14 +856,15 @@ confidence_interval <- function(level = 0.95, covariance = full_covariance()) {
 #'   The default is `parameter_values()`.
 #' @param effects An object from \code{\link{estimated_effects}}, \code{\link{zero_effects}}, or
 #'   \code{\link{averaged_effects}}. The default is `estimated_effects()`.
-#' @param interval An object from \code{\link{confidence_interval}}, or `NULL`. If `NULL` (the default), omits standard
-#'   errors and interval endpoints. With
+#' @param interval An object from \code{\link{confidence_interval}} or \code{\link{prediction_interval}}, a list with one
+#'   of each, or `NULL`. If `NULL` (the default), omits standard errors and intervals. With
 #'   \code{\link{averaged_effects}}, the variance, the standard deviation, and the quantiles have no confidence interval,
 #'   and asking for one is an error.
 #'
 #' @return A data frame with one row per input row and one column per requested quantity, such as `mu`, `link(mu)` on the
 #'   equation scale, `probability[mild]` for a category, `correlation(a, b)`, `mean`, `variance`, or `quantile(0.95)`.
-#'   When `interval` is given, each column is followed by its standard error and interval endpoints (`mu.se`,
+#'   With \code{\link{prediction_interval}}, the last columns are `response.lower` and `response.upper`.
+#'   With \code{\link{confidence_interval}}, each column is followed by its standard error and interval endpoints (`mu.se`,
 #'   `mu.lower`, `mu.upper`). With \code{\link{averaged_effects}}, a quantity whose average is computed by simulation is
 #'   followed by its Monte Carlo standard error (`mu.simulation_error`, `quantile(0.95).simulation_error`).
 #' @references
@@ -898,7 +899,9 @@ S7::method(predict, fit_class) <- function(object, newdata = NULL, ..., what = p
   refuse_dots("predict()", ...)
   what <- check_what(what, where)
   check_object(effects, effects_class, "effects", where, "zero_effects()")
-  if (!is.null(interval)) check_object(interval, interval_class, "interval", where, "confidence_interval()")
+  intervals <- check_intervals(interval, effects, object, where)
+  interval <- intervals$confidence_interval
+  new_response <- intervals$prediction_interval
   estimated <- effects@name == "estimated_effects"
   if (effects@name == "simulated_effects") {
     stop_laplace(
@@ -912,7 +915,7 @@ S7::method(predict, fit_class) <- function(object, newdata = NULL, ..., what = p
       "Leave out `interval`, or ask for the mean and the parameters alone.", where, "interval"
     )
   }
-  if (is.null(newdata) && estimated && is.null(interval)) {
+  if (is.null(newdata) && estimated && length(intervals) == 0L) {
     return(fitted_rows(object, what, where))
   }
   asked <- rows_to_predict(object, newdata, where, any_group = !estimated)
@@ -924,7 +927,7 @@ S7::method(predict, fit_class) <- function(object, newdata = NULL, ..., what = p
     by_draws <- do.call(c, lapply(what[drawn], function(w) averaged_columns(object, made, w, where)))
   }
   table <- ask_fit(
-    object, "prediction", quantities = library_quantities(what, interval, averaged = effects@name == "averaged_effects"),
+    object, "prediction", quantities = c(library_quantities(what, interval, averaged = effects@name == "averaged_effects"), predictive_quantiles(new_response)),
     effects = switch(effects@name, estimated_effects = "conditional", zero_effects = "at_zero", averaged_effects = "averaged_over_law"),
     new_levels = if (!estimated || effects@values$new_levels) "at_zero" else "refuse",
     standard_errors = if (!is.null(interval)) TRUE,
@@ -932,6 +935,7 @@ S7::method(predict, fit_class) <- function(object, newdata = NULL, ..., what = p
     data = made, where = where
   )$prediction
   out <- parameter_columns(c(table, by_draws), what, object, where, interval, averaged = effects@name == "averaged_effects")
+  if (!is.null(new_response)) out <- cbind(out, prediction_columns(table, where))
   out <- left_out_rows(out, made$undetermined, object, where)
   if (is.character(asked$row_names)) rownames(out) <- asked$row_names
   out
@@ -939,7 +943,7 @@ S7::method(predict, fit_class) <- function(object, newdata = NULL, ..., what = p
 
 # `NA` where a row needs a coefficient that the fit left out: the parameter that reads it, and all that is of the response.
 left_out_rows <- function(out, undetermined, object, where) {
-  of_response <- grepl("^(mean|variance|standard_deviation|quantile|sim_[0-9]+)\\b", names(out))
+  of_response <- grepl("^(mean|variance|standard_deviation|quantile|response|sim_[0-9]+)\\b", names(out))
   for (path in names(undetermined)) {
     rows <- undetermined[[path]]
     if (any(rows)) {
@@ -1118,6 +1122,7 @@ parameter_columns <- function(table, what, f, where, interval = NULL, averaged =
     part[[paste0(nm, ".simulation_error")]] <- table[[paste0(column, ".simulation_error")]]
     part
   })
+  # the reason can be that of a prediction interval, which says so itself
   errors <- unlist(lapply(parts, function(part) part[endsWith(names(part), ".se")]), recursive = FALSE)
   lost <- nzchar(table$no_error_because) & Reduce(`|`, lapply(errors, is.na), FALSE)
   why <- unique(table$no_error_because[lost])

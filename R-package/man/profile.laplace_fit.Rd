@@ -5,8 +5,7 @@
 \title{Profile log-likelihood along one estimate}
 \arguments{
 \item{fitted}{A model fitted by \code{\link{laplace}}. A fit that did not converge, a fit made with
-\code{laplace_control(keep_data = FALSE)}, a model without random effects or smooth terms, and a model with break-points
-are refused.}
+\code{laplace_control(keep_data = FALSE)}, and a model whose break-points have random effects are refused.}
 
 \item{...}{Additional arguments, which are not used. An argument here is an error.}
 
@@ -39,10 +38,11 @@ The likelihood ratio confidence interval contains the values \eqn{t} with
 \eqn{2\{V_p(t) - V(\hat{u})\} \le \chi^2_{1,\,\mathrm{level}}}, with endpoints located on the signed-root scale
 (Venzon and Moolgavkar, 1988).
 
-The profile exists for models fitted by maximizing the Laplace marginal likelihood (excluding models without random
-effects or smooth terms and models with break-points).
-It can be computed for estimated hyperparameters (smoothing parameters, standard deviations of random effects, and other
-penalty parameters) and for unpenalized coefficients under \code{\link{ml}}.
+The profile can be computed for estimated hyperparameters (smoothing parameters, standard deviations of random effects,
+and other penalty parameters) and for unpenalized coefficients. In a model with random effects or smooth terms, the
+coefficients need a fit by \code{\link{ml}}.
+In a model with break-points that are common to all rows, the positions are estimated again at every value; the
+positions themselves have no profile, and \code{\link{confint.laplace_fit}} gives their intervals.
 When the profile log-likelihood is not quadratic, the Wald confidence interval can differ from the likelihood ratio
 interval.
 Press the Esc key to stop the computation.

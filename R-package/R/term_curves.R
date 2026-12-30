@@ -8,6 +8,8 @@
 #' \eqn{\hat{\beta}} the term's coefficients.
 #' For a smooth without `by` in an equation whose intercept is estimated (not held), the curve value is
 #' \eqn{(b - m)^\top \hat{\beta}}, so the curve has mean `0` over the fit rows and adds up with the displayed intercept.
+#' For one curve read at two variables (`shared` of \code{\link{laplace_model}}), \eqn{m} is the mean over the rows of both
+#' variables together, so the curve is the same function in both places.
 #' For every other term, including curves with `by` and equations with a held intercept, the value is
 #' \eqn{b^\top \hat{\beta}}.
 #' For a curve multiplied by a numeric variable, such as `s(x, by = z)`, `z` is set to `1` when `newdata` is `NULL`;

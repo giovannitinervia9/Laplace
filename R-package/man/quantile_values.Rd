@@ -19,7 +19,7 @@ Requests quantiles of the response in \code{what} of \code{\link{predict.laplace
 \details{
 The quantile at probability \eqn{p} is the smallest value \eqn{q} such that \eqn{P(Y \le q) \ge p}, where \eqn{Y} is the
 response of the row. The quantiles are evaluated at the parameter estimates, so the interval between two quantiles does
-not include the uncertainty of the estimates.
+not include the uncertainty of the estimates; \code{\link{prediction_interval}} includes it.
 }
 \examples{
 quantile_values(probabilities = c(0.1, 0.9))

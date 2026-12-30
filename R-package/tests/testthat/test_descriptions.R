@@ -58,9 +58,9 @@ test_that("every model of the tests has a description, or an error that says wha
       expect_true(jsonlite::validate(text))
     }
   }
-  # an equation for a diagonal precision, where the library has its square root; one
-  # curve at two variables; the smoothing parameter of one level
-  expect_identical(refused, c("A_levels_of_a_factor", "C_diagonal_precision", "D_levels", "D_whole_terms"))
+  # an equation for a diagonal precision, where the library has its square root; the
+  # smoothing parameter of one level
+  expect_identical(refused, c("A_levels_of_a_factor", "C_diagonal_precision", "D_levels"))
 })
 
 test_that("numbers come back from the text with all their digits", {

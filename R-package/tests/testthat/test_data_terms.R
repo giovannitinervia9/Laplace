@@ -338,12 +338,16 @@ test_that("series, times and starts of `gas()`, and the columns of a mixture and
   expect_identical(described(r)$parameters$mu$terms[[2L]]$columns, list("id (2)"))
 })
 
-test_that("one curve cannot be read at two variables yet", {
+test_that("one curve read at two variables is a term of both equations, with one name", {
   m <- laplace_model(
     response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + s(x), sigma ~ 1 + s(z)),
     shared = list(c("mu:s(x)", "sigma:s(z)"))
   )
-  refused(description_text(m), "not_available", c("s(x)", "s(z)"))
+  p <- jsonlite::fromJSON(description_text(m), simplifyVector = FALSE)$parameters
+  terms <- list(p$mu$terms[[2L]], p$sigma$terms[[2L]])
+  expect_identical(vapply(terms, function(t) t$shared_curve, ""), rep("mu:s(x)", 2L))
+  expect_identical(vapply(terms, function(t) t$column, ""), c("x", "z"))
+  expect_identical(terms[[1L]]$basis, terms[[2L]]$basis)
 })
 
 # Every model of the tests with simulated data: the description and the table name the same columns.
