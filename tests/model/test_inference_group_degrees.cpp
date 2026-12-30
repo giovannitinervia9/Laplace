@@ -1,5 +1,6 @@
 // The degrees of freedom, the standard errors and the certificate of a fit with a penalty on the norm of groups of
 // coefficients, against tools/reference/model_group_degrees.py, the lasso and a closed form.
+#include "effect_correlation_data.hpp"
 #include "fit_common.hpp"
 
 #include <laplace/model/block_laws.hpp>
@@ -198,4 +199,79 @@ TEST_CASE("inference: the shapes of a penalty on a norm") {
   for (const double e : below.coefficient_table().numbers("standard_error")) CHECK(std::isnan(e));
   if (below.certificate().state == lm::certificate_state::converged)
     CHECK(below.certificate().reason.find("there are no standard errors") != std::string::npos);
+}
+
+namespace {
+
+void check_by_column_sums(const lm::fitted_model& f) {
+  const lm::result_table by_term = f.degrees_of_freedom_table();
+  const lm::result_table by_col = f.degrees_of_freedom_by_column();
+  std::map<std::pair<std::string, std::string>, std::vector<std::size_t>> rows_of;
+  for (std::size_t i = 0; i < by_col.row_count(); ++i)
+    rows_of[{by_col.text("equation")[i], by_col.text("term")[i]}].push_back(i);
+  for (const auto& [key, rows] : rows_of) {
+    const std::size_t target = row_of(by_term, {{"equation", key.first}, {"term", key.second}});
+    for (const char* col : {"coefficients", "degrees_of_freedom", "corrected_degrees_of_freedom"}) {
+      double sum = 0.0;
+      for (const std::size_t r : rows) sum += by_col.numbers(col)[r];
+      check_close(key.second + ", " + col, sum, by_term.numbers(col)[target], 1e-13);
+    }
+  }
+}
+
+}  // namespace
+
+TEST_CASE("inference: degrees of freedom by column for random terms") {
+  const after_fit_test::two_col_data d;
+  numbers y = d.y;
+  std::vector<int> h;
+  h.reserve(y.size());
+  for (std::size_t i = 0; i < y.size(); ++i) {
+    const int level = static_cast<int>(i % 5);
+    h.push_back(level);
+    y[i] += 0.5 * (static_cast<double>(level) - 2.0);
+  }
+  lm::data_table t;
+  t.add_column("y", y);
+  t.add_column("x", d.x);
+  t.add_factor("g", d.g, d.names);
+  t.add_factor("h", h, {"h0", "h1", "h2", "h3", "h4"});
+  lm::model_description m;
+  m.response("y", lm::named_distrib("gaussian1"));
+  m.parameter("mu") = lm::intercept_term() + lm::linear_term("x") + lm::random_term("g", {"1", "x"}) + lm::random_term("h");
+  const lm::fitted_model f = lm::fit(m, t);
+  REQUIRE((f.certificate().state == lm::certificate_state::converged || f.certificate().state == lm::certificate_state::boundary));
+  const lm::result_table by_col = f.degrees_of_freedom_by_column();
+  REQUIRE(by_col.row_count() == 3);
+  CHECK(by_col.text("grouping") == labels{"g", "g", "h"});
+  CHECK(by_col.text("equation") == labels{"mu", "mu", "mu"});
+  CHECK(by_col.text("column") == labels{"1", "x", "1"});
+  CHECK(by_col.numbers("coefficients") == numbers{30.0, 30.0, 5.0});
+  check_by_column_sums(f);
+}
+
+TEST_CASE("inference: degrees of freedom by column for a joint block across equations") {
+  const after_fit_test::two_col_data d;
+  lm::model_description m;
+  m.response("y", lm::named_distrib("gaussian1"));
+  auto u = m.effects("u", {.by = "g", .size = 2});
+  m.parameter("mu") = lm::intercept_term() + lm::linear_term("x") + u[1];
+  m.parameter("sigma") = lm::intercept_term() + u[2];
+  const lm::fitted_model f = lm::fit(m, d.table);
+  REQUIRE((f.certificate().state == lm::certificate_state::converged || f.certificate().state == lm::certificate_state::boundary));
+  const lm::result_table by_col = f.degrees_of_freedom_by_column();
+  REQUIRE(by_col.row_count() == 2);
+  CHECK(by_col.text("grouping") == labels{"g", "g"});
+  CHECK(by_col.text("equation") == labels{"", ""});
+  CHECK(by_col.text("term") == labels{"u", "u"});
+  CHECK(by_col.text("column") == labels{"1", "2"});
+  CHECK(by_col.numbers("coefficients") == numbers{30.0, 30.0});
+  check_by_column_sums(f);
+}
+
+TEST_CASE("inference: degrees of freedom by column has no rows without groupings") {
+  const references r = read_references();
+  const lm::fitted_model f = fit_groups(r.y.at("gaussian"), r.x, unit_gaussian(), norm_penalty(3.0), three_groups);
+  REQUIRE(f.certificate().state == lm::certificate_state::converged);
+  CHECK(f.degrees_of_freedom_by_column().row_count() == 0);
 }

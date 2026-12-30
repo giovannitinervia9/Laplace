@@ -1,5 +1,6 @@
 // The effects of the levels of the groupings of a fitted model, one row for each level and column.
 #include "../fitted_model_data.hpp"
+#include "../shared_rules.hpp"
 
 #include <cstddef>
 #include <optional>
@@ -23,7 +24,6 @@ result_table fitted_model::effect_table(std::optional<covariance_kind> kind) con
   for (const lowered_grouping& g : f.lowered.groupings) {
     if (g.read_from >= 0) continue;
     for (std::size_t l = 0; l < g.levels.size(); ++l) {
-      const std::string prefix = g.factor + "[" + g.levels[l] + "]";
       for (int p = 0; p < g.width; ++p) {
         const auto j = static_cast<std::size_t>(g.first_coordinate + static_cast<int>(l) * g.width + p);
         const lowered_coordinate& c = f.lowered.coordinates[j];
@@ -31,7 +31,7 @@ result_table fitted_model::effect_table(std::optional<covariance_kind> kind) con
         level.push_back(g.levels[l]);
         equation.push_back(c.equation);
         term.push_back(c.term);
-        column.push_back(c.label.size() > prefix.size() + 2 ? c.label.substr(prefix.size() + 2) : "1");
+        column.push_back(detail_shared::effect_column(g, l, c));
         estimate.push_back(est[j]);
         standard_error.push_back(err[j]);
         covariance.push_back(used[j]);

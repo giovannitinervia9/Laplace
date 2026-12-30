@@ -42,6 +42,13 @@ inline std::vector<std::string> coefficient_labels(const coefficient_block& b) {
   return labels;
 }
 
+// The name of the column of an effect of a grouping, from its coordinate label.
+template <class Grouping, class Coordinate>
+inline std::string effect_column(const Grouping& g, std::size_t level, const Coordinate& c) {
+  const std::string prefix = g.factor + "[" + g.levels[level] + "]";
+  return c.label.size() > prefix.size() + 2 ? c.label.substr(prefix.size() + 2) : "1";
+}
+
 // A basis with everything that its description leaves open.
 struct chosen_basis {
   smooth_basis basis = smooth_basis::bspline;

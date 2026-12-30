@@ -27,6 +27,7 @@ TEST_CASE("inference: a linear regression has one degree of freedom for each coe
   const lm::result_table t = f.degrees_of_freedom_table();
   CHECK(t.text("term").back() == "total");
   CHECK(t.numbers("coefficients").back() == 4.0);
+  CHECK(f.degrees_of_freedom_by_column().row_count() == 0);
   // sigma counts I W, with information 2 (n - p) and variance 1 / (2 (n - p)): the uncertainty of sigma adds nothing else
   check_close("degrees of freedom", degrees(f, "", "total"), 4.0, 1e-6);
   check_close("corrected degrees of freedom", degrees(f, "", "total", "corrected_degrees_of_freedom"), 4.0, 1e-6);
@@ -90,6 +91,14 @@ TEST_CASE("inference: the effects of a balanced grouping count by their shrinkag
   CHECK(corrected > mean);
   CHECK(criterion(f, "marginal_aic", "degrees_of_freedom") == 3.0);  // two standard deviations and the constant
   CHECK(criterion(f, "conditional_aic_corrected") > criterion(f, "conditional_aic"));
+  const lm::result_table by_col = f.degrees_of_freedom_by_column();
+  REQUIRE(by_col.row_count() == 1);
+  CHECK(by_col.text("grouping")[0] == "g");
+  CHECK(by_col.text("equation")[0] == "mu");
+  CHECK(by_col.text("column")[0] == "1");
+  const std::size_t term_row = row_of(k, {{"equation", "mu"}, {"term", by_col.text("term")[0]}});
+  for (const char* col : {"coefficients", "degrees_of_freedom", "corrected_degrees_of_freedom"})
+    check_close(std::string("by_column ") + col, by_col.numbers(col)[0], k.numbers(col)[term_row], 1e-13);
 }
 
 TEST_CASE("inference: a lasso counts the coefficients that are not at their kink") {

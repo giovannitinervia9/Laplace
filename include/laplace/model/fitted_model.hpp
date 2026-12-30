@@ -533,6 +533,15 @@ class fitted_model {
   /// method `score`, for coefficients with a Gaussian law, is that of \ref model_fit "the page of the fit"; it makes no new fit.
   /// \throw laplace::model::model_error If the fit has not converged (code `not_applicable`).
   result_table term_test_table() const;
+  /// \brief The effective degrees of freedom of the effects of the groupings, by column.
+  ///
+  /// Columns: `grouping`, `equation`, `term`, `column`, as in effect_table(), and `coefficients`, `degrees_of_freedom` and
+  /// `corrected_degrees_of_freedom`, as in degrees_of_freedom_table(): one row for each column of each term or block with a
+  /// grouping, summed over its levels, so that the rows of a term add up to its row in degrees_of_freedom_table(). One column
+  /// alone can count more than its coefficients, or less than zero, when the columns are correlated. Smooths and
+  /// coefficients without a grouping have no rows here, and a model without groupings gives a table without rows.
+  /// \throw laplace::model::model_error With break-points of each subject (code `not_applicable`).
+  result_table degrees_of_freedom_by_column() const;
   /// \brief The information criteria, one row each.
   ///
   /// Columns: `criterion`, `log_likelihood`, `degrees_of_freedom` and `value`. `conditional_aic` and `conditional_bic`

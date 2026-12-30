@@ -80,6 +80,12 @@ double marginal_count(const fitted_model_data& d) {
 
 double total(const numbers& v) { return std::accumulate(v.begin(), v.end(), 0.0); }
 
+void refuse_subject_break_points(const fitted_model_data& d) {
+  refuse_break_points(d, "the table of the degrees of freedom",
+                      "The effect of a subject on a position does not enter the predictor in a linear way, so it has no effective number of "
+                      "coefficients: the information criteria count the numbers that the fit estimated");
+}
+
 }  // namespace
 
 // The places of break-points common to all the rows count one each. That of a slope is a coefficient, unless the last fit held
@@ -105,9 +111,7 @@ std::vector<double> detail_fit::coefficient_curvature::degrees_of_freedom(const 
 
 result_table fitted_model::degrees_of_freedom_table() const {
   const fitted_model_data& d = *data_;
-  refuse_break_points(d, "the table of the degrees of freedom",
-                      "The effect of a subject on a position does not enter the predictor in a linear way, so it has no effective number of "
-                      "coefficients: the information criteria count the numbers that the fit estimated");
+  refuse_subject_break_points(d);
   const coefficient_counts k = counts_of(d);
   std::map<std::pair<std::string, std::string>, std::size_t> place;
   std::vector<std::string> equation, term;
@@ -138,6 +142,46 @@ result_table fitted_model::degrees_of_freedom_table() const {
   coefficients.back() = all, given_u.back() = total(k.given_u) + places, corrected.back() = total(k.corrected) + places;
   return result_table({{"equation", equation}, {"term", term}, {"coefficients", coefficients},
                        {"degrees_of_freedom", given_u}, {"corrected_degrees_of_freedom", corrected}});
+}
+
+result_table fitted_model::degrees_of_freedom_by_column() const {
+  const fitted_model_data& d = *data_;
+  refuse_subject_break_points(d);
+  std::vector<std::string> grouping, equation, term, column;
+  numbers coefficients, given_u, corrected;
+  const bool any = std::ranges::any_of(
+      d.lowered.groupings, [](const lowered_grouping& g) { return g.read_from < 0 && g.width > 0 && !g.levels.empty(); });
+  if (any) {
+    const coefficient_counts k = counts_of(d);
+    for (const lowered_grouping& g : d.lowered.groupings) {
+      if (g.read_from >= 0 || g.levels.empty()) continue;
+      for (int p = 0; p < g.width; ++p) {
+        const auto first = static_cast<std::size_t>(g.first_coordinate + p);
+        const lowered_coordinate& c = d.lowered.coordinates[first];
+        grouping.push_back(g.factor);
+        equation.push_back(c.equation);
+        term.push_back(c.term);
+        column.push_back(detail_shared::effect_column(g, 0, c));
+        double count = 0.0, given = 0.0, corr = 0.0;
+        for (std::size_t l = 0; l < g.levels.size(); ++l) {
+          const auto j = static_cast<std::size_t>(g.first_coordinate + static_cast<int>(l) * g.width + p);
+          count += d.roles[j] ? 1.0 : 0.0;
+          given += k.given_u[j];
+          corr += k.corrected[j];
+        }
+        coefficients.push_back(count);
+        given_u.push_back(given);
+        corrected.push_back(corr);
+      }
+    }
+  }
+  return result_table({{"grouping", std::move(grouping)},
+                       {"equation", std::move(equation)},
+                       {"term", std::move(term)},
+                       {"column", std::move(column)},
+                       {"coefficients", std::move(coefficients)},
+                       {"degrees_of_freedom", std::move(given_u)},
+                       {"corrected_degrees_of_freedom", std::move(corrected)}});
 }
 
 result_table fitted_model::information_criterion_table(std::optional<double> observations) const {

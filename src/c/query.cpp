@@ -314,6 +314,12 @@ tables term_curve(json_object& request, const question_context& c) {
   return one_table("term_curve", c.fit().term_sum_table(equation, terms, *c.new_data, kind));
 }
 
+tables degrees_of_freedom(json_object& request, const question_context& c) {
+  request.finish();
+  return {table_of("degrees_of_freedom", c.fit().degrees_of_freedom_table()),
+          table_of("by_column", c.fit().degrees_of_freedom_by_column())};
+}
+
 // the tables of the fits one below the other, after a column with the number of the fit
 tables information_criteria(json_object& request, const question_context& c) {
   std::optional<double> observations;
@@ -474,7 +480,7 @@ constexpr question questions[] = {
     {"simulation", false, true, true, simulation},
     {"term_curve", false, true, true, term_curve},
     {"transition_probabilities", false, true, true, transition_probabilities},
-    {"degrees_of_freedom", false, false, true, member_table<&fm::degrees_of_freedom_table>},
+    {"degrees_of_freedom", false, false, true, degrees_of_freedom},
     {"term_tests", false, false, true, member_table<&fm::term_test_table>},
     {"information_criteria", true, false, true, information_criteria},
     {"information_criterion_comparison", true, false, true, information_criterion_comparison},

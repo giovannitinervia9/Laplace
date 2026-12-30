@@ -121,6 +121,10 @@ void compare(const char* text, const laplace_data* data, const lm::data_table& t
   laplace_tables_free(t);
   same_answer(fit, "\"correlations\", \"interval\": {\"level\": 0.9}, \"standard_deviations\": true", "correlations", nullptr,
               [&] { return expected.correlation_table({.interval = {.level = 0.9}, .standard_deviations = true}); });
+  same_answer(fit, "\"degrees_of_freedom\"", "degrees_of_freedom", nullptr,
+              [&] { return expected.degrees_of_freedom_table(); });
+  same_answer(fit, "\"degrees_of_freedom\"", "by_column", nullptr,
+              [&] { return expected.degrees_of_freedom_by_column(); });
   t = ask(fit, "{\"format\": 1, \"ask\": \"subject_break_points\"}", nullptr);
   same_table(t, "subject_break_points", expected.subject_break_points());
   laplace_tables_free(t);
