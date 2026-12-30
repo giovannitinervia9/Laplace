@@ -14,6 +14,7 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace {
@@ -28,6 +29,11 @@ constexpr bool on_device = !Kokkos::SpaceAccessibility<Kokkos::HostSpace, le::ro
 using host_vector = std::vector<double>;
 using distribs = le::distrib_list<ld::gaussian1_distrib, ld::poisson_distrib>;
 using law = ld::mvgaussian1_distrib<lpd::diagonal_pdmat>;
+// the subjects keep the address of the model: a temporary one is refused by the compiler, a named one is not
+template <class Model>
+constexpr bool takes = std::is_constructible_v<le::break_point_subjects<distribs>, Model, std::vector<le::break_point_term>,
+                                               std::vector<le::penalty_term>, std::vector<le::penalty_hyperparameter>>;
+static_assert(takes<const le::row_model&> && !takes<le::row_model>);
 
 struct problem {
   le::row_model_spec spec;

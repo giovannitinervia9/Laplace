@@ -424,6 +424,9 @@ struct any_rows {
 template <class List>
 class break_point_subjects {
  public:
+  /** \brief Deleted: this object keeps the address of the model, so a temporary model does not compile. */
+  break_point_subjects(const row_model&&, std::vector<break_point_term>, std::vector<penalty_term>,
+                       std::vector<penalty_hyperparameter>, break_point_subjects_options = {}) = delete;
   /**
    * \brief Checks the model and lays out the subjects; the points are chosen by place_points().
    * \param m Built model (must outlive this object).

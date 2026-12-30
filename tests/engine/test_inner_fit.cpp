@@ -426,6 +426,12 @@ using sparse_composite = le::row_model_composite_objective<engine_distribs, lo::
 using dense_composite = le::row_model_composite_objective<engine_distribs, lo::dense_curvature_matrix>;
 // the composite takes the sparse curvature unless the dense one is named
 static_assert(std::is_same_v<le::row_model_composite_objective<engine_distribs>::curvature_type, lo::sparse_curvature_matrix>);
+// the objectives keep the address of the model: a temporary one is refused by the compiler, a named one is not
+template <class Objective, class Model>
+constexpr bool takes = std::is_constructible_v<Objective, Model, std::vector<le::penalty_term>>;
+static_assert(takes<sparse_composite, const le::row_model&> && !takes<sparse_composite, le::row_model>);
+static_assert(takes<le::row_model_objective<engine_distribs>, const le::row_model&> &&
+              !takes<le::row_model_objective<engine_distribs>, le::row_model>);
 
 struct proximal_pair {
   lo::optimizer_report dense, sparse;

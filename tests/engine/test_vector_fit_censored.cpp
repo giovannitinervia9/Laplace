@@ -150,10 +150,9 @@ TEST_CASE("engine vector: records of a censored Gaussian refused when the model 
 
   // no expected information
   message.clear();
+  const auto censored_model = intercept_model({0, 1, 0, 3}, {0, 1, 0, inf}, 2, cens1_t(mvg1_t(log_chol(2))), 0);
   try {
-    le::row_model_objective<cens_list, lo::sparse_curvature_matrix> o(
-        intercept_model({0, 1, 0, 3}, {0, 1, 0, inf}, 2, cens1_t(mvg1_t(log_chol(2))), 0), {}, {},
-        le::row_curvature::expected);
+    le::row_model_objective<cens_list, lo::sparse_curvature_matrix> o(censored_model, {}, {}, le::row_curvature::expected);
   } catch (const std::invalid_argument& e) {
     message = e.what();
   }

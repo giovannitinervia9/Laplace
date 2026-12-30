@@ -714,6 +714,13 @@ class row_model_objective {
 
   /**
    * \ingroup engine_inner_objective
+   * \brief Deleted: the objective keeps the address of the model, so a temporary model does not compile.
+   */
+  row_model_objective(const row_model&&, std::vector<penalty_term>, std::vector<double> = {},
+                      row_curvature = row_curvature::observed, std::vector<int> = {}) = delete;
+
+  /**
+   * \ingroup engine_inner_objective
    * \brief Constructs an inner objective from a built model, penalty terms, curvature choice, and held indices.
    *
    * Validates that the model fits its distrib (check_row_model_distrib()), held indices in \f$[0, N)\f$
@@ -1070,6 +1077,13 @@ class row_model_composite_objective {
    * \brief Curvature matrix type of the smooth part (dense or sparse).
    */
   using curvature_type = Curvature;
+
+  /**
+   * \ingroup engine_inner_objective
+   * \brief Deleted: the objective keeps the address of the model, so a temporary model does not compile.
+   */
+  row_model_composite_objective(const row_model&&, const std::vector<penalty_term>&, std::vector<double> = {},
+                                row_curvature = row_curvature::observed, std::vector<int> = {}) = delete;
 
   /**
    * \ingroup engine_inner_objective

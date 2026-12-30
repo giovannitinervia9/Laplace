@@ -25996,3 +25996,30 @@ The errors of the mean hold also near the break-point, where the curve bends and
 **Checks, gcc, 1 and 3 threads.** The standard errors against the delta method with central differences, step 1e-5, with the number at its end fixed. Three effects of which one is a combination of the other two (40 groups of 12, the third partial correlation at its end): largest difference 2.0e-12. A factor structure with one standard deviation of its own at zero: 2.8e-12. Bound 1e-7 for both. Two effects that are proportional: the correlation has no error, and the standard deviations have theirs.
 
 **Limits.** The error does not count that the number at its end was estimated. CUDA was not run.
+
+## A search that ends beside a point where a mode disappears
+
+**What.** With random effects in more than one parameter of the law, the observed curvature H of the coefficients of a group can become singular as the hyperparameters move: there the mode of the group disappears, and beside it log|H| goes to minus infinity. The criterion can go down towards such points without a minimum, and the search stalls. `fit()` now names the level of the grouping where this happens, and proposes `determinant_information = expected` where the model has it.
+
+**The number** is the lowest eigenvalue of S^-1 H, S the second derivative of the penalties, by power iteration. It is 1 where the data say nothing about a direction, and it does not depend on the units of the columns. It is computed only when the search over the criterion does not converge, or ends where the second derivative of the criterion is not positive definite.
+
+**At which coefficients, and with which factor.** At the mode kept with the best point, and with the factor of H + S, whose eigenvalues are those of S^-1 H plus 1. A first form read the criterion again at the best point and used the factor of H. At 1 and 8 threads it named the level; at 2, 3, 4 and 6 the inner search, from the coefficients of a later trial, ended where a rounding took the factor of H away, and nothing was named. The iteration stops when the eigenvalue changes by less than 1e-6.
+
+**Measured**, 600 simulated gamma sets (8 groups, a constant and a slope for each in both equations), one thread:
+
+| end of the search | fits | eigenvalue | named |
+|---|---|---|---|
+| converged, or at a boundary | 536 | not computed | 0 |
+| stalled | 59 | 7e-8 to 5.6e-4 | 59 |
+| stalled | 3 | 1.3e-3, 1.3e-3, 1.5e-3 | 0 |
+| out of steps | 2 | 1.0 | 0 |
+
+At four maxima examined before it was 0.33, 0.36, 0.56 and 1.00. The limit is 1e-3 (`vanishing_curvature`). Any limit from 2e-3 to 0.3 would also name the three sets just above it, and none of these maxima.
+
+In `laplace_tests_fit` the eigenvalue is computed in 12 fits: 2.5e-6 and 2.1e-7 in the two that must be named, 1.0 or more in the others. A smooth, a random constant with a variance near zero and one with a very large variance, stopped one or two steps before the end, have 1.0, 1.0 and 1.2e9. The two that must be named are named, with the same level, at 1, 2, 3, 4, 6, 8 and 16 threads.
+
+The two sets that the rule for an indefinite observed information loses, 0.2/128 and 0.5/119, end with the level `h` and the level `b` named.
+
+**Temporary models.** The objectives, the marginal criterion and the subjects of the random break-points keep the address of their model. Each has a deleted constructor for a temporary one, so the reading of a model after its end that the search of common break-points had does not compile any more.
+
+**Limits.** The sentence says where the search stopped, not that the criterion has no minimum elsewhere. CUDA was not run.

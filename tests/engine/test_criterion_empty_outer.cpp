@@ -16,6 +16,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #ifndef LAPLACE_REFERENCE_DIR
@@ -30,6 +31,12 @@ using namespace engine_test;
 using fit_accessor_test::tight;
 using criterion = le::laplace_marginal_criterion<le::distrib_list<ld::poisson_distrib>>;
 static_assert(le::detail_marginal_fit::has_outer_count<criterion>);  // the refusal of fit_marginal() depends on it
+// the criterion keeps the address of the model: a temporary one is refused by the compiler, a named one is not
+template <class Model, class... Start>
+constexpr bool takes = std::is_constructible_v<criterion, Model, std::vector<le::penalty_term>, std::vector<le::penalty_hyperparameter>,
+                                               std::vector<int>, std::vector<int>, Start...>;
+static_assert(takes<const le::row_model&> && !takes<le::row_model>);
+static_assert(takes<const le::row_model&, std::vector<double>> && !takes<le::row_model, std::vector<double>>);
 
 struct reference_case {
   double lambda = 0, near = 0, b0 = 0, b1 = 0, v_b = 0, c3 = 0, v_exact = 0;

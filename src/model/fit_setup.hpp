@@ -129,6 +129,15 @@ struct closed_component {
 // have closed on one value of the response, or on rows that they fit exactly. None for a law without components.
 std::vector<closed_component> closed_components(const fit_setup& s, const numbers& x);
 
+// Where a search over the criterion ended without converging, or not at a minimum, and the curvature H of the coefficients is almost singular:
+// the lowest eigenvalue of S^-1 H, S the second derivative of the penalties, and the part x_j (S x)_j of each coordinate
+// in its eigenvector x.
+struct vanishing_mode {
+  double eigenvalue = nan;
+  numbers part;
+  bool expected_information = false;  // the criterion can have the expected information in its determinant
+};
+
 // What the engine leaves at the end of a fit.
 struct fit_outcome {
   std::optional<optimizers::optimizer_report> criterion_search;
@@ -160,6 +169,7 @@ struct fit_outcome {
   std::vector<int> flat_start;                // of those, the ones whose start is where the criterion does not change
   std::optional<double> moved_search_tolerance{};  // of the search that went on from a point before the plateau where one had stalled
   bool second_start = false;  // the criterion had no value at the first start, and the search began from another
+  std::optional<vanishing_mode> vanishing;  // of a search that did not converge, or that ended where the criterion has no minimum
   double inner_tolerance = 1e-6, outer_tolerance = 1e-6;
 };
 

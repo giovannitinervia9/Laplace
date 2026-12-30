@@ -159,6 +159,10 @@ constexpr double small_beside_error = 0.01;
 // two values are different when this many times that rounding is between them.
 constexpr double different_values_multiple = 200.0;
 
+// Below this lowest eigenvalue of S^-1 H a mode is about to disappear (struct vanishing_mode). Where searches ran into such
+// a point it was 3e-5 or less, at the maxima of the same models 0.33 or more (docs/numerics.md).
+constexpr double vanishing_curvature = 1e-3;
+
 // The rounding of the criterion at u: its largest change under moves of the coordinates too small to change it,
 // infinite when it has no value there. `unit`: the length of one unit of each coordinate moved; empty: 1.
 double criterion_rounding(engine::law_criterion& c, const numbers& u, double value, const std::vector<std::size_t>& moved,
@@ -260,6 +264,64 @@ std::optional<double> move_back_from_plateau(engine::law_criterion& c, optimizer
     }
   }
   return {};
+}
+
+// The lowest eigenvalue of S^-1 H and its eigenvector at the coefficients x, H the curvature and S that of the penalties, by
+// power iteration on (H + S)^-1 S. H itself may have no factor there: at a point where a mode is about to disappear a rounding
+// decides it, while H + S, the curvature with every penalty counted twice, has the same eigenvectors and the eigenvalues
+// plus 1. Nothing when it has no factor, when the penalties give no length to a direction, or when the eigenvalue is not
+// below `vanishing_curvature`.
+std::optional<vanishing_mode> find_vanishing_mode(const fit_setup& setup, std::vector<engine::penalty_term> terms,
+                                                  const numbers& hyperparameters, const numbers& at) {
+  const std::vector<engine::penalty_term> once = terms;
+  terms.insert(terms.end(), once.begin(), once.end());
+  std::vector<int> held = setup.fixed;
+  held.insert(held.end(), setup.on_criterion.begin(), setup.on_criterion.end());
+  engine::law_composite_objective<optimizers::sparse_curvature_matrix> objective(setup.model, terms, hyperparameters,
+                                                                                 engine::row_curvature::observed, held);
+  std::optional<engine::factorized_inner_curvature<engine::law_table>> factor;
+  try {
+    factor.emplace(objective, optimizer_point(host_copy(at)), held);
+  } catch (const std::invalid_argument&) {
+    return {};
+  }
+  const engine::symmetric_entries s = factor->penalty_curvature();  // 2 S
+  const auto n = at.size();
+  const auto times_s = [&](const numbers& x) {
+    numbers z(n, 0.0);
+    for (std::size_t q = 0; q < s.value.size(); ++q) {
+      const auto r = static_cast<std::size_t>(s.row[q]);
+      const auto c = static_cast<std::size_t>(s.column[q]);
+      const double v = 0.5 * s.value[q];
+      z[r] += v * x[c];
+      if (r != c) z[c] += v * x[r];
+    }
+    return z;
+  };
+  numbers x(n), z;
+  for (std::size_t j = 0; j < n; ++j) x[j] = 1.0 + 0.5 * std::sin(static_cast<double>(1 + j));
+  // x of length one in S, and z = S x; false when the penalties give no length to x
+  const auto scale = [&] {
+    z = times_s(x);
+    const double length = std::inner_product(x.begin(), x.end(), z.begin(), 0.0);
+    if (!(length > 0.0) || !std::isfinite(length)) return false;
+    for (numbers* v : {&x, &z})
+      for (double& e : *v) e /= std::sqrt(length);
+    return true;
+  };
+  if (!scale()) return {};
+  double eigenvalue = nan;
+  for (int step = 0; step < 200; ++step) {
+    x = factor->inverse_curvature_times(z);
+    const double inverse = std::inner_product(x.begin(), x.end(), z.begin(), 0.0);
+    if (!(inverse > 0.0) || !std::isfinite(inverse) || !scale()) return {};
+    const double before = std::exchange(eigenvalue, 1.0 / inverse - 1.0);
+    if (std::abs(eigenvalue - before) <= 1e-6) break;
+  }
+  if (!(eigenvalue < vanishing_curvature)) return {};
+  vanishing_mode v{.eigenvalue = eigenvalue, .part = std::move(x)};
+  for (std::size_t j = 0; j < n; ++j) v.part[j] *= z[j];
+  return v;
 }
 
 fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const fit_options& options,
@@ -373,6 +435,13 @@ fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const 
   o.closed = closed_components(s, o.x);
   o.criterion_gradient = to_numbers(r.optimizer.gradient);
   if (r.outer_hessian_available) o.criterion_hessian = r.outer_hessian;
+  // at the mode of the best point: another inner search there, from the coefficients of a later trial, can end elsewhere.
+  // Not with kinks: it takes every penalty twice, and the objective refuses two penalties with kinks on one coefficient
+  if (!kinked && !progress.stopped() && plan.options.determinant_information == information_kind::observed && !o.x.empty() &&
+      (!optimizers::optimizer_succeeded(r.optimizer.status) ||
+       (!o.criterion_hessian.empty() && !invert_criterion_hessian(o).curvature.positive_definite)))
+    o.vanishing = find_vanishing_mode(s, terms, c.natural_hyperparameters(r.optimizer.point),
+                                      r.inner_point_at_optimum.empty() ? o.x : r.inner_point_at_optimum);
 
   o.counts = c.counts();
   o.coefficient_search.iterations = o.counts.inner_iterations;
@@ -418,6 +487,14 @@ fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const 
     const double same = std::max(o.outer_tolerance, different_values_multiple * criterion_rounding(c, u0, v, {k}));
     const auto change = [&](double h) { numbers near = u0; near[k] += h; return std::abs(c.value(host_copy(near)) - v); };
     if (std::isfinite(v) && change(1.0) <= same && change(-1.0) <= same) o.flat_start.push_back(a);
+  }
+  // whether the criterion can have the expected information: the engine refuses it for some laws and terms, a vector always
+  if (o.vanishing && plan.law.expected_information && !plan.law.needed.vector_response) {
+    try {
+      c.set_determinant_information(engine::marginal_determinant_information::expected);
+      o.vanishing->expected_information = true;
+    } catch (const std::invalid_argument&) {
+    }
   }
   return o;
 }

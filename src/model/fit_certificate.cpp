@@ -108,6 +108,52 @@ std::string ending_text(const search_summary& s, const char* over) {
          (std::isfinite(s.decrement) ? ", with a decrement of " + number_text(s.decrement) : "");
 }
 
+// The sentences on a mode that is about to disappear: the level, of any grouping, with the largest part of the
+// eigenvector, the two largest when none has half of it; a term for a coordinate outside the groupings.
+std::string vanishing_text(const fit_setup& s, const vanishing_mode& v) {
+  std::map<std::string, double> sums;
+  std::map<std::string, std::string> factors;
+  double total = 0.0;
+  for (std::size_t j = 0; j < v.part.size(); ++j) {
+    std::string owner, factor;
+    for (const lowered_grouping& g : s.lowered.groupings) {
+      if (g.read_from != -1 || g.width <= 0) continue;
+      const auto first = static_cast<std::size_t>(g.first_coordinate);
+      const auto width = static_cast<std::size_t>(g.width);
+      if (j >= first && j < first + width * g.levels.size()) {
+        const std::size_t level = (j - first) / width;
+        owner = "the effects of the level " + quoted(g.levels[level]) + " of " + quoted(g.factor);
+        factor = g.factor;
+        break;
+      }
+    }
+    if (owner.empty()) {
+      const lowered_coordinate& at = s.lowered.coordinates[j];
+      owner = "the " + owner_text(at.equation, at.term);
+    }
+    sums[owner] += v.part[j];
+    if (!factor.empty()) factors[owner] = factor;
+    total += v.part[j];
+  }
+  if (sums.empty()) return {};
+  std::vector<std::pair<std::string, double>> ranked(sums.begin(), sums.end());
+  std::ranges::stable_sort(ranked, [](const auto& a, const auto& b) { return a.second > b.second; });
+  std::string names = ranked[0].first;
+  if (ranked.size() > 1 && ranked[0].second < 0.5 * total) names += " and " + ranked[1].first;
+  std::string text =
+      ". At this point the curvature of the likelihood in " + names +
+      " is almost singular: a little further their mode disappears, and there Laplace's approximation has no finite value. "
+      "The criterion can go down without end towards such points, and then it has no minimum to find";
+  if (v.expected_information) {
+    text += ". With the option `determinant_information = expected` the criterion does not have this defect";
+  } else {
+    text += ". The expected information, which does not have this defect, is not available for this model";
+    if (const auto it = factors.find(ranked[0].first); it != factors.end())
+      text += ". A model with fewer effects for " + quoted(it->second) + " may not have such points";
+  }
+  return text;
+}
+
 }  // namespace
 
 criterion_covariance invert_criterion_hessian(const fit_outcome& o) {
@@ -226,7 +272,8 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
                    : "coefficient_search_not_converged",
         (o.stopped ? "The progress function asked to stop the fit. " : "") +
             (marginal ? ending_text(*c.criterion_search, "the criterion")
-                      : ending_text(c.coefficient_search, "the coefficients")));
+                      : ending_text(c.coefficient_search, "the coefficients")) +
+            (o.vanishing && !o.stopped ? vanishing_text(s, *o.vanishing) : ""));
   } else if (!std::isfinite(o.value) || !std::isfinite(c.coefficient_search.value)) {
     say(unknown, "value_not_finite",
         "The function minimized has no finite value when it is computed again at the estimate");
@@ -246,8 +293,9 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
   } else if (marginal && !w.curvature.positive_definite) {
     say(unknown,
         o.criterion_hessian.empty() ? "criterion_curvature_not_computed" : "criterion_curvature_not_positive_definite",
-        o.criterion_hessian.empty() ? "The second derivative of the criterion was not computed at the estimate"
-                                    : "The second derivative of the criterion is not positive definite at the estimate");
+        o.criterion_hessian.empty() ? std::string("The second derivative of the criterion was not computed at the estimate")
+                                    : "The second derivative of the criterion is not positive definite at the estimate" +
+                                          (o.vanishing ? vanishing_text(s, *o.vanishing) : ""));
   } else if (!o.boundary.empty()) {
     std::vector<std::string> names;
     for (const boundary_coordinate& b : o.boundary) names.push_back(b.owner + ", " + quoted(b.name));

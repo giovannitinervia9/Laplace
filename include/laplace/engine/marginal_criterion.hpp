@@ -352,6 +352,16 @@ class laplace_marginal_criterion {
 
   /**
    * \ingroup engine_marginal_laplace
+   * \brief Deleted: the criterion keeps the address of the model, so a temporary model does not compile.
+   */
+  laplace_marginal_criterion(const row_model&&, std::vector<penalty_term>, std::vector<penalty_hyperparameter>, std::vector<int>,
+                             std::vector<int>, std::vector<double>, optimizers::newton_optimizer<> = {}) = delete;
+  /** \brief Deleted, as above. */
+  laplace_marginal_criterion(const row_model&&, std::vector<penalty_term>, std::vector<penalty_hyperparameter>, std::vector<int>,
+                             std::vector<int>, optimizers::newton_optimizer<> = {}) = delete;
+
+  /**
+   * \ingroup engine_marginal_laplace
    * \brief Builds the criterion.
    *
    * Throws `std::invalid_argument` if any penalty is unnormalizable or has `beta_regularity()`
