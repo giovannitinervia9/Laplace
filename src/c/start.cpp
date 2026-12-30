@@ -72,6 +72,15 @@ void check_environment() {
     refuse("KOKKOS_MAP_DEVICE_ID_BY", v, "mpi_rank or random");
 }
 
+// The threads of a start without a number: those that the user has written in the environment, or 1. It is given to Kokkos,
+// which would otherwise take all those of the machine. A list as `4,2`, which OpenMP admits, counts for its first number.
+int threads_without_a_number() {
+  for (const char* name : {"KOKKOS_NUM_THREADS", "OMP_NUM_THREADS"})
+    if (const char* v = std::getenv(name))
+      if (const long n = std::strtol(v, nullptr, 10); n >= 1) return int(std::min(n, long(max_threads)));
+  return 1;
+}
+
 // The threads of OpenMP run code of this library, so it must not be unloaded. On Linux a link option says it.
 void stay_in_memory() {
 #ifdef _WIN32
@@ -135,7 +144,7 @@ void start(int threads) {
   stay_in_memory();
   Kokkos::InitializationSettings settings;
   settings.set_disable_warnings(true).set_print_configuration(false);
-  if (threads > 0) settings.set_num_threads(threads);
+  settings.set_num_threads(threads > 0 ? threads : threads_without_a_number());
 #ifdef _OPENMP
   const int host_threads = omp_get_max_threads();  // Kokkos changes it for the calling thread
 #endif

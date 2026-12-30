@@ -1,8 +1,17 @@
 /* The start, and the change of the number of threads; the program ends without any other call. */
 #include "check.h"
 
-int main(void) {
+#include <stdlib.h>
+
+int main(int argc, char** argv) {
   int n;
+  if (argc > 1) { /* a start without a number: the argument is the number that it must give */
+    CHECK_CODE(laplace_start(0), LAPLACE_OK);
+    CHECK(laplace_threads() == atoi(argv[1]));
+    CHECK_CODE(laplace_start(0), LAPLACE_OK);
+    CHECK(laplace_threads() == atoi(argv[1]));
+    return TEST_RESULT;
+  }
   CHECK(laplace_threads() == 0);
   CHECK_CODE(laplace_start(-1), LAPLACE_INVALID_ARGUMENT);
   CHECK_CODE(laplace_start(513), LAPLACE_INVALID_ARGUMENT);

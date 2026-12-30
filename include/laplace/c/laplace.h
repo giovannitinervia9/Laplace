@@ -178,7 +178,7 @@ LAPLACE_C_API const char* laplace_error_name(int code);
  * progress function cannot change the number (`LAPLACE_BUSY`). The library is never stopped and stays in memory until the
  * process ends.
  * \param threads The number of threads, at most 512. 0, at the first call: that of the environment variable
- * `KOKKOS_NUM_THREADS`, or the one that Kokkos chooses.
+ * `KOKKOS_NUM_THREADS`, without it that of `OMP_NUM_THREADS`, and 1 without both.
  * \return 0 or a code. */
 LAPLACE_C_API int laplace_start(int threads);
 

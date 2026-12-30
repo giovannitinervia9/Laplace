@@ -26,6 +26,19 @@ target_compile_definitions(test_c_catalogue PRIVATE EXPECTED_UNITS="${units}"
   $<$<TARGET_EXISTS:laplace_formula>:LAPLACE_C_HAS_FORMULA>)
 set_tests_properties(laplace_test_c_start_environment PROPERTIES ENVIRONMENT "KOKKOS_NUM_THREADS=many")
 
+# a start without a number of threads: 1, or the number that the user has written in the environment
+add_test(NAME laplace_test_c_start_default COMMAND test_c_start 1)
+set_tests_properties(laplace_test_c_start_default PROPERTIES
+  ENVIRONMENT_MODIFICATION "KOKKOS_NUM_THREADS=unset:;OMP_NUM_THREADS=unset:")
+if(Kokkos_ENABLE_OPENMP)
+  add_test(NAME laplace_test_c_start_omp_threads COMMAND test_c_start 3)
+  set_tests_properties(laplace_test_c_start_omp_threads PROPERTIES
+    ENVIRONMENT_MODIFICATION "KOKKOS_NUM_THREADS=unset:;OMP_NUM_THREADS=set:3")
+  add_test(NAME laplace_test_c_start_kokkos_threads COMMAND test_c_start 2)
+  set_tests_properties(laplace_test_c_start_kokkos_threads PROPERTIES
+    ENVIRONMENT "KOKKOS_NUM_THREADS=2;OMP_NUM_THREADS=3")
+endif()
+
 target_link_libraries(test_c_load_laws PRIVATE $<$<BOOL:${UNIX}>:m>)
 target_compile_definitions(test_c_load_laws PRIVATE PLUGIN_DIR="${LAPLACE_TEST_PLUGIN_DIR}/"
   PLUGIN_SUFFIX="${CMAKE_SHARED_MODULE_SUFFIX}")
