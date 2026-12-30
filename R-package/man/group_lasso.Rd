@@ -16,8 +16,9 @@ per column across equations); \code{groups} must be given when \code{block} is \
 allowed only when \code{groups} is given). The name \code{"copula"} is refused. Terms of a block must appear in different
 equations with the same columns and penalty settings.}
 
-\item{sigma}{Fixed penalty scale \eqn{\sigma > 0} (smaller values give a stronger penalty), or \code{NULL} (the default) to
-choose \eqn{\sigma} by \code{\link{cv}} in \code{\link{laplace}} along \code{n_sigma} logarithmically spaced values.}
+\item{sigma}{Penalty scale \eqn{\sigma > 0} (smaller values give a stronger penalty). One number is held fixed; with a
+vector of values, or with \code{NULL} (the default) for \code{n_sigma} logarithmically spaced values, \code{\link{laplace}}
+chooses \eqn{\sigma} by \code{\link{cv}}.}
 
 \item{n_sigma}{Number of values on the logarithmically spaced path of \code{sigma} (a whole number of at least \code{1}, default
 \code{25}).}
@@ -37,6 +38,7 @@ Written inside a formula of \code{\link{laplace_model}}, \code{group_lasso()} ad
 a group lasso penalty (Yuan and Lin, 2006).
 When \code{sigma} is \code{NULL}, \code{\link{laplace}} chooses \code{sigma} along a logarithmically spaced path using \code{\link{cv}}
 (Friedman, Hastie and Tibshirani, 2010).
+This path needs groups of the same size; with groups of different sizes, \code{sigma} is the vector of the values to try.
 }
 \details{
 The penalty added to the negative log-likelihood is

@@ -4,7 +4,8 @@ laplace_model(response = box_cox_response(y = distance),
                               sigma    ~ 1 + random(1 | Subject, block = "u"),
                               exponent ~ 1 + sex))
 #----
-Laplace model of box_cox_response(y = `distance`), gaussian1 distrib
+Laplace model of box_cox_response(y = `distance`)
+gaussian1 distrib
 
 mu ~ 1 + age + random(1 | Subject), identity link
   random(1 | Subject): gaussian1 distrib, in block `u`
@@ -18,6 +19,6 @@ sigma ~ 1 + random(1 | Subject), log link
 
 exponent ~ 1 + sex, identity link
 
-block `u`, effects of `Subject`: gaussian_copula, unstructured_matrix(), for
-    mu:(Intercept), sigma:(Intercept)
-  correlation ~ 1, rhobit link
+random effects of `Subject` (block `u`): gaussian_copula,
+    unstructured_matrix(), for mu:(Intercept), sigma:(Intercept)
+  cor[mu:(Intercept), sigma:(Intercept)] ~ 1, rhobit link

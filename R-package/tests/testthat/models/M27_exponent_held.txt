@@ -2,7 +2,8 @@ laplace_model(response = box_cox_response(y = distance, exponent = 0.5),
               distrib  = gaussian1_distrib(),
               formula  = list(mu ~ 1 + age))
 #----
-Laplace model of box_cox_response(y = `distance`), gaussian1 distrib
+Laplace model of box_cox_response(y = `distance`)
+gaussian1 distrib
 
 mu ~ 1 + age, identity link
 

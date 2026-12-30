@@ -6,7 +6,8 @@ laplace_model(response = y,
               shared   = list(c("sigma:x", "mu:x"), c("sigma:z", "nu:age")),
               fixed    = c("mu:sexM" = 0.5, "mu:x" = 1, "nu:(Intercept)" = 2))
 #----
-Laplace model of `y`, student_t1 distrib
+Laplace model of `y`
+student_t1 distrib
 
 mu ~ 1 + x + sex + sex:age, identity link
   x = 1

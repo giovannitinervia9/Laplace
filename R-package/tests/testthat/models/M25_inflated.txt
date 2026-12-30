@@ -3,7 +3,8 @@ laplace_model(response = visits,
               formula  = list(mu      ~ 1 + age + offset(log_exposure),
                               mass[0] ~ 1 + insured))
 #----
-Laplace model of `visits`, negbin2 distrib, inflated with at = 0
+Laplace model of `visits`
+negbin2 distrib inflated at (0)
 
 mu ~ 1 + age + offset(log_exposure), log link
 

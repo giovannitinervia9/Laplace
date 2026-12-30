@@ -4,7 +4,8 @@ laplace_model(response = y,
               shared   = list("mu:x", "sigma"),
               fixed    = c("mu[1]:(Intercept)" = 0))
 #----
-Laplace model of `y`, gaussian1 distrib, mixture with components = 3
+Laplace model of `y`
+mixture of 3 gaussian1 distribs
 
 mu[1] ~ 1 + x + z, identity link
   (Intercept) = 0

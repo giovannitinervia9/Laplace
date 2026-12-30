@@ -5,7 +5,8 @@ laplace_model(response = count,
                               weight[1] ~ 1 + z,
                               weight[2] ~ 1))
 #----
-Laplace model of `count`, poisson distrib, mixture with components = 3
+Laplace model of `count`
+mixture of 3 poisson distribs
 
 mu[1] ~ 1 + x, log link
 mu[2] ~ 1 + x, log link

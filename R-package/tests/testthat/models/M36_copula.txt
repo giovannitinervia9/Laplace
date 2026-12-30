@@ -1,12 +1,14 @@
 laplace_model(response = c(cost, stay, time),
               distrib  = gaussian_copula(margins     = list(gaussian1_distrib(), gamma1_distrib(), weibull_distrib()),
                                          correlation = unstructured_matrix(),
-                                         subformulas = list(correlation ~ 1 + severity)),
+                                         subformulas = list(cor ~ 1 + severity)),
               formula  = list(mu      ~ 1 + age,
                               m[time] ~ 1 + age))
 #----
-Laplace model of `cost`, `stay`, `time`, gaussian1 distrib for `cost`, gamma1
-    distrib for `stay`, weibull distrib for `time`
+Laplace model of (`cost`, `stay`, `time`)
+gaussian copula of gaussian1 distrib for `cost`, gamma1 distrib for `stay`,
+    weibull distrib for `time`
+    correlation matrix structure: unstructured_matrix()
 
 mu[cost] ~ 1 + age, identity link
 mu[stay] ~ 1 + age, log link
@@ -18,7 +20,6 @@ phi[stay] ~ 1, log link
 
 m[time] ~ 1 + age, log link
 
-copula: gaussian_copula, unstructured_matrix(), for cost, stay, time
-  correlation[1] ~ 1 + severity, rhobit link, between cost and stay
-  correlation[2] ~ 1 + severity, rhobit link, between cost and time
-  correlation[3] ~ 1 + severity, rhobit link, between stay and time given cost
+cor[cost, stay] ~ 1 + severity, rhobit link
+cor[cost, time] ~ 1 + severity, rhobit link
+cor[stay, time] ~ 1 + severity, rhobit link given cost

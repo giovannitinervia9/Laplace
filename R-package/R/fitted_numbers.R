@@ -104,7 +104,8 @@ conditional_covariance <- function() {
 #'
 #' @return A numeric matrix named by the coefficients. Entries are `NA` for coefficients that a sparse penalty sets to
 #'   0, coefficients of a mixture component to which almost no row belongs, coefficients not determined by the data,
-#'   and coefficients at a boundary of their domain.
+#'   coefficients at a boundary of their domain, and positions of a \code{\link{jump}} or \code{\link{jseg}}, which have
+#'   no standard error.
 #'   When `long = TRUE`, a data frame with columns `parameter_1`, `parameter_2`, and `covariance`, listing the variances
 #'   first and then each covariance once.
 #' @references
@@ -153,7 +154,11 @@ S7::method(vcov, fit_class) <- function(object, ..., all = FALSE, covariance = f
   values <- as.matrix(t$values)
   names <- coefficient_paths(t$names, object@names)
   dimnames(values) <- list(names, names)
-  long_covariance(values[rows$name, rows$name, drop = FALSE], long)
+  # the library leaves out the position of a jump, which has no standard error: its entries are NA
+  at <- match(rows$name, names)
+  out <- values[at, at, drop = FALSE]
+  dimnames(out) <- list(rows$name, rows$name)
+  long_covariance(out, long)
 }
 
 # The covariance of the numbers on the criterion, without the hyperparameters.
@@ -862,7 +867,7 @@ confidence_interval <- function(level = 0.95, covariance = full_covariance()) {
 #'   and asking for one is an error.
 #'
 #' @return A data frame with one row per input row and one column per requested quantity, such as `mu`, `link(mu)` on the
-#'   equation scale, `probability[mild]` for a category, `correlation(a, b)`, `mean`, `variance`, or `quantile(0.95)`.
+#'   equation scale, `probability[mild]` for a category, `cor[a, b]`, `mean`, `variance`, or `quantile(0.95)`.
 #'   With \code{\link{prediction_interval}}, the last columns are `response.lower` and `response.upper`.
 #'   With \code{\link{confidence_interval}}, each column is followed by its standard error and interval endpoints (`mu.se`,
 #'   `mu.lower`, `mu.upper`). With \code{\link{averaged_effects}}, a quantity whose average is computed by simulation is
@@ -927,10 +932,11 @@ S7::method(predict, fit_class) <- function(object, newdata = NULL, ..., what = p
     by_draws <- do.call(c, lapply(what[drawn], function(w) averaged_columns(object, made, w, where)))
   }
   table <- ask_fit(
-    object, "prediction", quantities = c(library_quantities(what, interval, averaged = effects@name == "averaged_effects"), predictive_quantiles(new_response)),
+    object, "prediction", quantities = c(library_quantities(what, object, interval, averaged = effects@name == "averaged_effects"), predictive_quantiles(new_response)),
     effects = switch(effects@name, estimated_effects = "conditional", zero_effects = "at_zero", averaged_effects = "averaged_over_law"),
     new_levels = if (!estimated || effects@values$new_levels) "at_zero" else "refuse",
     standard_errors = if (!is.null(interval)) TRUE,
+    link_covariances = if (!is.null(interval) && effects@name != "averaged_effects" && length(matrix_entry_names(object)) > 0L) TRUE,
     covariance = if (!is.null(interval) && estimated_errors(interval, effects)) "conditional",
     data = made, where = where
   )$prediction
@@ -1004,7 +1010,7 @@ rows_to_predict <- function(object, newdata, where, any_group = FALSE) {
 #'   The default is `parameter_values()`.
 #'
 #' @return A data frame with one row for each row of the fit data and one column for each requested quantity, such as `mu`,
-#'   `link(mu)` on the equation scale, `probability[mild]` for a category, `correlation(a, b)`, `mean`, `variance`, or
+#'   `link(mu)` on the equation scale, `probability[mild]` for a category, `cor[a, b]`, `mean`, `variance`, or
 #'   `quantile(0.95)`.
 #' @seealso \code{\link{predict.laplace_fit}}, \code{\link{parameter_values}}, \code{\link{category_values}},
 #'   \code{\link{correlation_values}}, \code{\link{laplace}}, \code{\link{moment_values}}, \code{\link{quantile_values}}
@@ -1026,7 +1032,7 @@ S7::method(fitted, fit_class) <- function(object, ..., what = parameter_values()
 }
 
 fitted_rows <- function(f, what, where) {
-  table <- ask_fit(f, "fitted_values", quantities = library_quantities(what), where = where)$fitted_values
+  table <- ask_fit(f, "fitted_values", quantities = library_quantities(what, f), where = where)$fitted_values
   parameter_columns(table, what, f, where)
 }
 
@@ -1049,15 +1055,58 @@ check_what <- function(what, where) {
   what
 }
 
+# The correlations of three responses or more, which the library estimates through other numbers.
+response_pairs <- function(f) {
+  table <- f@data$model@parameters
+  known <- names(table)[without_index(names(table)) == "cor"]
+  if ((length(known) > 1L || any(vapply(table[known], on_cholesky_scale, TRUE))) && is.null(components_of(f@data$model@distrib))) known
+}
+
+# The entries of a free covariance or precision matrix of the responses, by component of the distrib: the library has the
+# numbers of the Cholesky factor in their place.
+matrix_entry_names <- function(f) {
+  table <- f@data$model@parameters
+  table <- table[vapply(table, function(p) p$base %in% c("covariance", "precision") && on_cholesky_scale(p), TRUE)]
+  if (is.null(components_of(f@data$model@distrib))) return(if (length(table) > 0L) list(names(table)))
+  split(names(table), vapply(table, function(p) p$indices[[length(p$indices)]][1L], ""))
+}
+
+# The table with a column `entry(name)` for each of them, and its standard error.
+# ponytail: with the mean over the groups the library has no covariances of the numbers, so the entries have no standard error
+with_entries <- function(table, f, in_library) {
+  for (names in matrix_entry_names(f)) {
+    own <- in_library[names]
+    if (is.null(table[[own[1L]]])) next  # the parameters were not asked for
+    covariance <- if (!is.null(table[[paste0(own[1L], ".standard_error")]])) {
+      function(p, q) {
+        if (p == q) return(table[[paste0(own[p], ".standard_error")]]^2)
+        table[[sprintf("link_covariance(%s, %s)", own[min(p, q)], own[max(p, q)])]] %||% NA_real_
+      }
+    }
+    entries <- cholesky_entries(unname(as.list(table[own])), covariance)
+    for (k in seq_along(names)) {
+      table[[sprintf("entry(%s)", names[k])]] <- entries[[k]]$value
+      if (!is.null(covariance)) table[[sprintf("entry(%s).standard_error", names[k])]] <- entries[[k]]$se
+    }
+  }
+  table
+}
+
 # With an interval, the ends of a parameter are those of its equation.
-library_quantities <- function(what, interval = NULL, averaged = FALSE) {
+library_quantities <- function(what, f, interval = NULL, averaged = FALSE) {
+  pairs <- response_pairs(f)
   unique(do.call(c, lapply(what, function(w) {
     as.list(switch(
       w@name,
       category_values = "category_probabilities", correlation_values = "correlations",
       moment_values = unique(c(if ("mean" %in% w@values$names || averaged) "mean", if (!averaged && any(w@values$names != "mean")) "variance")),
       quantile_values = if (averaged) "mean" else lapply(w@values$probabilities, function(p) list(kind = "quantile", probability = p)),
-      if (w@values$link_scale) "link_values" else c("parameters", if (!is.null(interval)) "link_values")
+      if (w@values$link_scale) {
+        "link_values"
+      } else {
+        c("parameters", if (!is.null(interval)) "link_values",
+          if (length(pairs) > 0L && (is.null(w@values$names) || any(c("cor", pairs) %in% w@values$names))) "correlations")
+      }
     ))
   })))
 }
@@ -1079,6 +1128,14 @@ parameter_columns <- function(table, what, f, where, interval = NULL, averaged =
   } else {
     in_library <- vapply(known, equation_in_library, "", book = f@names)
   }
+  # the library has the square root of each precision of a diagonal matrix
+  # ponytail: averaged over the groups this is the square of the mean of the roots, exact when no effect is on a precision
+  for (nm in in_library[startsWith(in_library, "root_precision[")]) {
+    error <- paste0(nm, ".standard_error")
+    if (!is.null(table[[error]])) table[[error]] <- 2 * table[[nm]] * table[[error]]
+    if (!is.null(table[[nm]])) table[[nm]] <- table[[nm]]^2
+  }
+  table <- with_entries(table, f, in_library)
   of_kind <- c(category_values = "^probability\\[", correlation_values = "^correlation\\(")
   picked <- unlist(lapply(what, function(w) {
     if (quantity_of_response(w)) {
@@ -1086,7 +1143,8 @@ parameter_columns <- function(table, what, f, where, interval = NULL, averaged =
       return(columns[!endsWith(columns, ".standard_error")])
     }
     if (w@name %in% names(of_kind)) {
-      return(setdiff(grep(of_kind[[w@name]], names(table), value = TRUE), grep("error$", names(table), value = TRUE)))
+      columns <- setdiff(grep(of_kind[[w@name]], names(table), value = TRUE), grep("error$", names(table), value = TRUE))
+      return(correlation_name(columns))
     }
     asked <- w@values$names
     for (nm in asked) {
@@ -1104,8 +1162,17 @@ parameter_columns <- function(table, what, f, where, interval = NULL, averaged =
   picked <- unique(picked)
   own <- c(in_library, stats::setNames(sprintf("link(%s)", in_library), sprintf("link(%s)", known)))
   for (w in what) if (quantity_of_response(w)) table <- c(table, columns_of_response(table, w))
+  entries <- unlist(matrix_entry_names(f))
+  own[entries] <- sprintf("entry(%s)", entries)
+  pairs <- grep("^correlation\\(.*\\)$", names(table), value = TRUE)
+  own[correlation_name(pairs)] <- pairs
+  lags <- grep("^cor\\[lag [0-9]+\\]$", known, value = TRUE)
+  if (length(pairs) > 0L && length(lags) > 0L) {
+    columns <- response_columns(f@data$model@response)
+    own[lags] <- paste0("correlation(", columns[1L], ", ", columns[seq_along(lags) + 1L], ")")
+  }
   others <- setdiff(picked, names(own))
-  own <- c(own, stats::setNames(others, others))
+  own[others] <- others
   at <- match(own[picked], names(table))
   if (anyNA(at)) no_name("the values of `", picked[is.na(at)][1L], "`, that are not in the answer")
   out <- as.data.frame(table[at], optional = TRUE)
@@ -1134,6 +1201,9 @@ parameter_columns <- function(table, what, f, where, interval = NULL, averaged =
   }
   as.data.frame(do.call(c, parts), optional = TRUE)
 }
+
+# `cor[a, b]` for `correlation(a, b)` of the library.
+correlation_name <- function(column) sub("^correlation\\((.*)\\)$", "cor[\\1]", column)
 
 # The standard error and the ends of the interval of one column.
 ends_of <- function(table, name, column, m, level, averaged) {
@@ -1165,11 +1235,20 @@ ends_of <- function(table, name, column, m, level, averaged) {
 link_of_quantity <- function(name, m) {
   law <- m@distrib@name
   if (grepl("^(mean|variance|standard_deviation|quantile)\\b", name)) return(link_of_response_quantity(name, m))
-  if (startsWith(name, "correlation(")) return(rhobit_link())
+  if (startsWith(name, "cor[")) return(rhobit_link())
   if (startsWith(name, "probability[")) return(logit_link())
   if (law == "ordinal") return(m@distrib@values$ordlink@values$link)
   if (law %in% c("multinomial", "dirichlet") && startsWith(name, "mu[")) return(logit_link())
   if (grepl("^(weight|transition)\\[", name)) return(logit_link())
+  # an entry of a free matrix: the logarithm on its diagonal
+  if (on_cholesky_scale(m@parameters[[name]])) {
+    diagonal <- length(m@parameters[[name]]$indices) == 1L + !is.null(components_of(m@distrib))
+    return(if (diagonal) log_link())
+  }
+  # the positive numbers of a matrix whose link cannot be chosen
+  if (isTRUE(startsWith(m@parameters[[name]]$link, "log link of the square root")) || grepl("^(residual_sd|residual_scale|loading)\\[", name)) {
+    return(if (startsWith(m@parameters[[name]]$link, "log link")) log_link())
+  }
   link <- parameter_links(m@parameters[[name]], m)$link
   if (is.null(link) || link@name == "identity") NULL else link
 }

@@ -159,6 +159,7 @@ penalized_term <- function(fn, x, label, ...) {
     hyper = numeric(0),
     params = character(0),
     path = integer(0),
+    candidates = NULL,
     min_ratio = NULL,
     standardize = FALSE,
     penalty_weights = NULL,
@@ -200,6 +201,7 @@ read_penalized_ready <- function(call, fn, env, eq_where) {
 
   hyper <- numeric(0)
   path <- integer(0)
+  candidates <- NULL
   for (p in names(spec$params)) {
     ps <- spec$params[[p]]
     val <- optional(m, p, env, ps$default)
@@ -216,6 +218,9 @@ read_penalized_ready <- function(call, fn, env, eq_where) {
         n_val <- check_number(optional(m, ps$path, env, ps$path_default), ps$path, where, lower = 1, whole = TRUE)
         path[[p]] <- as.integer(n_val)
       }
+    } else if (is_group && is.numeric(val) && length(val) > 1L) {
+      candidates <- sort(unique(vapply(val, check_number, 0, p, where, lower = ps$lower, upper = ps$upper, closed = FALSE)))
+      path[[p]] <- length(candidates)
     } else {
       val <- check_number(val, p, where, lower = ps$lower, upper = ps$upper, closed = FALSE)
       hyper[[p]] <- val
@@ -273,6 +278,7 @@ read_penalized_ready <- function(call, fn, env, eq_where) {
     params = params,
     domains = spec$params,
     path = path,
+    candidates = candidates,
     min_ratio = min_ratio,
     standardize = standardize,
     penalty_weights = pw,

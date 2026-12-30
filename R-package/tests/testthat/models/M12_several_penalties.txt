@@ -4,7 +4,8 @@ laplace_model(response = lrate,
                 mu ~ 1 + s(age, smoother = bspline_smooth(k = 10)) +
                      random(1 | clinic) + lasso(X)))
 #----
-Laplace model of `lrate`, gaussian1 distrib
+Laplace model of `lrate`
+gaussian1 distrib
 
 mu ~ 1 + s(age) + random(1 | clinic) + lasso(X), identity link
   s(age): bspline_smooth(k = 10, degree = 3, order = 2)

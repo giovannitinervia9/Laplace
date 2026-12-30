@@ -19,7 +19,7 @@
 #' \eqn{X \sim \mathcal{N}_d(0, R)}, where \eqn{z_{a,k} = \Phi^{-1}\bigl(F_k(a_k; \theta_k)\bigr)} and
 #' \eqn{z_{b,k} = \Phi^{-1}\bigl(F_k(b_k; \theta_k)\bigr)} (Song, Li and Yuan, 2009; Genz, 1992).
 #' At most three responses may be discrete or censored.
-#' The correlation parameters are named `correlation`, `correlation[k]`, or `precision_correlation[k]`, as determined
+#' The correlation parameters are named `cor[a, b]` for two responses `a` and `b`, `cor`, `cor[lag k]`, or `precision_correlation[a, b]`, as determined
 #' by `correlation`.
 #'
 #' When the copula models several responses in \code{\link{laplace_model}}, the response `c(y1, y2)` is a matrix with
@@ -40,7 +40,7 @@
 #'   \code{\link{compound_symmetry_matrix}}, \code{\link{toeplitz_matrix}}, or \code{\link{graph_matrix}}.
 #'   \code{\link{graph_matrix}} is refused inside \code{\link{joint_random}}.
 #' @param subformulas List of two-sided formulas for the correlation parameters of the copula, such as
-#'   `list(correlation ~ 1 + x)`, or `NULL`. With `NULL`, each correlation parameter has an intercept only. A formula
+#'   `list(cor ~ 1 + x)`, or `NULL`. With `NULL`, each correlation parameter has an intercept only. A formula
 #'   outside a list, or a left side that is not a correlation parameter of the copula, is refused by
 #'   \code{\link{laplace_model}}.
 #'
@@ -63,7 +63,7 @@
 #' gaussian_copula()
 #' gaussian_copula(
 #'   margins = list(gaussian1_distrib(), gamma1_distrib()),
-#'   subformulas = list(correlation ~ 1 + x)
+#'   subformulas = list(cor ~ 1 + x)
 #' )
 #' @export
 gaussian_copula <- function(margins = NULL, correlation = unstructured_matrix(), subformulas = NULL) {
@@ -88,7 +88,7 @@ gaussian_copula <- function(margins = NULL, correlation = unstructured_matrix(),
 #' Smaller \eqn{\nu} gives stronger symmetric dependence in both tails; as \eqn{\nu \to \infty} the copula converges
 #' to \code{\link{gaussian_copula}}, so \eqn{\log \nu} can drift upward without bound when the data do not show heavy
 #' tails (hold `nu` or use `gaussian_copula()`).
-#' The correlation parameters are named `correlation`, `correlation[k]`, or `precision_correlation[k]`, as determined
+#' The correlation parameters are named `cor[a, b]` for two responses `a` and `b`, `cor`, `cor[lag k]`, or `precision_correlation[a, b]`, as determined
 #' by `correlation`.
 #'
 #' When the copula models several responses in \code{\link{laplace_model}}, the response `c(y1, y2)` is a matrix with
@@ -114,7 +114,7 @@ gaussian_copula <- function(margins = NULL, correlation = unstructured_matrix(),
 #' @param link_nu Link for the degrees of freedom `nu` in \eqn{(0, \infty)}. Inside \code{\link{joint_random}}, any link
 #'   other than \code{\link{log_link}} is refused when fitting.
 #' @param subformulas List of two-sided formulas for the correlation parameters and `nu`, such as
-#'   `list(correlation ~ 1 + x)`, or `NULL`. With `NULL`, each parameter of the copula has an intercept only. A formula
+#'   `list(cor ~ 1 + x)`, or `NULL`. With `NULL`, each parameter of the copula has an intercept only. A formula
 #'   outside a list, or a left side that is not a parameter of the copula, is refused by \code{\link{laplace_model}}.
 #'
 #' @return A Student t copula for \code{\link{laplace_model}} or \code{\link{joint_random}}.
@@ -148,7 +148,7 @@ make_copula <- function(name, margins, correlation, link_nu, subformulas) {
     check_object(link_nu, link_class, "link_nu", where, "log_link()")
     vals$link_nu <- link_nu
   }
-  sf <- check_subformula_list(subformulas, "list(correlation ~ 1 + x)", where)
+  sf <- check_subformula_list(subformulas, "list(cor ~ 1 + x)", where)
   copula_class(name = name, values = vals, subformulas = sf, held = numeric(0))
 }
 

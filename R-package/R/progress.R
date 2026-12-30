@@ -50,7 +50,19 @@ end_line <- function(answer) {
   )
 }
 
-seconds_text <- function(x) paste(formatC(x, digits = if (x < 10) 2 else 0, format = "f"), "s")
+# A time in the unit of its size: `5 ns`, `3 ms`, `2.1 s`, `5m 2.7s`, `1h 2m 3.5s`.
+seconds_text <- function(x) {
+  tenth <- round(x, 1L)
+  if (tenth >= 60) {
+    minutes <- tenth %/% 60
+    parts <- c(h = minutes %/% 60, m = minutes %% 60)
+    if (parts[["h"]] == 0) parts <- parts["m"]
+    return(paste(c(paste0(parts, names(parts)), sprintf("%.1fs", tenth %% 60)), collapse = " "))
+  }
+  if (x >= 0.9995) return(sprintf("%.1f s", x))
+  power <- if (x >= 0.9995e-3) 3 else if (x >= 0.9995e-6) 6 else 9
+  paste(formatC(x * 10^power, digits = 0L, format = "f"), c("ms", "\u00b5s", "ns")[power / 3])
+}
 
 # Fits what fit_request() made. It gives the fitted model of the library, and whether the function of the user stopped it.
 run_fit <- function(request, verbose = 0, where = NULL) {

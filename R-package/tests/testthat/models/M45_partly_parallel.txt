@@ -3,8 +3,9 @@ laplace_model(response = pain,
               formula  = list(mu[2] ~ 1 + age,
                               mu    ~ 1 + age + treated + s(dose)))
 #----
-Laplace model of `pain`, ordinal distrib,
-    adjacent_ordlink(link = probit_link()), parallel = ~age, reverse = TRUE
+Laplace model of `pain`
+ordinal distrib, adjacent_ordlink(link = probit_link()), parallel = ~age,
+    reverse = TRUE
 
 mu ~ 1 + age + treated + s(dose), probit link of P(Y = k + 1 | Y = k or k + 1),
     one equation for each k, `age` in common

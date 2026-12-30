@@ -303,6 +303,9 @@ values_at_places <- function(request, plan, where, argument, word) {
     term = c(plan$coefficients$term, hyper$term),
     label = c(plan$coefficients$label, paste0(ifelse(nzchar(hyper$part), paste0(hyper$part, ", "), ""), hyper$name))
   )
+  paths <- hyperparameter_paths(hyper, request$names)
+  request$start <- with_free_correlations(request$start, hyper, paths$pair, where, argument)
+  request$start <- with_free_correlations(request$start, hyper, paths$covariance, where, argument, "covariance matrix", cholesky_numbers)
   starts <- lapply(names(request$start), function(nm) {
     rows <- which(places$path == nm)
     if (length(rows) == 0L) {
@@ -318,6 +321,30 @@ values_at_places <- function(request, plan, where, argument, word) {
     })
   })
   unlist(starts, recursive = FALSE)
+}
+
+# The library takes the correlations of three columns or more through other numbers, which need all those of the matrix.
+# The same for the entries of a covariance matrix.
+with_free_correlations <- function(start, hyper, pair, where, argument, matrix = "correlation matrix", numbers = NULL) {
+  for (owner in unique(term_key(hyper$equation, hyper$term)[pair])) {
+    nms <- unique(hyper$path[pair & term_key(hyper$equation, hyper$term) == owner])
+    if (!any(nms %in% names(start))) next
+    absent <- setdiff(nms, names(start))
+    if (length(absent) > 0L) {
+      stop_laplace(
+        "missing_statement", paste0("`", argument, "` has no value for ", quoted(absent), "."),
+        paste0(if (is.null(numbers)) "The correlations of three columns or more" else "The entries of a covariance matrix", " need a value each."), where, argument
+      )
+    }
+    free <- (if (!is.null(numbers)) numbers else if (grepl(":cor\\[lag 1\\]$", nms[1L])) free_lag_correlations else free_correlations)(unlist(start[nms]))
+    if (is.null(free)) {
+      stop_laplace(
+        "invalid_value", paste0("`", argument, "`: no ", matrix, " has these values of ", quoted(nms), "."), where = where, argument = argument
+      )
+    }
+    start[nms] <- free
+  }
+  start
 }
 
 check_request <- function(request, where) {
@@ -433,7 +460,7 @@ fit_request <- function(model, data, weights = NULL, outer_criterion = ml(), spa
     options_list = options,
     rule = rule,
     seed = seed,
-    threads = if (is.null(threads)) 0L else threads,
+    threads = if (is.null(threads)) 1L else threads,
     criterion = is.null(options$method),
     start = start,
     control = control
@@ -538,7 +565,7 @@ check_rule <- function(rule, m, where) {
   }
   if (rule@name != "cv" && has_group_path(m)) {
     stop_laplace(
-      "not_available", paste0("`", rule@name, "()` cannot choose the `lambda` of `group_lasso()` in this version."),
+      "not_available", paste0("`", rule@name, "()` cannot choose the `sigma` of `group_lasso()` in this version."),
       "Write `sparse_criterion = cv(nfolds = 10)`.", where, "sparse_criterion"
     )
   }

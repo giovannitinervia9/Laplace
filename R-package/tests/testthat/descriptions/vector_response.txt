@@ -1,7 +1,7 @@
 laplace_model(response = c(a, b, c),
               distrib = fixed_distrib(distrib = mvstudent_t1_distrib(correlation = graph_matrix(edges = list(c("c", "a"), c("a", "b"))),
-                                                                     link_sd = list(b = sqrt_link())), values = c(nu = 7)),
-              formula = list(mu[a] ~ 1 + x, sd[c] ~ 1 + x, correlation[2] ~ 1 + x))
+                                                                     link_scale = list(b = sqrt_link())), values = c(nu = 7)),
+              formula = list(mu[a] ~ 1 + x, scale[c] ~ 1 + x, cor[a, c] ~ 1 + x))
 #----
 {"format":1,"response":{"columns":["a","b","c"],"distrib":{"name":"mvstudent","parameters":{"nu":{"state":"hold","value":7}},
   "structure":{"name":"scaled","correlation":{"name":"graph_correlation","edges":[[3,1],[1,2]]}}}},

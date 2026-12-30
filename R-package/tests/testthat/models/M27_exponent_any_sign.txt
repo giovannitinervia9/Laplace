@@ -2,7 +2,8 @@ laplace_model(response = yeo_johnson_response(y = distance),
               distrib  = gaussian1_distrib(),
               formula  = list(mu ~ 1 + age))
 #----
-Laplace model of yeo_johnson_response(y = `distance`), gaussian1 distrib
+Laplace model of yeo_johnson_response(y = `distance`)
+gaussian1 distrib
 
 mu ~ 1 + age, identity link
 

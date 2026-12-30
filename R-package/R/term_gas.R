@@ -184,7 +184,7 @@ read_gas <- function(call, env, eq_where) {
   }
   link_of <- function(pname) {
     if (pname == "omega") {
-      "inside the step"
+      "effect on the next value of gas()"
     } else if (pname %in% names(links_map)) {
       link_text(links_map[[pname]])
     } else {
@@ -248,6 +248,45 @@ read_gas <- function(call, env, eq_where) {
       subformulas = subformulas
     )
   )
+}
+
+# The scale of the coefficients of the past levels: the library keeps a level stationary, atanh for one lag and partial
+# autocorrelations for more, unless the level comes back to itself through others.
+partial_scale <- "partial autocorrelation scale"
+with_scales_of_levels <- function(m) {
+  gas <- list()
+  for (p in names(m@equations)) {
+    for (tm in m@equations[[p]]@terms) if (tm@kind == "gas") gas[[p]] <- tm@values
+  }
+  in_circle <- function(p) {
+    reached <- character(0)
+    new <- names(gas[[p]]$q_cross)
+    while (length(new) > 0L) {
+      reached <- c(reached, new)
+      new <- setdiff(unlist(lapply(new, function(nm) names(gas[[nm]]$q_cross))), reached)
+    }
+    p %in% reached
+  }
+  for (p in names(gas)) {
+    if (in_circle(p)) next
+    text <- if (gas[[p]]$q == 1) "atanh link" else partial_scale
+    m@equations[[p]]@terms <- lapply(m@equations[[p]]@terms, function(tm) {
+      if (tm@kind == "gas") {
+        for (nm in paste0("xi[", seq_len(tm@values$q), "]")) {
+          if (tm@values$subformulas[[nm]]@link == "identity link") tm@values$subformulas[[nm]]@link <- text
+        }
+      }
+      tm
+    })
+  }
+  m
+}
+
+# The coefficients of the levels of the past from their partial autocorrelations on the atanh scale.
+stationary_coefficients <- function(a) {
+  out <- numeric(0)
+  for (r in tanh(a)) out <- c(out - r * rev(out), r)
+  out
 }
 
 check_gas_cross <- function(val, argument, where) {

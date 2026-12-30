@@ -4,13 +4,14 @@ laplace_model(response = r,
                 mu    ~ 1,
                 sigma ~ 1 + gas(p = 1, q = 1, time = day)))
 #----
-Laplace model of `r`, student_t1 distrib
+Laplace model of `r`
+student_t1 distrib
 
 mu ~ 1, identity link
 
 sigma ~ 1 + gas(), log link
   gas(): p = 1, q = 1, scaling = 0, time = `day`, init = stationary_init()
     kappa[1] ~ 1, identity link
-    xi[1] ~ 1, identity link
+    xi[1] ~ 1, atanh link
 
 nu = 5

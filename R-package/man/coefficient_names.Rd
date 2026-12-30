@@ -27,7 +27,7 @@ Each name is a path of what was written in the model, joined by \code{:}:
 \item \code{mu:s(age)}: a whole term, identified by its label.
 \item \code{mu:s(age):lambda}, \code{mu:random(1 | id):sigma}: a hyperparameter (a parameter of the penalty) of a term.
 \item \code{mu:seg(t):psi[1]}: an equation inside a term, and \code{mu:seg(t):psi[1]:x} is a coefficient of that equation.
-\item \code{u:correlation}: a parameter of the block \code{u}, or \code{copula:nu} for a parameter of the copula of the responses.
+\item \code{u:cor[mu:(Intercept), sigma:(Intercept)]}: a parameter of the block \code{u}, or \code{copula:nu} for a parameter of the copula of the responses.
 }
 
 Spaces do not count.

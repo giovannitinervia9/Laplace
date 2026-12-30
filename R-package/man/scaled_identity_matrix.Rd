@@ -14,7 +14,7 @@ Builds a scaled identity covariance structure, which gives every dimension the s
 It is passed to \code{covariance} of a vector distrib such as \code{\link{mvgaussian1_distrib}}.
 }
 \details{
-In \eqn{d} dimensions with common scale \eqn{\sigma > 0} (\code{sd}), the entries of the covariance (or scale) matrix
+In \eqn{d} dimensions with common scale \eqn{\sigma > 0} (\code{sd}, or \code{scale} when the distrib is not Gaussian), the entries of the covariance (or scale) matrix
 \eqn{\Sigma} for \eqn{j, k \in \{1, \dots, d\}} are
 \deqn{\Sigma_{jj} = \sigma^2, \quad \Sigma_{jk} = 0 \quad (j \ne k).}
 }

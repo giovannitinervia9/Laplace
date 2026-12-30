@@ -3,7 +3,7 @@ printed <- function(x) capture.output(print(x))
 
 test_that("the objects of a response and its distrib print cleanly", {
   expect_identical(printed(mixture_distrib(distrib = poisson_distrib(), components = 3)), c(
-    'poisson distrib, mixture with components = 3',
+    'mixture of 3 poisson distribs',
     '  mu[1]      log link                  mean',
     '  mu[2]      log link                  mean',
     '  mu[3]      log link                  mean',
@@ -20,7 +20,7 @@ test_that("the objects of a response and its distrib print cleanly", {
     '  nu     = 5            degrees of freedom'
   ))
   expect_identical(printed(hidden_markov_distrib(distrib = inflated_distrib(distrib = poisson_distrib()), states = 2)), c(
-    'poisson distrib, inflated with at = 0, hidden_markov with states = 2,',
+    'hidden Markov chain of 2 poisson distribs inflated at (0),',
     '    init = uniform_init()',
     '  mu[1]             log link                         mean',
     '  mu[2]             log link                         mean',
@@ -30,7 +30,7 @@ test_that("the objects of a response and its distrib print cleanly", {
     '  transition[2, 1]  log ratio to staying in state 2  probability of going from state 2 to state 1'
   ))
   expect_identical(printed(adjusted_distrib(distrib = gamma1_distrib(), at = c(zero = 0, cap = 10))), c(
-    'gamma1 distrib, adjusted with at = c(zero = 0, cap = 10)',
+    'gamma1 distrib adjusted at (zero = 0, cap = 10)',
     '  mu          log link               mean',
     '  phi         log link               dispersion: the variance is phi mu^2',
     '  mass[zero]  log ratio to the rest  probability of 0',

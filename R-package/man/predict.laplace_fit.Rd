@@ -27,7 +27,7 @@ and asking for one is an error.}
 }
 \value{
 A data frame with one row per input row and one column per requested quantity, such as \code{mu}, \code{link(mu)} on the
-equation scale, \code{probability[mild]} for a category, \code{correlation(a, b)}, \code{mean}, \code{variance}, or \code{quantile(0.95)}.
+equation scale, \code{probability[mild]} for a category, \code{cor[a, b]}, \code{mean}, \code{variance}, or \code{quantile(0.95)}.
 With \code{\link{prediction_interval}}, the last columns are \code{response.lower} and \code{response.upper}.
 With \code{\link{confidence_interval}}, each column is followed by its standard error and interval endpoints (\code{mu.se},
 \code{mu.lower}, \code{mu.upper}). With \code{\link{averaged_effects}}, a quantity whose average is computed by simulation is

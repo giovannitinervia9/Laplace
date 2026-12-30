@@ -2,7 +2,8 @@ laplace_model(response = sbp,
               distrib  = gaussian1_distrib(),
               formula  = list(mu ~ 1 + time + random(time | patient, correlated = FALSE)))
 #----
-Laplace model of `sbp`, gaussian1 distrib
+Laplace model of `sbp`
+gaussian1 distrib
 
 mu ~ 1 + time + random(time | patient), identity link
   random(time | patient): gaussian1 distrib for each column

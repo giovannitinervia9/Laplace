@@ -9,7 +9,7 @@
 #' - `mu:s(age)`: a whole term, identified by its label.
 #' - `mu:s(age):lambda`, `mu:random(1 | id):sigma`: a hyperparameter (a parameter of the penalty) of a term.
 #' - `mu:seg(t):psi[1]`: an equation inside a term, and `mu:seg(t):psi[1]:x` is a coefficient of that equation.
-#' - `u:correlation`: a parameter of the block `u`, or `copula:nu` for a parameter of the copula of the responses.
+#' - `u:cor[mu:(Intercept), sigma:(Intercept)]`: a parameter of the block `u`, or `copula:nu` for a parameter of the copula of the responses.
 #'
 #' Spaces do not count.
 #' A name without the index of a parameter stands for all copies of that parameter, so with two components `mu:x` stands
@@ -88,6 +88,8 @@ comparisons_of <- function(made) {
 
 without_spaces <- function(x) gsub(" ", "", x, fixed = TRUE)
 without_index <- function(x) sub("\\[.*$", "", x)
+# A name without what is in its brackets, which can hold others: `cor[mu[1]:x, mu[2]:x]`.
+without_brackets <- function(x) gsub("\\[(?:[^][]++|(?R))*+\\]", "", x, perl = TRUE)
 regex_text <- function(x) gsub("([][{}()+*^$|\\\\?.])", "\\\\\\1", x)
 
 # The names made of one of `paths` and of a name below it.
@@ -130,15 +132,22 @@ walk_equation <- function(eq, paths, on_equation, on_term) {
   eq
 }
 
-whole_blocks <- function(m) names(Filter(function(b) isTRUE(b$whole), m@blocks))
+whole_blocks <- function(m) Filter(function(b) isTRUE(b$whole), m@blocks)
 
 # The parameters of the law of a term are in its block when the law is that of the block.
 has_law_of_block <- function(tm, whole) {
-  !is.null(tm@values$block) && (tm@kind == "penalized" || tm@values$block %in% whole)
+  !is.null(tm@values$block) && (tm@kind == "penalized" || tm@values$block %in% names(whole))
 }
 
-is_free_coordinate <- function(name) {
-  grepl("^(correlation|covariance|precision|precision_correlation)\\[[0-9]+\\]$", name)
+# Whether a hyperparameter is an entry of a free covariance matrix, which the library estimates through its Cholesky factor.
+is_covariance_entry <- function(name) startsWith(name, "covariance[")
+
+# Why one number of a matrix is not held or shared without the others.
+not_alone <- function(name, done) {
+  paste0(
+    if (startsWith(name, "cor")) "is one of the correlations of three columns or more" else "is one number of a matrix",
+    ", which are estimated together, and it cannot be ", done, " alone."
+  )
 }
 
 # What a column becomes when it is a factor or a matrix: `sexM`, `age:sexM`, `poly(x, 2)1`. Without spaces.
@@ -193,7 +202,7 @@ model_quantities <- function(m) {
         known = !of_levels,
         domain = if (is.null(domain)) list(lower = 0, upper = Inf) else domain,
         held = if (nm %in% names(v$hyper)) v$hyper[[nm]],
-        tries = if (nm %in% names(v$path)) c(v$path[[nm]], v$min_ratio)
+        tries = if (nm %in% names(v$path)) c(v$path[[nm]], v$min_ratio, v$candidates)
       )
     }
   }
@@ -330,8 +339,8 @@ check_shareable <- function(q, where) {
   if (isTRUE(q$separate)) {
     refuse("`", q$name, "` is one number for each comparison and cannot be shared.")
   }
-  if (q$kind == "hyperparameter" && is_free_coordinate(q$item)) {
-    refuse("`", q$name, "` is not a correlation of two columns: with three columns or more the correlations are estimated together, and one of them cannot be shared alone. Share the whole term.")
+  if (q$kind == "hyperparameter" && (is_covariance_entry(q$item) || isTRUE(q$domain$together))) {
+    refuse("`", q$name, "` ", not_alone(q$item, "shared"), " Share the whole term.")
   }
 }
 
@@ -376,8 +385,8 @@ check_holdable <- function(q, value, m, where) {
     refuse("invalid_value", "has one value for each comparison of the categories and cannot be held.")
   }
   if (q$kind == "hyperparameter") {
-    if (is_free_coordinate(q$item)) {
-      refuse("invalid_value", "is not a correlation of two columns: with three columns or more the correlations are estimated together, and one of them cannot be held alone.")
+    if (is_covariance_entry(q$item) || isTRUE(q$domain$together)) {
+      refuse("invalid_value", not_alone(q$item, "held"))
     }
     if (!is.null(q$held)) {
       refuse("conflict", "is already held in `hyper`.")

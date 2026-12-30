@@ -322,8 +322,7 @@ auto_info <- function() {
 #' Each fit may ask for its own number of threads. The estimates do not depend on it.
 #'
 #' @param threads An integer between `1` and `512` for the number of CPU threads, or `NULL`. If `NULL`,
-#'   `getOption("laplace.threads")` is used when set, and otherwise the number of the last fit of the session; the first
-#'   fit then takes that of the environment variable `KOKKOS_NUM_THREADS`, or all the threads of the computer.
+#'   `getOption("laplace.threads")` is used when set, and otherwise one thread.
 #'
 #' @return A `laplace_device` object.
 #' @seealso \code{\link{gpu_device}}, \code{\link{laplace}}, \code{\link{check_model}}, \code{\link{laplace_control}}

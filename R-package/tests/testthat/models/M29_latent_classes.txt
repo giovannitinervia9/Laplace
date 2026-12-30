@@ -3,8 +3,8 @@ laplace_model(response = count,
               formula  = list(mu        ~ 1 + time,
                               weight[1] ~ 1 + z))
 #----
-Laplace model of `count`, poisson distrib, mixture with components = 2,
-    by = `id`
+Laplace model of `count`
+mixture of 2 poisson distribs, by = `id`
 
 mu[1] ~ 1 + time, log link
 mu[2] ~ 1 + time, log link

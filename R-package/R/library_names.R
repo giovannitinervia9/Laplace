@@ -15,6 +15,17 @@ start_names <- function(book) {
 
 term_key <- function(equation, term) paste(equation, term, sep = "\r")
 
+# The library calls `correlation` the only one of a matrix, and numbers the others: `known` are the names of all of them.
+# It says `sd` also for the `scale` of a Student t. It numbers also the only one of a graph and the numbers of a Cholesky factor, `numbered`.
+correlation_in_library <- function(nm, known, numbered = without_index(nm) == "covariance") {
+  base <- without_index(nm)
+  if (base == "scale") return(sub("scale", "sd", nm, fixed = TRUE))
+  if (!(base %in% c("cor", "precision_correlation")) && !numbered) return(nm)
+  known <- known[without_index(known) == base]
+  in_library <- if (base == "cor") "correlation" else base
+  if (length(known) > 1L || numbered) paste0(in_library, "[", match(without_spaces(nm), without_spaces(known)), "]") else in_library
+}
+
 equation_in_library <- function(path, book) if (path %in% book$read) path else book$equations[[path]]
 
 # The equation `inside` of the term `name`: `mu.A` for the parameter `A` of a curve in `mu`.
@@ -152,6 +163,9 @@ hyperparameter_paths <- function(table, book) {
     }
     out[i, ] <- known[at, c("path", "equation", "precision")]
   }
+  # one of the correlations of a pair among several, which the library estimates through other numbers
+  out$covariance <- grepl("^covariance\\[[0-9]+\\]$", table$name)
+  out$pair <- grepl("^correlation\\[[0-9]+\\]$", table$name)
   out
 }
 

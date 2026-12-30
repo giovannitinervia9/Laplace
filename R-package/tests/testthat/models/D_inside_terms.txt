@@ -6,7 +6,8 @@ laplace_model(response = y,
               shared   = list("mu:seg(t):gamma:x", c("mu:decay:a", "mu:decay:b")),
               fixed    = c("mu:seg(t):psi[1]:(Intercept)" = 10))
 #----
-Laplace model of `y`, gaussian1 distrib
+Laplace model of `y`
+gaussian1 distrib
 
 mu ~ 1 + seg(t) + nl(), identity link
   seg(t): 2 break-points, and the slope before the first

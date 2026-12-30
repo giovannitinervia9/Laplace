@@ -5,11 +5,12 @@ laplace_model(response = cases,
                                    distrib = mvgaussian1_distrib(
                                      covariance = common_scale_matrix(correlation = ar1_matrix())))))
 #----
-Laplace model of `cases`, poisson distrib
+Laplace model of `cases`
+poisson distrib
 
 mu ~ 1 + penalized(0 + year), log link
   penalized(0 + year): mvgaussian1 distrib,
       common_scale_matrix(correlation = ar1_matrix())
     mu = 0
     sd ~ 1, log link
-    correlation ~ 1, rhobit link
+    cor ~ 1, rhobit link

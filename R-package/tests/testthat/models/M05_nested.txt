@@ -2,7 +2,8 @@ laplace_model(response = score,
               distrib  = gaussian1_distrib(),
               formula  = list(mu ~ 1 + random(1 | school, hyper = c(sigma = 0.5)) + random(1 | school:class)))
 #----
-Laplace model of `score`, gaussian1 distrib
+Laplace model of `score`
+gaussian1 distrib
 
 mu ~ 1 + random(1 | school) + random(1 | school:class), identity link
   random(1 | school): gaussian1 distrib

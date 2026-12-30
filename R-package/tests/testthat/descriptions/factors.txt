@@ -1,5 +1,5 @@
 laplace_model(response = c(a, b, c), distrib = mvgaussian1_distrib(covariance = factor_matrix(factors = 1)),
-              formula = list(mu ~ 1, loading[b, 1] ~ 1 + x))
+              formula = list(mu ~ 1, loading[b] ~ 1 + x))
 #----
 {"format":1,"response":{"columns":["a","b","c"],"distrib":{"name":"mvgaussian","structure":{"name":"factor","factors":1}}},
  "parameters":{"loading[b,1]":{"terms":[{"kind":"intercept"},{"kind":"linear","columns":["x"]}]}}}

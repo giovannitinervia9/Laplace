@@ -12,7 +12,7 @@ test_that("the names of equations, columns, terms and hyperparameters", {
       "mu:s(x)", "mu:s(x):lambda",
       "mu:te(lon, lat)", "mu:te(lon, lat):lambda[lon]", "mu:te(lon, lat):lambda[lat]",
       "mu:random(1 + time | id)", "mu:random(1 + time | id):sd[(Intercept)]", "mu:random(1 + time | id):sd[time]",
-      "mu:random(1 + time | id):correlation",
+      "mu:random(1 + time | id):cor[(Intercept), time]",
       "sigma", "sigma:sex"
     )
   )
@@ -24,7 +24,7 @@ test_that("the names inside a term, of a block and of the copula of the response
       response = c(cost, stay),
       distrib = student_t_copula(
         margins = list(gaussian1_distrib(), fixed_distrib(distrib = gamma1_distrib(), values = c(phi = 1))),
-        subformulas = list(correlation ~ 1 + severity)
+        subformulas = list(cor ~ 1 + severity)
       ),
       formula = list(
         mu[cost] ~ 1 + seg(t, linear = FALSE, subformulas = list(psi ~ 1 + random(1 | id))) + random(1 | h, block = "u"),
@@ -41,9 +41,9 @@ test_that("the names inside a term, of a block and of the copula of the response
       "mu[cost]:random(1 | h)", "mu[cost]:random(1 | h):sigma",
       "mu[stay]", "mu[stay]:random(1 | h)", "mu[stay]:random(1 | h):sigma",
       "sigma[cost]", "sigma[cost]:(Intercept)",
-      "copula:correlation", "copula:correlation:(Intercept)", "copula:correlation:severity",
+      "copula:cor[cost, stay]", "copula:cor[cost, stay]:(Intercept)", "copula:cor[cost, stay]:severity",
       "copula:nu", "copula:nu:(Intercept)",
-      "u:correlation"
+      "u:cor[mu[cost]:(Intercept), mu[stay]:(Intercept)]"
     )
   )
 })

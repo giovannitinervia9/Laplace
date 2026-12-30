@@ -169,7 +169,9 @@ S7::method(print, linear_combination_class) <- function(x, ...) {
   p <- function(p) format.pval(p, digits = 2L, eps = 1e-16)
   shown <- x@table
   shown$p <- ifelse(is.na(shown$p), "", p(shown$p))
-  print(format(shown, digits = 4L))
+  numbers <- vapply(shown, is.numeric, TRUE)
+  shown[numbers] <- lapply(shown[numbers], decimals, 4L)
+  print(shown)
   if (nrow(shown) > 1L && !is.na(x@joint$wald)) {
     cat("\nall equal to 0: wald ", format(x@joint$wald, digits = 4L), ", df ", x@joint$df, ", p ", p(x@joint$p), "\n", sep = "")
   }

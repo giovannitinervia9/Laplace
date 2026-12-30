@@ -6,7 +6,8 @@ laplace_model(response = y,
                          s(x3, smoother = bspline_smooth(k = 20))),
               shared   = list(c("mu:s(x2):lambda", "mu:s(x3):lambda")))
 #----
-Laplace model of `y`, gaussian1 distrib
+Laplace model of `y`
+gaussian1 distrib
 
 mu ~ 1 + s(x1) + s(x2) + s(x3), identity link
   s(x1): bspline_smooth(k = 20, degree = 3, order = 2)

@@ -22,13 +22,13 @@
 #'   \code{\link{mvpowerexp1_distrib}} is refused by \code{\link{laplace_model}}, and any link other than
 #'   \code{\link{log_link}} for `nu` of `student_t_copula()` is refused when fitting. A copula with `margins` or held
 #'   parameters, the structures \code{\link{graph_matrix}} and \code{\link{factor_matrix}}, and a named list passed to
-#'   `link_mu` or `link_sd` are also refused.
+#'   `link_mu`, `link_sd` or `link_scale` are also refused.
 #' @param subformulas List of two-sided formulas for parameters of a vector `distrib`, or `NULL`. With `NULL`, each
 #'   parameter has an intercept only. A formula outside a list is refused, and when `distrib` is a copula, `subformulas`
 #'   must be passed to the copula instead.
 #' @param hyper Named numeric vector (or named list of single finite numbers) of fixed values for parameters of the
 #'   joint law, or `NULL`. With `NULL`, all parameters of the joint law are estimated. The location `mu`, a single
-#'   numbered coordinate such as `correlation[1]`, and values outside the domain are refused by
+#'   number of a matrix whose numbers are estimated together, such as `cor[a, b]`, and values outside the domain are refused by
 #'   \code{\link{laplace_model}}.
 #'
 #' @return A random-effect block specification for the `blocks` argument of \code{\link{laplace_model}}.
@@ -99,7 +99,7 @@ joint_random <- function(block, distrib = gaussian_copula(), subformulas = NULL,
   if (!is.null(hyper)) {
     hyper <- check_values(hyper, "hyper", where)
   }
-  sf <- check_subformula_list(subformulas, "subformulas = list(correlation ~ 1 + x)", where)
+  sf <- check_subformula_list(subformulas, "subformulas = list(cor ~ 1 + x)", where)
   block_class(kind = "joint_random", block = block, distrib = distrib, subformulas = sf, hyper = hyper)
 }
 
@@ -124,10 +124,10 @@ joint_random <- function(block, distrib = gaussian_copula(), subformulas = NULL,
 #'   \code{\link{random_walk_matrix}} or \code{\link{known_matrix}}), or \code{\link{mvstudent_t1_distrib}}. It has no
 #'   default. Every other distrib is refused by \code{\link{laplace_model}}, and so are the structures
 #'   \code{\link{graph_matrix}} and \code{\link{factor_matrix}}, a precision that is an \code{\link{unstructured_matrix}}
-#'   or a \code{\link{diagonal_matrix}}, and a named list passed to `link_mu` or `link_sd`.
+#'   or a \code{\link{diagonal_matrix}}, and a named list passed to `link_mu`, `link_sd` or `link_scale`.
 #' @param hyper Named numeric vector (or named list of single finite numbers) of fixed values for parameters of
 #'   `distrib`, or `NULL`. With `NULL`, all parameters of `distrib` are estimated. The location `mu`, a single numbered
-#'   coordinate such as `correlation[1]`, and values outside the domain are refused by \code{\link{laplace_model}}.
+#'   number of a matrix whose numbers are estimated together, such as `cor[a, b]`, and values outside the domain are refused by \code{\link{laplace_model}}.
 #'
 #' @return A penalized-term block specification for the `blocks` argument of \code{\link{laplace_model}}.
 #' @references
@@ -393,6 +393,7 @@ resolve_random_block <- function(lbl, items, obj, where) {
     block = lbl,
     grouping = groupings[1L],
     whole = whole,
+    roots = unique(vapply(items, function(it) it$path, "")),
     distrib = out_distrib,
     columns = cols,
     params = pinfo$links,
@@ -420,7 +421,7 @@ random_block_parameters <- function(distrib, whole, columns, has_non_intercept) 
   }
   pinfo <- random_effect_parameters("vector", vector_law_of_copula(distrib), columns, has_non_intercept)
   fields <- c("links", "domains", "level_links", "level_domains")
-  pinfo[fields] <- lapply(pinfo[fields], function(x) x[!startsWith(as.character(names(x)), "sd")])
+  pinfo[fields] <- lapply(pinfo[fields], function(x) x[!(without_index(as.character(names(x))) %in% c("sd", "scale"))])
   pinfo
 }
 
@@ -478,6 +479,7 @@ resolve_penalized_block <- function(lbl, bkind, items, obj, where) {
     checks <- list(
       list(field = "groups", arg = "groups"),
       list(field = "hyper", arg = "sigma"),
+      list(field = "candidates", arg = "sigma"),
       list(field = "path", arg = "n_sigma"),
       list(field = "min_ratio", arg = "min_ratio")
     )
@@ -503,6 +505,7 @@ resolve_penalized_block <- function(lbl, bkind, items, obj, where) {
       params = t1$params,
       domains = t1$domains,
       path = t1$path,
+      candidates = t1$candidates,
       min_ratio = t1$min_ratio
     )
   }

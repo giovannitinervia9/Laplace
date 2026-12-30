@@ -6,7 +6,8 @@ laplace_model(response = y,
                               sigma ~ 1 + x,
                               nu    ~ 1 + z))
 #----
-Laplace model of `y`, student_t1 distrib
+Laplace model of `y`
+student_t1 distrib
 
 mu ~ 1 + x, identity link
 

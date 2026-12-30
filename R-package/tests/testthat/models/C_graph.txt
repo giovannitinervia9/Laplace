@@ -3,9 +3,10 @@ laplace_model(response = c(sbp, dbp, chol, glu),
                                                                         zeros_in_inverse = TRUE)),
               formula  = list(mu ~ 1, sd[glu] ~ 1 + x, precision_correlation ~ 1 + x))
 #----
-Laplace model of `sbp`, `dbp`, `chol`, `glu`, mvgaussian1 distrib,
-    graph_matrix(edges = list(c("sbp", "dbp"), c("dbp", "chol")),
-    zeros_in_inverse = TRUE)
+Laplace model of (`sbp`, `dbp`, `chol`, `glu`)
+mvgaussian1 distrib
+    correlation matrix structure: graph_matrix(edges = list(c("sbp", "dbp"),
+        c("dbp", "chol")), zeros_in_inverse = TRUE)
 
 mu[sbp] ~ 1, identity link
 mu[dbp] ~ 1, identity link
@@ -17,5 +18,5 @@ sd[dbp] ~ 1, log link
 sd[chol] ~ 1, log link
 sd[glu] ~ 1 + x, log link
 
-precision_correlation[1] ~ 1 + x, free coordinate
-precision_correlation[2] ~ 1 + x, free coordinate
+precision_correlation[sbp, dbp] ~ 1 + x, Cholesky scale
+precision_correlation[dbp, chol] ~ 1 + x, Cholesky scale given sbp

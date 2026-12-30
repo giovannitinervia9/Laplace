@@ -4,8 +4,8 @@ laplace_model(response = waiting,
               formula  = list(mu    ~ 1,
                               sigma ~ 1))
 #----
-Laplace model of `waiting`, gaussian1 distrib, hidden_markov with states = 2,
-    time = `t`, init = uniform_init()
+Laplace model of `waiting`
+hidden Markov chain of 2 gaussian1 distribs, time = `t`, init = uniform_init()
 
 mu[1] ~ 1, identity link
 mu[2] ~ 1, identity link

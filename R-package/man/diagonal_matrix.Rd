@@ -17,7 +17,7 @@ a vector distrib such as \code{\link{mvgaussian2_distrib}} for a response.
 \details{
 In \eqn{d} dimensions, the entries depend on the argument that receives the structure:
 \itemize{
-\item As \code{covariance} with scales \eqn{\sigma_1, \dots, \sigma_d > 0} (\verb{sd[<name>]}):
+\item As \code{covariance} with scales \eqn{\sigma_1, \dots, \sigma_d > 0} (\verb{sd[<name>]}; \verb{scale[<name>]} when the distrib is not Gaussian):
 \deqn{\Sigma_{jj} = \sigma_j^2, \quad \Sigma_{jk} = 0 \quad (j \ne k).}
 \item As \code{precision} with precisions \eqn{\tau_1, \dots, \tau_d > 0} (\verb{precision[<name>]}, mapped by
 \code{\link{log_link}}):

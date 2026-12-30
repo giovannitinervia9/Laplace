@@ -1,6 +1,6 @@
 laplace_model(response = y, distrib = gaussian1_distrib(),
               formula = list(mu ~ 1 + random(1 + time | id) +
-                                      random(1 + time | g, distrib = mvgaussian1_distrib(covariance = common_scale_matrix(correlation = ar1_matrix())), hyper = c(correlation = 0.4)) +
+                                      random(1 + time | g, distrib = mvgaussian1_distrib(covariance = common_scale_matrix(correlation = ar1_matrix())), hyper = c(cor = 0.4)) +
                                       random(1 + time | h, correlated = FALSE, hyper = c("sigma[time]" = 2)) +
                                       random(1 | a:b, distrib = fixed_distrib(distrib = student_t1_distrib(), values = c(nu = 4)), hyper = c(sigma = 0.7)) +
                                       random(1 + time | k, distrib = fixed_distrib(distrib = mvstudent_t1_distrib(), values = c(nu = 6)))))

@@ -235,7 +235,9 @@ transition_probabilities <- function(object, newdata = NULL) {
 has_varying_transitions <- function(f) {
   any(vapply(
     f@data$model@equations,
-    function(eq) without_index(eq@parameter) == "transition" && any(vapply(eq@terms, function(t) t@kind != "intercept", TRUE)),
+    function(eq) {
+      without_index(eq@parameter) == "transition" && (length(eq@terms) > 0L || length(setdiff(eq@columns, "(Intercept)")) > 0L)
+    },
     TRUE
   ))
 }

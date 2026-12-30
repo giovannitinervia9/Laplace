@@ -27,22 +27,37 @@
 #' With `covariance = unstructured_matrix()` or `factor_matrix()`, there is no `sd`.
 #'
 #' The matrix parameter names depend on the structure:
-#' - For `ar1_matrix()`, `compound_symmetry_matrix()`, and two-dimensional `unstructured_matrix()` or `toeplitz_matrix()`,
-#'   the parameter is `correlation`.
-#' - For \eqn{d > 2}, `toeplitz_matrix()` uses `correlation[1]`, ..., `correlation[d - 1]`, which are rhobit-transformed
-#'   partial autocorrelations \eqn{\operatorname{atanh}(\varphi_k)}.
-#' - For \eqn{d > 2}, `unstructured_matrix()` as `correlation` uses `correlation[1]`, ..., `correlation[d(d - 1)/2]`, which
-#'   are canonical partial-correlation coordinates \eqn{u_{ab}} (\eqn{1 \le b < a \le d}) ordered row by row in the
-#'   strict lower triangle, with Cholesky factor
-#'   \eqn{L_{ab} = \tanh(u_{ab}) \prod_{l < b} \operatorname{sech}(u_{al})} for \eqn{a > b} and
-#'   \eqn{L_{aa} = \prod_{l < a} \operatorname{sech}(u_{al})} with \eqn{R = L L^\top}.
-#' - For `graph_matrix()`, there is one edge parameter per edge ordered row by row in the strict lower triangle, named
-#'   `correlation[k]` when `zeros_in_inverse = FALSE` and `precision_correlation[k]` when `zeros_in_inverse = TRUE`.
+#' - For `ar1_matrix()` and `compound_symmetry_matrix()`, the parameter is `cor`, the one correlation of the matrix; with
+#'   two responses `a` and `b` every structure has `cor[a, b]`.
+#' - For `unstructured_matrix()` as `correlation`, there is one `cor[a, b]` for each pair of responses.
+#' - For `toeplitz_matrix()`, there is one `cor[lag k]` for each distance \eqn{k = 1, \dots, d - 1} between the columns of
+#'   the response. In a formula it is written `cor[lag1]` or `cor[1]`.
+#' - For `graph_matrix()`, there is one parameter for each pair in `edges`, `cor[a, b]` when `zeros_in_inverse = FALSE`
+#'   and `precision_correlation[a, b]` when `zeros_in_inverse = TRUE`.
 #' - For `common_scale_matrix()`, the parameters are `sd` and the correlation parameters of its `correlation` structure.
-#' - For `unstructured_matrix()` as `covariance`, the parameters `covariance[1]`, ..., `covariance[d(d + 1)/2]` are the
-#'   log-Cholesky coordinates of \eqn{\Sigma = L L^\top} (\eqn{\log L_{jj}} on the diagonal and \eqn{L_{jk}} for
-#'   \eqn{j > k}), ordered row by row in the lower triangle.
-#' - For `factor_matrix()`, the parameters are `loading[<response>, <factor>]` and `unique_sd[<response>]`.
+#' - For `unstructured_matrix()` as `covariance`, there is one `covariance[a]` for each response and one `covariance[a, b]`
+#'   for each pair.
+#' - For `factor_matrix()`, the parameters are `loading[<response>]`, or `loading[<response>, factor <m>]`
+#'   with several factors, and `residual_sd[<response>]`.
+#'
+#' `fitted()` and `predict()` give the standard deviations, correlations and covariances themselves under these names.
+#' The coefficients of an equation are on the scale that `summary()` writes beside the name, which keeps the matrix
+#' positive definite: see the page of each structure.
+#'
+#' `correlation = unstructured_matrix()` and `covariance = unstructured_matrix()` both allow every covariance matrix, and
+#' when no parameter of the matrix has explanatory variables they give the same fit. They differ in the parameters that
+#' can have an equation:
+#' - With `correlation`, these are the standard deviations and the correlations. A coefficient of `sd[a]` is a change of
+#'   the logarithm of a standard deviation, and one of `cor[a, b]` a change of a correlation on the scale of
+#'   \code{\link{rhobit_link}}.
+#' - With `covariance`, these are the numbers of the Cholesky factor of \eqn{\Sigma}, each of which can depend on standard
+#'   deviations and correlations together, so its coefficients are harder to interpret.
+#'
+#' With the same factor as the only explanatory variable in every equation of the matrix, the two fits are again the same.
+#' With a numeric explanatory variable they are different models, linear on different scales.
+#' Use `correlation` to say how standard deviations and correlations change with explanatory variables, and `covariance`
+#' for the structures that it alone has: `diagonal_matrix()`, `scaled_identity_matrix()`, `common_scale_matrix()` and
+#' `factor_matrix()`.
 #'
 #' The location of each response is `mu[<response>]` with domain \eqn{(-\infty, \infty)} and default link
 #' \code{\link{identity_link}}, and `sd` has domain \eqn{(0, \infty)} and default link \code{\link{log_link}}.
@@ -106,9 +121,14 @@ mvgaussian1_distrib <- function(
 #' You choose the precision structure with a `_matrix()` function passed to `precision`: \code{\link{unstructured_matrix}}
 #' or \code{\link{diagonal_matrix}} for a response (Dempster, 1972), and \code{\link{random_walk_matrix}} or
 #' \code{\link{known_matrix}} for coefficients (Besag and Kooperberg, 1995; Fahrmeir and Lang, 2001).
-#' For `unstructured_matrix()`, the parameters `precision[1]`, ..., `precision[d(d + 1)/2]` are the log-Cholesky
-#' coordinates of \eqn{Q = L L^\top} (\eqn{\log L_{jj}} on the diagonal and \eqn{L_{jk}} for \eqn{j > k}), ordered row
-#' by row in the lower triangle.
+#' For `unstructured_matrix()`, the parameters are one `precision[a]` for each response and one `precision[a, b]` for each
+#' pair. `fitted()` and `predict()` give the entries of the matrix under these names; the coefficients of their equations
+#' are those of its Cholesky factor (see \code{\link{unstructured_matrix}}).
+#' When no precision has explanatory variables, `summary()` shows what the matrix says of each response given all the
+#' others: `sd[a | others]`, which is \eqn{Q_{aa}^{-1/2}}, and `cor[a, b | others]`, the partial correlation
+#' \eqn{-Q_{ab} (Q_{aa} Q_{bb})^{-1/2}}. For `diagonal_matrix()` it shows `sd[a]`, which is \eqn{Q_{aa}^{-1/2}}.
+#' This is the model of `covariance = diagonal_matrix()` in \code{\link{mvgaussian1_distrib}}, where `sd` can also have
+#' explanatory variables and another link.
 #' For `diagonal_matrix()`, the parameters are `precision[<response>]` in \eqn{(0, \infty)} with a fixed
 #' \code{\link{log_link}}, and they cannot have explanatory variables in `laplace_model()`.
 #' For `random_walk_matrix()` and `known_matrix()`, the parameter is `precision` in \eqn{(0, \infty)} with a fixed
@@ -175,24 +195,22 @@ mvgaussian2_distrib <- function(precision, link_mu = identity_link()) {
 #' are infinite, and for \eqn{\nu \le 1} the covariance does not exist.
 #'
 #' You choose the dependence structure with a `_matrix()` function passed to `correlation` or `covariance`.
-#' When `correlation` is given, `sd[<response>]` is the scale of each response (not the standard deviation), and the
+#' When `correlation` is given, `scale[<response>]` is the scale of each response (not the standard deviation), and the
 #' correlation matrix comes from \code{\link{unstructured_matrix}}, \code{\link{ar1_matrix}},
 #' \code{\link{compound_symmetry_matrix}}, \code{\link{toeplitz_matrix}}, or \code{\link{graph_matrix}}.
 #' When `covariance` is given, the scale matrix comes from \code{\link{unstructured_matrix}},
 #' \code{\link{diagonal_matrix}}, \code{\link{common_scale_matrix}}, \code{\link{scaled_identity_matrix}}, or
 #' \code{\link{factor_matrix}}.
-#' With `covariance = diagonal_matrix()`, each response has its own `sd[<response>]`.
-#' With `common_scale_matrix()` or `scaled_identity_matrix()`, all responses share one `sd`.
-#' With `covariance = unstructured_matrix()` or `factor_matrix()`, there is no `sd`.
-#' The remaining matrix parameters are named and defined as in \code{\link{mvgaussian1_distrib}}: `correlation` or
-#' `correlation[k]` (partial correlations for \eqn{d > 2} `unstructured_matrix()`, rhobit-transformed partial
-#' autocorrelations for \eqn{d > 2} `toeplitz_matrix()`, or edge parameters for `graph_matrix()`),
-#' `precision_correlation[k]` for `graph_matrix()` with `zeros_in_inverse = TRUE`, `covariance[1]`, ...,
-#' `covariance[d(d + 1)/2]` (log-Cholesky coordinates of \eqn{\Sigma = L L^\top}), or `loading[<response>, <factor>]`
-#' and `unique_sd[<response>]` for `factor_matrix()`.
+#' With `covariance = diagonal_matrix()`, each response has its own `scale[<response>]`.
+#' With `common_scale_matrix()` or `scaled_identity_matrix()`, all responses share one `scale`.
+#' With `covariance = unstructured_matrix()` or `factor_matrix()`, there is no `scale`.
+#' The remaining matrix parameters are named and defined as in \code{\link{mvgaussian1_distrib}}, whose page also says how
+#' `correlation = unstructured_matrix()` and `covariance = unstructured_matrix()` differ: `cor`, `cor[a, b]`, `cor[lag k]`,
+#' `precision_correlation[a, b]`, `covariance[a]` and `covariance[a, b]`, or `loading[<response>]`
+#' and `residual_scale[<response>]` for `factor_matrix()`.
 #'
 #' The location of each response is `mu[<response>]` with domain \eqn{(-\infty, \infty)} and default link
-#' \code{\link{identity_link}}, `sd` has domain \eqn{(0, \infty)} and default link \code{\link{log_link}}, and `nu` has
+#' \code{\link{identity_link}}, `scale` has domain \eqn{(0, \infty)} and default link \code{\link{log_link}}, and `nu` has
 #' domain \eqn{(0, \infty)} and default link \code{\link{log_link}}.
 #' In `formula` of \code{\link{laplace_model}}, `mu ~ 1 + x` sets the equation of every `mu[<response>]`, each with its
 #' own coefficients, and `mu[y1] ~ 1` replaces it for that response.
@@ -210,9 +228,9 @@ mvgaussian2_distrib <- function(precision, link_mu = identity_link()) {
 #' @param link_mu Link for the location `mu` in \eqn{(-\infty, \infty)}, or a named list of links keyed by response name.
 #'   In a named list, any response that is not named uses \code{\link{identity_link}}. A list is refused in random effects
 #'   and penalties.
-#' @param link_sd Link for the scale `sd` in \eqn{(0, \infty)} (not the standard deviation), or a named list of links
+#' @param link_scale Link for the scale `scale` in \eqn{(0, \infty)} (not the standard deviation), or a named list of links
 #'   keyed by response name. In a named list, any response that is not named uses \code{\link{log_link}}. Passing
-#'   `link_sd` with `covariance = unstructured_matrix()` or `factor_matrix()`, or passing a list in random effects or
+#'   `link_scale` with `covariance = unstructured_matrix()` or `factor_matrix()`, or passing a list in random effects or
 #'   penalties, is refused.
 #' @param link_nu Link for the degrees of freedom `nu` in \eqn{(0, \infty)}.
 #'
@@ -231,11 +249,11 @@ mvstudent_t1_distrib <- function(
     correlation = NULL,
     covariance = NULL,
     link_mu = identity_link(),
-    link_sd = log_link(),
+    link_scale = log_link(),
     link_nu = log_link()) {
   exact_arguments("mvstudent_t1_distrib")
-  links <- list(mu = link_mu, sd = link_sd, nu = link_nu)
-  vector_distrib("mvstudent_t1", correlation, covariance, links, !missing(link_sd))
+  links <- list(mu = link_mu, scale = link_scale, nu = link_nu)
+  vector_distrib("mvstudent_t1", correlation, covariance, links, !missing(link_scale))
 }
 
 #' Multivariate Student t distrib (inverse scale matrix form)
@@ -260,9 +278,14 @@ mvstudent_t1_distrib <- function(
 #'
 #' You choose the inverse scale structure with a `_matrix()` function passed to `precision`:
 #' \code{\link{unstructured_matrix}} or \code{\link{diagonal_matrix}}.
-#' For `unstructured_matrix()`, the parameters `precision[1]`, ..., `precision[d(d + 1)/2]` are the log-Cholesky
-#' coordinates of \eqn{Q = L L^\top} (\eqn{\log L_{jj}} on the diagonal and \eqn{L_{jk}} for \eqn{j > k}), ordered row
-#' by row in the lower triangle.
+#' For `unstructured_matrix()`, the parameters are one `precision[a]` for each response and one `precision[a, b]` for each
+#' pair. `fitted()` and `predict()` give the entries of the matrix under these names; the coefficients of their equations
+#' are those of its Cholesky factor (see \code{\link{unstructured_matrix}}).
+#' When no precision has explanatory variables, `summary()` shows what the matrix says of each response given all the
+#' others: `scale[a | others]`, which is \eqn{Q_{aa}^{-1/2}}, and `cor[a, b | others]`, the partial correlation
+#' \eqn{-Q_{ab} (Q_{aa} Q_{bb})^{-1/2}}. For `diagonal_matrix()` it shows `scale[a]`, which is \eqn{Q_{aa}^{-1/2}}.
+#' This is the model of `covariance = diagonal_matrix()` in \code{\link{mvstudent_t1_distrib}}, where `scale` can also have
+#' explanatory variables and another link.
 #' For `diagonal_matrix()`, the parameters are `precision[<response>]` in \eqn{(0, \infty)} with a fixed
 #' \code{\link{log_link}}, and they cannot have explanatory variables in \code{\link{laplace_model}}.
 #'
@@ -322,24 +345,22 @@ mvstudent_t2_distrib <- function(precision, link_mu = identity_link(), link_nu =
 #' where the scalar factor equals 1 at \eqn{\beta = 1}.
 #'
 #' You choose the dependence structure with a `_matrix()` function passed to `correlation` or `covariance`.
-#' When `correlation` is given, `sd[<response>]` is the scale of each response (not the standard deviation), and the
+#' When `correlation` is given, `scale[<response>]` is the scale of each response (not the standard deviation), and the
 #' correlation matrix comes from \code{\link{unstructured_matrix}}, \code{\link{ar1_matrix}},
 #' \code{\link{compound_symmetry_matrix}}, \code{\link{toeplitz_matrix}}, or \code{\link{graph_matrix}}.
 #' When `covariance` is given, the scale matrix comes from \code{\link{unstructured_matrix}},
 #' \code{\link{diagonal_matrix}}, \code{\link{common_scale_matrix}}, \code{\link{scaled_identity_matrix}}, or
 #' \code{\link{factor_matrix}}.
-#' With `covariance = diagonal_matrix()`, each response has its own `sd[<response>]`.
-#' With `common_scale_matrix()` or `scaled_identity_matrix()`, all responses share one `sd`.
-#' With `covariance = unstructured_matrix()` or `factor_matrix()`, there is no `sd`.
-#' The remaining matrix parameters are named and defined as in \code{\link{mvgaussian1_distrib}}: `correlation` or
-#' `correlation[k]` (partial correlations for \eqn{d > 2} `unstructured_matrix()`, rhobit-transformed partial
-#' autocorrelations for \eqn{d > 2} `toeplitz_matrix()`, or edge parameters for `graph_matrix()`),
-#' `precision_correlation[k]` for `graph_matrix()` with `zeros_in_inverse = TRUE`, `covariance[1]`, ...,
-#' `covariance[d(d + 1)/2]` (log-Cholesky coordinates of \eqn{\Sigma = L L^\top}), or `loading[<response>, <factor>]`
-#' and `unique_sd[<response>]` for `factor_matrix()`.
+#' With `covariance = diagonal_matrix()`, each response has its own `scale[<response>]`.
+#' With `common_scale_matrix()` or `scaled_identity_matrix()`, all responses share one `scale`.
+#' With `covariance = unstructured_matrix()` or `factor_matrix()`, there is no `scale`.
+#' The remaining matrix parameters are named and defined as in \code{\link{mvgaussian1_distrib}}, whose page also says how
+#' `correlation = unstructured_matrix()` and `covariance = unstructured_matrix()` differ: `cor`, `cor[a, b]`, `cor[lag k]`,
+#' `precision_correlation[a, b]`, `covariance[a]` and `covariance[a, b]`, or `loading[<response>]`
+#' and `residual_scale[<response>]` for `factor_matrix()`.
 #'
 #' The location of each response is `mu[<response>]` with domain \eqn{(-\infty, \infty)} and default link
-#' \code{\link{identity_link}}, `sd` has domain \eqn{(0, \infty)} and default link \code{\link{log_link}}, and `beta`
+#' \code{\link{identity_link}}, `scale` has domain \eqn{(0, \infty)} and default link \code{\link{log_link}}, and `beta`
 #' has domain \eqn{(0, \infty)} and default link \code{\link{log_link}}.
 #' In `formula` of \code{\link{laplace_model}}, `mu ~ 1 + x` sets the equation of every `mu[<response>]`, each with its
 #' own coefficients, and `mu[y1] ~ 1` replaces it for that response.
@@ -353,9 +374,9 @@ mvstudent_t2_distrib <- function(precision, link_mu = identity_link(), link_nu =
 #'   Passing both `correlation` and `covariance` is refused.
 #' @param link_mu Link for the location `mu` in \eqn{(-\infty, \infty)}, or a named list of links keyed by response name.
 #'   In a named list, any response that is not named uses \code{\link{identity_link}}.
-#' @param link_sd Link for the scale `sd` in \eqn{(0, \infty)} (not the standard deviation), or a named list of links
+#' @param link_scale Link for the scale `scale` in \eqn{(0, \infty)} (not the standard deviation), or a named list of links
 #'   keyed by response name. In a named list, any response that is not named uses \code{\link{log_link}}. Passing
-#'   `link_sd` with `covariance = unstructured_matrix()` or `factor_matrix()` is refused.
+#'   `link_scale` with `covariance = unstructured_matrix()` or `factor_matrix()` is refused.
 #' @param link_beta Link for the shape `beta` in \eqn{(0, \infty)}.
 #'
 #' @return A multivariate power exponential distrib for \code{\link{laplace_model}}.
@@ -373,11 +394,11 @@ mvpowerexp1_distrib <- function(
     correlation = NULL,
     covariance = NULL,
     link_mu = identity_link(),
-    link_sd = log_link(),
+    link_scale = log_link(),
     link_beta = log_link()) {
   exact_arguments("mvpowerexp1_distrib")
-  links <- list(mu = link_mu, sd = link_sd, beta = link_beta)
-  vector_distrib("mvpowerexp1", correlation, covariance, links, !missing(link_sd))
+  links <- list(mu = link_mu, scale = link_scale, beta = link_beta)
+  vector_distrib("mvpowerexp1", correlation, covariance, links, !missing(link_scale))
 }
 
 #' Multivariate power exponential distrib (inverse scale matrix form)
@@ -408,9 +429,14 @@ mvpowerexp1_distrib <- function(
 #'
 #' You choose the inverse scale structure with a `_matrix()` function passed to `precision`:
 #' \code{\link{unstructured_matrix}} or \code{\link{diagonal_matrix}}.
-#' For `unstructured_matrix()`, the parameters `precision[1]`, ..., `precision[d(d + 1)/2]` are the log-Cholesky
-#' coordinates of \eqn{Q = L L^\top} (\eqn{\log L_{jj}} on the diagonal and \eqn{L_{jk}} for \eqn{j > k}), ordered row
-#' by row in the lower triangle.
+#' For `unstructured_matrix()`, the parameters are one `precision[a]` for each response and one `precision[a, b]` for each
+#' pair. `fitted()` and `predict()` give the entries of the matrix under these names; the coefficients of their equations
+#' are those of its Cholesky factor (see \code{\link{unstructured_matrix}}).
+#' When no precision has explanatory variables, `summary()` shows what the matrix says of each response given all the
+#' others: `scale[a | others]`, which is \eqn{Q_{aa}^{-1/2}}, and `cor[a, b | others]`, the partial correlation
+#' \eqn{-Q_{ab} (Q_{aa} Q_{bb})^{-1/2}}. For `diagonal_matrix()` it shows `scale[a]`, which is \eqn{Q_{aa}^{-1/2}}.
+#' This is the model of `covariance = diagonal_matrix()` in \code{\link{mvpowerexp1_distrib}}, where `scale` can also have
+#' explanatory variables and another link.
 #' For `diagonal_matrix()`, the parameters are `precision[<response>]` in \eqn{(0, \infty)} with a fixed
 #' \code{\link{log_link}}, and they cannot have explanatory variables in \code{\link{laplace_model}}.
 #'
@@ -555,9 +581,9 @@ vector_distrib <- function(name, correlation, covariance, links, sd_given) {
   if (sd_given && !is.null(covariance) && covariance@name %in% c("unstructured_matrix", "factor_matrix")) {
     stop_laplace(
       code = "invalid_value",
-      sentence = paste0("`link_sd` is given, and `", covariance@name, "()` has no `sd`."),
+      sentence = paste0("`link_", scale_name(links), "` is given, and `", covariance@name, "()` has no `", scale_name(links), "`."),
       where = where,
-      argument = "link_sd"
+      argument = paste0("link_", scale_name(links))
     )
   }
   distrib_class(name = name, links = links, held = numeric(0), size = NULL, matrix = mat)
@@ -583,7 +609,7 @@ precision_distrib <- function(name, precision, links) {
 check_vector_links <- function(links, where) {
   for (nm in names(links)) {
     argument <- paste0("link_", nm)
-    if (nm %in% c("mu", "sd") && is.list(links[[nm]])) {
+    if (nm %in% c("mu", "sd", "scale") && is.list(links[[nm]])) {
       nms <- names(links[[nm]])
       if (is.null(nms) || anyNA(nms) || any(!nzchar(nms)) || anyDuplicated(nms)) {
         stop_laplace(
@@ -602,6 +628,10 @@ check_vector_links <- function(links, where) {
   }
 }
 
+# What the square roots of the diagonal of the matrix are called: `sd` for a Gaussian; for the other laws they are not the
+# standard deviations of the responses, and they are `scale`.
+scale_name <- function(links) if ("scale" %in% names(links)) "scale" else "sd"
+
 link_of_response <- function(link, column, default) {
   if (!is.list(link)) {
     link
@@ -613,7 +643,8 @@ link_of_response <- function(link, column, default) {
 }
 
 is_vector_distrib <- function(distrib) {
-  length(distrib@matrix) > 0L
+  # a copula has its margins and no matrix of its own
+  !S7::S7_inherits(distrib, copula_class) && length(distrib@matrix) > 0L
 }
 
 is_precision_distrib <- function(distrib) {
@@ -650,7 +681,7 @@ check_vector_columns <- function(distrib, columns) {
       )
     }
     check_matrix_columns(struct, columns)
-    for (p in c("mu", "sd")) {
+    for (p in c("mu", "sd", "scale")) {
       if (is.list(distrib@links[[p]])) {
         for (nm in setdiff(names(distrib@links[[p]]), columns)) {
           unknown_name(nm, columns, paste0(where, ", argument `link_", p, "`"), argument = paste0("link_", p))

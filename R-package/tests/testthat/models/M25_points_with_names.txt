@@ -4,8 +4,8 @@ laplace_model(response = cost,
                               mass      ~ 1 + insured,
                               mass[10]  ~ 1 + region))
 #----
-Laplace model of `cost`, gamma1 distrib, adjusted with
-    at = c(zero = 0, cap = 10)
+Laplace model of `cost`
+gamma1 distrib adjusted at (zero = 0, cap = 10)
 
 mu ~ 1 + age, log link
 

@@ -4,8 +4,9 @@ laplace_model(response = c(sbp, dbp, chol),
                               mu[chol] ~ 1 + age + s(bmi, smoother = bspline_smooth(k = 10)),
                               sd       ~ 1 + treated))
 #----
-Laplace model of `sbp`, `dbp`, `chol`, mvgaussian1 distrib,
-    unstructured_matrix()
+Laplace model of (`sbp`, `dbp`, `chol`)
+mvgaussian1 distrib
+    correlation matrix structure: unstructured_matrix()
 
 mu[sbp] ~ 1 + age, identity link
 mu[dbp] ~ 1 + age, identity link
@@ -17,6 +18,6 @@ sd[sbp] ~ 1 + treated, log link
 sd[dbp] ~ 1 + treated, log link
 sd[chol] ~ 1 + treated, log link
 
-correlation[1] ~ 1, rhobit link, between sbp and dbp
-correlation[2] ~ 1, rhobit link, between sbp and chol
-correlation[3] ~ 1, rhobit link, between dbp and chol given sbp
+cor[sbp, dbp] ~ 1, rhobit link
+cor[sbp, chol] ~ 1, rhobit link
+cor[dbp, chol] ~ 1, rhobit link given sbp

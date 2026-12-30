@@ -244,7 +244,7 @@ NULL
 #'   natural scale, or `NULL`. With `distrib = NULL`, the parameter is `"sigma"` for one column and `"sd[<column>]"`
 #'   plus `"correlation"` for two correlated columns; with multiple columns, bracket the column name (such as
 #'   `"sd[time]"`). The default is `NULL`, which estimates all parameters of `distrib`. Unknown names, the location, a
-#'   single numbered coordinate such as `"correlation[1]"`, values outside the domain, and `hyper` in a block whose
+#'   single number of a matrix whose numbers are estimated together, such as `"cor[a, b]"`, values outside the domain, and `hyper` in a block whose
 #'   \code{\link{joint_random}} sets a vector distrib are refused.
 #' @param subformulas A list of two-sided formulas for parameters of `distrib` on their link scales in variables that are
 #'   constant within each level, or `NULL`. A parameter name without brackets applies to every column, each with its own
@@ -355,7 +355,7 @@ NULL
 #'   natural scale (such as `"sd[Xa]"` for \code{\link{mvgaussian1_distrib}}, `"sd[1]"` for a position within a group when
 #'   `groups` is given, or `"precision"` for \code{\link{mvgaussian2_distrib}}), or `NULL`. The default is `NULL`, which
 #'   estimates free parameters when `distrib` has no kink; for a univariate distrib with a kink, all free hyperparameters
-#'   must be fixed in `hyper`. Unknown names, the location, a single numbered coordinate such as `"correlation[1]"`,
+#'   must be fixed in `hyper`. Unknown names, the location, a single number of a matrix whose numbers are estimated together, such as `"cor[a, b]"`,
 #'   values outside the domain, and `hyper` together with `block` are refused.
 #' @param label A single non-empty string for the term name, or `NULL`. The default is `NULL`, which labels the term
 #'   `"penalized(<x>)"`. A label that is already the name of another term, column, block, or parameter of the model is
@@ -745,6 +745,7 @@ NULL
 #' a group lasso penalty (Yuan and Lin, 2006).
 #' When `sigma` is `NULL`, \code{\link{laplace}} chooses `sigma` along a logarithmically spaced path using \code{\link{cv}}
 #' (Friedman, Hastie and Tibshirani, 2010).
+#' This path needs groups of the same size; with groups of different sizes, `sigma` is the vector of the values to try.
 #'
 #' The penalty added to the negative log-likelihood is
 #' \deqn{\sum_{g} \frac{\lVert \beta_g \rVert_2}{2 \sigma},}
@@ -771,8 +772,9 @@ NULL
 #' @param block Single non-empty string naming a block of `group_lasso()` terms across equations, or `NULL` (the default,
 #'   allowed only when `groups` is given). The name `"copula"` is refused. Terms of a block must appear in different
 #'   equations with the same columns and penalty settings.
-#' @param sigma Fixed penalty scale \eqn{\sigma > 0} (smaller values give a stronger penalty), or `NULL` (the default) to
-#'   choose \eqn{\sigma} by \code{\link{cv}} in \code{\link{laplace}} along `n_sigma` logarithmically spaced values.
+#' @param sigma Penalty scale \eqn{\sigma > 0} (smaller values give a stronger penalty). One number is held fixed; with a
+#'   vector of values, or with `NULL` (the default) for `n_sigma` logarithmically spaced values, \code{\link{laplace}}
+#'   chooses \eqn{\sigma} by \code{\link{cv}}.
 #' @param n_sigma Number of values on the logarithmically spaced path of `sigma` (a whole number of at least `1`, default
 #'   `25`).
 #' @param min_ratio Ratio \eqn{r \in (0, 1)} (default `1e-4`) such that the path of `sigma` increases logarithmically from
@@ -1611,9 +1613,9 @@ NULL
 #'   refused.
 #' @param links Named list of link objects (such as \code{\link{identity_link}} or \code{\link{log_link}}) for
 #'   `kappa[1]` and `xi[1]`, or `NULL`. The default is `NULL`, which uses \code{\link{identity_link}} for `kappa[...]`
-#'   and a stationarity-enforcing scale for `xi[...]` (the `atanh` link when `p = q = 1` with no cross-lags or `omega`
-#'   and at least one coefficient subformula beyond a constant, or a partial-autocorrelation transformation when lags `1`
-#'   to `q` have no gaps and levels do not form a cycle; otherwise `xi[...]` is unconstrained). `links` is refused when
+#'   and a stationarity-enforcing scale for the own lags `xi[j]` (the `atanh` link when `q = 1`, the `atanh` of the partial
+#'   autocorrelations when `q > 1`); `xi[...]` is unconstrained for the cross-lags and when the levels form a cycle.
+#'   \code{\link{summary.laplace_fit}} prints a constant `xi[j]` on its natural scale. `links` is refused when
 #'   `p` or `q` is not `1`, when `p_cross`, `q_cross`, or `omega` is given, or when more than one parameter of the model
 #'   has a `gas()` term.
 #' @param label Non-empty string naming the term, or `NULL` (the default, which labels it `"gas()"`). A label that

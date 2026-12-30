@@ -44,7 +44,7 @@ coefficients themselves. A value above \code{0} is refused together with \code{p
 natural scale (such as \code{"sd[Xa]"} for \code{\link{mvgaussian1_distrib}}, \code{"sd[1]"} for a position within a group when
 \code{groups} is given, or \code{"precision"} for \code{\link{mvgaussian2_distrib}}), or \code{NULL}. The default is \code{NULL}, which
 estimates free parameters when \code{distrib} has no kink; for a univariate distrib with a kink, all free hyperparameters
-must be fixed in \code{hyper}. Unknown names, the location, a single numbered coordinate such as \code{"correlation[1]"},
+must be fixed in \code{hyper}. Unknown names, the location, a single number of a matrix whose numbers are estimated together, such as \code{"cor[a, b]"},
 values outside the domain, and \code{hyper} together with \code{block} are refused.}
 
 \item{label}{A single non-empty string for the term name, or \code{NULL}. The default is \code{NULL}, which labels the term

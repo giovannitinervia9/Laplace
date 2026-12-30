@@ -27,7 +27,7 @@ are not supported when fitting.}
 other than \code{\link{log_link}} is refused when fitting.}
 
 \item{subformulas}{List of two-sided formulas for the correlation parameters and \code{nu}, such as
-\code{list(correlation ~ 1 + x)}, or \code{NULL}. With \code{NULL}, each parameter of the copula has an intercept only. A formula
+\code{list(cor ~ 1 + x)}, or \code{NULL}. With \code{NULL}, each parameter of the copula has an intercept only. A formula
 outside a list, or a left side that is not a parameter of the copula, is refused by \code{\link{laplace_model}}.}
 }
 \value{
@@ -50,7 +50,7 @@ matrix \eqn{R}, the Student t copula joins continuous margins into a joint law (
 Smaller \eqn{\nu} gives stronger symmetric dependence in both tails; as \eqn{\nu \to \infty} the copula converges
 to \code{\link{gaussian_copula}}, so \eqn{\log \nu} can drift upward without bound when the data do not show heavy
 tails (hold \code{nu} or use \code{gaussian_copula()}).
-The correlation parameters are named \code{correlation}, \code{correlation[k]}, or \code{precision_correlation[k]}, as determined
+The correlation parameters are named \code{cor[a, b]} for two responses \code{a} and \code{b}, \code{cor}, \verb{cor[lag k]}, or \code{precision_correlation[a, b]}, as determined
 by \code{correlation}.
 
 When the copula models several responses in \code{\link{laplace_model}}, the response \code{c(y1, y2)} is a matrix with

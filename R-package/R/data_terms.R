@@ -153,6 +153,9 @@ hyper_with_data <- function(v, new, made, path, where, book) {
     }
     of <- if (nm == base) {
       new[without_index(new) == base]
+    } else if (base == "cor") {
+      # the only pair, under the names that its columns have with the data
+      if (sum(without_index(new) == base) == 1L) new[without_index(new) == base]
     } else {
       intersect(new, paste0(base, "[", made[[substr(nm, nchar(base) + 2L, nchar(nm) - 1L)]], "]", recycle0 = TRUE))
     }
@@ -167,6 +170,10 @@ hyper_with_data <- function(v, new, made, path, where, book) {
     one <- own[[1L]]
     if (length(unique(lapply(own, function(eq) list(eq@held, eq@equal)))) > 1L) {
       one@held <- one@equal <- list()
+    }
+    # the pairs of columns can be others with the data
+    if (base == "cor" && length(unique(lapply(own, function(eq) list(eq@held, eq@equal)))) == 1L) {
+      v$subformulas[v$for_all[[base]]] <- NULL
     }
     v$subformulas[[base]] <- one
   }
@@ -195,7 +202,7 @@ hyper_with_data <- function(v, new, made, path, where, book) {
   # the names by which others are equal to one of these
   own <- book$first[startsWith(book$first, paste0(path, ":"))]
   own <- substring(own, nchar(path) + 2L)
-  lapply(own[!grepl(":", gsub("\\[[^]]*\\]", "", own), fixed = TRUE)], targets)
+  lapply(own[!grepl(":", without_brackets(own), fixed = TRUE)], targets)
   v
 }
 

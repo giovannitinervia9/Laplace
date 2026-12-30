@@ -6,7 +6,8 @@ laplace_model(response = y,
                               sigma[1]  ~ 1 + predictor_of(parameter = mu[2]),
                               weight[1] ~ 1))
 #----
-Laplace model of `y`, student_t1 distrib, mixture with components = 2
+Laplace model of `y`
+mixture of 2 student_t1 distribs
 
 mu[1] = 0
 mu[2] ~ 1 + x, identity link

@@ -11,7 +11,8 @@ laplace_model(response = lrate,
                      penalized(H, distrib = mvgaussian1_distrib(correlation = ar1_matrix()),
                                groups = c(1, 1, 2, 2), hyper = c("sd[1]" = 2))))
 #----
-Laplace model of `lrate`, gaussian1 distrib
+Laplace model of `lrate`
+gaussian1 distrib
 
 mu ~ 1 + enet(X) + enet(Z) + scad(X) + mcp(x1 + x2 + log(x3)) + lasso(W) +
     penalized(V) + penalized(U) + penalized(H), identity link
@@ -44,6 +45,6 @@ mu ~ 1 + enet(X) + enet(Z) + scad(X) + mcp(x1 + x2 + log(x3)) + lasso(W) +
     mu = 0
     sd[...] ~ 1, log link
     sd[1] = 2
-    correlation ~ 1, rhobit link
+    cor ~ 1, rhobit link
 
 sigma ~ 1, log link

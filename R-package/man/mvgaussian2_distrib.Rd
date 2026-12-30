@@ -40,9 +40,14 @@ The mean is \eqn{\mu}, and the covariance matrix is \eqn{Q^{-1}}.
 You choose the precision structure with a \verb{_matrix()} function passed to \code{precision}: \code{\link{unstructured_matrix}}
 or \code{\link{diagonal_matrix}} for a response (Dempster, 1972), and \code{\link{random_walk_matrix}} or
 \code{\link{known_matrix}} for coefficients (Besag and Kooperberg, 1995; Fahrmeir and Lang, 2001).
-For \code{unstructured_matrix()}, the parameters \code{precision[1]}, ..., \code{precision[d(d + 1)/2]} are the log-Cholesky
-coordinates of \eqn{Q = L L^\top} (\eqn{\log L_{jj}} on the diagonal and \eqn{L_{jk}} for \eqn{j > k}), ordered row
-by row in the lower triangle.
+For \code{unstructured_matrix()}, the parameters are one \code{precision[a]} for each response and one \code{precision[a, b]} for each
+pair. \code{fitted()} and \code{predict()} give the entries of the matrix under these names; the coefficients of their equations
+are those of its Cholesky factor (see \code{\link{unstructured_matrix}}).
+When no precision has explanatory variables, \code{summary()} shows what the matrix says of each response given all the
+others: \code{sd[a | others]}, which is \eqn{Q_{aa}^{-1/2}}, and \code{cor[a, b | others]}, the partial correlation
+\eqn{-Q_{ab} (Q_{aa} Q_{bb})^{-1/2}}. For \code{diagonal_matrix()} it shows \code{sd[a]}, which is \eqn{Q_{aa}^{-1/2}}.
+This is the model of \code{covariance = diagonal_matrix()} in \code{\link{mvgaussian1_distrib}}, where \code{sd} can also have
+explanatory variables and another link.
 For \code{diagonal_matrix()}, the parameters are \verb{precision[<response>]} in \eqn{(0, \infty)} with a fixed
 \code{\link{log_link}}, and they cannot have explanatory variables in \code{laplace_model()}.
 For \code{random_walk_matrix()} and \code{known_matrix()}, the parameter is \code{precision} in \eqn{(0, \infty)} with a fixed

@@ -34,6 +34,19 @@ break-point position intercepts (or when \code{se} is \code{NA}).
 For an unpenalized coefficient, the confidence interval is \eqn{\hat{\theta} \pm z_{(1 + \mathrm{level})/2}\,
 \mathrm{se}(\hat{\theta})} on the equation scale, where \eqn{z_q = \Phi^{-1}(q)}; penalized coefficients have \code{NA}
 for \code{lower} and \code{upper}.
+The position of a \code{\link{jump}} has no standard error: when it is the only break-point of the model and is common to
+all rows, its interval is the likelihood ratio interval of \code{\link{confint.laplace_fit}}, from the lowest end to the
+highest when the accepted positions form more than one interval (printed as \verb{in 2 pieces}).
+With more break-points, or with a \code{\link{jseg}}, \code{lower} and \code{upper} are \code{NA}, and \code{\link{confint.laplace_fit}}
+gives the intervals.
+A parameter of a nonlinear curve (\code{\link{nl}}) without explanatory variables or random effects is printed on its
+natural scale: \eqn{\hat{\theta} = g^{-1}(\hat{\eta})}, where \eqn{g} is its link and \eqn{\hat{\eta}} the estimate that
+\code{\link{coef.laplace_fit}} gives, with standard error \eqn{|(g^{-1})'(\hat{\eta})|\, \mathrm{se}(\hat{\eta})}, the
+interval of \eqn{\eta} transformed by \eqn{g^{-1}}, and no test when \eqn{g} is not the identity.
+So is a coefficient \code{xi[j]} of the past levels of a \code{\link{gas}}: with one lag \eqn{g} is the hyperbolic arctangent;
+with more lags the coefficients are functions of all the partial autocorrelations, and the interval is
+\eqn{\hat{\xi}_j \pm z_{(1 + \mathrm{level})/2}\, \mathrm{se}(\hat{\xi}_j)}.
+The slot \verb{@coefficients} has these numbers on the scale of the link.
 For a hyperparameter, the same Wald interval is formed on the logarithm scale (transformed back by \eqn{\exp}) for
 positive parameters, on the hyperbolic arctangent scale (transformed back by \eqn{\tanh}) for correlations, or by
 \code{\link{confint.laplace_fit}} for other hyperparameters.
@@ -50,13 +63,23 @@ hyperparameters), where \eqn{\mathcal{I}} is the observed information of the log
 hyperparameters and of the coefficients estimated together with them, and \eqn{J} is the derivative of the other
 coefficients with respect to them.
 Break-point models omit \code{edf}.
-For a stationary \code{\link{hidden_markov_distrib}} model, printed output also shows the transition probability matrix.
-For a vector response whose correlations are the same at every row, printed output also shows the correlation of each
-pair of responses, with its standard error and interval; so it does for the random effects of a term or of a block with
-three columns or more.
-A correlation matrix of three columns or more is estimated through numbers such as \code{correlation[1]}: beside each one is
-the pair of columns that it joins. From the third column on it is the partial correlation of the pair, given the columns
-named after \code{given}.
+Of a penalized term, printed output shows the coefficients that a sparse penalty does not set to 0, at most 20, and how
+many it sets to 0; \code{\link{coef.laplace_fit}} has them all.
+Constant transitions and estimated initial states of a \code{\link{hidden_markov_distrib}}, and constant weights of a
+\code{\link{mixture_distrib}}, are printed as probabilities \eqn{\hat{p}}, with the standard error of the delta method and
+the Wald interval of \eqn{\operatorname{logit}(p)} transformed back; \code{transition[j, k]} is the probability of going from
+state \eqn{j} to state \eqn{k}. The slot \verb{@coefficients} has the log ratios that are estimated, and so has the printed
+output when they have explanatory variables or random effects.
+For an \code{\link{ordinal_distrib}}, \code{k = Low} in printed output is the coefficient of the comparison \code{mu[k]} whose \code{k} is the
+category \code{Low}; the slot \verb{@coefficients} and \code{\link{coef.laplace_fit}} call it \code{mu[1]}.
+
+For a vector response whose matrix is the same at every row, printed output shows the standard deviation of each response
+(\code{scale} when the distrib is not Gaussian) and the correlation of each pair, with standard errors and intervals, whatever
+the structure; so it does for the random effects of a term or of a block, where the standard deviations are below their
+terms and the block has the correlations. For a free covariance matrix the slots
+\verb{@coefficients} and \verb{@hyperparameters} keep the parameters of the model, \code{covariance[a]} and \code{covariance[a, b]}.
+The degrees of freedom \code{nu} and the shape \code{beta} of a vector response are printed on their natural scale when they are the
+same at every row, with the standard error of the delta method and the interval of the link transformed back.
 }
 \section{Usage}{
 

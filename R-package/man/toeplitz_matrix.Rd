@@ -17,8 +17,10 @@ It is passed to \code{correlation} of a vector distrib, a copula, or \code{\link
 In \eqn{d} dimensions, the entries of the correlation matrix \eqn{R} for \eqn{j, k \in \{1, \dots, d\}} are
 \deqn{R_{jj} = 1, \quad R_{jk} = \rho_{|j - k|} \quad (j \ne k),}
 where \eqn{\rho_m} is the correlation at distance \eqn{m \in \{1, \dots, d - 1\}}.
-When \eqn{d = 2}, the parameter is \code{correlation} with \code{\link{rhobit_link}} (\eqn{\rho_1 = \tanh \theta}).
-When \eqn{d > 2}, the parameters are \code{correlation[1]}, ..., \code{correlation[d - 1]}, with
+When \eqn{d = 2}, the parameter is \code{cor[a, b]}, for the columns \code{a} and \code{b}, with \code{\link{rhobit_link}}
+(\eqn{\rho_1 = \tanh \theta}).
+When \eqn{d > 2}, the parameters are \verb{cor[lag 1]}, ..., \verb{cor[lag d - 1]}, written \code{cor[lag1]} or \code{cor[1]} in a formula.
+\code{fitted()} and \code{predict()} give \eqn{\rho_k} under the name \verb{cor[lag k]}. The coefficients of its equation are those of
 \eqn{\theta_k = \operatorname{atanh}(\varphi_k)}, where \eqn{\varphi_k \in (-1, 1)} is the lag-\eqn{k} partial
 autocorrelation (the correlation between \eqn{Y_j} and \eqn{Y_{j + k}} conditional on
 \eqn{Y_{j + 1}, \dots, Y_{j + k - 1}} in a stationary Gaussian sequence with correlation matrix \eqn{R}).

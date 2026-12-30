@@ -65,23 +65,40 @@ With \code{covariance = unstructured_matrix()} or \code{factor_matrix()}, there 
 
 The matrix parameter names depend on the structure:
 \itemize{
-\item For \code{ar1_matrix()}, \code{compound_symmetry_matrix()}, and two-dimensional \code{unstructured_matrix()} or \code{toeplitz_matrix()},
-the parameter is \code{correlation}.
-\item For \eqn{d > 2}, \code{toeplitz_matrix()} uses \code{correlation[1]}, ..., \code{correlation[d - 1]}, which are rhobit-transformed
-partial autocorrelations \eqn{\operatorname{atanh}(\varphi_k)}.
-\item For \eqn{d > 2}, \code{unstructured_matrix()} as \code{correlation} uses \code{correlation[1]}, ..., \code{correlation[d(d - 1)/2]}, which
-are canonical partial-correlation coordinates \eqn{u_{ab}} (\eqn{1 \le b < a \le d}) ordered row by row in the
-strict lower triangle, with Cholesky factor
-\eqn{L_{ab} = \tanh(u_{ab}) \prod_{l < b} \operatorname{sech}(u_{al})} for \eqn{a > b} and
-\eqn{L_{aa} = \prod_{l < a} \operatorname{sech}(u_{al})} with \eqn{R = L L^\top}.
-\item For \code{graph_matrix()}, there is one edge parameter per edge ordered row by row in the strict lower triangle, named
-\code{correlation[k]} when \code{zeros_in_inverse = FALSE} and \code{precision_correlation[k]} when \code{zeros_in_inverse = TRUE}.
+\item For \code{ar1_matrix()} and \code{compound_symmetry_matrix()}, the parameter is \code{cor}, the one correlation of the matrix; with
+two responses \code{a} and \code{b} every structure has \code{cor[a, b]}.
+\item For \code{unstructured_matrix()} as \code{correlation}, there is one \code{cor[a, b]} for each pair of responses.
+\item For \code{toeplitz_matrix()}, there is one \verb{cor[lag k]} for each distance \eqn{k = 1, \dots, d - 1} between the columns of
+the response. In a formula it is written \code{cor[lag1]} or \code{cor[1]}.
+\item For \code{graph_matrix()}, there is one parameter for each pair in \code{edges}, \code{cor[a, b]} when \code{zeros_in_inverse = FALSE}
+and \code{precision_correlation[a, b]} when \code{zeros_in_inverse = TRUE}.
 \item For \code{common_scale_matrix()}, the parameters are \code{sd} and the correlation parameters of its \code{correlation} structure.
-\item For \code{unstructured_matrix()} as \code{covariance}, the parameters \code{covariance[1]}, ..., \code{covariance[d(d + 1)/2]} are the
-log-Cholesky coordinates of \eqn{\Sigma = L L^\top} (\eqn{\log L_{jj}} on the diagonal and \eqn{L_{jk}} for
-\eqn{j > k}), ordered row by row in the lower triangle.
-\item For \code{factor_matrix()}, the parameters are \verb{loading[<response>, <factor>]} and \verb{unique_sd[<response>]}.
+\item For \code{unstructured_matrix()} as \code{covariance}, there is one \code{covariance[a]} for each response and one \code{covariance[a, b]}
+for each pair.
+\item For \code{factor_matrix()}, the parameters are \verb{loading[<response>]}, or \verb{loading[<response>, factor <m>]}
+with several factors, and \verb{residual_sd[<response>]}.
 }
+
+\code{fitted()} and \code{predict()} give the standard deviations, correlations and covariances themselves under these names.
+The coefficients of an equation are on the scale that \code{summary()} writes beside the name, which keeps the matrix
+positive definite: see the page of each structure.
+
+\code{correlation = unstructured_matrix()} and \code{covariance = unstructured_matrix()} both allow every covariance matrix, and
+when no parameter of the matrix has explanatory variables they give the same fit. They differ in the parameters that
+can have an equation:
+\itemize{
+\item With \code{correlation}, these are the standard deviations and the correlations. A coefficient of \code{sd[a]} is a change of
+the logarithm of a standard deviation, and one of \code{cor[a, b]} a change of a correlation on the scale of
+\code{\link{rhobit_link}}.
+\item With \code{covariance}, these are the numbers of the Cholesky factor of \eqn{\Sigma}, each of which can depend on standard
+deviations and correlations together, so its coefficients are harder to interpret.
+}
+
+With the same factor as the only explanatory variable in every equation of the matrix, the two fits are again the same.
+With a numeric explanatory variable they are different models, linear on different scales.
+Use \code{correlation} to say how standard deviations and correlations change with explanatory variables, and \code{covariance}
+for the structures that it alone has: \code{diagonal_matrix()}, \code{scaled_identity_matrix()}, \code{common_scale_matrix()} and
+\code{factor_matrix()}.
 
 The location of each response is \verb{mu[<response>]} with domain \eqn{(-\infty, \infty)} and default link
 \code{\link{identity_link}}, and \code{sd} has domain \eqn{(0, \infty)} and default link \code{\link{log_link}}.

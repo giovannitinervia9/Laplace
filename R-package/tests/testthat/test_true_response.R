@@ -229,26 +229,234 @@ test_that("the intervals of moments and quantiles", {
   expect_true(all(is.na(q[["quantile(0.5).se"]])) && !anyNA(q[["quantile(0.5)"]]))
 })
 
+# The `n` lines of a table of summary().
+matrix_shown <- function(f, title, n) {
+  lines <- summary(f)@lines
+  numbers <- strsplit(sub("^ *", "", lines[match(ruled(title), lines) + 1L + seq_len(n)]), " {2,}")
+  out <- as.data.frame(t(vapply(numbers, function(x) as.numeric(x[-1L]), numeric(4L))))
+  dimnames(out) <- list(vapply(numbers, `[`, "", 1L), c("estimate", "se", "lower", "upper"))
+  out
+}
+
 test_that("summary() names the pair of each number of a correlation, and gives the correlations two by two", {
   e <- stats::setNames(iris, c("a", "b", "c", "d", "sp"))
   m <- laplace_model(response = c(a, b, c, d), distrib = mvgaussian1_distrib(correlation = unstructured_matrix()), formula = list(mu ~ 1))
   f <- laplace(model = m, data = e)
-  free <- tanh(coef(f)[paste0("correlation[", 1:6, "]:(Intercept)")])
+  free <- tanh(coef(f)[paste0("cor[", c("a, b", "a, c", "b, c", "a, d", "b, d", "c, d"), "]:(Intercept)")])
   r <- cor(e[1:4])
   # each number against the partial correlation from the inverse of the matrix of its columns
   partial <- function(...) -cov2cor(solve(r[c(...), c(...)]))[1, 2]
   expect_equal(unname(free), c(r[1, 2], r[1, 3], partial(2, 3, 1), r[1, 4], partial(2, 4, 1), partial(3, 4, 1, 2)), tolerance = 1e-5)
   lines <- summary(f)@lines
-  expect_true(all(c(
-    "correlation[2], rhobit link, between a and c", "correlation[6], rhobit link, between c and d given a, b"
-  ) %in% lines))
-  at <- match("correlations of the responses", lines)
-  shown <- utils::read.table(text = sub("^ *(.), (.)", "\\1\\2", lines[at + 2:7]))
-  expect_identical(shown$V1, c("ab", "ac", "bc", "ad", "bd", "cd"))
-  expect_equal(shown$V2, r[upper.tri(r)], tolerance = 1e-3)
-  expect_equal(shown$V3[1L], (1 - r[1, 2]^2) / sqrt(150), tolerance = 1e-3)
-  varying <- laplace(model = update(m, formula = list(correlation[1] ~ 1 + sp)), data = e)
-  expect_false("correlations of the responses" %in% summary(varying)@lines)
+  # with constant correlations there is one table, with the correlations themselves
+  lines <- summary(f)@lines
+  expect_false(any(grepl("^--- cor\\[", lines)))
+  shown <- matrix_shown(f, "cor", 6L)
+  expect_identical(rownames(shown), paste0("cor[", c("a, b", "a, c", "b, c", "a, d", "b, d", "c, d"), "]"))
+  expect_equal(shown$estimate, r[upper.tri(r)], tolerance = 1e-3)
+  expect_equal(shown$se[1L], (1 - r[1, 2]^2) / sqrt(150), tolerance = 1e-3)
+  # a formula on one of them brings back the equation of each
+  varying <- laplace(model = update(m, formula = list(cor[a, b] ~ 1 + sp)), data = e)
+  lines <- summary(varying)@lines
+  expect_false(ruled("cor") %in% lines)
+  expect_true(all(c(ruled("cor[a, c], rhobit link"), ruled("cor[c, d | a, b], rhobit link")) %in% lines))
+})
+
+test_that("summary() has the numbers of the matrix for each structure", {
+  e <- stats::setNames(iris[1:3], c("a", "b", "c"))
+  n <- nrow(e)
+  s <- cov(e) * (n - 1) / n
+  fit <- function(distrib) {
+    f <- tryCatch(
+      laplace(model = laplace_model(response = c(a, b, c), distrib = distrib, formula = list(mu ~ 1)), data = e, compile = FALSE),
+      laplace_error_not_compiled = function(e) NULL
+    )
+    if (is.null(f)) skip("the library of laws does not have this one")
+    f
+  }
+  f <- fit(mvgaussian1_distrib(covariance = unstructured_matrix()))
+  shown <- matrix_shown(f, "sd", 3L)
+  expect_equal(shown$estimate, unname(sqrt(diag(s))), tolerance = 1e-3)
+  expect_equal(shown$se, unname(sqrt(diag(s) / (2 * n))), tolerance = 1e-3)
+  expect_equal(log(shown$upper / shown$estimate), rep(stats::qnorm(0.975) / sqrt(2 * n), 3L), tolerance = 5e-3)
+  expect_equal(matrix_shown(f, "cor", 3L)$estimate, cov2cor(s)[upper.tri(s)], tolerance = 1e-3)
+  # with a formula: the names of the entries, and the entries themselves with their errors, here those of each species
+  by_species <- e
+  by_species$sp <- iris$Species
+  g <- laplace(model = update(f@model, formula = list(mu ~ 1 + sp, covariance ~ 1 + sp)), data = by_species)
+  entries <- paste0("covariance[", c("a", "a, b", "b", "a, c", "b, c", "c"), "]")
+  expect_true(all(c(ruled("covariance[a, b], Cholesky scale"), ruled("covariance[b, c | a], Cholesky scale"), ruled("covariance[c | a, b], Cholesky scale")) %in% summary(g)@lines))
+  expect_true(all(paste0(entries, ":spvirginica") %in% names(coef(g))))
+  own <- cov(e[1:50, ]) * 49 / 50
+  upper <- upper.tri(own, diag = TRUE)
+  p <- predict(g, what = parameter_values(names = "covariance"), interval = confidence_interval())[1L, ]
+  expect_equal(unname(unlist(p[entries])), own[upper], tolerance = 1e-3)
+  expect_equal(unname(unlist(p[paste0(entries, ".se")])), sqrt((outer(diag(own), diag(own)) + own^2)[upper] / 50), tolerance = 1e-3)
+  expect_equal(p[["covariance[a].upper"]] * p[["covariance[a].lower"]], p[["covariance[a]"]]^2)
+  expect_equal(fitted(g, what = parameter_values(names = "covariance[a]", link_scale = TRUE))[[1L]][1L], log(own[1, 1]) / 2, tolerance = 1e-3)
+  # of a precision matrix, what it says of each response given the others: here by the regressions on them
+  g <- fit(mvgaussian2_distrib(precision = unstructured_matrix()))
+  shown <- matrix_shown(g, "sd given the others", 3L)
+  left <- vapply(names(e), function(y) sqrt(mean(residuals(lm(reformulate(setdiff(names(e), y), y), e))^2)), 0)
+  expect_identical(rownames(shown), paste0("sd[", names(e), " | others]"))
+  expect_equal(shown$estimate, unname(left), tolerance = 1e-3)
+  expect_equal(shown$se, unname(left) / sqrt(2 * n), tolerance = 2e-3)
+  expect_equal(shown$lower * shown$upper, shown$estimate^2, tolerance = 2e-3)
+  shown <- matrix_shown(g, "cor given the others", 3L)
+  partial <- -cov2cor(solve(s))[upper.tri(s)]
+  expect_identical(rownames(shown), paste0("cor[", c("a, b", "a, c", "b, c"), " | others]"))
+  expect_equal(shown$estimate, partial, tolerance = 1e-3)
+  expect_equal(shown$se, (1 - partial^2) / sqrt(n), tolerance = 2e-3)
+  expect_equal(atanh(shown$upper) - atanh(shown$lower), rep(2 * stats::qnorm(0.975) / sqrt(n), 3L), tolerance = 2e-3)
+  # predict() has the entries of the matrix
+  q <- predict(g, what = parameter_values(names = "precision"), interval = confidence_interval())[1L, ]
+  p <- solve(s)
+  expect_equal(q[["precision[a, b]"]], p[1, 2], tolerance = 1e-3)
+  expect_equal(q[["precision[a, b].se"]], sqrt((p[1, 1] * p[2, 2] + p[1, 2]^2) / n), tolerance = 1e-3)
+  g <- fit(mvgaussian2_distrib(precision = diagonal_matrix()))
+  shown <- matrix_shown(g, "sd", 3L)
+  expect_equal(shown$estimate, unname(sqrt(diag(s))), tolerance = 1e-3)
+  expect_equal(shown$se, unname(sqrt(diag(s) / (2 * n))), tolerance = 1e-3)
+  expect_equal(fitted(g)[["precision[a]"]][1L], 1 / s[1, 1], tolerance = 1e-3)
+  # the standard deviations have the same table, unless one of them has a formula
+  f <- fit(mvgaussian1_distrib(covariance = diagonal_matrix()))
+  expect_equal(matrix_shown(f, "sd", 3L)$estimate, unname(sqrt(diag(s))), tolerance = 1e-3)
+  lines <- summary(laplace(model = update(f@model, formula = list(sd[a] ~ 1 + b)), data = e))@lines
+  expect_false(ruled("sd") %in% lines)
+  expect_true(all(c(ruled("sd[a], log link"), ruled("sd[b], log link")) %in% lines))
+  expect_identical(rownames(matrix_shown(fit(mvgaussian1_distrib(correlation = compound_symmetry_matrix())), "cor", 1L)), "cor")
+  m <- laplace_model(
+    response = c(a, b, c), distrib = mvgaussian1_distrib(correlation = compound_symmetry_matrix()), formula = list(mu ~ 1, cor ~ 1 + sp)
+  )
+  expect_true(ruled("cor, logit link on (-0.5, 1)") %in% summary(laplace(model = m, data = cbind(e, sp = iris$Species)))@lines)
+  expect_identical(rownames(matrix_shown(fit(mvgaussian1_distrib(correlation = ar1_matrix())), "cor", 1L)), "cor")
+  expect_identical(rownames(matrix_shown(fit(mvgaussian1_distrib(correlation = toeplitz_matrix())), "cor", 2L)), c("cor[lag 1]", "cor[lag 2]"))
+  f <- fit(mvgaussian1_distrib(correlation = graph_matrix(edges = list(c("c", "b"), c("a", "b")))))
+  expect_identical(rownames(matrix_shown(f, "cor", 2L)), c("cor[a, b]", "cor[b, c]"))
+  # every function has the names of the pairs and of the distances, and gives the correlations themselves
+  e$sp <- iris$Species
+  same <- function(structure, formula, names, pairs) {
+    f <- laplace(model = laplace_model(response = c(a, b, c), distrib = mvgaussian1_distrib(correlation = structure), formula = formula), data = e)
+    rows <- paste0(names, ":(Intercept)")
+    expect_true(all(rows %in% names(coef(f))) && all(rows %in% rownames(vcov(f))))
+    expect_identical(confint(f, parm = rows)$parameter, rows)
+    p <- predict(f, what = parameter_values(names = "cor"), interval = confidence_interval())
+    q <- predict(f, what = correlation_values(), interval = confidence_interval())
+    expect_identical(names(p)[c(1L, 5L)], names)
+    expect_equal(unname(as.list(p)), unname(as.list(q[paste0(rep(pairs, each = 4L), c("", ".se", ".lower", ".upper"))])))
+    summary(f)@lines
+  }
+  lines <- same(
+    graph_matrix(edges = list(c("c", "b"), c("a", "b"))), list(mu ~ 1, cor[b, c] ~ 1 + sp), c("cor[a, b]", "cor[b, c]"), c("cor[a, b]", "cor[b, c]")
+  )
+  expect_true(all(c(ruled("cor[a, b], Cholesky scale"), ruled("cor[b, c | a], Cholesky scale")) %in% lines))
+  for (formula in list(cor[lag2] ~ 1 + sp, cor[2] ~ 1 + sp)) {
+    lines <- same(toeplitz_matrix(), list(mu ~ 1, formula), c("cor[lag 1]", "cor[lag 2]"), c("cor[a, b]", "cor[a, c]"))
+    expect_true(ruled("cor[lag 2 | lag 1], rhobit link") %in% lines)
+  }
+})
+
+test_that("a free covariance matrix of random effects has its entries in every table", {
+  fit <- function(distrib, start = NULL) {
+    m <- laplace_model(
+      response = distance, distrib = gaussian1_distrib(),
+      formula = list(mu ~ 1 + age + random(1 + age | Subject, distrib = distrib))
+    )
+    laplace(model = m, data = as.data.frame(nlme::Orthodont), start = start)
+  }
+  f <- fit(mvgaussian1_distrib(covariance = unstructured_matrix()))
+  by_sd <- fitted_hyperparameters(fit(mvgaussian1_distrib(correlation = unstructured_matrix())))$estimate
+  names <- paste0("mu:random(1 + age | Subject):covariance[", c("(Intercept)", "(Intercept), age", "age"), "]")
+  sigma <- c(by_sd[1L]^2, prod(by_sd), by_sd[2L]^2)
+  t <- confint(f, parm = names)
+  expect_equal(t$estimate, sigma, tolerance = 1e-3)
+  expect_equal(t$lower[c(1L, 3L)] * t$upper[c(1L, 3L)], t$estimate[c(1L, 3L)]^2)
+  expect_equal(mean(c(t$lower[2L], t$upper[2L])), t$estimate[2L])
+  expect_identical(fitted_hyperparameters(f)$name, names)
+  # summary() writes the standard deviations and the correlation, with the numbers of the fit by `correlation`
+  shown <- function(f) {
+    lines <- sub("^ +", "", grep("^ +(sd|cor)\\[", summary(f)@lines, value = TRUE))
+    t(vapply(strsplit(sub("^.*\\] +", "", lines), " +"), as.numeric, numeric(4L)))
+  }
+  expect_equal(shown(f), shown(fit(mvgaussian1_distrib(correlation = unstructured_matrix()))), tolerance = 2e-3)
+  expect_identical(nrow(shown(f)), 3L)
+  expect_true(any(grepl("sd[(Intercept)]", utils::capture.output(print(f)), fixed = TRUE)))
+  edf <- effective_degrees(f)
+  expect_true(all(paste0("mu:random(1 + age | Subject):", c("(Intercept)", "age")) %in% names(edf)))
+  expect_identical(summary(f)@hyperparameters$name, names)
+  start <- stats::setNames(as.list(sigma), names)
+  expect_equal(as.numeric(logLik(fit(mvgaussian1_distrib(covariance = unstructured_matrix()), start))), as.numeric(logLik(f)), tolerance = 1e-6)
+  start[[2L]] <- 100
+  expect_error(fit(mvgaussian1_distrib(covariance = unstructured_matrix()), start), "no covariance matrix")
+})
+
+test_that("the numbers of factor_matrix() name the response, and the factor when there are several", {
+  fit <- function(...) {
+    m <- laplace_model(
+      response = c(complaints, learning, raises), distrib = mvgaussian1_distrib(covariance = factor_matrix(factors = 1)), formula = list(mu ~ 1, ...)
+    )
+    laplace(model = m, data = attitude)
+  }
+  f <- fit()
+  loading <- matrix_shown(f, "loading", 3L)
+  residual <- matrix_shown(f, "residual_sd", 3L)
+  names <- c("complaints", "learning", "raises")
+  expect_identical(c(rownames(loading), rownames(residual)), c(paste0("loading[", names, "]"), paste0("residual_sd[", names, "]")))
+  s <- cov(attitude[names]) * 29 / 30
+  expect_equal(unname(tcrossprod(loading$estimate) + diag(residual$estimate^2)), unname(s), tolerance = 1e-3)
+  g <- fit(loading[learning] ~ 1 + advance, residual_sd ~ 1)
+  expect_true("loading[learning]:advance" %in% names(coef(g)))
+  expect_true(ruled("loading[learning], identity link") %in% summary(g)@lines)
+  expect_identical(nrow(matrix_shown(g, "residual_sd", 3L)), 3L)
+  expect_false(any(grepl("fixed", c(summary(f)@lines, summary(g)@lines))))
+  # with two factors the first response has a loading of 0 on the second
+  m <- laplace_model(
+    response = c(mpg, qsec, disp, hp, drat, wt), distrib = mvgaussian1_distrib(covariance = factor_matrix(factors = 2)),
+    formula = list(mu ~ 1)
+  )
+  lines <- summary(laplace(model = m, data = mtcars))@lines
+  at <- match(ruled("loading"), lines)
+  expect_match(lines[at + 3L], "^  loading\\[mpg, factor 2\\] +0 \\(fixed\\)$")
+  expect_identical(regexpr("0 (fixed)", lines[at + 3L], fixed = TRUE)[1L], regexpr("estimate", lines[at + 1L])[1L] + 7L)
+  lines <- summary(laplace(model = update(m, formula = list(loading[qsec, factor1] ~ 1 + am)), data = mtcars))@lines
+  expect_identical(lines[match(ruled("loading[mpg, factor 2]"), lines) + 1L], "  0 (fixed)")
+  expect_identical(zero_loadings(update(m, distrib = mvgaussian1_distrib(covariance = factor_matrix(factors = 3)))), list(
+    "loading[mpg, factor 1]" = c("loading[mpg, factor 2]", "loading[mpg, factor 3]"), "loading[qsec, factor 2]" = "loading[qsec, factor 3]"
+  ))
+})
+
+test_that("the sizes of the effects of a block are below their terms, and the block has the correlations", {
+  set.seed(4)
+  g <- gl(80, 12)
+  u <- matrix(stats::rnorm(240), 80) %*% chol(matrix(c(1, 0.5, 0.3, 0.5, 1, 0.4, 0.3, 0.4, 1), 3))
+  d <- data.frame(g, x = stats::rnorm(960))
+  d$y <- u[g, 1] + u[g, 2] * d$x + exp(0.3 * u[g, 3]) * stats::rnorm(960)
+  fit <- function(distrib) {
+    laplace(
+      model = laplace_model(
+        response = y, distrib = gaussian1_distrib(),
+        formula = list(mu ~ 1 + x + random(1 | g, block = "u") + random(0 + x | g, block = "u"), sigma ~ 1 + random(1 | g, block = "u")),
+        blocks = joint_random(block = "u", distrib = distrib)
+      ),
+      data = d
+    )
+  }
+  for (distrib in list(mvgaussian1_distrib(), mvgaussian1_distrib(covariance = unstructured_matrix()))) {
+    f <- fit(distrib)
+    lines <- summary(f)@lines
+    terms <- grep("in block `u`", lines)
+    expect_length(terms, 3L)
+    expect_match(lines[terms + 1L], "^    sd +[0-9]")
+    block <- lines[-seq_len(grep("^--- random effects of", lines))]
+    expect_false(any(grepl("sd", block)))
+    expect_length(grep("^  cor\\[", block), 3L)
+    expect_length(grep("in block `u`, sd [0-9.]+, 80 levels", utils::capture.output(print(f))), 3L)
+  }
+  model <- utils::capture.output(print(fit(mvgaussian1_distrib())@model))
+  expect_length(grep("^    sd ~ 1, log link$", model), 3L)
+  # one size for all the effects belongs to the block
+  lines <- summary(fit(mvgaussian1_distrib(covariance = scaled_identity_matrix())))@lines
+  expect_length(grep("^  sd +[0-9]", lines[-seq_len(grep("^--- random effects of", lines))]), 1L)
 })
 
 test_that("a response of any sign takes the Yeo-Johnson transform, with its exponent estimated or held", {
@@ -290,4 +498,26 @@ test_that("the start of `gas()` can change with the explanatory variables of a s
   expect_equal(as.numeric(logLik(a)), as.numeric(logLik(b)), tolerance = 1e-8)
   expect_equal(coef(a)[["mu:gas():init:trtb"]], sum(coef(b)[c("mu:gas():init:(Intercept)", "mu:gas():init:trtb")]), tolerance = 1e-4)
   expect_error(started(estimated_init(formula = ~ 1 + time)), "do not tell its coefficients apart.\n  Leave a term out.", fixed = TRUE)
+})
+
+test_that("the degrees of freedom of each column are those of the library, for effects that are not normal and for many effects", {
+  skip_without_library()
+  set.seed(5)
+  d <- data.frame(g = gl(40, 6), x = rep(0:5, 40))
+  d$y <- 1 + d$x + stats::rt(40, 4)[d$g] + 0.3 * stats::rnorm(40)[d$g] * d$x + stats::rnorm(240, sd = 0.5)
+  of <- function(formula, ..., data = d) laplace(model = laplace_model(response = y, distrib = gaussian1_distrib(), formula = formula, ...), data = data)
+  check <- function(f) {
+    edf <- effective_degrees(f)
+    t <- ask_fit(f, "degrees_of_freedom")$degrees_of_freedom
+    own <- edf[unlist(lapply(f@names$effects, function(e) e$paths))]
+    expect_false(anyNA(own))
+    expect_equal(sum(own), sum(t$degrees_of_freedom[grepl("random|^u$", t$term)]), tolerance = 1e-8)
+  }
+  check(of(
+    list(mu ~ 1 + x + random(1 + x | g, block = "u")),
+    blocks = joint_random(block = "u", distrib = mvstudent_t1_distrib(correlation = unstructured_matrix()))
+  ))
+  many <- data.frame(g = gl(3200, 2))
+  many$y <- stats::rnorm(3200)[many$g] + stats::rnorm(6400)
+  check(of(list(mu ~ 1 + random(1 | g)), data = many))
 })

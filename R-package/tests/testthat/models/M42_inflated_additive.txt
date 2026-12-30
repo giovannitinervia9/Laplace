@@ -4,7 +4,8 @@ laplace_model(response = visits,
                               theta   ~ 1 + sex,
                               mass[0] ~ 1 + insured + random(1 | clinic)))
 #----
-Laplace model of `visits`, negbin2 distrib, inflated with at = 0
+Laplace model of `visits`
+negbin2 distrib inflated at (0)
 
 mu ~ 1 + s(age) + offset(log_exposure), log link
   s(age): bspline_smooth(k = 10, degree = 3, order = 2)

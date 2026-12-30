@@ -48,7 +48,7 @@ test_that("effects, with levels that look like the rest of a label", {
   )
   expect_identical(
     hyper(b, "mu", "random(1 + x | g)", c("sd[1]", "sd[x]", "correlation"))$name,
-    paste0("mu:random(1 + x | g):", c("sd[(Intercept)]", "sd[x]", "correlation"))
+    paste0("mu:random(1 + x | g):", c("sd[(Intercept)]", "sd[x]", "cor[(Intercept), x]"))
   )
 })
 
@@ -60,7 +60,7 @@ test_that("a block of terms, and a term that the library needs as a block", {
   )
   expect_identical(
     hyper(b, "", "u", c("sd[mu:(Intercept)]", "sd[mu:x]", "sd[sigma:(Intercept)]", "correlation[2]"))$name,
-    c("mu:random(1 + x | g):sigma[(Intercept)]", "mu:random(1 + x | g):sigma[x]", "sigma:random(1 | g):sigma", "u:correlation[2]")
+    c("mu:random(1 + x | g):sigma[(Intercept)]", "mu:random(1 + x | g):sigma[x]", "sigma:random(1 | g):sigma", "u:cor[mu:(Intercept), sigma:(Intercept)]")
   )
   b <- names_of(mu ~ 1 + random(1 | g, subformulas = list(sigma ~ 1)))
   term <- "mu:random(1 | g)"

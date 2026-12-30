@@ -20,7 +20,7 @@ Builds a covariance structure that combines one shared scale for all dimensions 
 It is passed to \code{covariance} of a vector distrib such as \code{\link{mvgaussian1_distrib}}.
 }
 \details{
-In \eqn{d} dimensions with common scale \eqn{\sigma > 0} (\code{sd}) and correlation matrix \eqn{R} given by
+In \eqn{d} dimensions with common scale \eqn{\sigma > 0} (\code{sd}, or \code{scale} when the distrib is not Gaussian) and correlation matrix \eqn{R} given by
 \code{correlation}, the entries of the covariance (or scale) matrix \eqn{\Sigma} for \eqn{j, k \in \{1, \dots, d\}} are
 \deqn{\Sigma_{jk} = \sigma^2 R_{jk}.}
 }

@@ -4,20 +4,21 @@ laplace_model(response = sbp,
                 mu ~ 1 + time +
                      random(1 + time + dose | patient,
                             distrib = mvstudent_t1_distrib(correlation = unstructured_matrix()),
-                            hyper   = c(nu = 4, "sd[time]" = 2))))
+                            hyper   = c(nu = 4, "scale[time]" = 2))))
 #----
-Laplace model of `sbp`, gaussian1 distrib
+Laplace model of `sbp`
+gaussian1 distrib
 
 mu ~ 1 + time + random(1 + time + dose | patient), identity link
   random(1 + time + dose | patient): mvstudent_t1 distrib,
       unstructured_matrix()
     mu = 0
-    sd[(Intercept)] ~ 1, log link
-    sd[time] = 2
-    sd[dose] ~ 1, log link
-    correlation[1] ~ 1, rhobit link, between (Intercept) and time
-    correlation[2] ~ 1, rhobit link, between (Intercept) and dose
-    correlation[3] ~ 1, rhobit link, between time and dose given (Intercept)
+    scale[(Intercept)] ~ 1, log link
+    scale[time] = 2
+    scale[dose] ~ 1, log link
+    cor[(Intercept), time] ~ 1, rhobit link
+    cor[(Intercept), dose] ~ 1, rhobit link
+    cor[time, dose] ~ 1, rhobit link given (Intercept)
     nu = 4
 
 sigma ~ 1, log link

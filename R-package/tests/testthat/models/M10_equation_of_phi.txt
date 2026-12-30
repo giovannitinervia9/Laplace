@@ -5,7 +5,8 @@ laplace_model(response = score,
                                 distrib     = fixed_distrib(distrib = gamma1_distrib(), values = c(mu = 1)),
                                 subformulas = list(phi ~ 1 + teaching))))
 #----
-Laplace model of `score`, gaussian1 distrib
+Laplace model of `score`
+gaussian1 distrib
 
 mu ~ 1 + random(1 | hospital), identity link
   random(1 | hospital): gamma1 distrib

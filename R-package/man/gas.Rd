@@ -39,9 +39,9 @@ refused.}
 
 \item{links}{Named list of link objects (such as \code{\link{identity_link}} or \code{\link{log_link}}) for
 \code{kappa[1]} and \code{xi[1]}, or \code{NULL}. The default is \code{NULL}, which uses \code{\link{identity_link}} for \code{kappa[...]}
-and a stationarity-enforcing scale for \code{xi[...]} (the \code{atanh} link when \code{p = q = 1} with no cross-lags or \code{omega}
-and at least one coefficient subformula beyond a constant, or a partial-autocorrelation transformation when lags \code{1}
-to \code{q} have no gaps and levels do not form a cycle; otherwise \code{xi[...]} is unconstrained). \code{links} is refused when
+and a stationarity-enforcing scale for the own lags \code{xi[j]} (the \code{atanh} link when \code{q = 1}, the \code{atanh} of the partial
+autocorrelations when \code{q > 1}); \code{xi[...]} is unconstrained for the cross-lags and when the levels form a cycle.
+\code{\link{summary.laplace_fit}} prints a constant \code{xi[j]} on its natural scale. \code{links} is refused when
 \code{p} or \code{q} is not \code{1}, when \code{p_cross}, \code{q_cross}, or \code{omega} is given, or when more than one parameter of the model
 has a \code{gas()} term.}
 

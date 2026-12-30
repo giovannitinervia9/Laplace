@@ -134,7 +134,7 @@ test_that("starting values, the names of every quantity, and check_model()", {
   # 3 coefficients, 9 of the smooth, one of them its straight line, 2 effects for each level
   levels <- nlevels(factor(d$id))
   expect_identical(utils::capture.output(print(plan))[-1L], c(
-    "rows: 200", paste0("coefficients: ", 12 + 2 * levels, " (4 estimated with the hyperparameters)"), "  without a penalty: 3", "  of smooths: 9",
+    "gaussian1 distrib", "rows: 200", paste0("coefficients: ", 12 + 2 * levels, " (4 estimated with the hyperparameters)"), "  without a penalty: 3", "  of smooths: 9",
     paste0("  random effects: ", 2 * levels), "hyperparameters: 4"
   ))
   other <- laplace_model(
@@ -600,7 +600,7 @@ test_that("effects of two equations are joined by their block alone, and laws wi
   v <- laplace(model = update(m, blocks = joint_random(block = "u", distrib = mvgaussian1_distrib(correlation = unstructured_matrix()))), data = e)
   expect_equal(coef(f), coef(v))
   expect_equal(summary(f)@hyperparameters$estimate, summary(v)@hyperparameters$estimate)
-  expect_true(all(c("mu:random(1 | g):sigma", "sigma:random(1 | g):sigma", "u:correlation") %in% confint(f)$parameter))
+  expect_true(all(c("mu:random(1 | g):sigma", "sigma:random(1 | g):sigma", "u:cor[mu:(Intercept), sigma:(Intercept)]") %in% confint(f)$parameter))
   held <- laplace(
     model = laplace_model(
       response = y, distrib = gaussian1_distrib(),
@@ -619,7 +619,7 @@ test_that("effects of two equations are joined by their block alone, and laws wi
     data = e
   )
   h <- summary(joined)@hyperparameters
-  expect_identical(h$name, c("b:sd[mu]", "b:sd[sigma]", "b:correlation"))
+  expect_identical(h$name, c("b:sd[mu]", "b:sd[sigma]", "b:cor[mu, sigma]"))
   expect_equal(h$estimate[2L], 0.2)
 })
 
@@ -635,17 +635,64 @@ test_that("summary() gives the correlations of three effects two by two", {
     response = y, distrib = gaussian1_distrib(),
     formula = list(mu ~ 1 + x + random(1 + x | g, block = "u"), sigma ~ 1 + random(1 | g, block = "u"))
   )
-  s <- summary(laplace(model = m, data = e), level = 0.9)
-  at <- match("correlations of the effects of `u`", s@lines)
-  shown <- utils::read.table(text = gsub(", ", ",", s@lines[at + 2:4], fixed = TRUE))
-  expect_identical(shown$V1, c("mu:(Intercept),mu:x", "mu:(Intercept),sigma:(Intercept)", "mu:x,sigma:(Intercept)"))
-  h <- s@hyperparameters[match(paste0("u:correlation[", 1:3, "]"), s@hyperparameters$name), ]
-  r <- tanh(h$estimate)
+  f <- laplace(model = m, data = e)
+  s <- summary(f, level = 0.9)
+  names <- paste0("u:cor[", c("mu:(Intercept), mu:x", "mu:(Intercept), sigma:(Intercept)", "mu:x, sigma:(Intercept)"), "]")
+  h <- s@hyperparameters[match(names, s@hyperparameters$name), ]
+  free <- ask_fit(f, "hyperparameters")$hyperparameters
+  free <- free[startsWith(free$name, "correlation["), ]
+  r <- tanh(free$estimate)
   # the last one from the partial correlation given the first effect
-  expect_equal(shown$V2, c(r[1:2], r[3] * sqrt((1 - r[1]^2) * (1 - r[2]^2)) + r[1] * r[2]), tolerance = 1e-3)
-  expect_equal(shown$V3[1:2], h$se[1:2] * (1 - r[1:2]^2), tolerance = 1e-3)
-  expect_equal(shown$V4[1:2], tanh(h$estimate - qnorm(0.95) * h$se)[1:2], tolerance = 1e-3)
-  expect_equal(shown$V5[1:2], tanh(h$estimate + qnorm(0.95) * h$se)[1:2], tolerance = 1e-3)
+  expect_equal(h$estimate, c(r[1:2], r[3] * sqrt((1 - r[1]^2) * (1 - r[2]^2)) + r[1] * r[2]), tolerance = 1e-10)
+  expect_equal(h$se[1:2], free$standard_error[1:2] * (1 - r[1:2]^2), tolerance = 1e-8)
+  expect_equal(h$lower[1:2], tanh(free$estimate - qnorm(0.95) * free$standard_error)[1:2], tolerance = 1e-8)
+  expect_true(all(h$lower < h$estimate & h$estimate < h$upper))
+  # the degrees of freedom of each column of the effects add up to those of the block
+  edf <- effective_degrees(f)
+  t <- ask_fit(f, "degrees_of_freedom")$degrees_of_freedom
+  own <- edf[f@names$effects$u$paths]
+  expect_equal(sum(own), t$degrees_of_freedom[t$term == "u"], tolerance = 1e-6)
+  expect_true(all(own > 0 & own < nlevels(factor(e$g))))
+  expect_true(any(grepl("in block `u`, edf ", s@lines, fixed = TRUE)))
+  expect_true(ruled("random effects of `g` (block `u`)") %in% s@lines)
+  # the same numbers in confint(), and as starting values
+  expect_equal(confint(f, parm = names, level = 0.9)[c("estimate", "lower", "upper")], h[c("estimate", "lower", "upper")], ignore_attr = TRUE)
+  expect_equal(free_correlations(h$estimate), free$estimate, tolerance = 1e-8)
+  again <- laplace(model = m, data = e, start = stats::setNames(h$estimate, names))
+  expect_equal(as.numeric(logLik(again)), as.numeric(logLik(f)), tolerance = 1e-8)
+  expect_error(laplace(model = m, data = e, start = stats::setNames(h$estimate[1L], names[1L])), class = "laplace_error_missing_statement")
+  expect_error(laplace(model = m, data = e, start = stats::setNames(c(0.9, 0.9, -0.9), names)), class = "laplace_error_invalid_value")
+  # a pair with the first effect has the tests and the profile of the library, the others have none
+  by_ratio <- confint(f, parm = names, test = lr_test())
+  expect_identical(by_ratio$state, c("found", "found", "only a Wald interval"))
+  expect_equal(profile(f, parameter = names[1L], points = 5)@interval$lower, by_ratio$lower[1L], tolerance = 1e-4)
+  expect_error(profile(f, parameter = names[3L]), class = "laplace_error_not_applicable")
+})
+
+test_that("convergence() names the estimates at the end of their domain, and summary() has only their values", {
+  skip_without_library()
+  set.seed(1)
+  e <- data.frame(x = stats::runif(200), g = factor(rep(1:20, 10)))
+  e$y <- e$x + stats::rnorm(200)
+  m <- laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + s(x) + random(1 | g)))
+  f <- laplace(model = m, data = e)
+  expect_identical(convergence(f)@reason, "Boundary estimates: `mu:s(x):lambda`; `mu:random(1 | g):sigma`.")
+  expect_identical(summary(f)@lines[3:6], c("observations: 200", "converged: yes", "outer criterion: ml()", ""))
+})
+
+test_that("a singular matrix of correlations is said of the matrix, and the pairs have what the library estimates", {
+  skip_without_library()
+  m <- laplace_model(
+    response = weight, distrib = gamma1_distrib(),
+    formula = list(mu ~ 1 + Diet + Time + random(1 + Time | Chick, block = "u"), phi ~ 1 + random(1 | Chick, block = "u"))
+  )
+  f <- laplace(model = m, data = ChickWeight)
+  expect_match(convergence(f)@reason, "^Boundary estimates: correlation matrix of `u`[.]$")
+  h <- summary(f)@hyperparameters[4:6, ]
+  expect_equal(h$estimate, ask_fit(f, "correlations")$correlations$estimate)
+  expect_true(all(h$se > 0 & h$lower < h$estimate & h$estimate < h$upper))
+  expect_true(ruled("random effects of `Chick` (block `u`), singular correlation matrix") %in% summary(f)@lines)
+  expect_identical(sum(grepl("singular", summary(f)@lines)), 1L)
 })
 
 test_that("one curve read at two variables has one smoothing parameter and a table for each variable", {
@@ -691,4 +738,262 @@ test_that("the effects of a group can have a multivariate Student t distribution
   d$y <- 1 + 2 * d$x + rnorm(30)[g] + rnorm(180, 0, 0.3) + stats::qnorm((1:30 - 0.5) / 30)[g] * d$x
   end <- convergence(laplace(model = of(distrib = mvstudent_t1_distrib()), data = d))
   if (end@state == "boundary") expect_match(end@reason, "`u:nu`", fixed = TRUE)
+})
+
+test_that("a constant parameter of a curve is printed on its natural scale, one with a formula on that of its link", {
+  skip_without_library()
+  curve <- function(subformulas = NULL, links = list(scal = log_link())) {
+    m <- laplace_model(response = circumference, distrib = gaussian1_distrib(), formula = list(
+      mu ~ 0 + nl(fn = ~ Asym / (1 + exp((xmid - age) / scal)), params = c("Asym", "xmid", "scal"), subformulas = subformulas, links = links)
+    ))
+    laplace(model = m, data = transform(as.data.frame(Orange), Tree = factor(as.character(Tree))))
+  }
+  numbers <- function(lines, name) {
+    line <- grep(paste0("^    ", name, " "), lines, value = TRUE)
+    expect_length(line, 1L)
+    suppressWarnings(as.numeric(strsplit(trimws(sub(paste0("^    ", name), "", line)), " +")[[1L]]))  # a p-value is `<1e-16`
+  }
+  f <- curve()
+  known <- stats::nls(circumference ~ Asym / (1 + exp((xmid - age) / scal)), data = Orange, start = list(Asym = 190, xmid = 730, scal = 350))
+  lines <- utils::capture.output(print(summary(f)))
+  shown <- numbers(lines, "scal")
+  expect_equal(shown[1L], stats::coef(known)[["scal"]], tolerance = 1e-3)
+  # the standard error on the natural scale, and the interval of the logarithm
+  eta <- c(coef(f)[["mu:nl():scal:(Intercept)"]], sqrt(diag(vcov(f)))[["mu:nl():scal:(Intercept)"]])
+  expect_equal(shown[2:4], exp(eta[1L]) * c(eta[2L], exp(c(-1, 1) * stats::qnorm(0.975) * eta[2L])), tolerance = 1e-3)
+  expect_equal(numbers(lines, "Asym")[1L], stats::coef(known)[["Asym"]], tolerance = 1e-3)
+  expect_false(any(grepl("scal, log link", lines, fixed = TRUE)))
+  expect_equal(numbers(utils::capture.output(print(f)), "scal"), shown[1L], tolerance = 1e-3)
+  # the slot has the scale of coef(), and so has the title of a parameter with random effects
+  expect_equal(summary(f)@coefficients$estimate, unname(coef(f)))
+  g <- utils::capture.output(print(summary(curve(list(Asym ~ 1 + random(1 | Tree))))))
+  expect_true("    Asym, identity link" %in% g)
+  expect_length(numbers(g, "scal"), 4L)
+  # a link that goes down: the ends are in order
+  h <- numbers(utils::capture.output(print(summary(curve(links = list(scal = inverse_link()))))), "scal")
+  expect_true(h[3L] < h[1L] && h[1L] < h[4L])
+  expect_equal(h[1:2], shown[1:2], tolerance = 1e-3)
+})
+
+test_that("a penalized term shows the coefficients that are not 0 and counts the others", {
+  skip_without_library()
+  auto <- data.frame(mpg = mtcars$mpg)
+  auto$X <- scale(as.matrix(mtcars[, c("cyl", "disp", "hp", "drat", "wt", "qsec", "vs", "am")]))
+  set.seed(1)
+  auto$Z <- matrix(rnorm(32 * 30), 32, dimnames = list(NULL, paste0("z", 1:30)))
+  of <- function(term) {
+    f <- laplace(model = laplace_model(response = mpg, distrib = gaussian1_distrib(), formula = list(term)), data = auto)
+    b <- coef(f)
+    b <- b[grepl("(X|Z)[a-z0-9]+$", names(b))]
+    list(b = b, lines = trimws(utils::capture.output(print(summary(f)))))
+  }
+  shown <- function(r) sub(" .*", "", grep("^(X|Z)[a-z0-9]+ ", r$lines, value = TRUE))
+  short <- function(b) sub(".*:", "", names(b)[b != 0])
+  for (term in list(mu ~ 1 + lasso(X), mu ~ 1 + group_lasso(X, groups = c(1, 1, 2, 3, 1, 2, 2, 3), sigma = 0.05))) {
+    r <- of(term)
+    zeros <- sum(r$b == 0)
+    expect_gt(zeros, 0L)
+    expect_identical(shown(r), short(r$b))
+    expect_true(paste(zeros, "of 8 coefficients are 0") %in% r$lines)
+  }
+  # nothing is counted where no coefficient is 0, and more than 20 are only counted
+  r <- of(mu ~ 1 + ridge(X))
+  expect_length(shown(r), 8L)
+  expect_false(any(grepl("coefficients", r$lines)))
+  r <- of(mu ~ 1 + ridge(Z))
+  expect_length(shown(r), 0L)
+  expect_true("30 coefficients, 0 of them 0" %in% r$lines)
+})
+
+test_that("the scale of a group lasso is chosen among the values given", {
+  skip_without_library()
+  auto <- data.frame(mpg = mtcars$mpg)
+  auto$X <- scale(as.matrix(mtcars[, c("cyl", "disp", "hp", "drat", "wt", "qsec", "vs", "am")]))
+  sizes <- c(1, 1, 2, 3, 1, 2, 2, 3)
+  fit <- function(term, rule = cv(nfolds = 5)) {
+    laplace(
+      model = laplace_model(response = mpg, distrib = gaussian1_distrib(), formula = list(term)), data = auto,
+      sparse_criterion = rule, seed = 1
+    )
+  }
+  values <- c(0.5, 0.02, 0.1)
+  f <- fit(mu ~ 1 + group_lasso(X, groups = sizes, sigma = values))
+  path <- penalty_path(f)@points
+  expect_equal(sort(unique(path[[grep("sigma", names(path))[1L]]])), sort(values))
+  chosen <- summary(f)@hyperparameters$estimate
+  expect_true(any(abs(chosen - values) < 1e-12))
+  # the fit is the one with that value held
+  held <- fit(mu ~ 1 + group_lasso(X, groups = sizes, sigma = chosen))
+  shared <- grep(":X", names(coef(f)), value = TRUE)
+  expect_equal(coef(f)[shared], coef(held)[shared], tolerance = 1e-6)
+  expect_error(fit(mu ~ 1 + group_lasso(X, groups = sizes)), "different sizes.*sigma = c\\(", class = "laplace_error")
+  expect_error(fit(mu ~ 1 + group_lasso(X, groups = sizes, sigma = values), bic()), "`sigma` of `group_lasso()`", fixed = TRUE)
+  expect_error(fit(mu ~ 1 + group_lasso(X, groups = sizes, sigma = c(0.1, -1))), "greater than 0", class = "laplace_error")
+})
+
+test_that("only the numbers that need it are in scientific notation", {
+  expect_identical(decimals(c(1.319021, 714167.2, -0.6897, -0.01174), 4L), c("1.31902", "7.142e+05", "-0.68970", "-0.01174"))
+  expect_identical(decimals(c(2.5, 1000), 4L), c("2.5", "1000.0"))
+  expect_identical(decimals(c(1.25, 3.1e-9, NA), 4L), c("1.25", "3.1e-09", "NA"))
+  expect_identical(decimals(c(1e5, 2.5, 0), 4L), c("1e+05", "2.5", "0.0"))
+  expect_identical(decimals(c(12345, 0.01174), 4L), c("12345.00000", "0.01174"))
+})
+
+test_that("the coefficients of a gas() are printed on their natural scale", {
+  skip_without_library()
+  d <- data.frame(t = 1:100, y = as.numeric(discoveries), g = rep(0:1, each = 50))
+  fit <- function(term) laplace(model = laplace_model(response = y, distrib = poisson_distrib(), formula = list(term)), data = d)
+  numbers <- function(lines, name) {
+    line <- grep(paste0("^ +", name, " "), lines, value = TRUE, fixed = FALSE)
+    suppressWarnings(as.numeric(strsplit(trimws(sub(paste0("^ +", name), "", line)), " +")[[1L]]))
+  }
+  # the Poisson likelihood written here, with the coefficients that are printed
+  by_hand <- function(constant, kappa, xi) {
+    h <- s <- numeric(100)
+    for (t in 1:100) {
+      if (t > 1L) {
+        past <- function(of, x) sum(of[seq_along(of) < t] * x[t - seq_along(of)[seq_along(of) < t]])
+        h[t] <- past(xi, h) + past(kappa, s)
+      }
+      s[t] <- d$y[t] - exp(constant + h[t])
+    }
+    sum(stats::dpois(d$y, exp(constant + h), log = TRUE))
+  }
+  for (q in 1:3) {
+    f <- fit(eval(bquote(mu ~ 1 + gas(p = 1, q = .(q), time = t))))
+    b <- coef(f)
+    natural <- natural_numbers(f@data$model, fit_values(f)$coefficients)
+    xi <- natural$estimate[natural$natural]
+    expect_length(xi, q)
+    expect_equal(by_hand(b[[1L]], b[[2L]], xi), as.numeric(logLik(f)), tolerance = 1e-9)
+    lines <- utils::capture.output(print(summary(f)))
+    expect_false(any(grepl("xi\\[1\\],|kappa\\[1\\],", lines)))
+    for (j in seq_len(q)) expect_equal(numbers(lines, paste0("xi\\[", j, "\\]"))[1L], xi[j], tolerance = 1e-3)
+    if (q == 1L) {
+      expect_equal(numbers(lines, "xi\\[1\\]")[3:4], tanh(unlist(confint(f, parm = names(b)[3L])[c("lower", "upper")], use.names = FALSE)), tolerance = 1e-3)
+    }
+    if (q == 2L) {
+      a <- tanh(b[3:4])
+      by <- rbind(c((1 - a[1L]^2) * (1 - a[2L]), -a[1L] * (1 - a[2L]^2)), c(0, 1 - a[2L]^2))
+      se <- sqrt(diag(by %*% as.matrix(vcov(f))[3:4, 3:4] %*% t(by)))
+      expect_equal(c(numbers(lines, "xi\\[1\\]")[2L], numbers(lines, "xi\\[2\\]")[2L]), se, tolerance = 1e-3)
+    }
+  }
+  lines <- utils::capture.output(print(summary(fit(mu ~ 1 + gas(time = t, init = estimated_init(), subformulas = list(xi[1] ~ 1 + g))))))
+  expect_true(any(grepl("^ +xi\\[1\\], atanh link$", lines)))
+  expect_length(numbers(lines, "init"), 6L)
+})
+
+test_that("the scale of a past level is named, and a circle of levels has none", {
+  of <- function(...) {
+    m <- laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(...))
+    vapply(m@equations, function(eq) eq@terms[[1L]]@values$subformulas[["xi[1]"]]@link, "")
+  }
+  expect_identical(of(mu ~ 1 + gas(q = 2), sigma ~ 1 + gas())[1:2], c(mu = "partial autocorrelation scale", sigma = "atanh link"))
+  expect_identical(of(mu ~ 1 + gas(q_cross = c(sigma = 1)), sigma ~ 1 + gas())[1:2], c(mu = "atanh link", sigma = "atanh link"))
+  expect_identical(
+    of(mu ~ 1 + gas(q_cross = c(sigma = 1)), sigma ~ 1 + gas(q_cross = c(mu = 1)))[1:2], c(mu = "identity link", sigma = "identity link")
+  )
+})
+
+test_that("transitions that change with an explanatory variable have no table of probabilities", {
+  skip_without_library()
+  d <- data.frame(t = 1:100, y = as.numeric(discoveries), z = seq(-1, 1, length.out = 100), id = gl(5, 20))
+  model <- function(..., shared = NULL) {
+    laplace_model(
+      response = y, distrib = hidden_markov_distrib(distrib = poisson_distrib(), states = 2, time = t), formula = list(...),
+      shared = shared
+    )
+  }
+  f <- suppressWarnings(laplace(
+    model = model(mu ~ 1, transition ~ 1 + z, shared = list(c("transition[1, 2]", "transition[2, 1]"))), data = d
+  ))
+  expect_false(any(grepl("transition probabilities", utils::capture.output(print(summary(f))))))
+  expect_error(transition_probabilities(f), "newdata", class = "laplace_error_missing_argument")
+  expect_error(laplace(model = model(mu ~ 1 + z + random(1 | id)), data = d), "outer_criterion = reml()", fixed = TRUE)
+})
+
+test_that("constant probabilities of states and components are printed with their errors", {
+  skip_without_library()
+  d <- data.frame(t = rep(1:20, 5), y = as.numeric(discoveries), id = gl(5, 20))
+  f <- laplace(
+    model = laplace_model(
+      response = y,
+      distrib = hidden_markov_distrib(distrib = poisson_distrib(), states = 2, by = id, time = t, init = estimated_init()),
+      formula = list(mu ~ 1)
+    ),
+    data = d
+  )
+  lines <- utils::capture.output(print(summary(f)))
+  expect_false(any(grepl("log ratio", lines)))
+  numbers <- function(name) {
+    line <- grep(paste0("  ", name, " "), lines, value = TRUE, fixed = TRUE)
+    as.numeric(strsplit(trimws(sub(name, "", line, fixed = TRUE)), " +")[[1L]])
+  }
+  eta <- coef(f)[["transition[1, 2]:(Intercept)"]]
+  se <- sqrt(as.matrix(vcov(f))["transition[1, 2]:(Intercept)", "transition[1, 2]:(Intercept)"])
+  p <- stats::plogis(eta)
+  expect_equal(numbers("transition[1, 2]"), c(p, se * p * (1 - p), stats::plogis(eta + c(-1, 1) * stats::qnorm(0.975) * se)), tolerance = 2e-3)
+  expect_equal(numbers("transition[1, 1]")[1:2], c(1 - p, se * p * (1 - p)), tolerance = 2e-3)
+  expect_equal(numbers("init[1]")[1L], stats::plogis(coef(f)[["init[1]:(Intercept)"]]), tolerance = 2e-3)
+})
+
+test_that("too many equations with formulas on the transitions: the advice leads to a model that is fitted", {
+  skip_without_library()
+  d <- data.frame(t = 1:100, y = as.numeric(discoveries), z = seq(-1, 1, length.out = 100))
+  m <- function(distrib, ...) laplace_model(y, hidden_markov_distrib(distrib = distrib, states = 2, time = t), ...)
+  message_of <- function(...) conditionMessage(expect_error(laplace(model = m(...), data = d)))
+  expect_match(
+    message_of(poisson_distrib(), list(mu ~ 1, transition ~ 1 + z)),
+    "Give the transitions the same equation, `shared = list(c(\"transition[1, 2]\", \"transition[2, 1]\"))` in `laplace_model()`, or leave them constant.",
+    fixed = TRUE
+  )
+  # over the limit by three
+  expect_match(message_of(gaussian1_distrib(), list(mu ~ 1, transition ~ 1 + z)), "Use `transition ~ 1`.", fixed = TRUE)
+  expect_no_error(laplace(model = m(poisson_distrib(), list(mu ~ 1, transition ~ 1 + z), shared = list(c("transition[1, 2]", "transition[2, 1]"))), data = d))
+  expect_no_error(laplace(model = m(poisson_distrib(), list(mu ~ 1)), data = d))
+})
+
+test_that("coefficients of several past levels go to their own scale only when all are constant", {
+  natural <- function(term) {
+    f <- bquote(mu ~ 1 + .(term))
+    # the library does not fit all of these yet, and the model alone is enough
+    m <- laplace_model(response = y, distrib = poisson_distrib(), formula = list(stats::as.formula(f)))
+    gas <- m@equations$mu@terms[[1L]]
+    name <- unlist(lapply(c("xi[1]", "xi[2]"), function(nm) {
+      paste0("mu:", gas@label, ":", nm, ":", gas@values$subformulas[[nm]]@columns)
+    }))
+    out <- natural_numbers(m, data.frame(name = name, estimate = seq(0.3, by = 0.2, length.out = length(name)), se = 0.1))
+    list(natural = out$natural, estimate = out$estimate)
+  }
+  constant <- natural(quote(gas(q = 2)))
+  expect_identical(constant$natural, c(TRUE, TRUE))
+  expect_equal(constant$estimate, c(tanh(0.3) * (1 - tanh(0.5)), tanh(0.5)))
+  expect_identical(natural(quote(gas(q = 2, subformulas = list(xi[1] ~ 1 + w)))), list(natural = rep(FALSE, 3L), estimate = c(0.3, 0.5, 0.7)))
+  expect_identical(natural(quote(gas(q = 2, subformulas = list(xi[2] ~ 1 + random(1 | g))))), list(natural = c(FALSE, FALSE), estimate = c(0.3, 0.5)))
+})
+
+test_that("a copula has no matrix of its own, so summary() asks for none", {
+  # no compiled library of the tests has a copula: this is the part of summary() that stopped
+  m <- laplace_model(
+    response = c(Sepal.Length, Sepal.Width), distrib = gaussian_copula(margins = list(gaussian1_distrib(), gaussian1_distrib())),
+    formula = list(mu ~ 1)
+  )
+  expect_false(is_vector_distrib(m@distrib))
+  expect_null(zero_loadings(m))
+})
+
+test_that("the table of nu has the ends of the interval of its link", {
+  skip_without_library()
+  # the laws of several responses with `nu` are not in the library of the tests: the number is the same for one response
+  set.seed(8)
+  d <- data.frame(y = stats::rt(400, df = 4))
+  f <- laplace(model = laplace_model(y, student_t1_distrib(), list(mu ~ 1)), data = d)
+  lines <- shape_block(f, "nu", "nu", log_link(), 0.95, full_covariance())
+  expect_identical(lines[1L], "nu")
+  written <- as.numeric(strsplit(trimws(sub("^ +nu", "", lines[3L])), " +")[[1L]])
+  ends <- confint(f, parm = "nu:(Intercept)")
+  eta <- coef(f)[["nu:(Intercept)"]]
+  se <- sqrt(as.matrix(vcov(f))["nu:(Intercept)", "nu:(Intercept)"])
+  expect_equal(written, exp(c(eta, eta + log(se), ends$lower, ends$upper)), tolerance = 2e-3)
 })

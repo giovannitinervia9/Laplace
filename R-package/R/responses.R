@@ -332,7 +332,8 @@ response_columns <- function(response) {
 
 response_text <- function(response) {
   if (response@name %in% c("column", "columns")) {
-    return(quoted(vapply(response@values, function(v) as.character(v$expression), character(1))))
+    columns <- quoted(vapply(response@values, function(v) as.character(v$expression), character(1)))
+    return(if (length(response@values) > 1L) paste0("(", columns, ")") else columns)
   }
   response@values$exponent <- NULL
   call_text(response)

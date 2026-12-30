@@ -326,13 +326,13 @@ Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(
 Class: invalid_value
 Words: `mu` @@ fixed_distrib(
 
-Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 + x + z | plate, hyper = c("correlation[2]" = 0.1))))
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 + x + z | plate, hyper = c("cor[x, z]" = 0.1))))
 Class: invalid_value
-Words: `correlation[2]` @@ alone
+Words: `cor[x, z]` @@ alone
 
-Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 + time | id, hyper = c(correlation = 2))))
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 + time | id, hyper = c(cor = 2))))
 Class: invalid_value
-Words: `correlation` @@ 2
+Words: `cor[ @@ 2
 
 Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | plate, hyper = c(sigma = 1), subformulas = list(sigma ~ x))))
 Class: conflict
@@ -586,7 +586,7 @@ Call: student_t_copula(link_nu = "log")
 Class: invalid_value
 Words: `link_nu` @@ log_link()
 
-Call: gaussian_copula(subformulas = correlation ~ x)
+Call: gaussian_copula(subformulas = cor ~ x)
 Class: invalid_value
 Words: `subformulas` @@ list(
 
@@ -606,7 +606,7 @@ Call: joint_random(block = "u", distrib = gaussian1_distrib())
 Class: invalid_value
 Words: gaussian1 @@ gaussian_copula()
 
-Call: joint_random(block = "u", subformulas = list(correlation ~ x))
+Call: joint_random(block = "u", subformulas = list(cor ~ x))
 Class: invalid_value
 Words: `subformulas` @@ gaussian_copula(
 
@@ -668,15 +668,15 @@ Words: `u` @@ joint_random(
 
 Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | id, block = "u"), sigma ~ random(1 | id, block = "u")), blocks = joint_random(block = "u", hyper = c(nu = 4)))
 Class: unknown_name
-Words: `nu` @@ `correlation`
+Words: `nu` @@ `cor[
 
 Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | id, block = "u"), sigma ~ random(1 | id, block = "u")), blocks = joint_random(block = "u", distrib = gaussian_copula(subformulas = list(nu ~ x))))
 Class: unknown_name
-Words: `nu` @@ `correlation`
+Words: `nu` @@ `cor[
 
-Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | id, block = "u"), sigma ~ random(1 | id, block = "u")), blocks = joint_random(block = "u", distrib = gaussian_copula(subformulas = list(correlation ~ x)), hyper = c(correlation = 0.5)))
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | id, block = "u"), sigma ~ random(1 | id, block = "u")), blocks = joint_random(block = "u", distrib = gaussian_copula(subformulas = list(cor ~ x)), hyper = c(cor = 0.5)))
 Class: conflict
-Words: `correlation` @@ held
+Words: `cor` @@ held
 
 Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | id, block = "u", hyper = c(sigma = 1)), sigma ~ random(1 | id, block = "u")), blocks = joint_random(block = "u", distrib = mvstudent_t1_distrib()))
 Class: conflict
@@ -690,9 +690,9 @@ Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(
 Class: conflict
 Words: `nu` @@ held
 
-Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | id, block = "u"), sigma ~ random(1 | id, block = "u")), blocks = joint_random(block = "u", distrib = mvstudent_t1_distrib(), hyper = c("sd[x]" = 4)))
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | id, block = "u"), sigma ~ random(1 | id, block = "u")), blocks = joint_random(block = "u", distrib = mvstudent_t1_distrib(), hyper = c("scale[x]" = 4)))
 Class: unknown_name
-Words: `sd[x]` @@ `sd[mu:(Intercept)]`
+Words: `scale[x]` @@ `scale[mu:(Intercept)]`
 
 Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ penalized(X, block = "b"), sigma ~ penalized(X, block = "b")), blocks = joint_random(block = "b"))
 Class: invalid_value
@@ -1382,9 +1382,9 @@ Call: laplace_model(response = c(a, b), distrib = mvgaussian1_distrib(), formula
 Class: unknown_name
 Words: `sigma` @@ `sd`
 
-Call: laplace_model(response = c(a, b), distrib = mvgaussian1_distrib(), formula = list(correlation[1] ~ 1))
+Call: laplace_model(response = c(a, b), distrib = mvgaussian1_distrib(), formula = list(cor[1] ~ 1))
 Class: unknown_name
-Words: `correlation[1]` @@ `correlation`
+Words: `cor[1]` @@ `cor[a, b]`
 
 Call: laplace_model(response = c(a, b), distrib = mvgaussian1_distrib(covariance = factor_matrix(factors = 3)), formula = list(mu ~ 1))
 Class: invalid_value
@@ -1454,9 +1454,9 @@ Call: fixed_distrib(distrib = mvpowerexp1_distrib(), values = c(beta = -1))
 Class: invalid_value
 Words: `beta` @@ greater than 0
 
-Call: fixed_distrib(distrib = mvpowerexp1_distrib(), values = c(sd = 1))
+Call: fixed_distrib(distrib = mvpowerexp1_distrib(), values = c(scale = 1))
 Class: invalid_value
-Words: `sd` @@ cannot be held
+Words: `scale` @@ cannot be held
 
 Call: fixed_distrib(distrib = ordinal_distrib(), values = c(mu = 1))
 Class: invalid_value
@@ -1562,9 +1562,9 @@ Call: gaussian_copula(margins = list(gaussian1_distrib(), adjusted_distrib(distr
 Class: not_available
 Words: `adjusted_distrib()`
 
-Call: laplace_model(response = c(a, b), distrib = gaussian_copula(margins = list(gaussian1_distrib(), gamma1_distrib())), formula = list(mu ~ 1, correlation ~ 1 + x))
+Call: laplace_model(response = c(a, b), distrib = gaussian_copula(margins = list(gaussian1_distrib(), gamma1_distrib())), formula = list(mu ~ 1, cor ~ 1 + x))
 Class: unknown_name
-Words: `correlation` @@ `subformulas` @@ gaussian_copula(
+Words: `cor` @@ `subformulas` @@ gaussian_copula(
 
 Call: laplace_model(response = c(a, b), distrib = gaussian_copula(margins = list(gaussian1_distrib(), gamma1_distrib())), formula = list(phi[a] ~ 1))
 Class: unknown_name
@@ -1572,13 +1572,13 @@ Words: `phi[a]` @@ `phi[b]`
 
 Call: laplace_model(response = c(a, b), distrib = gaussian_copula(margins = list(gaussian1_distrib(), gaussian1_distrib()), subformulas = list(mu ~ 1)), formula = list(mu ~ 1))
 Class: unknown_name
-Words: `mu` @@ `correlation` @@ copula
+Words: `mu` @@ `cor` @@ copula
 
-Call: laplace_model(response = c(a, b), distrib = gaussian_copula(margins = list(gaussian1_distrib(), gaussian1_distrib()), subformulas = list(correlation ~ gas())), formula = list(mu ~ 1))
+Call: laplace_model(response = c(a, b), distrib = gaussian_copula(margins = list(gaussian1_distrib(), gaussian1_distrib()), subformulas = list(cor ~ gas())), formula = list(mu ~ 1))
 Class: invalid_value
-Words: `gas()` @@ `correlation`
+Words: `gas()` @@ `cor[
 
-Call: laplace_model(response = c(a, b), distrib = gaussian_copula(margins = list(gaussian1_distrib(), gaussian1_distrib()), subformulas = list(correlation ~ predictor_of(parameter = nu))), formula = list(mu ~ 1))
+Call: laplace_model(response = c(a, b), distrib = gaussian_copula(margins = list(gaussian1_distrib(), gaussian1_distrib()), subformulas = list(cor ~ predictor_of(parameter = nu))), formula = list(mu ~ 1))
 Class: unknown_name
 Words: `nu` @@ `mu[a]`
 
@@ -1590,9 +1590,9 @@ Call: fixed_distrib(distrib = gaussian_copula(margins = list(gaussian1_distrib()
 Class: unknown_name
 Words: `nu`
 
-Call: fixed_distrib(distrib = student_t_copula(), values = c(correlation = 0))
+Call: fixed_distrib(distrib = student_t_copula(), values = c(cor = 0))
 Class: invalid_value
-Words: `correlation` @@ cannot be held
+Words: `cor` @@ cannot be held
 
 Call: joint_random(block = 'u', distrib = gaussian_copula(margins = list(gaussian1_distrib(), gamma1_distrib())))
 Class: invalid_value
@@ -1670,13 +1670,13 @@ Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(
 Class: invalid_value
 Words: `mu` @@ a whole equation @@ `mu:(Intercept)`
 
-Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + random(1 + a + b | id)), fixed = c("mu:random(1 + a + b | id):correlation[1]" = 0))
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + random(1 + a + b | id)), fixed = c("mu:random(1 + a + b | id):cor[a, b]" = 0))
 Class: invalid_value
-Words: correlation[1] @@ cannot be held alone
+Words: cor[a, b] @@ cannot be held alone
 
-Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + random(1 + a + b | id) + random(1 + a + b | g)), shared = list(c("mu:random(1 + a + b | id):correlation", "mu:random(1 + a + b | g):correlation")))
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + random(1 + a + b | id) + random(1 + a + b | g)), shared = list(c("mu:random(1 + a + b | id):cor", "mu:random(1 + a + b | g):cor")))
 Class: invalid_value
-Words: correlation[1] @@ the whole term
+Words: cor[(Intercept), a] @@ the whole term
 
 Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x + weight + s(z) + random(1 | id), sigma ~ 1 + x + s(z, smoother = bspline_smooth(k = 20)) + random(1 | school)), fixed = c("mu:s(z):lambda" = -1))
 Class: invalid_value

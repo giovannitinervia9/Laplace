@@ -117,7 +117,7 @@ equation_lines <- function(eq, indent, whole) {
   lnk_txt <- if (nzchar(eq@link)) paste0(", ", eq@link) else ""
   lines <- c(wrap_line(paste0(eq@parameter, " ~ ", rhs, lnk_txt), indent), coefficient_lines(eq, indent + 2L))
   for (tm in eq@terms) {
-    lines <- c(lines, term_lines(tm, indent + 2L, whole))
+    lines <- c(lines, term_lines(tm, indent + 2L, whole, eq@parameter))
   }
   lines
 }
@@ -146,7 +146,7 @@ smooth_after <- function(tm) {
 }
 
 describe_random <- function(tm, whole) {
-  if (!is.null(tm@values$block) && tm@values$block %in% whole) {
+  if (!is.null(tm@values$block) && tm@values$block %in% names(whole)) {
     return(paste0("in block `", tm@values$block, "`"))
   }
   mode <- tm@values$distrib_mode
@@ -244,7 +244,7 @@ term_description <- function(tm, whole) {
   if (is.null(pieces)) NULL else paste(pieces, collapse = ", ")
 }
 
-term_lines <- function(tm, indent, whole) {
+term_lines <- function(tm, indent, whole, root) {
   what <- term_description(tm, whole)
   if (is.null(what)) {
     return(character(0))
@@ -255,10 +255,11 @@ term_lines <- function(tm, indent, whole) {
   }
   hdr <- paste0(name, ": ", what)
   lines <- wrap_line(hdr, indent)
-  whole_block <- !is.null(tm@values$block) &&
-    (tm@kind == "penalized" || tm@values$block %in% whole)
-  if (whole_block) {
-    return(lines)
+  if (has_law_of_block(tm, whole)) {
+    if (tm@kind != "random") return(lines)
+    b <- whole[[tm@values$block]]
+    sizes <- sizes_of_term(b, names(b$params), root, tm@values$columns)
+    return(c(lines, parameter_lines(block_part(b, names(sizes), sizes), indent + 2L, whole)))
   }
   v <- tm@values
   v$distrib_held <- term_distrib_held(tm)
@@ -266,7 +267,48 @@ term_lines <- function(tm, indent, whole) {
   c(lines, parameter_lines(v, indent + 2L, whole, after = after))
 }
 
-block_lines <- function(blk, whole) {
+# What a block joins: the effects of a grouping or the coefficients of some columns.
+block_title <- function(b) {
+  what <- if (b$kind == "random") paste0("random effects of `", b$grouping, "`") else paste0("coefficients of `", b$expr, "`")
+  paste0(what, " (block `", b$block, "`)")
+}
+
+# Of the parameters `names` of a block with a law of its own, the `sd` or `scale` of the effects in the equation `root`, of
+# the term with `columns` when it is given: by their names, what they are called below the term, `scale[x]`, or `scale` when it has one column.
+sizes_of_term <- function(b, names, root, columns = NULL) {
+  inside <- function(nm) sub("^(sd|scale)\\[(.*)\\]$", "\\2", nm)
+  sizes <- names[isTRUE(b$whole) & b$kind == "random" & grepl("^(sd|scale)\\[", names)]
+  owner <- vapply(inside(sizes), function(x) {
+    of <- b$roots[startsWith(x, paste0(b$roots, ":"))]
+    if (length(of) == 0L) "" else of[which.max(nchar(of))]
+  }, "")
+  sizes <- sizes[owner == root]
+  column <- substring(inside(sizes), nchar(root) + 2L)
+  if (!is.null(columns)) {
+    sizes <- sizes[column %in% columns]
+    column <- column[column %in% columns]
+  }
+  short <- if (length(sizes) == 1L) without_index(sizes) else paste0(without_index(sizes), "[", column, "]", recycle0 = TRUE)
+  stats::setNames(short, sizes)
+}
+
+# A block with the parameters `keep` alone, called `as`.
+block_part <- function(b, keep, as = stats::setNames(keep, keep)) {
+  for (field in c("params", "hyper", "equal", "path", "subformulas")) {
+    if (length(b[[field]]) == 0L) next
+    x <- b[[field]][names(b[[field]]) %in% keep]
+    names(x) <- as[names(x)]
+    b[[field]] <- x
+  }
+  b$subformulas <- Map(function(eq, nm) {
+    eq@parameter <- nm
+    eq
+  }, b$subformulas, names(b$subformulas))
+  b$distrib_held <- NULL
+  b
+}
+
+block_lines <- function(blk, whole, roots) {
   if (blk$kind == "random") {
     law_parts <- if (S7::S7_inherits(blk$distrib, copula_class)) {
       c(blk$distrib@name, call_text(blk$distrib@values$correlation))
@@ -274,10 +316,12 @@ block_lines <- function(blk, whole) {
       c(paste0(blk$distrib@name, " distrib"), call_text(blk$distrib@matrix[[1L]]))
     }
     hdr <- paste0(
-      "block `", blk$block, "`, effects of `", blk$grouping, "`: ",
+      block_title(blk), ": ",
       paste(c(law_parts, paste0("for ", paste(blk$columns, collapse = ", "))), collapse = ", ")
     )
-    v <- blk
+    # the sizes of the effects are below their terms
+    all <- names(blk$params)
+    v <- block_part(blk, setdiff(all, unlist(lapply(roots, function(r) names(sizes_of_term(blk, all, r))))))
     v$distrib_held <- distrib_held_values(blk$distrib)
     return(c(wrap_line(hdr, 0L), parameter_lines(v, 2L, whole)))
   }
@@ -290,7 +334,7 @@ block_lines <- function(blk, whole) {
     "group_lasso, a group is a group of columns in all the equations"
   }
   hdr <- paste0(
-    "block `", blk$block, "`, coefficients of `", blk$expr, "`: ",
+    block_title(blk), ": ",
     paste(c(body, paste0("for ", paste(blk$equations, collapse = ", "))), collapse = ", ")
   )
   v <- blk
@@ -302,30 +346,31 @@ distrib_text <- function(distrib) {
   v <- distrib@values
   with <- function(name, ...) paste0(distrib_text(v$distrib), ", ", name, " with ", paste(c(...), collapse = ", "))
   number <- function(name) if (!is.null(v[[name]])) paste0(name, " = ", format(v[[name]], digits = 15))
+  several <- function(what, count, ...) {
+    paste(c(paste0(what, " of ", count, " ", sub(" distrib", " distribs", distrib_text(v$distrib), fixed = TRUE)), ...), collapse = ", ")
+  }
   column <- function(name) if (!is.null(v[[name]])) paste0(name, " = `", as.character(v[[name]]$expression), "`")
   switch(
     distrib@name,
     transformed = with("transformed", call_text(v$transformer)),
     truncated = with("truncated", number("lower"), number("upper")),
     inflated = ,
-    adjusted = with(distrib@name, points_text(v$at)),
-    mixture = with("mixture", number("components"), column("by")),
-    hidden_markov = with(
-      "hidden_markov", number("states"), column("by"), column("time"), paste0("init = ", v$init@name, "()")
-    ),
+    adjusted = paste0(distrib_text(v$distrib), " ", distrib@name, " at ", points_text(v$at)),
+    mixture = several("mixture", v$components, column("by")),
+    hidden_markov = several("hidden Markov chain", v$states, column("by"), column("time"), paste0("init = ", v$init@name, "()")),
     multinomial = ,
     dirichlet = paste(c(paste0(distrib@name, " distrib"), column("reference")), collapse = ", "),
     ordinal = paste0(
       "ordinal distrib, ", call_text(v$ordlink), ", parallel = ", expr_text(v$parallel), ", reverse = ", v$reverse
     ),
-    paste(
-      c(
-        paste0(distrib@name, " distrib", format_size_suffix(distrib@size)),
-        if (is_vector_distrib(distrib)) call_text(distrib@matrix[[1L]])
-      ),
-      collapse = ", "
-    )
+    paste0(distrib@name, " distrib", format_size_suffix(distrib@size))
   )
+}
+
+# The line below a distrib of several responses, or of one made from it, with the structure of its matrix.
+structure_line <- function(d) {
+  while (!is.null(d@values$distrib)) d <- d@values$distrib
+  if (is_vector_distrib(d)) wrap_line(paste0(names(d@matrix)[1L], " matrix structure: ", call_text(d@matrix[[1L]])), 4L)
 }
 
 points_text <- function(at) {
@@ -333,23 +378,30 @@ points_text <- function(at) {
   if (!is.null(names(at))) {
     values <- paste0(names(at), " = ", values)
   }
-  one <- length(at) == 1L && is.null(names(at))
-  paste0("at = ", if (one) values else paste0("c(", paste(values, collapse = ", "), ")"))
+  paste0("(", paste(values, collapse = ", "), ")")
 }
 
+# The response, and below it its distrib.
 model_title <- function(x, what = "Laplace model of ") {
   d <- x@distrib
   columns <- response_columns(x@response)
   law <- if (S7::S7_inherits(d, copula_class)) {
     margins <- vapply(d@values$margins, distrib_text, character(1))
-    paste0(margins, " for `", columns, "`", collapse = ", ")
+    paste0(sub("_copula", " copula", d@name, fixed = TRUE), " of ", paste0(margins, " for `", columns, "`", collapse = ", "))
   } else {
     if (d@name %in% c("multinomial", "dirichlet")) {
       d@values$reference <- list(expression = as.name(reference_category(d, columns)))
     }
     distrib_text(d)
   }
-  wrap_line(paste0(what, response_text(x@response), ", ", law), 0L)
+  c(
+    wrap_line(paste0(what, response_text(x@response)), 0L), wrap_line(law, 0L),
+    if (S7::S7_inherits(d, copula_class)) {
+      wrap_line(paste("correlation matrix structure:", call_text(d@values$correlation)), 4L)
+    } else {
+      structure_line(d)
+    }
+  )
 }
 
 # A free coordinate is held on its own scale, not on that of the probability it stands for: the line says so.
@@ -374,30 +426,20 @@ table_lines <- function(table, equations, indent, whole) {
   )
 }
 
-copula_lines <- function(x, whole) {
-  d <- x@distrib
-  hdr <- paste0(
-    "copula: ", d@name, ", ", call_text(d@values$correlation), ", for ",
-    paste(response_columns(x@response), collapse = ", ")
-  )
-  c(wrap_line(hdr, 0L), unlist(table_lines(x@copula_parameters, x@copula_equations, 2L, whole)))
-}
-
 format_model <- function(x) {
   lines <- model_title(x)
-  whole <- names(Filter(function(b) isTRUE(b$whole), x@blocks))
-  bases <- vapply(x@parameters, function(e) e$base, character(1))
-  parameters <- table_lines(x@parameters, x@equations, 0L, whole)
+  whole <- whole_blocks(x)
+  # those of a copula come after those of its margins, whose names have the response in brackets
+  table <- c(x@parameters, x@copula_parameters)
+  bases <- vapply(table, function(e) e$base, character(1))
+  parameters <- table_lines(table, c(x@equations, x@copula_equations), 0L, whole)
   for (i in seq_along(parameters)) {
     new_base <- i == 1L || bases[[i]] != bases[[i - 1L]]
     lines <- c(lines, if (new_base) "", parameters[[i]])
   }
-  if (S7::S7_inherits(x@distrib, copula_class)) {
-    lines <- c(lines, "", copula_lines(x, whole))
-  }
 
   for (blk in x@blocks) {
-    lines <- c(lines, "", block_lines(blk, whole))
+    lines <- c(lines, "", block_lines(blk, whole, names(x@equations)))
   }
 
   if (length(x@contrasts) > 0L) {
@@ -496,7 +538,7 @@ format_distrib <- function(x) {
     function(e) if (is.null(e$held)) e$link else held_text(e),
     character(1)
   )
-  c(wrap_line(distrib_text(x), 0L), aligned_rows(names(table), links, vapply(table, function(e) e$meaning, character(1))))
+  c(wrap_line(distrib_text(x), 0L), structure_line(x), aligned_rows(names(table), links, vapply(table, function(e) e$meaning, character(1))))
 }
 
 aligned_rows <- function(first, second, third = NULL) {

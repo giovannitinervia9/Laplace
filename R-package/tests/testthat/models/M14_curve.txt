@@ -7,7 +7,8 @@ laplace_model(response = circumference,
                                                scal ~ 1),
                             links = list(scal = log_link()))))
 #----
-Laplace model of `circumference`, gaussian1 distrib
+Laplace model of `circumference`
+gaussian1 distrib
 
 mu ~ 0 + nl(), identity link
   nl(): ~Asym/(1 + exp((xmid - age)/scal)), data `age`

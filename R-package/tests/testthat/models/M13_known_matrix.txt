@@ -6,7 +6,8 @@ local({
                                                    hyper = c(precision = 2))))
 })
 #----
-Laplace model of `y`, gaussian1 distrib
+Laplace model of `y`
+gaussian1 distrib
 
 mu ~ 1 + penalized(X), identity link
   penalized(X): mvgaussian2 distrib, known_matrix(matrix = 2 x 2)

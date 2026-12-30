@@ -7,7 +7,8 @@ laplace_model(response = y,
                      jump(day) + t2 +
                      jseg(t2, linear = FALSE, label = "both")))
 #----
-Laplace model of `y`, gaussian1 distrib
+Laplace model of `y`
+gaussian1 distrib
 
 mu ~ 1 + t2 + seg(t) + jump(day) + jseg(t2), identity link
   seg(t): 2 break-points, and the slope before the first, starting at 3, 7

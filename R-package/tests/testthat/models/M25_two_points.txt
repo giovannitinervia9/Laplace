@@ -3,8 +3,8 @@ laplace_model(response = visits,
               formula  = list(mu        ~ 1 + age,
                               mass[1.0] ~ 1 + insured))
 #----
-Laplace model of `visits`, binomial distrib, size = `trials`, inflated with
-    at = c(0, 1)
+Laplace model of `visits`
+binomial distrib, size = `trials` inflated at (0, 1)
 
 mu ~ 1 + age, logit link
 

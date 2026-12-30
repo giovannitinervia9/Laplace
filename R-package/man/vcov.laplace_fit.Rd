@@ -20,7 +20,8 @@ of the shared coefficients is available.}
 \value{
 A numeric matrix named by the coefficients. Entries are \code{NA} for coefficients that a sparse penalty sets to
 0, coefficients of a mixture component to which almost no row belongs, coefficients not determined by the data,
-and coefficients at a boundary of their domain.
+coefficients at a boundary of their domain, and positions of a \code{\link{jump}} or \code{\link{jseg}}, which have
+no standard error.
 When \code{long = TRUE}, a data frame with columns \code{parameter_1}, \code{parameter_2}, and \code{covariance}, listing the variances
 first and then each covariance once.
 }

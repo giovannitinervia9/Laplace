@@ -150,7 +150,18 @@ fewer_equations <- function(e) {
     "break-points"
   }
   e$sentence <- paste0("the model has ", found[2L], " equations, and a model with ", model, " can have at most ", found[4L], ": ", found[5L])
-  if (grepl("between the components", toString(e$remedy))) {
+  if (grepl("for the transitions", found[5L], fixed = TRUE)) {
+    # one equation for both is enough only when the model is over the limit by one
+    shared <- grepl("2 for the transitions", found[5L], fixed = TRUE) && as.numeric(found[2L]) - as.numeric(found[4L]) == 1
+    e$remedy <- if (shared) {
+      paste0(
+        "Give the transitions the same equation, `shared = list(c(\"transition[1, 2]\", \"transition[2, 1]\"))` in ",
+        "`laplace_model()`, or leave them constant"
+      )
+    } else {
+      "Use `transition ~ 1`"
+    }
+  } else if (grepl("between the components", toString(e$remedy))) {
     parameter <- regmatches(found[5L], gregexpr("(?<=for `)[a-z]+", found[5L], perl = TRUE))[[1L]]
     parameter <- parameter[length(parameter)]
     e$remedy <- paste0(
@@ -179,11 +190,12 @@ fewer_parameters <- function(e) {
 # Whole sentences and their parts. A name is a regular expression, and the first ones come first.
 library_sentences <- c(
   # what a search reached
-  "The (criterion|restricted likelihood|likelihood) no longer changes along: " = "These estimates are at the end of the values that they can take: ",
+  "The (criterion|restricted likelihood|likelihood) no longer changes along: " = "Boundary estimates: ",
   "The criterion has a minimum at the estimate" = "The marginal likelihood has its maximum at the estimates",
   "The penalized likelihood has a maximum at the estimate" = "The likelihood has its maximum at the estimates",
   "The (restricted likelihood|likelihood) has a maximum at the estimate" = "The \\1 has its maximum at the estimates",
   "The search over (.*) ended with the status (.*) after" = "The search for \\1 stopped (\\2) after",
+  "or give the coefficients the role `integrated`, and starts by hand" = "or use `outer_criterion = reml()`",
   " \\(row_model_start_value: .* which has no intercept to start from; give x0\\)" = ", because the equation of a coefficient of `gas()` has no constant",
   " \\(row_model_start_value: .*; give x0\\)" = "",
   "Give a start for the constant of each parameter, in the option `starts`" = "Give starting values in `start`, with the names that `coefficient_names()` gives",
@@ -206,6 +218,10 @@ library_sentences <- c(
   "with a decrement of" = "where another step would still gain",
   "The value chosen for (.*) is the strongest candidate, and a value beyond it may be better" =
     "The value chosen for \\1 is the strongest penalty of its path, and a stronger one may be better",
+  "`sigma` is the shared hyperparameter `[^`]*`, and a grid from the data is made for one block of coefficients" =
+    "the groups have different sizes, and the values of `sigma` to try must be given, as in `sigma = c(0.01, 0.1, 1)`",
+  "The value chosen for (`[^`]*group_lasso[^`]*`) is the weakest candidate, and a value beyond it may be better" =
+    "The value chosen for \\1 is the weakest penalty of its path, and a weaker one may be better: give larger values of `sigma`",
   "The value chosen for (.*) is the weakest candidate, and a value beyond it may be better" =
     "The value chosen for \\1 is the weakest penalty of its path, and a weaker one may be better: give a smaller `min_ratio`",
   "The response says nothing of some coefficients at the start, and a hyperparameter of their law started from 1" =

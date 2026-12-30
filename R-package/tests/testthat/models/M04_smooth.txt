@@ -9,7 +9,8 @@ laplace_model(response = cost,
                           s(age, smoother = pspline_smooth(k = 10, diff = 2), by = bmi),
                 phi ~ 1 + s(age, smoother = bspline_smooth(k = 10))))
 #----
-Laplace model of `cost`, gamma1 distrib
+Laplace model of `cost`
+gamma1 distrib
 
 mu ~ 1 + sex + s(age, by = sex) + s(day) + te(lon, lat) + s(age, by = bmi), log
     link

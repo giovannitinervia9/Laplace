@@ -34,14 +34,17 @@ zeros off \eqn{E}.
 When \code{zeros_in_inverse} is \code{FALSE}, \eqn{R = C} satisfies
 \deqn{R_{jk} = 0 \quad \text{for } j \ne k \text{ and } (j, k) \notin E,}
 so two responses outside \code{edges} are uncorrelated (Chaudhuri, Drton and Richardson, 2007), and the parameters are
-\code{correlation[k]}.
+\code{cor[a, b]}, one for each pair in \code{edges}. \code{fitted()} and \code{predict()} give the correlations under these names, and
+\code{summary()} writes \verb{Cholesky scale} beside the name of an equation, whose coefficients are those of
+\eqn{\theta_{(ij)}}. This number has the sign of the partial correlation of the pair given the columns before both, and
+is zero with it.
 When \code{zeros_in_inverse} is \code{TRUE}, let
 \eqn{D = \operatorname{diag}\bigl(\sqrt{(C^{-1})_{11}}, \dots, \sqrt{(C^{-1})_{dd}}\bigr)}; then
 \eqn{R = D^{-1} C^{-1} D^{-1}} has unit diagonal, and \eqn{R^{-1} = D C D} satisfies
 \deqn{(R^{-1})_{jk} = 0 \quad \text{for } j \ne k \text{ and } (j, k) \notin E,}
 so two responses outside \code{edges} have zero partial correlation given the other responses (which equals conditional
 independence only for a multivariate Gaussian law, or for the normal scores of a Gaussian copula) (Dempster, 1972),
-and the parameters are \code{precision_correlation[k]}.
+and the parameters are \code{precision_correlation[a, b]}.
 }
 \examples{
 graph_matrix(edges = list(c("a", "b"), c("b", "c")))

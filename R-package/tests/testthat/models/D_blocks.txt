@@ -4,9 +4,10 @@ laplace_model(response = stay,
                               phi ~ 1 + random(1 | hospital, block = "u")),
               blocks   = joint_random(block = "u", distrib = student_t_copula()),
               shared   = list(c("mu:random(1 | hospital):sigma", "phi:random(1 | hospital):sigma")),
-              fixed    = c("u:nu" = 5, "u:correlation" = 0.3))
+              fixed    = c("u:nu" = 5, "u:cor" = 0.3))
 #----
-Laplace model of `stay`, gamma1 distrib
+Laplace model of `stay`
+gamma1 distrib
 
 mu ~ 1 + random(1 | hospital), log link
   random(1 | hospital): gaussian1 distrib, in block `u`
@@ -18,7 +19,7 @@ phi ~ 1 + random(1 | hospital), log link
     mu = 0
     sigma = mu:random(1 | hospital):sigma
 
-block `u`, effects of `hospital`: student_t_copula, unstructured_matrix(), for
-    mu:(Intercept), phi:(Intercept)
-  correlation = 0.3
+random effects of `hospital` (block `u`): student_t_copula,
+    unstructured_matrix(), for mu:(Intercept), phi:(Intercept)
+  cor[mu:(Intercept), phi:(Intercept)] = 0.3
   nu = 5

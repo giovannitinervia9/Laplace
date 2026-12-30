@@ -63,7 +63,7 @@ test_that("an error of the function of the user is that error, and nothing is le
 test_that("the Esc key stops a fit, leaves nothing, and is an interrupt for R", {
   with_false_library({
     pressed <- function(...) tryCatch(false_fit(...), interrupt = function(c) "interrupt")
-    # without a function R is asked ten times a second: the key pressed at 0.05 s is seen at 0.1 s
+    # without a function R is asked ten times a second: the key pressed at 50 ms is seen at 0.1 s
     expect_identical(pressed(steps = 100, ms = 5, press = 10), "interrupt")
     expect_identical(false_counts(), c(fits = 0L, data = 0L, steps = 20L))
     for (verbose in 1:3) output(expect_identical(pressed(steps = 100, ms = 5, press = 10, verbose = verbose), "interrupt"))
@@ -99,20 +99,20 @@ test_that("verbose prints nothing, a line at the end, the steps of the main sear
   with_false_library({
     expect_identical(output(false_fit(steps = 10, ms = 0, verbose = 0)), "")
     at_half_a_second <- function(verbose) output(false_fit(steps = 10, ms = 50, verbose = verbose))
-    end <- "fit ended: 3 steps of the marginal likelihood, 4 searches over the coefficients, 0.50 s"
+    end <- "fit ended: 3 steps of the marginal likelihood, 4 searches over the coefficients, 500 ms"
     expect_identical(at_half_a_second(1), end)
     expect_identical(at_half_a_second(2), paste(c(
-      "criterion, step 1: 100.33333, 0.15 s", "criterion, step 2: 100.16667, 0.30 s",
-      "criterion, step 3: 100.11111, 0.45 s", end
+      "criterion, step 1: 100.33333, 150 ms", "criterion, step 2: 100.16667, 300 ms",
+      "criterion, step 3: 100.11111, 450 ms", end
     ), collapse = "\n"))
     # without a criterion the main search is the one over the coefficients
     expect_identical(output(false_fit(steps = 2, ms = 50, verbose = 2, criterion = FALSE)), paste(c(
-      "coefficients, search 1, step 1: 101.00000, 0.05 s", "coefficients, search 1, step 2: 100.50000, 0.10 s",
-      "fit ended: 1 search over the coefficients, 0.10 s"
+      "coefficients, search 1, step 1: 101.00000, 50 ms", "coefficients, search 1, step 2: 100.50000, 100 ms",
+      "fit ended: 1 search over the coefficients, 100 ms"
     ), collapse = "\n"))
     lines <- strsplit(at_half_a_second(3), "\n", fixed = TRUE)[[1L]]
     expect_length(lines, 11L)
-    expect_identical(lines[3L], "criterion, step 1: 100.33333, 0.15 s")
+    expect_identical(lines[3L], "criterion, step 1: 100.33333, 150 ms")
     expect_identical(lines[11L], end)
   })
 })

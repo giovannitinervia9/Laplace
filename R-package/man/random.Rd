@@ -34,7 +34,7 @@ block with one column, and a block whose terms have different groupings.}
 natural scale, or \code{NULL}. With \code{distrib = NULL}, the parameter is \code{"sigma"} for one column and \code{"sd[<column>]"}
 plus \code{"correlation"} for two correlated columns; with multiple columns, bracket the column name (such as
 \code{"sd[time]"}). The default is \code{NULL}, which estimates all parameters of \code{distrib}. Unknown names, the location, a
-single numbered coordinate such as \code{"correlation[1]"}, values outside the domain, and \code{hyper} in a block whose
+single number of a matrix whose numbers are estimated together, such as \code{"cor[a, b]"}, values outside the domain, and \code{hyper} in a block whose
 \code{\link{joint_random}} sets a vector distrib are refused.}
 
 \item{subformulas}{A list of two-sided formulas for parameters of \code{distrib} on their link scales in variables that are

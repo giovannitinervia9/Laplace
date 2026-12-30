@@ -76,7 +76,7 @@
 #'   at least two names of the same kind, and a name can be in one vector only. The names of two `s()`
 #'   terms, such as `c("mu:s(x)", "sigma:s(z)")`, give one curve, with one smoothing parameter, also when their variables
 #'   differ. Names of `gas()` coefficients, single
-#'   numbered coordinates of a matrix such as `correlation[1]`, and quantities held at different values are refused.
+#'   single numbers of a matrix whose numbers are estimated together, such as `cor[a, b]`, and quantities held at different values are refused.
 #' @param fixed A named numeric vector (or named list of single finite numbers) holding coefficients on the link scale or
 #'   hyperparameters (parameters of the penalties) on their natural scale, or `NULL`. Parameters of `distrib`
 #'   are held with \code{\link{fixed_distrib}}. Names that the model does not have, names of whole equations or terms,
@@ -191,7 +191,7 @@ build_model <- function(resp, distrib, formula, blocks, shared, fixed, contrasts
   check_recursions(equations, names(table), held_names(table))
   resolved_blocks <- resolve_blocks(every_equation, blocks, parameter_candidates(table))
 
-  m <- model_class(
+  m <- with_scales_of_levels(model_class(
     response = resp,
     distrib = distrib,
     formula = formula,
@@ -204,7 +204,7 @@ build_model <- function(resp, distrib, formula, blocks, shared, fixed, contrasts
     given_blocks = blocks,
     shared = shared,
     fixed = fixed
-  )
+  ))
   apply_shared_and_fixed(m, shared, fixed, where)
 }
 
@@ -430,7 +430,7 @@ check_left_side <- function(lhs, distrib, table, where) {
     refuse("invalid_value", paste0("`", key_text(key), "` is not the ratio of a category to the reference."),
            paste0("The names are ", quoted(names(table)), "; the reference has no equation."))
   }
-  if (S7::S7_inherits(distrib, copula_class) && key$base %in% c("correlation", "nu")) {
+  if (S7::S7_inherits(distrib, copula_class) && key$base %in% c("cor", "nu")) {
     refuse(
       "unknown_name",
       paste0("`", key_text(key), "` is a parameter of the copula."),

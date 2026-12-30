@@ -4,7 +4,8 @@ laplace_model(response = sbp,
                 mu    ~ 1 + time + random(1 + time | patient, block = "u"),
                 sigma ~ 1 + random(1 | patient, block = "u")))
 #----
-Laplace model of `sbp`, gaussian1 distrib
+Laplace model of `sbp`
+gaussian1 distrib
 
 mu ~ 1 + time + random(1 + time | patient), identity link
   random(1 + time | patient): gaussian1 distrib for each column, in block `u`
@@ -17,9 +18,8 @@ sigma ~ 1 + random(1 | patient), log link
     mu = 0
     sigma ~ 1, log link
 
-block `u`, effects of `patient`: gaussian_copula, unstructured_matrix(), for
-    mu:(Intercept), mu:time, sigma:(Intercept)
-  correlation[1] ~ 1, rhobit link, between mu:(Intercept) and mu:time
-  correlation[2] ~ 1, rhobit link, between mu:(Intercept) and sigma:(Intercept)
-  correlation[3] ~ 1, rhobit link, between mu:time and sigma:(Intercept) given
-      mu:(Intercept)
+random effects of `patient` (block `u`): gaussian_copula,
+    unstructured_matrix(), for mu:(Intercept), mu:time, sigma:(Intercept)
+  cor[mu:(Intercept), mu:time] ~ 1, rhobit link
+  cor[mu:(Intercept), sigma:(Intercept)] ~ 1, rhobit link
+  cor[mu:time, sigma:(Intercept)] ~ 1, rhobit link given mu:(Intercept)

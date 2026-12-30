@@ -15,11 +15,11 @@ refused by \code{\link{laplace_model}}.}
 \code{\link{random_walk_matrix}} or \code{\link{known_matrix}}), or \code{\link{mvstudent_t1_distrib}}. It has no
 default. Every other distrib is refused by \code{\link{laplace_model}}, and so are the structures
 \code{\link{graph_matrix}} and \code{\link{factor_matrix}}, a precision that is an \code{\link{unstructured_matrix}}
-or a \code{\link{diagonal_matrix}}, and a named list passed to \code{link_mu} or \code{link_sd}.}
+or a \code{\link{diagonal_matrix}}, and a named list passed to \code{link_mu}, \code{link_sd} or \code{link_scale}.}
 
 \item{hyper}{Named numeric vector (or named list of single finite numbers) of fixed values for parameters of
 \code{distrib}, or \code{NULL}. With \code{NULL}, all parameters of \code{distrib} are estimated. The location \code{mu}, a single numbered
-coordinate such as \code{correlation[1]}, and values outside the domain are refused by \code{\link{laplace_model}}.}
+number of a matrix whose numbers are estimated together, such as \code{cor[a, b]}, and values outside the domain are refused by \code{\link{laplace_model}}.}
 }
 \value{
 A penalized-term block specification for the \code{blocks} argument of \code{\link{laplace_model}}.

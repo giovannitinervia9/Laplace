@@ -8,9 +8,10 @@ laplace_model(response = stay,
               blocks = list(
                 joint_random(block   = "u",
                              distrib = gaussian_copula(correlation = unstructured_matrix(),
-                                                       subformulas = list(correlation ~ 1 + teaching)))))
+                                                       subformulas = list(cor ~ 1 + teaching)))))
 #----
-Laplace model of `stay`, gamma1 distrib
+Laplace model of `stay`
+gamma1 distrib
 
 mu ~ 1 + age + random(1 | hospital), log link
   random(1 | hospital): gamma1 distrib, in block `u`
@@ -22,6 +23,6 @@ phi ~ 1 + random(1 | hospital), log link
     mu = 0
     sigma ~ 1, log link
 
-block `u`, effects of `hospital`: gaussian_copula, unstructured_matrix(), for
-    mu:(Intercept), phi:(Intercept)
-  correlation ~ 1 + teaching, rhobit link
+random effects of `hospital` (block `u`): gaussian_copula,
+    unstructured_matrix(), for mu:(Intercept), phi:(Intercept)
+  cor[mu:(Intercept), phi:(Intercept)] ~ 1 + teaching, rhobit link

@@ -2,6 +2,7 @@ laplace_model(response = stay,
               distrib  = truncated_distrib(distrib = poisson_distrib(), lower = 1),
               formula  = list(mu ~ 1 + x))
 #----
-Laplace model of `stay`, poisson distrib, truncated with lower = 1
+Laplace model of `stay`
+poisson distrib, truncated with lower = 1
 
 mu ~ 1 + x, log link

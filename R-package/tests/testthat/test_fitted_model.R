@@ -85,21 +85,22 @@ test_that("coef(), nobs() and formula()", {
 test_that("print() of a fit", {
   local_mocked_bindings(ask_fit = answer)
   expect_identical(utils::capture.output(print(fit_with(mixed, mixed_answers))), c(
-    "Laplace fit of `y`, gaussian1 distrib, 24 rows",
-    "converged: yes      outer criterion: ml()      sparse criterion: bic()",
+    "Laplace fit of `y`",
+    "gaussian1 distrib",
+    "observations: 24", "converged: yes", "outer criterion: ml()", "sparse criterion: bic()",
     "",
-    "mu, identity link",
+    ruled("mu, identity link"),
     "  (Intercept)    10.00",
     "  x               0.50  (held)",
     "  v               2.00",
     "  w                 NA  a linear combination of the others",
     "  s(z)           lambda 3.1",
-    "  random(1 | g)  sigma 0.412 (at the end of its domain), 3 levels",
+    "  random(1 | g)  sigma 0.412, 3 levels",
     "  lasso(X)       lambda 2",
-    "    X1            0.00",
     "    X2            1.25",
-    "",
-    "sigma, log link",
+    "    1 of 2 coefficients is 0",
+    "", "",
+    ruled("sigma, log link"),
     "  (Intercept)  -0.75"
   ))
 })
@@ -126,11 +127,11 @@ test_that("print() goes inside the terms, the blocks and the shared quantities",
     certificate = ended("not_converged", "The budget of 3 iterations is spent."), plan = plan()
   ))
   expect_identical(utils::capture.output(print(f)), c(
-    "Laplace fit of `y`, student_t1 distrib, 24 rows",
-    "converged: no      outer criterion: ml()",
-    "  The budget of 3 iterations is spent.",
+    "Laplace fit of `y`",
+    "student_t1 distrib",
+    "observations: 24", "converged: no", "  The budget of 3 iterations is spent.", "outer criterion: ml()",
     "",
-    "mu, identity link",
+    ruled("mu, identity link"),
     "  nl()",
     "    A, identity link",
     "      (Intercept)    3.00",
@@ -138,18 +139,27 @@ test_that("print() goes inside the terms, the blocks and the shared quantities",
     "    k, identity link",
     "      (Intercept)    0.25",
     "      random(1 | g)  in block `u`, sigma 0.3, 3 levels",
-    "",
-    "sigma, log link",
+    "", "",
+    ruled("sigma, log link"),
     "  (Intercept)    -1",
     "  x              = mu:nl():A:x",
     "  random(1 | g)  in block `u`, sigma 0.2, 3 levels",
-    "",
-    "nu = 4",
-    "",
-    "block `u`  correlation 0.7"
+    "", "",
+    ruled("nu = 4"),
+    "", "",
+    ruled("random effects of `g` (block `u`)"),
+    "  cor[mu:nl():k:(Intercept), sigma:(Intercept)]  0.7"
   ))
   expect_length(coef(f), 4L)
   expect_length(coef(f, all = TRUE), 10L)
+})
+
+test_that("a block has its title after three dashes, and a time the unit of its size", {
+  expect_identical(c(ruled("mu, log link"), ruled("")), c("--- mu, log link", "---"))
+  expect_identical(
+    vapply(c(5e-9, 4e-5, 0.0031, 0.9996, 2.13, 59.96, 302.7, 3723.5, 7200), seconds_text, ""),
+    c("5 ns", "40 \u00b5s", "3 ms", "1.0 s", "2.1 s", "1m 0.0s", "5m 2.7s", "1h 2m 3.5s", "2h 0m 0.0s")
+  )
 })
 
 test_that("convergence()", {
@@ -160,7 +170,7 @@ test_that("convergence()", {
     "converged: yes",
     "maximization of the marginal likelihood: 6 steps, gain expected from another step 1e-09 (limit 1e-08)",
     "maximization of the likelihood over the coefficients: 9 steps, gain expected from another step 2e-14 (limit 1e-08)",
-    "time: 0.50 s"
+    "elapsed time: 500 ms"
   ))
   stopped <- mixed_answers
   stopped$certificate <- ended("not_converged", "The search was stopped.", 1)
@@ -180,7 +190,7 @@ test_that("summary()", {
   ))
   answers$degrees_of_freedom <- list(degrees_of_freedom = data.frame(
     equation = c("mu", "mu", "mu", ""), term = c("intercept", "s(z)", "random(1 | g)", "total"), degrees_of_freedom = c(1, 4.25, 1.5, 7)
-  ))
+  ), by_column = data.frame(grouping = "g", equation = "mu", term = "random(1 | g)", column = "1", degrees_of_freedom = 1.5))
   f <- fit_with(mixed, answers)
   s <- summary(f, covariance = conditional_covariance())
   t <- s@coefficients
@@ -192,12 +202,14 @@ test_that("summary()", {
   h <- s@hyperparameters
   expect_equal(h$lower[h$name == "mu:s(z):lambda"], 3.1 * exp(-1.959964 * 0.1), tolerance = 1e-6)
   text <- utils::capture.output(print(s))
-  expect_identical(text[c(5L, 8L, 11L, 15L)], c(
+  expect_identical(text[c(9L, 12L, 15L, 19L)], c(
     "                 estimate   se  wald        p   lower    upper", "  v                2.0000  0.1    20  < 1e-16  1.8040   2.1960",
-    "  s(z)           edf 4.25", "    sigma          0.4123  0.1                 0.3389   0.5016  (at the end of its domain)"
+    "  s(z)           edf 4.25", "    sigma          0.4123  0.1                 0.3389   0.5016"
   ))
-  expect_identical(text[c(10L, 13L, 16L)], c("", "", ""))
-  expect_identical(utils::tail(text, 2L), c("log-likelihood, marginal: -20 (df = 5)", "fitted in 0.50 s"))
+  expect_identical(text[c(14L, 17L, 20L)], c("", "", ""))
+  expect_identical(utils::tail(text, 4L), c(
+    "log-likelihood", "  marginal:    -20 (df = 5)", "  conditional: -10 (df = 7)", "elapsed time: 500 ms"
+  ))
 
   expect_identical(as.numeric(logLik(f)), -20)
   expect_identical(attributes(logLik(f))[c("df", "nobs", "likelihood")], list(df = 5, nobs = n, likelihood = "marginal"))
@@ -260,4 +272,42 @@ test_that("predict() and fitted()", {
   expect_error(predict(f, newdata = new[1:2]), "`g`", class = "laplace_error")
   expect_error(predict(f, what = parameter_values(names = "nu")), "`nu` is not a parameter", class = "laplace_error_unknown_name")
   expect_error(predict(f, interval = 0.95), "`confidence_interval()`", fixed = TRUE, class = "laplace_error_invalid_value")
+})
+
+test_that("the title of an equation says what a partial correlation is given", {
+  expect_identical(equation_title("mu", "log link"), "mu, log link")
+  expect_identical(equation_title("cor[c, d]", "rhobit link given a, b"), "cor[c, d | a, b], rhobit link")
+  links <- correlation_parameters(toeplitz_matrix(), c("a", "b", "c", "d"))
+  expect_identical(unname(mapply(equation_title, names(links), links)), c(
+    "cor[lag 1], rhobit link", "cor[lag 2 | lag 1], rhobit link", "cor[lag 3 | lag 1, lag 2], rhobit link"
+  ))
+})
+
+test_that("each number of a graph has the name of its pair, whatever the order of the edges", {
+  g <- graph_matrix(edges = list(c("c", "b"), c("a", "b")))
+  expect_identical(correlation_parameters(g, c("a", "b", "c")), c("cor[a, b]" = "Cholesky scale", "cor[b, c]" = "Cholesky scale given a"))
+  # the library numbers also the only one of a graph
+  expect_identical(correlation_in_library("cor[b, c]", c("cor[a, b]", "cor[b, c]"), TRUE), "correlation[2]")
+  expect_identical(correlation_in_library("cor[b, c]", "cor[b, c]", TRUE), "correlation[1]")
+  expect_identical(correlation_in_library("cor[a, b]", "cor[a, b]"), "correlation")
+})
+
+test_that("the partial correlations of a Toeplitz matrix from the correlation at each distance", {
+  expect_equal(free_lag_correlations(c(0.6, 0.5)), atanh(c(0.6, (0.5 - 0.36) / (1 - 0.36))))
+  expect_null(free_lag_correlations(c(0.9, -0.9)))
+})
+
+test_that("the standard errors of a matrix from its Cholesky factor", {
+  theta <- c(0.2, -0.4, 0.1, 0.7, 0.3, -0.5)
+  h <- 1e-6
+  for (k in seq_along(theta)) {
+    of <- function(x, what) vapply(cholesky_entries(as.list(x), function(p, q) as.numeric(p == k && q == k)), function(e) e[[what]], 0)
+    step <- h * (seq_along(theta) == k)
+    expect_equal(of(theta, "se"), abs(of(theta + step, "value") - of(theta - step, "value")) / (2 * h), tolerance = 1e-8)
+  }
+  l <- matrix(c(exp(0.2), -0.4, 0.7, 0, exp(0.1), 0.3, 0, 0, exp(-0.5)), 3L)
+  s <- l %*% t(l)
+  expect_equal(of(theta, "value"), s[upper.tri(s, diag = TRUE)])
+  expect_equal(cholesky_numbers(of(theta, "value")), theta)
+  expect_null(cholesky_numbers(c(1, 2, 1)))
 })

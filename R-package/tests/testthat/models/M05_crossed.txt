@@ -2,7 +2,8 @@ laplace_model(response = diameter,
               distrib  = gaussian1_distrib(),
               formula  = list(mu ~ 1 + random(1 | plate) + random(1 | sample)))
 #----
-Laplace model of `diameter`, gaussian1 distrib
+Laplace model of `diameter`
+gaussian1 distrib
 
 mu ~ 1 + random(1 | plate) + random(1 | sample), identity link
   random(1 | plate): gaussian1 distrib

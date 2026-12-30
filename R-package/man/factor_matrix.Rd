@@ -14,20 +14,28 @@ than the number of responses are refused by \code{\link{laplace_model}}.}
 A factor covariance structure for a vector distrib.
 }
 \description{
-Builds a factor covariance structure made of loadings on common factors plus a diagonal matrix of unique variances.
+Builds a factor covariance structure made of loadings on common factors plus a diagonal matrix of residual variances.
 It is passed to \code{covariance} of a vector distrib such as \code{\link{mvgaussian1_distrib}} for a response, and is
 refused in random effects and penalties.
 }
 \details{
 For \eqn{d} responses and \eqn{q \le d} common factors (\code{factors}), let \eqn{\Lambda} be the \eqn{d \times q}
-loading matrix (\verb{loading[<response>, <factor>]}) with \eqn{\Lambda_{im} = 0} for \eqn{m > i} and
+loading matrix (\verb{loading[<response>, factor <m>]}) with \eqn{\Lambda_{im} = 0} for \eqn{m > i} and
 \eqn{\Lambda_{ii} > 0} (mapped by \code{\link{log_link}}, while entries with \eqn{m < i} use
-\code{\link{identity_link}}), and let \eqn{\psi_1, \dots, \psi_d > 0} be the unique standard deviations
-(\verb{unique_sd[<response>]}, mapped by \code{\link{log_link}}).
+\code{\link{identity_link}}), and let \eqn{\psi_1, \dots, \psi_d > 0} be the standard deviations of what the factors do
+not explain (\verb{residual_sd[<response>]}, or \verb{residual_scale[<response>]} when the distrib is not Gaussian, mapped by \code{\link{log_link}}), also called unique standard deviations.
+The loadings held at 0 make the factors unique, since a rotation of the factors gives the same \eqn{\Sigma}: the first
+response reads the first factor only, the second response the first two. \code{summary()} writes \code{0 (fixed)} beside them.
+With one factor the loadings are \verb{loading[<response>]}. With more, a formula has \verb{loading[<response>, factor1]} for
+\verb{loading[<response>, factor 1]}.
 The entries of the covariance (or scale) matrix \eqn{\Sigma} for \eqn{i, j \in \{1, \dots, d\}} are (Jennrich and
 Schluchter, 1986)
 \deqn{\Sigma_{ij} = \sum_{m = 1}^{\min(i, j, q)} \Lambda_{im} \Lambda_{jm} + \delta_{ij} \psi_i^2,}
 where \eqn{\delta_{ij} = 1} when \eqn{i = j} and \eqn{\delta_{ij} = 0} when \eqn{i \ne j}.
+This is the covariance matrix of \eqn{y_i = \mu_i + \sum_m \Lambda_{im} f_m + \varepsilon_i}, where the factors
+\eqn{f_m} are not observed, have variance 1 and are uncorrelated, and \eqn{\varepsilon_i} has standard deviation
+\eqn{\psi_i}: a loading is the change of the response for a change of one standard deviation of the factor, and
+\eqn{\sum_m \Lambda_{im}^2 / \Sigma_{ii}} is the share of the variance of the response that the factors explain.
 Variance-covariance identifiability requires Ledermann's bound \eqn{(d - q)^2 \ge d + q} (Ledermann, 1937); at
 \eqn{q = d}, \eqn{\psi_1, \dots, \psi_d} cannot be separated from \eqn{\Lambda}.
 }

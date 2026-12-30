@@ -2,6 +2,7 @@ laplace_model(response = visits,
               distrib  = poisson_distrib(),
               formula  = list(mu ~ 1 + age + offset(log_exposure)))
 #----
-Laplace model of `visits`, poisson distrib
+Laplace model of `visits`
+poisson distrib
 
 mu ~ 1 + age + offset(log_exposure), log link

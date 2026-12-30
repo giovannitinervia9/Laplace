@@ -4,7 +4,8 @@ laplace_model(response = sbp,
                 mu ~ 1 + age + sex + bmi + smoker + alcohol + activity + sodium + treated + diabetes +
                      age:sex + bmi:smoker + treated:diabetes))
 #----
-Laplace model of `sbp`, gaussian1 distrib
+Laplace model of `sbp`
+gaussian1 distrib
 
 mu ~ 1 + age + sex + bmi + smoker + alcohol + activity + sodium + treated +
     diabetes + age:sex + bmi:smoker + treated:diabetes, identity link

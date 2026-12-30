@@ -5,7 +5,8 @@ laplace_model(response = y,
                 sigma ~ 0 + nl(fn = ~ a + b * log1p(value_of(parameter = mu)^2), params = c("a", "b")),
                 nu    ~ 1 + predictor_of(parameter = sigma) + value_of(mu)))
 #----
-Laplace model of `y`, student_t1 distrib
+Laplace model of `y`
+student_t1 distrib
 
 mu ~ 1 + x, identity link
 

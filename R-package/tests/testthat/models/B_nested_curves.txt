@@ -7,7 +7,8 @@ laplace_model(response = y,
                                                    nl(fn = gompertz(t = day), subformulas = list(xm ~ 1 + random(1 | id, block = "u"))))) +
                          lasso(X)))
 #----
-Laplace model of `y`, gaussian1 distrib
+Laplace model of `y`
+gaussian1 distrib
 
 mu ~ 1 + nl() + lasso(X), identity link
   nl(), label = "outer": ~a * tan(b * x) + pi * value_of(parameter = sigma),
@@ -33,12 +34,11 @@ mu ~ 1 + nl() + lasso(X), identity link
 
 sigma ~ 1, log link
 
-block `u`, effects of `id`: gaussian_copula, unstructured_matrix(), for
+random effects of `id` (block `u`): gaussian_copula, unstructured_matrix(), for
     mu:outer:a:(Intercept), mu:outer:a:w,
     mu:outer:a:nl(gompertz):xm:(Intercept)
-  correlation[1] ~ 1, rhobit link, between mu:outer:a:(Intercept) and
-      mu:outer:a:w
-  correlation[2] ~ 1, rhobit link, between mu:outer:a:(Intercept) and
-      mu:outer:a:nl(gompertz):xm:(Intercept)
-  correlation[3] ~ 1, rhobit link, between mu:outer:a:w and
-      mu:outer:a:nl(gompertz):xm:(Intercept) given mu:outer:a:(Intercept)
+  cor[mu:outer:a:(Intercept), mu:outer:a:w] ~ 1, rhobit link
+  cor[mu:outer:a:(Intercept), mu:outer:a:nl(gompertz):xm:(Intercept)] ~ 1,
+      rhobit link
+  cor[mu:outer:a:w, mu:outer:a:nl(gompertz):xm:(Intercept)] ~ 1, rhobit link
+      given mu:outer:a:(Intercept)

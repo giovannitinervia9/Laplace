@@ -49,7 +49,7 @@ test_that("proportional odds", {
   # the first category has the interval of mu[1]
   one <- predict(f, newdata = e[1:9, ], what = parameter_values(names = "mu[1]"), interval = confidence_interval())
   expect_equal(unname(as.matrix(q[1:4])), unname(as.matrix(one)), tolerance = 1e-8)
-  expect_match(paste(utils::capture.output(print(f)), collapse = "\n"), "(Intercept)\n    mu[1]", fixed = TRUE)
+  expect_match(paste(utils::capture.output(print(f)), collapse = "\n"), "(Intercept)\n    k = none", fixed = TRUE)
   expect_identical(rownames(vcov(f)), names)
   expect_s3_class(plot(f, what = prediction_plot(over = "x")), "ggplot")
   if (requireNamespace("MASS", quietly = TRUE)) {
@@ -170,4 +170,24 @@ test_that("two responses with one standard deviation, and a variance at 0 with i
   r <- laplace(model = two(list(mu ~ 1 + x + random(1 | g))), data = d)
   expect_identical(convergence(r)@state, "boundary")
   expect_match(convergence(r)@reason, "`mu[b]:random(1 | g):sigma`", fixed = TRUE)
+})
+
+test_that("comparisons with equations of their own are printed once each", {
+  load_distribs(file = laws)
+  of <- function(...) {
+    m <- laplace_model(response = pain, distrib = ordinal_distrib(parallel = FALSE), formula = list(...))
+    f <- fitted_or_skip(model = m, data = e)
+    lines <- utils::capture.output(print(summary(f)))
+    expect_true(any(nzchar(utils::capture.output(print(f)))))
+    list(titles = sub(", .* of", "", grep("^--- mu", lines, value = TRUE)), constants = sum(grepl("^ +\\(Intercept\\) +-?[0-9]|^ +k = [a-z]+ +-?[0-9]", lines)))
+  }
+  expect_identical(of(mu[1] ~ 1 + x, mu[2] ~ 1, mu[3] ~ 1 + sex), list(titles = paste0("--- mu[", 1:3, "] P(Y <= ", c("none", "mild", "strong"), ")"), constants = 3L))
+  expect_identical(of(mu ~ 1, mu[2] ~ 1 + x), list(titles = c("--- mu P(Y <= k)", "--- mu[2] P(Y <= mild)"), constants = 3L))
+})
+
+test_that("a comparison is written with the names of the categories", {
+  names <- c("Low", "Medium", "4")
+  expect_identical(with_category_names("logit link of P(Y > 1)", names), "logit link of P(Y > Low)")
+  expect_identical(with_category_names("probit link of P(Y = 3 | Y = 2 or 3)", names), "probit link of P(Y = 4 | Y = Medium or 4)")
+  expect_identical(with_category_names("logit link", names), "logit link")
 })

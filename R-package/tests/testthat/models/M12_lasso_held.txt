@@ -2,7 +2,8 @@ laplace_model(response = lrate,
               distrib  = gaussian1_distrib(),
               formula  = list(mu ~ 1 + lasso(X, lambda = 0.1)))
 #----
-Laplace model of `lrate`, gaussian1 distrib
+Laplace model of `lrate`
+gaussian1 distrib
 
 mu ~ 1 + lasso(X), identity link
   lasso(X): laplace2 distrib, standardized columns

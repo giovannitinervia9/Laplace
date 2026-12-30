@@ -43,8 +43,8 @@ available_distribs <- function() {
       distrib = c("dirichlet", "multinomial", "mvgaussian1", "mvgaussian2", "mvpowerexp1", "mvpowerexp2",
                   "mvstudent_t1", "mvstudent_t2", "ordinal"),
       response = c("continuous", "discrete", rep("continuous", 6L), "discrete"),
-      parameters = c("mu, phi", "mu", "mu, sd, correlation", "mu, precision", "mu, sd, correlation, beta",
-                     "mu, precision, beta", "mu, sd, correlation, nu", "mu, precision, nu", "mu")
+      parameters = c("mu, phi", "mu", "mu, sd, correlation", "mu, precision", "mu, scale, correlation, beta",
+                     "mu, precision, beta", "mu, scale, correlation, nu", "mu, precision, nu", "mu")
     )
   )
   out <- out[order(out$distrib, method = "radix"), ]

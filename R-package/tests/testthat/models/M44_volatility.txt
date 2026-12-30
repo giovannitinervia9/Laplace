@@ -4,7 +4,8 @@ laplace_model(response = r,
                               sigma ~ 1 + random(1 | asset) + gas(p = 1, q = 1, by = asset, time = day),
                               nu    ~ 1))
 #----
-Laplace model of `r`, student_t1 distrib
+Laplace model of `r`
+student_t1 distrib
 
 mu ~ 1 + random(1 | asset), identity link
   random(1 | asset): gaussian1 distrib
@@ -18,6 +19,6 @@ sigma ~ 1 + random(1 | asset) + gas(), log link
   gas(): p = 1, q = 1, scaling = 0, by = `asset`, time = `day`,
       init = stationary_init()
     kappa[1] ~ 1, identity link
-    xi[1] ~ 1, identity link
+    xi[1] ~ 1, atanh link
 
 nu ~ 1, log link

@@ -4,7 +4,8 @@ laplace_model(response = rate,
                 mu ~ 0 + nl(fn = michaelis_menten(x = conc),
                             subformulas = list(A ~ 1 + treated, K ~ 1))))
 #----
-Laplace model of `rate`, gaussian1 distrib
+Laplace model of `rate`
+gaussian1 distrib
 
 mu ~ 0 + nl(michaelis_menten), identity link
   nl(michaelis_menten): michaelis_menten(x = conc)

@@ -39,7 +39,6 @@ describe_model <- function(m, weights = NULL, on_criterion = FALSE, book = new.e
   # what is said once and read in several places is collected in the book while the equations are described
   book$model <- m
   book$role <- if (on_criterion) "on_criterion"
-  book$whole <- whole_blocks(m)
   book$values <- list()
   book$blocks <- list()
   book$block_terms <- list()
@@ -50,11 +49,12 @@ describe_model <- function(m, weights = NULL, on_criterion = FALSE, book = new.e
   equations <- describe_parameters(m, book)
   copula <- list()
   for (p in names(m@copula_equations)) {
-    book$equations[[paste0("copula:", p)]] <- p
+    in_library <- correlation_in_library(p, names(m@copula_parameters), on_cholesky_scale(m@copula_parameters[[p]]))
+    book$equations[[paste0("copula:", p)]] <- in_library
     terms <- describe_equation(m@copula_equations[[p]], paste0("copula:", p), NULL, book)
     link <- if (p == "nu") described_link(m@distrib@values$link_nu, log_link())
     if (!is.null(link) || !is_only_intercept(terms)) {
-      copula[[p]] <- members(link = link, terms = terms)
+      copula[[in_library]] <- members(link = link, terms = terms)
     }
   }
   for (b in m@blocks) {
@@ -190,12 +190,22 @@ parameter_place <- function(entry, m) {
   }
   several <- !is.null(response_columns(m@response))
   copula <- S7::S7_inherits(m@distrib, copula_class)
-  key <- if (entry$base == "mass") {
+  key <- if (entry$base %in% c("cor", "precision_correlation") || on_cholesky_scale(entry)) {
+    same <- Filter(function(e) e$base == entry$base && (is.null(component) || identical(e$indices[[length(e$indices)]][1L], component)), m@parameters)
+    alike <- vapply(same, function(e) indexed_name(e$base, vapply(e$indices, function(i) i[1L], "")[seq_along(index)]), "")
+    correlation_in_library(indexed_name(entry$base, index), alike, on_cholesky_scale(entry))
+  } else if (entry$base == "mass") {
     paste0("mass_at_", utils::tail(entry$indices[[1L]], 1L))
   } else if (several && (copula || (entry$base == "mu" && !entry$free))) {
     paste0(index, ".", entry$base)
   } else if (entry$base == "precision" && !entry$free) {
     paste0("root_precision[", index, "]")
+  } else if (entry$base == "loading") {
+    indexed_name("loading", c(index[1L], if (length(index) > 1L) sub("factor ", "", index[2L]) else "1"))
+  } else if (entry$base %in% c("residual_sd", "residual_scale")) {
+    indexed_name("unique_sd", index)
+  } else if (entry$base == "scale") {
+    indexed_name("sd", index)
   } else {
     indexed_name(entry$base, index)
   }
@@ -544,10 +554,12 @@ describe_reference <- function(text, root, book) {
 # their names in the library, which has the standard deviation of a random walk or of a known precision matrix, the only
 # laws of coefficients with a `precision`.
 hyper_settings <- function(v, owner, book, rename = identity, block = owner) {
+  other <- rename
+  rename <- function(nm) other(correlation_in_library(nm, names(v$params)))
   if (is.null(v$smooths)) note_hyper(v, owner, block, rename, book)
   own <- book$first[startsWith(book$first, paste0(owner, ":"))]
   own <- unique(substring(own, nchar(owner) + 2L))
-  own <- own[!grepl(":", gsub("\\[[^]]*\\]", "", own), fixed = TRUE) & !(own %in% names(v$subformulas))]
+  own <- own[!grepl(":", without_brackets(own), fixed = TRUE) & !(own %in% names(v$subformulas))]
   out <- list()
   for (nm in unique(c(names(v$params), names(v$hyper), names(v$path), names(v$equal), own))) {
     group <- if (nm %in% own) paste0(owner, ":", nm) else v$equal[[nm]]
@@ -558,6 +570,8 @@ hyper_settings <- function(v, owner, book, rename = identity, block = owner) {
       # `alpha` is a proportion and has no smallest value that empties the term: its values are the middles of `n` parts
       tried <- if (nm == "alpha") {
         list(values = array_of((seq_len(n) - 0.5) / n))
+      } else if (!is.null(v$candidates)) {
+        list(values = array_of(v$candidates))
       } else {
         list(grid_from_data = list(count = n, ratio = v$min_ratio))
       }
@@ -785,6 +799,8 @@ coordinate_hyper <- function(tm, name, root, coordinates, book, block, joined = 
 
 # `block` is the name of the block in the library.
 hyper_equations <- function(v, owner, root, book, rename, block) {
+  other <- rename
+  rename <- function(nm) other(correlation_in_library(nm, names(v$params)))
   out <- lapply(names(v$subformulas), function(nm) {
     book$equations[[paste0(owner, ":", nm)]] <- paste0(block, ".", rename(nm))
     list(terms = describe_equation(v$subformulas[[nm]], paste0(owner, ":", nm), root, book))

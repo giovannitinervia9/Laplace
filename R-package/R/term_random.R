@@ -74,7 +74,7 @@ read_random <- function(call, env, eq_where) {
   # that the user wrote say which of the two default laws is meant.
   one_column <- length(cols) == 1L
   if (one_column && !only_intercept && is.null(dval) && is.null(correlated)) {
-    one_column <- !any(grepl("^(sd|correlation)", c(names(hval), subformula_names(sf_val))))
+    one_column <- !any(grepl("^(sd|scale|cor)(\\[|$)", c(names(hval), subformula_names(sf_val))))
   }
   if (isTRUE(correlated) && !only_intercept) {
     one_column <- FALSE
@@ -223,7 +223,7 @@ prepare_effect_vector <- function(d, where, what = "an effect") {
     not_for_effects(paste0("`", d@name, "`"), paste("distrib of", what), where)
   }
   check_effect_matrix(d@matrix, what, where)
-  for (nm in c("mu", "sd")) {
+  for (nm in c("mu", "sd", "scale")) {
     if (is.list(d@links[[nm]])) {
       stop_laplace(
         code = "invalid_value",
@@ -383,18 +383,19 @@ random_effect_parameters <- function(mode, distrib, cols, has_non_intercept) {
     mp <- matrix_parameters(distrib, cols)
     links <- mp
     for (nm in names(mp)) {
-      if (nm == "sd" || startsWith(nm, "sd[") || nm == "precision") {
+      if (without_index(nm) %in% c("sd", "scale", "precision")) {
         domains[[nm]] <- list(lower = 0, upper = Inf)
-      } else if (nm == "correlation") {
-        domains[[nm]] <- list(lower = -1, upper = 1)
+      } else if (without_index(nm) == "cor") {
+        # with three columns or more the correlations are estimated together
+        domains[[nm]] <- list(lower = -1, upper = 1, together = sum(without_index(names(mp)) == "cor") > 1L)
       } else {
         domains[[nm]] <- list(lower = -Inf, upper = Inf)
       }
       base <- sub("\\[.*$", "", nm)
-      numbered <- base %in% c("correlation", "covariance") && has_numbered_coordinates(distrib, base)
-      if (startsWith(nm, "sd[") || numbered) {
+      numbered <- base %in% c("cor", "covariance") && has_numbered_coordinates(distrib, base)
+      if ((nm != base && base %in% c("sd", "scale")) || numbered) {
         base_domains[[base]] <- domains[[nm]]
-        base_links[[base]] <- if (numbered && nm == base) "free coordinate" else mp[[nm]]
+        base_links[[base]] <- if (numbered) sub(" given .*", "", mp[[nm]]) else mp[[nm]]
       }
     }
     if (distrib@name == "mvstudent_t1" && !("nu" %in% names(distrib@held))) {
@@ -419,6 +420,13 @@ name_known_with_data <- function(name, pinfo) {
 
 check_random_hyper <- function(hval, pinfo, where) {
   vals <- check_values(hval, "hyper", where)
+  # `cor` alone is that of the only pair, and spaces do not count
+  known <- names(pinfo$links)
+  names(vals) <- vapply(names(vals), function(nm) {
+    own <- known[without_spaces(known) == without_spaces(nm)]
+    if (length(own) == 0L && nm == "cor") own <- known[without_index(known) == "cor"]
+    if (length(own) == 1L) own else nm
+  }, "")
   for (nm in names(vals)) {
     if (nm %in% pinfo$locations) {
       stop_laplace(
@@ -429,10 +437,10 @@ check_random_hyper <- function(hval, pinfo, where) {
         argument = "hyper"
       )
     }
-    if (grepl("^(correlation|covariance)\\[[0-9]+\\]$", nm)) {
+    if (is_covariance_entry(nm) || isTRUE(pinfo$domains[[nm]]$together)) {
       stop_laplace(
         code = "invalid_value",
-        sentence = paste0("`", nm, "` is not a correlation of two columns: with three columns or more the correlations are estimated together, and one of them cannot be held alone."),
+        sentence = paste0("`", nm, "` ", not_alone(nm, "held")),
         where = where,
         argument = "hyper"
       )
@@ -463,6 +471,8 @@ read_random_subformulas <- function(sf_val, pinfo, hyper, resolved, where) {
   for_all <- list()
   for (f in sf_val) {
     pname <- parameter_name(f[[2L]])
+    own <- names(pinfo$links)[without_spaces(names(pinfo$links)) == pname]
+    if (length(own) == 1L) pname <- own else if (startsWith(pname, "cor[")) pname <- key_text(parameter_key(f[[2L]]))
     if (pname %in% pinfo$locations) {
       stop_laplace(
         code = "invalid_value",

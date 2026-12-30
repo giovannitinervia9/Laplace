@@ -3,8 +3,8 @@ laplace_model(response = c(food, housing, other),
               formula  = list(mu[housing] ~ 1 + income,
                               phi         ~ 1 + income))
 #----
-Laplace model of `food`, `housing`, `other`, dirichlet distrib,
-    reference = `food`
+Laplace model of (`food`, `housing`, `other`)
+dirichlet distrib, reference = `food`
 
 mu[housing] ~ 1 + income, log ratio to `food`
 mu[other] ~ 1, log ratio to `food`

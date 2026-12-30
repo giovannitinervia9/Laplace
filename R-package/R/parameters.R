@@ -260,29 +260,47 @@ transition_parameters <- function(n) {
 }
 
 # Entries from the names and link texts that matrix_parameters() and correlation_parameters() give.
-matrix_entries <- function(texts) {
+matrix_entries <- function(texts, columns) {
+  pairs <- column_pairs(columns)
+  names(pairs) <- sub("^cor", "", pair_names(columns))
   lapply(
     names(texts),
     function(nm) {
       base <- sub("\\[.*$", "", nm)
       inside <- if (nm == base) character(0) else substr(nm, nchar(base) + 2L, nchar(nm) - 1L)
-      indices <- if (base == "loading") {
-        c(sub(", [0-9]+$", "", inside), sub("^.*, ", "", inside))
+      of_pair <- paste0("[", inside, "]")
+      correlation <- base %in% c("cor", "precision_correlation")
+      indices <- if ((correlation || base %in% c("covariance", "precision")) && any(of_pair %in% names(pairs))) {
+        columns[pairs[[of_pair]]]
+      } else if (correlation && length(inside) > 0L) {
+        # `cor[lag 1]` is `cor[lag1]` or `cor[1]` on the left of a formula
+        list(c(inside, sub(" ", "", inside), sub("lag ", "", inside)))
+      } else if (base == "loading") {
+        # with several factors `loading[a, factor 1]`, which is `loading[a, factor1]` or `loading[a, 1]` in a formula
+        number <- regmatches(inside, regexpr("[0-9]+$", inside))
+        if (!grepl(", factor [0-9]+$", inside)) {
+          inside
+        } else {
+          list(sub(", factor [0-9]+$", "", inside), c(paste0("factor ", number), paste0("factor", number), number))
+        }
       } else {
         inside
       }
-      free <- texts[[nm]] == "free coordinate" || is_pair_text(texts[[nm]])
-      positive <- base %in% c("sd", "unique_sd", "precision") || (base == "loading" && texts[[nm]] == "log link")
+      free <- startsWith(texts[[nm]], "Cholesky scale") ||
+        (correlation && length(inside) > 0L && length(columns) > 2L)
+      positive <- base %in% c("sd", "residual_sd", "scale", "residual_scale", "precision") || (base == "loading" && texts[[nm]] == "log link")
       described_parameter(
         base, texts[[nm]],
-        lower = if (free) -Inf else if (positive) 0 else if (base == "correlation") -1 else -Inf,
-        upper = if (!free && base == "correlation") 1 else Inf,
+        lower = if (free) -Inf else if (positive) 0 else if (base == "cor") -1 else -Inf,
+        upper = if (!free && base == "cor") 1 else Inf,
         indices = as.list(indices),
         free = free
       )
     }
   )
 }
+
+on_cholesky_scale <- function(entry) startsWith(entry$link, "Cholesky scale")
 
 # The parameters of a vector distrib, `columns` being the names of the responses.
 vector_parameters <- function(distrib, columns) {
@@ -296,7 +314,7 @@ vector_parameters <- function(distrib, columns) {
           described_parameter("mu", link_text(lnk), -Inf, Inf, indices = list(col))
         }
       ),
-      matrix_entries(matrix_parameters(distrib, columns)),
+      matrix_entries(matrix_parameters(distrib, columns), columns),
       lapply(intersect(c("nu", "beta"), names(distrib@links)), shape)
     )
   } else {
@@ -326,7 +344,7 @@ margin_parameters <- function(copula, columns) {
 }
 
 copula_parameters <- function(copula, columns) {
-  table <- matrix_entries(correlation_parameters(copula@values$correlation, columns))
+  table <- matrix_entries(correlation_parameters(copula@values$correlation, columns), columns)
   if (!is.null(copula@values$link_nu)) {
     table <- c(table, list(described_parameter("nu", link_text(copula@values$link_nu), 0, Inf)))
   }

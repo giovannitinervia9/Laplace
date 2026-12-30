@@ -21,7 +21,7 @@ refused by \code{\link{laplace_model}}.}
 \code{\link{mvpowerexp1_distrib}} is refused by \code{\link{laplace_model}}, and any link other than
 \code{\link{log_link}} for \code{nu} of \code{student_t_copula()} is refused when fitting. A copula with \code{margins} or held
 parameters, the structures \code{\link{graph_matrix}} and \code{\link{factor_matrix}}, and a named list passed to
-\code{link_mu} or \code{link_sd} are also refused.}
+\code{link_mu}, \code{link_sd} or \code{link_scale} are also refused.}
 
 \item{subformulas}{List of two-sided formulas for parameters of a vector \code{distrib}, or \code{NULL}. With \code{NULL}, each
 parameter has an intercept only. A formula outside a list is refused, and when \code{distrib} is a copula, \code{subformulas}
@@ -29,7 +29,7 @@ must be passed to the copula instead.}
 
 \item{hyper}{Named numeric vector (or named list of single finite numbers) of fixed values for parameters of the
 joint law, or \code{NULL}. With \code{NULL}, all parameters of the joint law are estimated. The location \code{mu}, a single
-numbered coordinate such as \code{correlation[1]}, and values outside the domain are refused by
+number of a matrix whose numbers are estimated together, such as \code{cor[a, b]}, and values outside the domain are refused by
 \code{\link{laplace_model}}.}
 }
 \value{

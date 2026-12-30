@@ -7,7 +7,8 @@ laplace_model(response = weight,
                                                s  ~ 1)),
                 sigma ~ 1 + s(age, smoother = bspline_smooth(k = 6))))
 #----
-Laplace model of `weight`, gaussian1 distrib
+Laplace model of `weight`
+gaussian1 distrib
 
 mu ~ 0 + nl(gompertz), identity link
   nl(gompertz): gompertz(t = age)

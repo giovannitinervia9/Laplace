@@ -83,6 +83,12 @@ S7::method(profile, fit_class) <- function(fitted, ..., parameter, level = 0.95,
       "Fit with `outer_criterion = ml()` to have a profile of the coefficients.", where, "parameter"
     )
   }
+  if (row$pair && !row$first) {
+    stop_laplace(
+      "not_applicable", paste0("`", row$name, "` is estimated together with the other numbers of its matrix, and has no profile of its own."),
+      "`confint()` has its Wald interval.", where, "parameter"
+    )
+  }
   t <- ask_fit(
     fitted, "profile", equation = row$equation, term = row$term, name = row$label, level = level, points = points,
     data = fitted@data, where = where
@@ -93,6 +99,10 @@ S7::method(profile, fit_class) <- function(fitted, ..., parameter, level = 0.95,
     p <- p[rev(seq_len(nrow(p))), ]
     p$value <- 1 / p$value^2
     p$signed_root <- -p$signed_root
+  }
+  if (row$pair) {
+    p$value <- tanh(p$value)
+    ends[c("lower", "upper")] <- tanh(ends[c("lower", "upper")])
   }
   states <- c(estimated = "found", below_the_fit = "better than the fit", not_converged = "not converged")
   profile_class(

@@ -347,8 +347,9 @@ S7::method(confint, fit_class) <- function(object, parm = NULL, level = 0.95, ..
       )
     }
   } else {
-    rows <- rows[check_estimates(parm, rows, where), ]
-    none <- rep("", nrow(rows))  # asked by name: the library says why it has none
+    at <- check_estimates(parm, rows, where)
+    rows <- rows[at, ]
+    none <- ifelse(rows$pair & !rows$first, none[at], "")  # asked by name: the library says why it has none
   }
   # the library has the likelihood ratio intervals of these positions at the level 0.95 from the fit
   of_groups <- rows$name %in% positions$name
@@ -370,6 +371,8 @@ S7::method(confint, fit_class) <- function(object, parm = NULL, level = 0.95, ..
     at <- c(which(!search), which(search)[found$row])
     rows <- rows[at, ]
     rows[seq_along(at) > sum(!search), ends] <- found[ends]
+    back <- seq_along(at) > sum(!search) & rows$pair
+    rows[back, c("lower", "upper")] <- tanh(rows[back, c("lower", "upper")])
     rows <- rows[order(at), ]
   }
   interval_table(rows, rows[ends])
@@ -386,6 +389,8 @@ common_positions <- function(f, names) {
 # Why a test that refits the model has no interval for an estimate, as a state; "" where it has one.
 without_interval <- function(f, rows, test, positions, common) {
   out <- rep("", nrow(rows))
+  # the correlation of a pair without the first column, or an entry of a covariance matrix, is not one of the numbers of the library
+  out[rows$pair & !rows$first] <- "only_wald"
   # the restricted likelihood is maximized on the numbers that it does not integrate
   if (!is.null(positions) && f@options$outer_criterion@name == "reml") out[!rows$integrated] <- "only_wald"
   if (test@name != "lr_test") {
@@ -440,11 +445,33 @@ estimate_rows <- function(f, level, covariance, where) {
   out$estimated <- !(c(table$state, hyper$state) %in% c("held", "left_out", "chosen"))
   out$integrated <- c(table$role == "integrated", rep(FALSE, h))
   out$precision <- c(rep(FALSE, n), paths$precision)
+  # the correlations of the pairs, with `first` where the number of the library is that of the pair itself
+  hyper <- with_matrix_entries(hyper, paths, f)
+  out$pair <- c(rep(FALSE, n), paths$pair | paths$covariance)
+  out$first <- c(rep(FALSE, n), paths$pair) & !grepl(" given ", c(rep("", n), pair_links(f, paths$path)))
+  i <- which(paths$pair | paths$covariance)
+  half <- stats::qnorm((1 + level) / 2) * hyper$free_standard_error[i]
+  out$estimate[n + i] <- hyper$estimate[i]
+  back <- function(x) {
+    logarithm <- paths$covariance[i] & hyper$free_estimate[i] != hyper$estimate[i]
+    ifelse(paths$pair[i], tanh(x), ifelse(logarithm, exp(x), x))
+  }
+  out$lower[n + i] <- back(hyper$free_estimate[i] - half)
+  out$upper[n + i] <- back(hyper$free_estimate[i] + half)
+  out[n + i, c("lower_state", "upper_state")] <- ifelse(is.na(half), "no_estimate", "found")
   out <- out[!c(rep(FALSE, n), paths$equation) & !duplicated(out$name), ]
   # in the order of coef(), then the hyperparameters, then what the user did not write
   out <- out[order(match(out$name, c(ours, paths$path))), ]
   rownames(out) <- NULL
   out
+}
+
+# The link of each hyperparameter, by its path, as the print of the model has it.
+pair_links <- function(f, paths) {
+  q <- model_quantities(f@data$model)
+  q <- Filter(function(q) q$kind == "hyperparameter", q)
+  link <- vapply(q, function(q) q$choices[3L], "")[match(paths, quantity_names(q))]
+  ifelse(is.na(link), "", link)
 }
 
 library_wald <- function(level, covariance, reference = NULL) {

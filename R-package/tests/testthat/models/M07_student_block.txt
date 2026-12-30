@@ -8,22 +8,22 @@ laplace_model(response = sbp,
                              distrib = mvstudent_t1_distrib(correlation = unstructured_matrix()),
                              hyper   = c(nu = 4))))
 #----
-Laplace model of `sbp`, gaussian1 distrib
+Laplace model of `sbp`
+gaussian1 distrib
 
 mu ~ 1 + time + random(1 + time | patient), identity link
   random(1 + time | patient): in block `u`
+    scale[(Intercept)] ~ 1, log link
+    scale[time] ~ 1, log link
 
 sigma ~ 1 + random(1 | patient), log link
   random(1 | patient): in block `u`
+    scale ~ 1, log link
 
-block `u`, effects of `patient`: mvstudent_t1 distrib, unstructured_matrix(),
-    for mu:(Intercept), mu:time, sigma:(Intercept)
+random effects of `patient` (block `u`): mvstudent_t1 distrib,
+    unstructured_matrix(), for mu:(Intercept), mu:time, sigma:(Intercept)
   mu = 0
-  sd[mu:(Intercept)] ~ 1, log link
-  sd[mu:time] ~ 1, log link
-  sd[sigma:(Intercept)] ~ 1, log link
-  correlation[1] ~ 1, rhobit link, between mu:(Intercept) and mu:time
-  correlation[2] ~ 1, rhobit link, between mu:(Intercept) and sigma:(Intercept)
-  correlation[3] ~ 1, rhobit link, between mu:time and sigma:(Intercept) given
-      mu:(Intercept)
+  cor[mu:(Intercept), mu:time] ~ 1, rhobit link
+  cor[mu:(Intercept), sigma:(Intercept)] ~ 1, rhobit link
+  cor[mu:time, sigma:(Intercept)] ~ 1, rhobit link given mu:(Intercept)
   nu = 4

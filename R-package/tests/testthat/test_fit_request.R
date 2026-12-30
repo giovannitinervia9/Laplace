@@ -103,10 +103,11 @@ test_that("a seed is drawn from R only when the fit uses random numbers", {
   expect_identical(drawn(groups, seed = 12), list(seed = 12L, moved = FALSE))
 })
 
-test_that("the number of threads is that of the device, or that of the session", {
+test_that("the number of threads is that of the device, or of the option, or one", {
   old <- options(laplace.threads = NULL)
   on.exit(options(old))
   expect_null(options_of(groups)$threads)
+  expect_identical(fit_request(model = groups, data = d, where = "`laplace()`")$threads, 1L)
   expect_identical(options_of(groups, device = cpu_device(threads = 4))$threads, 4L)
   options(laplace.threads = 2)
   expect_identical(options_of(groups)$threads, 2L)

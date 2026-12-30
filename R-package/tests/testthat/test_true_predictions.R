@@ -67,7 +67,10 @@ test_that("correlations of the responses", {
     data = d
   )
   p <- predict(f, what = correlation_values(), interval = confidence_interval())
-  expect_identical(names(p)[c(1L, 5L, 9L)], c("correlation(y, a)", "correlation(y, b)", "correlation(a, b)"))
+  expect_identical(names(p)[c(1L, 5L, 9L)], c("cor[y, a]", "cor[y, b]", "cor[a, b]"))
+  # the parameters of the distrib with these names are the same correlations
+  expect_identical(predict(f, what = parameter_values(names = "cor"), interval = confidence_interval()), p)
+  expect_identical(predict(f)[["cor[a, b]"]], p[["cor[a, b]"]])
   R <- stats::cor(d[c("y", "a", "b")])
   expect_equal(unlist(p[1L, c(1L, 5L, 9L)], use.names = FALSE), R[upper.tri(R)], tolerance = 1e-5)
   expect_equal(p[[2L]][1L], (1 - R[1L, 2L]^2) / sqrt(320), tolerance = 1e-3)
@@ -102,6 +105,14 @@ test_that("probabilities of components and hidden states", {
   for (i in 2:300) s[i] <- if (stats::runif(1) < 0.1) 3L - s[i - 1L] else s[i - 1L]
   e <- data.frame(t = 1:300, y = stats::rpois(300, c(2, 6)[s]), id = gl(30, 10))
   a <- laplace(model = make(list(mu ~ 1), distrib = mixture_distrib(distrib = poisson_distrib(), components = 2)), data = e, seed = 1)
+  # summary() has the weight of each component, with the interval that predict() gives to the first
+  lines <- summary(a, level = 0.9)@lines
+  at <- match(ruled("weights of the components"), lines)
+  shown <- utils::read.table(text = lines[at + 2:3], row.names = 1L)
+  p <- predict(a, what = parameter_values(names = "weight"), interval = confidence_interval(level = 0.9))[1L, ]
+  expect_identical(rownames(shown), c("weight[1]", "weight[2]"))
+  expect_equal(unname(unlist(shown[1L, ])), unname(unlist(p)), tolerance = 1e-3)
+  expect_equal(unname(unlist(shown[2L, ])), unname(c(1 - p[[1L]], p[[2L]], 1 - p[[4L]], 1 - p[[3L]])), tolerance = 1e-3)
   b <- coef(a)
   w <- stats::plogis(b[["weight[1]:(Intercept)"]])
   each <- cbind(w * stats::dpois(e$y, exp(b[["mu[1]:(Intercept)"]])), (1 - w) * stats::dpois(e$y, exp(b[["mu[2]:(Intercept)"]])))

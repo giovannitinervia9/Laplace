@@ -9,7 +9,8 @@ laplace_model(response  = y,
                         te(lon, day, anisotropic = FALSE)),
               contrasts = list(sex = contr.sum))
 #----
-Laplace model of `y`, student_t1 distrib
+Laplace model of `y`
+student_t1 distrib
 
 mu ~ 1 + sex + I(x^2) + sex:x + te(lon, lat) + s(z, by = sex) + te(lon, day),
     identity link

@@ -323,7 +323,7 @@ convergence <- function(object) {
   check_object(object, fit_class, "object", where, "laplace()")
   t <- ask_fit(object, "certificate", where = where)
   value <- function(name) value_of_row(t$summary, name)
-  reason <- names_of_model(value("reason"), object, where)
+  reason <- name_singular_matrices(names_of_model(value("reason"), object, where), object, where)
   stopped <- value("stopped_by_request") == 1
   convergence_class(
     state = value("state"),
@@ -356,8 +356,24 @@ names_of_model <- function(sentence, f, where) {
   sentence
 }
 
+# The library estimates the correlations of three columns or more through other numbers: when one of these is at the end of its
+# domain the matrix is singular, and the sentence names the matrix.
+name_singular_matrices <- function(sentence, f, where) {
+  hyper <- ask_fit(f, "hyperparameters", where = where)$hyperparameters
+  paths <- hyperparameter_paths(hyper, f@names)
+  ends <- unique(paths$path[paths$pair & hyper$state == "boundary"])
+  for (owner in unique(sub(":cor\\[.*$", "", ends))) {
+    matrix <- paste0("correlation matrix of `", owner, "`")
+    for (nm in ends[startsWith(ends, paste0(owner, ":cor["))]) sentence <- sub(paste0("`", nm, "`"), matrix, sentence, fixed = TRUE)
+    while (any(twice <- vapply(c(", ", "; "), function(s) grepl(paste0(matrix, s, matrix), sentence, fixed = TRUE), TRUE))) {
+      sentence <- sub(paste0(matrix, names(which(twice))[1L], matrix), matrix, sentence, fixed = TRUE)
+    }
+  }
+  sentence
+}
+
 state_words <- c(
-  converged = "yes", boundary = "yes, with an estimate at the end of its domain", not_converged = "no", unknown = "not known"
+  converged = "yes", boundary = "yes", not_converged = "no", unknown = "not known"
 )
 
 S7::method(print, convergence_class) <- function(x, ...) {
@@ -374,7 +390,7 @@ S7::method(print, convergence_class) <- function(x, ...) {
   }
   if (x@starts > 1) lines <- c(lines, paste("starts tried:", x@starts))
   events <- x@events$text[nzchar(x@events$text)]
-  lines <- c(lines, unlist(lapply(events, strwrap, width = 80L, exdent = 2L)), paste("time:", seconds_text(x@seconds)))
+  lines <- c(lines, unlist(lapply(events, strwrap, width = 80L, exdent = 2L)), paste("elapsed time:", seconds_text(x@seconds)))
   cat(lines, sep = "\n")
   invisible(x)
 }
@@ -384,7 +400,7 @@ S7::method(print, convergence_class) <- function(x, ...) {
 # The numbers of a print, by name.
 fit_values <- function(f, covariance = NULL) {
   rows <- coefficient_rows(f, covariance)
-  hyper <- hyperparameter_rows(ask_fit(f, "hyperparameters")$hyperparameters, f@names)
+  hyper <- fitted_hyperparameters(f)
   list(
     coefficients = rows, at = stats::setNames(seq_len(nrow(rows)), rows$name),
     of = split(seq_len(nrow(rows)), rows$owner), hyper = hyper, whole = whole_blocks(f@data$model),
@@ -392,21 +408,88 @@ fit_values <- function(f, covariance = NULL) {
   )
 }
 
+# The hyperparameters of a fit, each correlation as that of its pair.
+fitted_hyperparameters <- function(f) {
+  t <- ask_fit(f, "hyperparameters")$hyperparameters
+  hyperparameter_rows(with_matrix_entries(t, hyperparameter_paths(t, f@names), f), f@names)
+}
+
+# The same for the entries of a covariance matrix, on the rows `paths$covariance`: the free scale of a variance is its
+# logarithm.
+with_matrix_entries <- function(table, paths, f) {
+  table <- with_correlations(table, paths$pair, f)
+  if (!any(paths$covariance)) return(table)
+  t <- tryCatch(ask_fit(f, "criterion_covariance"), laplace_error = function(e) NULL)
+  key <- function(x) paste(x$equation, x$term, sep = "\r")
+  for (owner in unique(key(table)[paths$covariance])) {
+    to <- which(paths$covariance & key(table) == owner)
+    to <- to[order(as.integer(gsub("[^0-9]", "", table$name[to])))]
+    at <- match(paste(owner, table$name[to], sep = "\r"), paste(key(t$names), t$names$name, sep = "\r"))
+    v <- if (!is.null(t)) as.matrix(t$values)[at, at, drop = FALSE] else matrix(NA_real_, length(to), length(to))
+    entries <- cholesky_entries(table$free_estimate[to], function(p, q) v[p, q])
+    x <- vapply(entries, function(e) e$value, 0)
+    se <- vapply(entries, function(e) e$se, 0)
+    variance <- !grepl(", ", sub("^.*:covariance\\[", "", paths$path[to]), fixed = TRUE)
+    table$estimate[to] <- x
+    table$standard_error[to] <- se
+    table$free_estimate[to] <- ifelse(variance, log(abs(x)), x)
+    table$free_standard_error[to] <- ifelse(variance, se / x, se)
+  }
+  table
+}
+
+# The library estimates the correlations of three columns or more through other numbers: here the correlations of the
+# pairs, which it has too, take their place in the table, on the rows `pair`. The free scale is that of the rhobit.
+with_correlations <- function(table, pair, f) {
+  if (!any(pair)) return(table)
+  t <- ask_fit(f, "correlations")$correlations
+  key <- function(x) paste(x$equation, x$term, x$part, sep = "\r")
+  for (owner in unique(key(table)[pair])) {
+    to <- which(pair & key(table) == owner)
+    number <- as.integer(gsub("[^0-9]", "", table$name[to]))
+    lags <- grepl(":cor\\[lag [0-9]+\\]$", hyperparameter_paths(table[to, ], f@names)$path)
+    # the distance `k` is that of the first column and of the column `k + 1`
+    of <- t[key(t) == owner, ][ifelse(lags, choose(number, 2) + 1, number), ]
+    # a pair with the first column has a number of its own, whose standard error exists also at an end of the others
+    own <- is.na(of$standard_error) & of$first == of$first[1L] & (!lags | number == 1L)
+    slope <- 1 - of$estimate^2
+    of$standard_error[own] <- (table$free_standard_error[to] * slope)[own]
+    table$estimate[to] <- of$estimate
+    table$standard_error[to] <- of$standard_error
+    table$free_estimate[to] <- atanh(of$estimate)
+    table$free_standard_error[to] <- of$standard_error / slope
+  }
+  table
+}
+
 short_number <- function(x) vapply(x, format, "", digits = 3L)
 
-said_of_state <- function(state) {
-  words <- c(held = " (held)", boundary = " (at the end of its domain)")
-  ifelse(state %in% names(words), words[state], "")
+# convergence() names the estimates at the end of their domain.
+said_of_state <- function(state) ifelse(state == "held", " (held)", "")
+
+# The numbers of a law of effects that a print has, without those of `out`: a free covariance matrix is by the rows of
+# with_sd_and_cor().
+printed_hyper <- function(v, path, values, out) {
+  written <- setdiff(names(v$params), out)
+  entry <- without_index(written) == "covariance"
+  if (!any(entry)) return(written)
+  of <- function(kind) grep(paste0(path, ":", kind, "["), values$hyper$name, fixed = TRUE)
+  c(substring(values$hyper$name[c(of("sd"), of("cor"))], nchar(path) + 2L), written[!entry])
+}
+
+# Of a Student t the rows `sd` of with_sd_and_cor() are `scale`.
+printed_name <- function(names, v) {
+  if (!("covariance" %in% without_index(names(v$params)))) return(names)
+  sub("^sd(?=\\[|$)", scale_name(v$distrib@links), names, perl = TRUE)
 }
 
 # `sigma 0.41, lambda 3.1`: the numbers of the law of a term or of a block, below `path`.
-hyper_text <- function(v, path, values) {
-  nms <- setdiff(names(v$params), names(v$subformulas))
+hyper_text <- function(v, path, values, nms = printed_hyper(v, path, values, names(v$subformulas)), as = stats::setNames(nms, nms)) {
   text <- vapply(nms, function(nm) {
-    if (!is.null(v$equal[[nm]])) return(paste0(nm, " = ", v$equal[[nm]]))
+    if (!is.null(v$equal[[nm]])) return(paste0(as[[nm]], " = ", v$equal[[nm]]))
     i <- match(paste0(path, ":", nm), values$hyper$name)
     if (is.na(i)) return("")
-    paste0(nm, " ", short_number(values$hyper$estimate[i]), said_of_state(values$hyper$state[i]))
+    paste0(printed_name(as[[nm]], v), " ", short_number(values$hyper$estimate[i]), said_of_state(values$hyper$state[i]))
   }, "")
   text[nzchar(text)]
 }
@@ -418,28 +501,57 @@ print_row <- function(indent, left, number = NA_real_, text = NA_character_, at 
 }
 
 # The numbers of the law of a term or of a block as rows, for summary().
-hyper_print_rows <- function(v, path, values, indent) {
-  at <- match(paste0(path, ":", setdiff(names(v$params), c(names(v$subformulas), names(v$equal)))), values$hyper$name)
+hyper_print_rows <- function(v, path, values, indent, written = printed_hyper(v, path, values, names(v$subformulas)), as = stats::setNames(written, written)) {
+  equal <- intersect(written, names(v$equal))
+  same <- do.call(rbind, lapply(equal, function(nm) print_row(indent, as[[nm]], text = paste0("= ", v$equal[[nm]]))))
+  written <- setdiff(written, equal)
+  at <- match(paste0(path, ":", written), values$hyper$name)
   at <- at[!is.na(at)]
   if (length(at) == 0L) {
-    return(NULL)
+    return(same)
   }
-  names <- substring(values$hyper$name[at], nchar(path) + 2L)
-  # the two columns of each number of a correlation matrix
-  links <- vapply(names, function(nm) as.character(v$params[[nm]] %||% ""), "")
-  said <- trimws(paste(said_of_state(values$hyper$state[at]), ifelse(is_pair_text(links), links, "")))
-  print_row(indent, names, values$hyper$estimate[at], ifelse(nzchar(said), said, NA), at, "hyper")
+  names <- printed_name(unname(as[substring(values$hyper$name[at], nchar(path) + 2L)]), v)
+  said <- trimws(said_of_state(values$hyper$state[at]))
+  rbind(print_row(indent, names, values$hyper$estimate[at], ifelse(nzchar(said), said, NA), at, "hyper"), same)
 }
 
 coefficient_print_rows <- function(at, prefix, values, indent) {
   rows <- values$coefficients[at, ]
   text <- trimws(said_of_state(rows$state))
   text[rows$state == "left_out"] <- "a linear combination of the others"
+  if (!is.null(rows$pieces)) text[rows$pieces > 1L] <- paste("in", rows$pieces[rows$pieces > 1L], "pieces")
   print_row(indent, substring(rows$name, nchar(prefix) + 2L), rows$estimate, ifelse(nzchar(text), text, NA), at, "coefficients")
 }
 
+# The name of a parameter and its link. The columns that a partial correlation is given are in its brackets:
+# `cor[b, c | a], rhobit link`, `cor[lag 2 | lag 1], rhobit link`.
+equation_title <- function(name, link) {
+  given <- regmatches(link, regexec("^(.*) given (.*)$", link))[[1L]]
+  if (length(given) == 3L) {
+    name <- sub("\\]$", paste0(" | ", given[3L], "]"), name)
+    link <- given[2L]
+  }
+  paste0(name, if (nzchar(link)) paste0(", ", link))
+}
+
+# The categories of an ordered response, from the lowest.
+categories_of <- function(made) levels(made$columns[[as.character(made$model@response@values[[1L]]$expression)]])
+
+# "logit link of P(Y > 1)" with the name of the category in place of its number.
+with_category_names <- function(link, categories) {
+  start <- regexpr("P(Y", link, fixed = TRUE)
+  if (start < 0L) return(link)
+  comparison <- substring(link, start)
+  at <- gregexpr("\\b[0-9]+\\b", comparison)
+  regmatches(comparison, at) <- lapply(regmatches(comparison, at), function(k) categories[as.integer(k)])
+  paste0(substring(link, 1L, start - 1L), comparison)
+}
+
 equation_print_rows <- function(eq, path, values, indent) {
-  out <- list(print_row(indent, paste0(eq@parameter, if (nzchar(eq@link)) paste0(", ", eq@link))))
+  link <- eq@link
+  # the text for `mu` is about any k, "k + 1" included
+  if (values$ordinal && startsWith(path, "mu[")) link <- with_category_names(link, categories_of(values$fit@data))
+  out <- list(print_row(indent, equation_title(eq@parameter, link)))
   inside <- indent + 2L
   if (length(eq@same_as) > 0L) {
     return(rbind(out[[1L]], print_row(inside, paste0("the same as `", eq@same_as, "`"))))
@@ -447,10 +559,11 @@ equation_print_rows <- function(eq, path, values, indent) {
   linear <- unlist(values$fit@data$linear[[path]]$names, use.names = FALSE)
   for (nm in linear) {
     full <- paste0(path, ":", nm)
-    separate <- if (path == "mu" && values$ordinal) match(paste0("mu[", comparisons_of(values$fit@data), "]:", nm), values$coefficients$name)
+    k <- if (path == "mu" && values$ordinal) comparisons_of(values$fit@data)
+    separate <- match(paste0("mu[", k, "]:", nm, recycle0 = TRUE), values$coefficients$name)
     out[[length(out) + 1L]] <- if (length(separate) > 0L && !anyNA(separate)) {
       rows <- coefficient_print_rows(separate, "mu", values, inside + 2L)
-      rows$left <- sub(":.*", "", values$coefficients$name[separate])
+      rows$left <- paste("k =", categories_of(values$fit@data)[k])
       rbind(print_row(inside, nm), rows)
     } else if (!is.null(eq@equal[[nm]])) {
       print_row(inside, nm, text = paste0("= ", eq@equal[[nm]]))
@@ -466,6 +579,26 @@ equation_print_rows <- function(eq, path, values, indent) {
   do.call(rbind, out)
 }
 
+# The effective degrees of freedom of a term, and of each column of its random effects.
+edf_text <- function(tm, path, edf) {
+  if (tm@kind != "random" && !(path %in% names(edf))) return(NULL)
+  own <- edf[tm@kind == "random" & startsWith(as.character(names(edf)), paste0(path, ":"))]
+  all <- if (path %in% names(edf)) edf[[path]] else if (length(own) > 0L) sum(own)
+  if (is.null(all)) return(NULL)
+  short <- function(x) format(x, digits = 3L)
+  each <- paste(substring(names(own), nchar(path) + 2L), vapply(own, short, ""), collapse = ", ")
+  paste0("edf ", short(all), if (length(own) > 1L) paste0(" (", each, ")"))
+}
+
+# Whether the correlation matrix of three effects or more, whose hyperparameters are below `path`, is singular.
+has_singular_matrix <- function(v, path, values) {
+  together <- names(Filter(function(d) isTRUE(d$together), v$domains))
+  if (any(values$hyper$state[values$hyper$name %in% paste0(path, ":", together)] == "boundary")) return(TRUE)
+  # of a free covariance matrix, by the rows of with_sd_and_cor()
+  cor <- startsWith(values$hyper$name, paste0(path, ":cor["))
+  "covariance" %in% without_index(names(v$params)) && sum(cor) > 1L && any(values$hyper$state[cor] == "boundary")
+}
+
 term_print_rows <- function(tm, path, values, indent) {
   v <- tm@values
   if (!is.null(v$same_as)) {
@@ -473,32 +606,136 @@ term_print_rows <- function(tm, path, values, indent) {
   }
   own_law <- !has_law_of_block(tm, values$whole) && !(tm@kind %in% c("nl", "break_points", "gas"))
   table <- isTRUE(values$table)
+  # the sizes of the effects of a block with a law of its own
+  b <- if (tm@kind == "random" && !own_law) values$whole[[v$block]]
+  sizes <- if (!is.null(b)) {
+    root <- substring(path, 1L, nchar(path) - nchar(tm@label) - 1L)
+    sizes_of_term(b, printed_hyper(b, b$block, values, names(b$subformulas)), root, v$columns)
+  }
   said <- c(
     if (!is.null(v$block)) paste0("in block `", v$block, "`"),
-    if (table && path %in% names(values$edf)) paste("edf", format(values$edf[[path]], digits = 3L)),
-    if (own_law) hyper_text(if (table) list(params = v$equal, equal = v$equal) else v, path, values),
+    if (table) edf_text(tm, path, values$edf),
+    if (own_law && !table) hyper_text(v, path, values),
+    if (length(sizes) > 0L && !table) hyper_text(b, b$block, values, names(sizes), sizes),
     if (tm@kind == "random") {
       counted(nlevels(values$fit@data$columns[[v$grouping]]), "level")
-    }
+    },
+    if (own_law && has_singular_matrix(v, path, values)) "singular correlation matrix"
   )
   out <- print_row(indent, tm@label, text = if (length(said) > 0L) paste(said, collapse = ", ") else NA_character_)
   if (table && own_law) out <- rbind(out, hyper_print_rows(v, path, values, indent + 2L))
+  if (table && length(sizes) > 0L) out <- rbind(out, hyper_print_rows(b, b$block, values, indent + 2L, names(sizes), sizes))
   if (tm@kind == "penalized") {
     at <- values$of[[path]]
-    if (length(at) > 20L) {
+    # the coefficients that the penalty sets to 0 are counted
+    left <- at[values$coefficients$state[at] != "at_kink"]
+    zeros <- length(at) - length(left)
+    if (length(left) > 20L) {
       # ponytail: a count for a long term; coef() has the numbers
-      zero <- sum(values$coefficients$estimate[at] == 0)
-      out <- rbind(out, print_row(indent + 2L, paste0(length(at), " coefficients, ", zero, " of them 0")))
-    } else if (length(at) > 0L) {
-      out <- rbind(out, coefficient_print_rows(at, path, values, indent + 2L))
+      out <- rbind(out, print_row(indent + 2L, paste0(length(at), " coefficients, ", zeros, " of them 0")))
+    } else {
+      if (length(left) > 0L) out <- rbind(out, coefficient_print_rows(left, path, values, indent + 2L))
+      if (zeros > 0L) {
+        are <- if (zeros == 1L) "is" else "are"
+        out <- rbind(out, print_row(indent + 2L, paste0(zeros, " of ", length(at), " coefficients ", are, " 0")))
+      }
     }
   }
   for (nm in names(v$subformulas)) {
-    out <- rbind(out, equation_print_rows(v$subformulas[[nm]], paste0(path, ":", nm), values, indent + 2L))
+    rows <- equation_print_rows(v$subformulas[[nm]], paste0(path, ":", nm), values, indent + 2L)
+    # a number of a break-point or of a recursion without explanatory variables or random effects is one row, without `(Intercept)`
+    natural <- nrow(rows) == 2L && isTRUE(values$natural$natural[rows$at[2L]])
+    if (tm@kind %in% c("break_points", "gas") && !natural && nrow(rows) == 2L && rows$left[2L] == "(Intercept)") {
+      rows <- transform(rows[2L, ], indent = rows$indent[1L], left = if (tm@kind == "gas") nm else rows$left[1L])
+    }
+    # a parameter of a nonlinear curve or the coefficient of a past level is one row too, on its natural scale
+    if (natural) {
+      rows <- transform(
+        rows[2L, ], indent = rows$indent[1L], left = nm, number = values$natural$estimate[at], from = "natural"
+      )
+    }
+    out <- rbind(out, rows)
   }
   start <- startsWith(values$coefficients$name, paste0(path, ":init:"))
   if (any(start)) {
-    out <- rbind(out, print_row(indent + 2L, "init"), coefficient_print_rows(which(start), paste0(path, ":init"), values, indent + 4L))
+    rows <- coefficient_print_rows(which(start), paste0(path, ":init"), values, indent + 4L)
+    out <- if (identical(rows$left, "(Intercept)")) {
+      rows[c("indent", "left")] <- list(indent + 2L, "init")
+      rbind(out, rows)
+    } else {
+      rbind(out, print_row(indent + 2L, "init"), rows)
+    }
+  }
+  out
+}
+
+# The coefficients, where the constant of a parameter of a nonlinear curve (`natural` TRUE) is the parameter itself: its
+# standard error is that of the delta method, its interval that of the link brought back, and it has no test against 0
+# unless the link is the identity. So are the coefficients of the past levels of a gas(); with more than one lag they come
+# from all their estimates together, whose covariances `covariance_of()` gives, and the interval is estimate and error.
+natural_numbers <- function(m, coefficients, covariance_of = NULL) {
+  coefficients$natural <- FALSE
+  visit <- function(eq, path) {
+    for (tm in eq@terms) {
+      own <- paste0(path, ":", tm@label)
+      for (nm in names(tm@values$subformulas)) {
+        inner <- paste0(own, ":", nm)
+        at <- match(paste0(inner, ":(Intercept)"), coefficients$name)
+        past_level <- tm@kind == "gas" && startsWith(nm, "xi[") && tm@values$subformulas[[nm]]@link == "atanh link"
+        if ((tm@kind == "nl" || past_level) && !is.na(at)) {
+          back <- if (past_level) tanh else function(x) link_inverse(tm@values$links[[nm]], x)
+          eta <- coefficients$estimate[at]
+          step <- 1e-5 * max(1, abs(eta))
+          coefficients$natural[at] <<- TRUE
+          coefficients$estimate[at] <<- back(eta)
+          coefficients$se[at] <<- coefficients$se[at] * abs(back(eta + step) - back(eta - step)) / (2 * step)
+          # print() of a fit has the estimates only
+          if (!is.null(coefficients$lower)) {
+            ends <- back(c(coefficients$lower[at], coefficients$upper[at]))
+            coefficients$lower[at] <<- min(ends)
+            coefficients$upper[at] <<- max(ends)
+            if (past_level || tm@values$links[[nm]]@name != "identity") coefficients[at, c("wald", "p")] <<- NA_real_
+          }
+        }
+        visit(tm@values$subformulas[[nm]], inner)
+      }
+      lags <- if (tm@kind == "gas" && tm@values$subformulas[["xi[1]"]]@link == partial_scale) paste0("xi[", seq_len(tm@values$q), "]")
+      at <- match(paste0(own, ":", lags, ":(Intercept)", recycle0 = TRUE), coefficients$name)
+      # each coefficient depends on all of them: with a variable in one equation there is no single number for the others
+      constant <- vapply(tm@values$subformulas[lags], function(e) identical(e@columns, "(Intercept)") && length(e@terms) == 0L, TRUE)
+      if (length(at) > 0L && !anyNA(at) && all(constant)) {
+        a <- coefficients$estimate[at]
+        coefficients$natural[at] <<- TRUE
+        coefficients$estimate[at] <<- stationary_coefficients(a)
+        if (!is.null(coefficients$lower)) {
+          se <- rep(NA_real_, length(at))
+          if (!is.null(covariance_of) && all(is.finite(coefficients$se[at]))) {
+            by <- vapply(seq_along(a), function(j) {
+              step <- replace(numeric(length(a)), j, 1e-5)
+              (stationary_coefficients(a + step) - stationary_coefficients(a - step)) / 2e-5
+            }, a)
+            se <- sqrt(diag(by %*% covariance_of(coefficients$name[at]) %*% t(by)))
+          }
+          z <- (coefficients$upper[at] - a) / coefficients$se[at]
+          coefficients$se[at] <<- se
+          coefficients$lower[at] <<- coefficients$estimate[at] - z * se
+          coefficients$upper[at] <<- coefficients$estimate[at] + z * se
+          coefficients[at, c("wald", "p")] <<- NA_real_
+        }
+      }
+    }
+  }
+  for (p in names(m@equations)) visit(m@equations[[p]], p)
+  coefficients
+}
+
+# Numbers of a column with the same decimals; the scientific notation is only for the numbers that need it.
+decimals <- function(x, digits) {
+  out <- trimws(format(x, digits = digits))
+  if (any(grepl("e", out, fixed = TRUE))) {
+    apart <- is.finite(x) & x != 0 & (abs(x) >= 1e5 | abs(x) < 1e-4)
+    out[apart] <- vapply(x[apart], format, "", digits = digits, scientific = TRUE)
+    out[!apart] <- trimws(format(x[!apart], digits = digits, scientific = FALSE))
   }
   out
 }
@@ -507,7 +744,7 @@ format_print_rows <- function(rows) {
   left <- paste0(strrep(" ", rows$indent), rows$left)
   numbers <- !is.na(rows$number) | rows$text %in% "a linear combination of the others"
   shown <- rep("", nrow(rows))
-  if (any(numbers)) shown[numbers] <- format(rows$number[numbers], digits = 4L)
+  if (any(numbers)) shown[numbers] <- format(decimals(rows$number[numbers], 4L), justify = "right")
   texts <- ifelse(is.na(rows$text), "", rows$text)
   said <- nzchar(shown) | nzchar(texts)
   width <- max(0L, nchar(left[said]))
@@ -517,57 +754,74 @@ format_print_rows <- function(rows) {
 }
 
 format_fit <- function(f) {
-  c(fit_head(f, convergence(f)), fit_blocks(f, fit_values(f), format_print_rows))
+  values <- fit_values(f)
+  values$hyper <- with_sd_and_cor(values$hyper, f)
+  values$natural <- natural_numbers(f@data$model, values$coefficients)
+  c(fit_head(f, convergence(f)), fit_blocks(f, values, format_print_rows))
 }
 
+# The first line of a block, with a title or without.
+ruled <- function(title) trimws(paste("---", gsub(" +", " ", title)))
+
 fit_head <- function(f, ended) {
-  said <- c(
-    paste0("converged: ", state_words[[ended@state]]),
+  # a hyperparameter at the end of its domain shows by its value; a coefficient does not
+  silent <- ended@state == "converged" || (ended@state == "boundary" && !any(coefficient_rows(f)$state == "boundary"))
+  c(
+    model_title(f@model, "Laplace fit of "), paste("observations:", f@data$rows), paste0("converged: ", state_words[[ended@state]]),
+    if (!silent && nzchar(ended@reason)) strwrap(ended@reason, width = 80L, indent = 2L, exdent = 2L),
     if (!is.null(f@options$outer_criterion)) paste0("outer criterion: ", f@options$outer_criterion@name, "()"),
     if (!is.null(f@options$sparse_criterion)) paste0("sparse criterion: ", f@options$sparse_criterion@name, "()")
   )
-  title <- gsub(" +", " ", paste(model_title(f@model, "Laplace fit of "), collapse = " "))
-  title <- wrap_line(paste0(title, ", ", counted(f@data$rows, "row")), 0L)
-  lines <- c(title, paste(said, collapse = "      "))
-  c(lines, if (ended@state != "converged" && nzchar(ended@reason)) strwrap(ended@reason, width = 80L, indent = 2L, exdent = 2L))
 }
 
-# A block of lines for each equation, for the copula and for each block of effects, each after an empty line.
+# A block of lines for each equation, for the copula and for each block of effects, with two empty lines between them.
 fit_blocks <- function(f, values, format_rows) {
   m <- f@data$model
   lines <- character(0)
+  # the first line of a block is its title
+  add <- function(block) lines <<- c(lines, "", if (length(lines) > 0L) "", ruled(block[1L]), block[-1L])
   add_table <- function(table, equations, prefix) {
     for (p in names(table)) {
-      lines <<- c(lines, "", if (!is.null(table[[p]]$held)) {
+      # every comparison between ordered categories has an equation of its own
+      if (p == "mu" && values$ordinal && length(comparisons_of(f@data)) == 0L) next
+      of_matrix <- Filter(function(g) paste0(prefix, p) %in% g$parameters, values$matrix)
+      if (length(of_matrix) > 0L) {
+        if (paste0(prefix, p) == of_matrix[[1L]]$parameters[1L]) for (block in of_matrix[[1L]]$blocks) add(block)
+        next
+      }
+      add(if (!is.null(table[[p]]$held)) {
         paste(p, held_text(table[[p]]))
       } else {
         format_rows(equation_print_rows(equations[[p]], paste0(prefix, p), values, 0L))
       })
+      for (zero in values$zeros[[p]]) add(c(zero, "  0 (fixed)"))
     }
   }
   add_table(m@parameters, m@equations, "")
   first <- which(startsWith(values$coefficients$name, "init["))
-  if (length(first) > 0L) {
+  of_init <- Filter(function(g) "init" %in% g$parameters, values$matrix)
+  if (length(of_init) > 0L) {
+    add(of_init[[1L]]$blocks[[1L]])
+  } else if (length(first) > 0L) {
     rows <- coefficient_print_rows(first, "init", values, 2L)
     rows$left <- sub(":.*", "", values$coefficients$name[first])
     title <- paste0("init, log ratio to starting in state ", m@distrib@values$states)
-    lines <- c(lines, "", format_rows(rbind(print_row(0L, title), rows)))
+    add(format_rows(rbind(print_row(0L, title), rows)))
   }
   if (S7::S7_inherits(m@distrib, copula_class)) {
-    lines <- c(lines, "", copula_lines(m, values$whole)[1L])
     add_table(m@copula_parameters, m@copula_equations, "copula:")
   }
   for (b in m@blocks) {
-    title <- paste0("block `", b$block, "`")
-    rows <- if (isTRUE(values$table)) {
-      rbind(print_row(0L, title), hyper_print_rows(b, b$block, values, 2L))
-    } else {
-      print_row(0L, title, text = paste(hyper_text(b, b$block, values), collapse = ", "))
-    }
+    # those of the random effects are beside their terms
+    written <- printed_hyper(b, b$block, values, names(b$subformulas))
+    rest <- setdiff(written, unlist(lapply(b$roots, function(r) names(sizes_of_term(b, written, r)))))
+    said <- if (isTRUE(values$table) && b$block %in% names(values$edf) &&
+                !any(values$fit@names$effects[[b$block]]$paths %in% names(values$edf))) paste("edf", format(values$edf[[b$block]], digits = 3L))
+    rows <- rbind(print_row(0L, paste0(block_title(b), if (has_singular_matrix(b, b$block, values)) ", singular correlation matrix"), text = said %||% NA_character_), hyper_print_rows(b, b$block, values, 2L, rest))
     for (nm in names(b$subformulas)) {
       rows <- rbind(rows, equation_print_rows(b$subformulas[[nm]], paste0(b$block, ":", nm), values, 2L))
     }
-    lines <- c(lines, "", format_rows(rows))
+    add(format_rows(rows))
   }
   lines
 }

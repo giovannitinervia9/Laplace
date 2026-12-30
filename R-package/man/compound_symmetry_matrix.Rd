@@ -19,7 +19,7 @@ It is passed to \code{correlation} of a vector distrib, a copula, or \code{\link
 In \eqn{d} dimensions, the entries of the correlation matrix \eqn{R} for \eqn{j, k \in \{1, \dots, d\}} are
 (Jennrich and Schluchter, 1986)
 \deqn{R_{jj} = 1, \quad R_{jk} = \rho \quad (j \ne k),}
-where, for \eqn{d \ge 2} and \eqn{a = -1 / (d - 1)}, \eqn{\rho \in (a, 1)} is the correlation parameter \code{correlation},
+where, for \eqn{d \ge 2} and \eqn{a = -1 / (d - 1)}, \eqn{\rho \in (a, 1)} is the correlation parameter \code{cor},
 mapped to \eqn{\theta \in (-\infty, \infty)} by \eqn{\theta = \log\bigl((\rho - a) / (1 - \rho)\bigr)} (so
 \eqn{\rho = a + (1 - a) / (1 + e^{-\theta})}).
 }

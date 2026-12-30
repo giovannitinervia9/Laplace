@@ -11,18 +11,23 @@
 #' - As `covariance`: \eqn{\Sigma_{jk} = \Sigma_{kj}}, any symmetric positive definite matrix.
 #' - As `precision`: \eqn{Q_{jk} = Q_{kj}}, any symmetric positive definite matrix.
 #'
-#' For `correlation` when \eqn{d = 2}, the single parameter is `correlation` with \code{\link{rhobit_link}}
-#' (\eqn{R_{21} = \tanh \theta}).
-#' For `correlation` when \eqn{d > 2}, the parameters `correlation[1]`, ..., `correlation[d(d - 1)/2]` are
-#' unconstrained canonical partial-correlation coordinates \eqn{u_{ab}} (\eqn{1 \le b < a \le d}), ordered row by row in
-#' the strict lower triangle (`k = (a - 1)(a - 2)/2 + b`) (Joe, 2006).
-#' With lower-triangular Cholesky factor \eqn{L_{ab} = \tanh(u_{ab}) \prod_{l < b} \operatorname{sech}(u_{al})} for
-#' \eqn{a > b} and \eqn{L_{aa} = \prod_{l < a} \operatorname{sech}(u_{al})}, the correlation matrix is
-#' \eqn{R = L L^\top}.
-#' For `covariance` and `precision`, the parameters `covariance[1]`, ..., `covariance[d(d + 1)/2]` and `precision[1]`,
-#' ..., `precision[d(d + 1)/2]` are the log-Cholesky coordinates of \eqn{L} in \eqn{\Sigma = L L^\top} or
-#' \eqn{Q = L L^\top} (\eqn{u_{jj} = \log L_{jj}} on the diagonal and \eqn{u_{jk} = L_{jk}} for \eqn{j > k}), ordered row
-#' by row in the lower triangle (`k = j(j - 1)/2 + l` for \eqn{1 \le l \le j \le d}) (Pinheiro and Bates, 1996).
+#' The parameters are `cor[a, b]` for each pair of columns `a` and `b`; `covariance[a]` for each column and
+#' `covariance[a, b]` for each pair; or `precision[a]` and `precision[a, b]`. `fitted()` and `predict()` give the entries of
+#' the matrix under these names. The coefficients of their equations are on scales without bounds, on which every value
+#' gives a positive definite matrix, and `summary()` writes the scale beside the name:
+#' - `cor[a, b], rhobit link`: the hyperbolic arctangent of the correlation. For columns after the first the title is
+#'   `cor[b, c | a], rhobit link`, and the number is that of the partial correlation of `b` and `c` given the columns
+#'   before `b` in the response (Joe, 2006). With \eqn{u_{jk}} the number of the columns \eqn{k < j}, the correlation matrix
+#'   is \eqn{R = L L^\top}, where \eqn{L_{jk} = \tanh(u_{jk}) \prod_{l < k} \operatorname{sech}(u_{jl})} and
+#'   \eqn{L_{jj} = \prod_{l < j} \operatorname{sech}(u_{jl})}.
+#' - `covariance[a], Cholesky scale`: \eqn{\log L_{jj}} for a column and \eqn{L_{jk}} for the pair of columns
+#'   \eqn{k < j}, where \eqn{L} is the lower triangular matrix with \eqn{\Sigma = L L^\top} (Pinheiro and Bates, 1996). The
+#'   number of `covariance[b | a]` is the logarithm of the standard deviation of `b` given the columns before it, and that
+#'   of `covariance[b, c | a]` is the covariance of `b` and `c` given the columns before `b`, divided by the standard
+#'   deviation of `b` given the same columns.
+#' - `precision[a], Cholesky scale`: the same numbers of the matrix \eqn{L} with \eqn{Q = L L^\top}. They have no
+#'   conditional meaning, and the title has no bar.
+#'
 #' As `precision`, `unstructured_matrix()` is allowed for a response, never for random effects or coefficients.
 #'
 #' @return An unstructured matrix structure for `correlation`, `covariance`, or `precision` of a vector distrib
@@ -53,7 +58,7 @@ unstructured_matrix <- function() {
 #' In \eqn{d} dimensions, the entries of the correlation matrix \eqn{R} for \eqn{j, k \in \{1, \dots, d\}} are
 #' (Jennrich and Schluchter, 1986)
 #' \deqn{R_{jk} = \rho^{|j - k|},}
-#' where \eqn{\rho \in (-1, 1)} is the correlation parameter `correlation`, mapped to the real line by
+#' where \eqn{\rho \in (-1, 1)} is the correlation parameter `cor`, mapped to the real line by
 #' \code{\link{rhobit_link}} (\eqn{\theta = \operatorname{atanh}\rho}).
 #'
 #' @return A first-order autoregressive correlation structure for a vector distrib, a copula, or
@@ -81,7 +86,7 @@ ar1_matrix <- function() {
 #' In \eqn{d} dimensions, the entries of the correlation matrix \eqn{R} for \eqn{j, k \in \{1, \dots, d\}} are
 #' (Jennrich and Schluchter, 1986)
 #' \deqn{R_{jj} = 1, \quad R_{jk} = \rho \quad (j \ne k),}
-#' where, for \eqn{d \ge 2} and \eqn{a = -1 / (d - 1)}, \eqn{\rho \in (a, 1)} is the correlation parameter `correlation`,
+#' where, for \eqn{d \ge 2} and \eqn{a = -1 / (d - 1)}, \eqn{\rho \in (a, 1)} is the correlation parameter `cor`,
 #' mapped to \eqn{\theta \in (-\infty, \infty)} by \eqn{\theta = \log\bigl((\rho - a) / (1 - \rho)\bigr)} (so
 #' \eqn{\rho = a + (1 - a) / (1 + e^{-\theta})}).
 #'
@@ -109,8 +114,10 @@ compound_symmetry_matrix <- function() {
 #' In \eqn{d} dimensions, the entries of the correlation matrix \eqn{R} for \eqn{j, k \in \{1, \dots, d\}} are
 #' \deqn{R_{jj} = 1, \quad R_{jk} = \rho_{|j - k|} \quad (j \ne k),}
 #' where \eqn{\rho_m} is the correlation at distance \eqn{m \in \{1, \dots, d - 1\}}.
-#' When \eqn{d = 2}, the parameter is `correlation` with \code{\link{rhobit_link}} (\eqn{\rho_1 = \tanh \theta}).
-#' When \eqn{d > 2}, the parameters are `correlation[1]`, ..., `correlation[d - 1]`, with
+#' When \eqn{d = 2}, the parameter is `cor[a, b]`, for the columns `a` and `b`, with \code{\link{rhobit_link}}
+#' (\eqn{\rho_1 = \tanh \theta}).
+#' When \eqn{d > 2}, the parameters are `cor[lag 1]`, ..., `cor[lag d - 1]`, written `cor[lag1]` or `cor[1]` in a formula.
+#' `fitted()` and `predict()` give \eqn{\rho_k} under the name `cor[lag k]`. The coefficients of its equation are those of
 #' \eqn{\theta_k = \operatorname{atanh}(\varphi_k)}, where \eqn{\varphi_k \in (-1, 1)} is the lag-\eqn{k} partial
 #' autocorrelation (the correlation between \eqn{Y_j} and \eqn{Y_{j + k}} conditional on
 #' \eqn{Y_{j + 1}, \dots, Y_{j + k - 1}} in a stationary Gaussian sequence with correlation matrix \eqn{R}).
@@ -142,7 +149,7 @@ toeplitz_matrix <- function() {
 #' a vector distrib such as \code{\link{mvgaussian2_distrib}} for a response.
 #'
 #' In \eqn{d} dimensions, the entries depend on the argument that receives the structure:
-#' - As `covariance` with scales \eqn{\sigma_1, \dots, \sigma_d > 0} (`sd[<name>]`):
+#' - As `covariance` with scales \eqn{\sigma_1, \dots, \sigma_d > 0} (`sd[<name>]`; `scale[<name>]` when the distrib is not Gaussian):
 #'   \deqn{\Sigma_{jj} = \sigma_j^2, \quad \Sigma_{jk} = 0 \quad (j \ne k).}
 #' - As `precision` with precisions \eqn{\tau_1, \dots, \tau_d > 0} (`precision[<name>]`, mapped by
 #'   \code{\link{log_link}}):
@@ -168,7 +175,7 @@ diagonal_matrix <- function() {
 #' Builds a scaled identity covariance structure, which gives every dimension the same scale and zero correlation.
 #' It is passed to `covariance` of a vector distrib such as \code{\link{mvgaussian1_distrib}}.
 #'
-#' In \eqn{d} dimensions with common scale \eqn{\sigma > 0} (`sd`), the entries of the covariance (or scale) matrix
+#' In \eqn{d} dimensions with common scale \eqn{\sigma > 0} (`sd`, or `scale` when the distrib is not Gaussian), the entries of the covariance (or scale) matrix
 #' \eqn{\Sigma} for \eqn{j, k \in \{1, \dots, d\}} are
 #' \deqn{\Sigma_{jj} = \sigma^2, \quad \Sigma_{jk} = 0 \quad (j \ne k).}
 #'
@@ -189,7 +196,7 @@ scaled_identity_matrix <- function() {
 #' Builds a covariance structure that combines one shared scale for all dimensions with a correlation matrix.
 #' It is passed to `covariance` of a vector distrib such as \code{\link{mvgaussian1_distrib}}.
 #'
-#' In \eqn{d} dimensions with common scale \eqn{\sigma > 0} (`sd`) and correlation matrix \eqn{R} given by
+#' In \eqn{d} dimensions with common scale \eqn{\sigma > 0} (`sd`, or `scale` when the distrib is not Gaussian) and correlation matrix \eqn{R} given by
 #' `correlation`, the entries of the covariance (or scale) matrix \eqn{\Sigma} for \eqn{j, k \in \{1, \dots, d\}} are
 #' \deqn{\Sigma_{jk} = \sigma^2 R_{jk}.}
 #'
@@ -304,19 +311,27 @@ known_matrix <- function(matrix) {
 
 #' Factor covariance structure
 #'
-#' Builds a factor covariance structure made of loadings on common factors plus a diagonal matrix of unique variances.
+#' Builds a factor covariance structure made of loadings on common factors plus a diagonal matrix of residual variances.
 #' It is passed to `covariance` of a vector distrib such as \code{\link{mvgaussian1_distrib}} for a response, and is
 #' refused in random effects and penalties.
 #'
 #' For \eqn{d} responses and \eqn{q \le d} common factors (`factors`), let \eqn{\Lambda} be the \eqn{d \times q}
-#' loading matrix (`loading[<response>, <factor>]`) with \eqn{\Lambda_{im} = 0} for \eqn{m > i} and
+#' loading matrix (`loading[<response>, factor <m>]`) with \eqn{\Lambda_{im} = 0} for \eqn{m > i} and
 #' \eqn{\Lambda_{ii} > 0} (mapped by \code{\link{log_link}}, while entries with \eqn{m < i} use
-#' \code{\link{identity_link}}), and let \eqn{\psi_1, \dots, \psi_d > 0} be the unique standard deviations
-#' (`unique_sd[<response>]`, mapped by \code{\link{log_link}}).
+#' \code{\link{identity_link}}), and let \eqn{\psi_1, \dots, \psi_d > 0} be the standard deviations of what the factors do
+#' not explain (`residual_sd[<response>]`, or `residual_scale[<response>]` when the distrib is not Gaussian, mapped by \code{\link{log_link}}), also called unique standard deviations.
+#' The loadings held at 0 make the factors unique, since a rotation of the factors gives the same \eqn{\Sigma}: the first
+#' response reads the first factor only, the second response the first two. `summary()` writes `0 (fixed)` beside them.
+#' With one factor the loadings are `loading[<response>]`. With more, a formula has `loading[<response>, factor1]` for
+#' `loading[<response>, factor 1]`.
 #' The entries of the covariance (or scale) matrix \eqn{\Sigma} for \eqn{i, j \in \{1, \dots, d\}} are (Jennrich and
 #' Schluchter, 1986)
 #' \deqn{\Sigma_{ij} = \sum_{m = 1}^{\min(i, j, q)} \Lambda_{im} \Lambda_{jm} + \delta_{ij} \psi_i^2,}
 #' where \eqn{\delta_{ij} = 1} when \eqn{i = j} and \eqn{\delta_{ij} = 0} when \eqn{i \ne j}.
+#' This is the covariance matrix of \eqn{y_i = \mu_i + \sum_m \Lambda_{im} f_m + \varepsilon_i}, where the factors
+#' \eqn{f_m} are not observed, have variance 1 and are uncorrelated, and \eqn{\varepsilon_i} has standard deviation
+#' \eqn{\psi_i}: a loading is the change of the response for a change of one standard deviation of the factor, and
+#' \eqn{\sum_m \Lambda_{im}^2 / \Sigma_{ii}} is the share of the variance of the response that the factors explain.
 #' Variance-covariance identifiability requires Ledermann's bound \eqn{(d - q)^2 \ge d + q} (Ledermann, 1937); at
 #' \eqn{q = d}, \eqn{\psi_1, \dots, \psi_d} cannot be separated from \eqn{\Lambda}.
 #'
@@ -362,14 +377,17 @@ factor_matrix <- function(factors) {
 #' When `zeros_in_inverse` is `FALSE`, \eqn{R = C} satisfies
 #' \deqn{R_{jk} = 0 \quad \text{for } j \ne k \text{ and } (j, k) \notin E,}
 #' so two responses outside `edges` are uncorrelated (Chaudhuri, Drton and Richardson, 2007), and the parameters are
-#' `correlation[k]`.
+#' `cor[a, b]`, one for each pair in `edges`. `fitted()` and `predict()` give the correlations under these names, and
+#' `summary()` writes `Cholesky scale` beside the name of an equation, whose coefficients are those of
+#' \eqn{\theta_{(ij)}}. This number has the sign of the partial correlation of the pair given the columns before both, and
+#' is zero with it.
 #' When `zeros_in_inverse` is `TRUE`, let
 #' \eqn{D = \operatorname{diag}\bigl(\sqrt{(C^{-1})_{11}}, \dots, \sqrt{(C^{-1})_{dd}}\bigr)}; then
 #' \eqn{R = D^{-1} C^{-1} D^{-1}} has unit diagonal, and \eqn{R^{-1} = D C D} satisfies
 #' \deqn{(R^{-1})_{jk} = 0 \quad \text{for } j \ne k \text{ and } (j, k) \notin E,}
 #' so two responses outside `edges` have zero partial correlation given the other responses (which equals conditional
 #' independence only for a multivariate Gaussian law, or for the normal scores of a Gaussian copula) (Dempster, 1972),
-#' and the parameters are `precision_correlation[k]`.
+#' and the parameters are `precision_correlation[a, b]`.
 #'
 #' @param edges List of character vectors of length `2`, each naming a distinct pair of responses, such as `list(c("a",
 #'   "b"), c("b", "c"))`. It has no default. Self-loops, duplicate pairs, and names not in the response of
@@ -436,49 +454,123 @@ check_structure <- function(x, argument, where) {
   x
 }
 
+# The parameters of a correlation matrix: `cor[a, b]` when there are two columns, `cor` when one number is for all the
+# pairs, one `cor[a, b]` for each pair of an unstructured matrix or for each pair joined by a graph, and `cor[lag 1]`,
+# `cor[lag 2]`, ... for the distances of a Toeplitz matrix. The links say what a partial correlation is given.
 correlation_parameters <- function(struct, columns) {
   nm <- struct@name
   d <- length(columns)
+  one <- if (d == 2L) indexed_name("cor", columns) else "cor"
   if (nm == "graph_matrix") {
-    base <- if (struct@values$zeros_in_inverse) "precision_correlation" else "correlation"
-    numbered_coordinates(base, length(struct@values$edges))
+    base <- if (struct@values$zeros_in_inverse) "precision_correlation" else "cor"
+    use <- joined_pairs(struct, columns)
+    # the ratio of two numbers of the Cholesky factor, with the sign of the partial correlation
+    texts <- sub("rhobit link", "Cholesky scale", pair_texts(columns)[use], fixed = TRUE)
+    stats::setNames(texts, sub("^cor", base, pair_names(columns)[use]))
   } else if (nm == "unstructured_matrix") {
-    if (d <= 2L) {
-      c(correlation = "rhobit link")
-    } else {
-      stats::setNames(pair_texts(columns), paste0("correlation[", seq_len(choose(d, 2)), "]"))
-    }
+    if (d == 1L) c(cor = "rhobit link") else stats::setNames(pair_texts(columns), pair_names(columns))
   } else if (nm == "ar1_matrix") {
-    c(correlation = "rhobit link")
+    stats::setNames("rhobit link", one)
   } else if (nm == "compound_symmetry_matrix") {
-    c(correlation = "link bounded between -1/(columns - 1) and 1")
+    stats::setNames(if (d > 1L) paste0("logit link on (", format(-1 / (d - 1), digits = 4L), ", 1)") else "logit link", one)
   } else {
     if (d <= 2L) {
-      c(correlation = "rhobit link")
+      stats::setNames("rhobit link", one)
     } else {
-      m <- d - 1L
-      stats::setNames(rep("rhobit link of a partial autocorrelation", m), paste0("correlation[", seq_len(m), "]"))
+      lags <- paste("lag", seq_len(d - 1L))
+      given <- vapply(seq_along(lags), function(k) paste(lags[seq_len(k - 1L)], collapse = ", "), "")
+      stats::setNames(paste0("rhobit link", ifelse(nzchar(given), paste0(" given ", given), "")), paste0("cor[", lags, "]"))
     }
   }
 }
 
-# What each number of an unstructured correlation is, in their order: the correlation of a pair of columns, and from the
-# third column on the partial correlation given the columns before the pair.
+# The pairs of columns by the rows of the lower triangle, the order of the library.
+column_pairs <- function(columns) {
+  unlist(lapply(seq_along(columns)[-1L], function(j) lapply(seq_len(j - 1L), function(i) c(i, j))), recursive = FALSE)
+}
+
+# Which of the pairs of columns a graph joins.
+joined_pairs <- function(struct, columns) {
+  joined <- vapply(struct@values$edges, function(e) paste(sort(match(e, columns)), collapse = " "), "")
+  which(vapply(column_pairs(columns), paste, "", collapse = " ") %in% joined)
+}
+
+pair_names <- function(columns) vapply(column_pairs(columns), function(p) indexed_name("cor", columns[p]), "")
+
+# An unstructured correlation is estimated through the rhobit of the correlation of each pair given the columns before it.
 pair_texts <- function(columns) {
-  texts <- character(0)
-  for (j in seq_along(columns)[-1L]) {
-    for (i in seq_len(j - 1L)) {
-      given <- if (i > 1L) paste0(" given ", paste(columns[seq_len(i - 1L)], collapse = ", "))
-      texts <- c(texts, paste0("rhobit link, between ", columns[i], " and ", columns[j], given))
-    }
-  }
-  texts
+  vapply(column_pairs(columns), function(p) {
+    paste0("rhobit link", if (p[1L] > 1L) paste0(" given ", paste(columns[seq_len(p[1L] - 1L)], collapse = ", ")))
+  }, "")
 }
 
-is_pair_text <- function(text) startsWith(text, "rhobit link, between ")
+# The free numbers of the library, by the rows of the lower triangle, from the correlations in the same order; NULL when
+# the matrix of these is not positive definite.
+free_correlations <- function(r) {
+  d <- (1 + sqrt(1 + 8 * length(r))) / 2
+  m <- diag(d)
+  m[upper.tri(m)] <- r
+  u <- tryCatch(chol(m), error = function(e) NULL)
+  if (is.null(u)) return(NULL)
+  left <- sqrt(1 - apply(u^2, 2L, cumsum) + u^2)  # what the rows above leave
+  atanh((u / left)[upper.tri(u)])
+}
 
-numbered_coordinates <- function(base, n) {
-  stats::setNames(rep("free coordinate", n), paste0(rep(base, n), "[", seq_len(n), "]", recycle0 = TRUE))
+# The same for a Toeplitz matrix, from the correlation at each distance: the partial ones given the columns in between.
+free_lag_correlations <- function(r) {
+  m <- stats::toeplitz(c(1, r))
+  if (is.null(tryCatch(chol(m), error = function(e) NULL))) return(NULL)
+  vapply(seq_along(r), function(k) atanh(-stats::cov2cor(solve(m[seq_len(k + 1L), seq_len(k + 1L)]))[1L, k + 1L]), 0)
+}
+
+# The numbers of the Cholesky factor of a free covariance or precision matrix, by its rows, which is the order of the
+# library: each has the name of the entry of the matrix in its place. In a covariance it is a conditional quantity given
+# the columns before; in a precision it is not.
+cholesky_parameters <- function(base, columns) {
+  at <- unlist(lapply(seq_along(columns), function(j) lapply(seq_len(j), function(i) unique(c(i, j)))), recursive = FALSE)
+  given <- vapply(at, function(p) paste(columns[seq_len(p[1L] - 1L)], collapse = ", "), "")
+  text <- paste0("Cholesky scale", ifelse(base == "covariance" & nzchar(given), paste0(" given ", given), ""))
+  stats::setNames(text, vapply(at, function(p) indexed_name(base, columns[p]), ""))
+}
+
+# The entries of L L' and their standard errors, from the numbers `theta` of L by rows, the diagonal as logarithms: each
+# is a vector over the rows of the data. `covariance(p, q)` is that of two of the numbers; without it there are no errors.
+cholesky_entries <- function(theta, covariance = NULL) {
+  d <- (sqrt(1 + 8 * length(theta)) - 1) / 2
+  at <- cbind(rep(seq_len(d), seq_len(d)), sequence(seq_len(d)))
+  place <- matrix(0L, d, d)
+  place[at] <- seq_along(theta)
+  l <- lapply(seq_along(theta), function(k) if (at[k, 1L] == at[k, 2L]) exp(theta[[k]]) else theta[[k]])
+  lapply(seq_along(theta), function(k) {
+    i <- at[k, 1L]
+    j <- at[k, 2L]
+    value <- Reduce(`+`, lapply(seq_len(j), function(b) l[[place[i, b]]] * l[[place[j, b]]]))
+    if (is.null(covariance)) return(list(value = value))
+    slope <- list()
+    for (b in seq_len(j)) {
+      for (one in list(c(i, j), c(j, i))) {
+        p <- place[one[1L], b]
+        own <- l[[place[one[2L], b]]] * if (one[1L] == b) l[[p]] else 1
+        slope[[as.character(p)]] <- own + (slope[[as.character(p)]] %||% 0)
+      }
+    }
+    variance <- 0
+    for (p in names(slope)) {
+      for (q in names(slope)) variance <- variance + slope[[p]] * slope[[q]] * covariance(as.integer(p), as.integer(q))
+    }
+    list(value = value, se = sqrt(variance))
+  })
+}
+
+# The numbers `theta` from the entries, NULL when the matrix is not positive definite.
+cholesky_numbers <- function(entries) {
+  d <- (sqrt(1 + 8 * length(entries)) - 1) / 2
+  m <- matrix(0, d, d)
+  m[upper.tri(m, diag = TRUE)] <- entries
+  u <- tryCatch(chol(m), error = function(e) NULL)
+  if (is.null(u)) return(NULL)
+  diag(u) <- log(diag(u))
+  u[upper.tri(u, diag = TRUE)]
 }
 
 has_numbered_coordinates <- function(distrib, base) {
@@ -496,40 +588,42 @@ matrix_parameters <- function(distrib, columns) {
   if (mat_kind == "precision") {
     return(switch(
       struct@name,
-      unstructured_matrix = numbered_coordinates("precision", choose(d + 1, 2)),
-      diagonal_matrix = stats::setNames(rep("log link", d), paste0("precision[", columns, "]")),
+      unstructured_matrix = cholesky_parameters("precision", columns),
+      # the library estimates the logarithm of the square root of each precision
+      diagonal_matrix = stats::setNames(rep("log link of the square root", d), paste0("precision[", columns, "]")),
       c(precision = "log link")
     ))
   }
   # one scale for all takes one link; the lists of links have been refused
-  sd_text <- if (is.list(distrib@links$sd)) "" else link_text(distrib@links$sd)
-  sds <- vapply(columns, function(col) link_text(link_of_response(distrib@links$sd, col, log_link())), character(1))
-  names(sds) <- paste0("sd[", columns, "]")
+  size <- scale_name(distrib@links)
+  common <- stats::setNames(if (is.list(distrib@links[[size]])) "" else link_text(distrib@links[[size]]), size)
+  sds <- vapply(columns, function(col) link_text(link_of_response(distrib@links[[size]], col, log_link())), character(1))
+  names(sds) <- paste0(size, "[", columns, "]")
   if (mat_kind == "correlation") {
     c(sds, correlation_parameters(struct, columns))
   } else {
     nm <- struct@name
     if (nm == "unstructured_matrix") {
-      numbered_coordinates("covariance", choose(d + 1, 2))
+      cholesky_parameters("covariance", columns)
     } else if (nm == "diagonal_matrix") {
       sds
     } else if (nm == "factor_matrix") {
-      factor_parameters(struct@values$factors, columns)
+      factor_parameters(struct@values$factors, columns, size)
     } else if (nm == "common_scale_matrix") {
-      c(c(sd = sd_text), correlation_parameters(struct@values$correlation, columns))
+      c(common, correlation_parameters(struct@values$correlation, columns))
     } else {
-      c(sd = sd_text)
+      common
     }
   }
 }
 
 # The loadings above the diagonal are zero and those on it positive, which makes the factors unique.
-factor_parameters <- function(factors, columns) {
+factor_parameters <- function(factors, columns, size) {
   loadings <- unlist(lapply(seq_along(columns), function(i) {
     j <- seq_len(min(i, factors))
-    stats::setNames(ifelse(j == i, "log link", "identity link"), paste0("loading[", columns[i], ", ", j, "]"))
+    stats::setNames(ifelse(j == i, "log link", "identity link"), paste0("loading[", columns[i], if (factors > 1L) paste0(", factor ", j), "]"))
   }))
-  c(loadings, stats::setNames(rep("log link", length(columns)), paste0("unique_sd[", columns, "]")))
+  c(loadings, stats::setNames(rep("log link", length(columns)), paste0("residual_", size, "[", columns, "]")))
 }
 
 # What a matrix says of the responses by name or by number.

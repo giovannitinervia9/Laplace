@@ -19,7 +19,7 @@ It is passed to \code{correlation} of a vector distrib, a copula, or \code{\link
 In \eqn{d} dimensions, the entries of the correlation matrix \eqn{R} for \eqn{j, k \in \{1, \dots, d\}} are
 (Jennrich and Schluchter, 1986)
 \deqn{R_{jk} = \rho^{|j - k|},}
-where \eqn{\rho \in (-1, 1)} is the correlation parameter \code{correlation}, mapped to the real line by
+where \eqn{\rho \in (-1, 1)} is the correlation parameter \code{cor}, mapped to the real line by
 \code{\link{rhobit_link}} (\eqn{\theta = \operatorname{atanh}\rho}).
 }
 \examples{

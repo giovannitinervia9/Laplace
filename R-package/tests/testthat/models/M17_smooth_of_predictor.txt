@@ -5,7 +5,8 @@ laplace_model(response = y,
                 sigma ~ 1 + s(predictor_of(parameter = mu),
                               smoother = bspline_smooth(k = 8, lower = 0, upper = 10))))
 #----
-Laplace model of `y`, gaussian1 distrib
+Laplace model of `y`
+gaussian1 distrib
 
 mu ~ 1 + dose, identity link
 

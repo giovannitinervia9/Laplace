@@ -10,6 +10,19 @@
 #' For an unpenalized coefficient, the confidence interval is \eqn{\hat{\theta} \pm z_{(1 + \mathrm{level})/2}\,
 #' \mathrm{se}(\hat{\theta})} on the equation scale, where \eqn{z_q = \Phi^{-1}(q)}; penalized coefficients have `NA`
 #' for `lower` and `upper`.
+#' The position of a \code{\link{jump}} has no standard error: when it is the only break-point of the model and is common to
+#' all rows, its interval is the likelihood ratio interval of \code{\link{confint.laplace_fit}}, from the lowest end to the
+#' highest when the accepted positions form more than one interval (printed as `in 2 pieces`).
+#' With more break-points, or with a \code{\link{jseg}}, `lower` and `upper` are `NA`, and \code{\link{confint.laplace_fit}}
+#' gives the intervals.
+#' A parameter of a nonlinear curve (\code{\link{nl}}) without explanatory variables or random effects is printed on its
+#' natural scale: \eqn{\hat{\theta} = g^{-1}(\hat{\eta})}, where \eqn{g} is its link and \eqn{\hat{\eta}} the estimate that
+#' \code{\link{coef.laplace_fit}} gives, with standard error \eqn{|(g^{-1})'(\hat{\eta})|\, \mathrm{se}(\hat{\eta})}, the
+#' interval of \eqn{\eta} transformed by \eqn{g^{-1}}, and no test when \eqn{g} is not the identity.
+#' So is a coefficient `xi[j]` of the past levels of a \code{\link{gas}}: with one lag \eqn{g} is the hyperbolic arctangent;
+#' with more lags the coefficients are functions of all the partial autocorrelations, and the interval is
+#' \eqn{\hat{\xi}_j \pm z_{(1 + \mathrm{level})/2}\, \mathrm{se}(\hat{\xi}_j)}.
+#' The slot `@coefficients` has these numbers on the scale of the link.
 #' For a hyperparameter, the same Wald interval is formed on the logarithm scale (transformed back by \eqn{\exp}) for
 #' positive parameters, on the hyperbolic arctangent scale (transformed back by \eqn{\tanh}) for correlations, or by
 #' \code{\link{confint.laplace_fit}} for other hyperparameters.
@@ -26,13 +39,23 @@
 #' hyperparameters and of the coefficients estimated together with them, and \eqn{J} is the derivative of the other
 #' coefficients with respect to them.
 #' Break-point models omit `edf`.
-#' For a stationary \code{\link{hidden_markov_distrib}} model, printed output also shows the transition probability matrix.
-#' For a vector response whose correlations are the same at every row, printed output also shows the correlation of each
-#' pair of responses, with its standard error and interval; so it does for the random effects of a term or of a block with
-#' three columns or more.
-#' A correlation matrix of three columns or more is estimated through numbers such as `correlation[1]`: beside each one is
-#' the pair of columns that it joins. From the third column on it is the partial correlation of the pair, given the columns
-#' named after `given`.
+#' Of a penalized term, printed output shows the coefficients that a sparse penalty does not set to 0, at most 20, and how
+#' many it sets to 0; \code{\link{coef.laplace_fit}} has them all.
+#' Constant transitions and estimated initial states of a \code{\link{hidden_markov_distrib}}, and constant weights of a
+#' \code{\link{mixture_distrib}}, are printed as probabilities \eqn{\hat{p}}, with the standard error of the delta method and
+#' the Wald interval of \eqn{\operatorname{logit}(p)} transformed back; `transition[j, k]` is the probability of going from
+#' state \eqn{j} to state \eqn{k}. The slot `@coefficients` has the log ratios that are estimated, and so has the printed
+#' output when they have explanatory variables or random effects.
+#' For an \code{\link{ordinal_distrib}}, `k = Low` in printed output is the coefficient of the comparison `mu[k]` whose `k` is the
+#' category `Low`; the slot `@coefficients` and \code{\link{coef.laplace_fit}} call it `mu[1]`.
+#'
+#' For a vector response whose matrix is the same at every row, printed output shows the standard deviation of each response
+#' (`scale` when the distrib is not Gaussian) and the correlation of each pair, with standard errors and intervals, whatever
+#' the structure; so it does for the random effects of a term or of a block, where the standard deviations are below their
+#' terms and the block has the correlations. For a free covariance matrix the slots
+#' `@coefficients` and `@hyperparameters` keep the parameters of the model, `covariance[a]` and `covariance[a, b]`.
+#' The degrees of freedom `nu` and the shape `beta` of a vector response are printed on their natural scale when they are the
+#' same at every row, with the standard error of the delta method and the interval of the link transformed back.
 #'
 #' @section Usage:
 #' ```r
@@ -83,7 +106,13 @@ S7::method(summary, fit_class) <- function(object, ..., level = 0.95, covariance
   values <- fit_values(object, if (covariance@name == "conditional_covariance") "conditional")
   values$table <- TRUE
   values$edf <- effective_degrees(object)
+  if (ended@state != "not_converged") values$matrix <- c(matrix_tables(object, level, covariance), probability_tables(object, level, covariance))
+  values$zeros <- zero_loadings(object@data$model)
   values$coefficients <- with_tests(values$coefficients, object, level)
+  if (ended@state != "not_converged") values$coefficients <- with_jump_interval(values$coefficients, object, level)
+  values$natural <- natural_numbers(object@data$model, values$coefficients, function(names) {
+    as.matrix(vcov(object, covariance = covariance))[names, names]
+  })
   values$hyper <- with_intervals(values$hyper, level)
   # a number that the library estimates on another scale, such as the degrees of freedom of a Student t
   if (ended@state != "not_converged" && any(is.finite(values$hyper$se) & is.na(values$hyper$lower))) {
@@ -92,70 +121,221 @@ S7::method(summary, fit_class) <- function(object, ..., level = 0.95, covariance
     values$hyper[at, c("lower", "upper")] <- ends[c("lower", "upper")]
   }
   columns <- c("name", "estimate", "se", "wald", "p", "lower", "upper", "state")
+  hyper <- values$hyper[columns]
+  values$hyper <- with_sd_and_cor(values$hyper, object, level)
   written <- values$coefficients[!is_smooth_or_effect(values$coefficients, object), columns]
   rownames(written) <- NULL
-  likelihood <- if (ended@state != "not_converged") logLik(object)
   summary_class(
-    coefficients = written, hyperparameters = values$hyper[columns], level = level,
+    coefficients = written, hyperparameters = hyper, level = level,
     lines = c(
       fit_head(object, ended), fit_blocks(object, values, function(rows) format_table_rows(rows, values)),
-      transition_lines(object), if (ended@state != "not_converged") {
-        c(effect_correlation_lines(object, level), correlation_lines(object, level, covariance))
-      }, "",
-      if (!is.null(likelihood)) utils::capture.output(print(likelihood)),
-      paste("fitted in", seconds_text(ended@seconds))
+      "", "", ruled(""),
+      if (ended@state != "not_converged") likelihood_lines(object),
+      paste("elapsed time:", seconds_text(ended@seconds))
     )
   )
 }
 
-# The matrix of a chain of hidden states, when it is the same at every row.
-transition_lines <- function(f) {
-  if (f@data$model@distrib@name != "hidden_markov" || has_varying_transitions(f)) return(NULL)
-  p <- transition_probabilities(f)
-  names(dimnames(p)) <- NULL
-  c("", "transition probabilities (row: state now, column: next state)",
-    paste0("  ", utils::capture.output(print(p, digits = 4))))
+# The log-likelihood, marginal and conditional when the model has both.
+likelihood_lines <- function(f) {
+  each <- lapply(c(TRUE, FALSE), likelihood_row, f = f, corrected = FALSE, where = "`summary()`")
+  said <- vapply(each, function(r) paste0(format(r$log_likelihood, digits = 7L), " (df = ", format(r$df, digits = 4L), ")"), "")
+  if (each[[1L]]$only_one) return(paste("log-likelihood:", said[1L]))
+  use <- !vapply(each, function(r) is.na(r$log_likelihood), TRUE)
+  c("log-likelihood", paste0("  ", format(paste0(vapply(each, function(r) r$likelihood, ""), ":")), " ", said)[use])
 }
 
-# The correlations of the responses two by two, when they are the same at every row.
-correlation_lines <- function(f, level, covariance) {
-  if (length(response_columns(f@data$model@response)) < 2L) return(NULL)
-  what <- correlation_values()
-  every <- tryCatch(fitted(f, what = what), laplace_error = function(e) NULL)
-  if (is.null(every) || ncol(every) == 0L || any(vapply(every, function(x) anyNA(x) || diff(range(x)) > 1e-12, TRUE))) {
+# The probabilities of the hidden states of a chain or of the components of a mixture, in place of the blocks of their log
+# ratios, when they are the same at every row and none is held. The interval is that of the logit.
+probability_tables <- function(f, level, covariance) {
+  m <- f@data$model
+  if (!(m@distrib@name %in% c("mixture", "hidden_markov"))) return(NULL)
+  t <- ask_fit(f, "constant_parameters", covariance = if (covariance@name == "conditional_covariance") "conditional")$constant_parameters
+  table_of <- function(kind, in_library, title, name) {
+    use <- names(m@parameters)[without_index(names(m@parameters)) == kind]
+    at <- startsWith(t$parameter, paste0(in_library, "["))
+    if (!any(at) || any(vapply(m@parameters[use], function(p) !is.null(p$held), TRUE))) return(NULL)
+    p <- t$estimate[at]
+    se <- t$standard_error[at]
+    half <- stats::qnorm((1 + level) / 2) * se / (p * (1 - p))
+    cells <- list(estimate = p, se = se, lower = stats::plogis(stats::qlogis(p) - half), upper = stats::plogis(stats::qlogis(p) + half))
+    list(parameters = if (length(use) > 0L) use else kind, blocks = list(pair_table(title, sub(in_library, name, t$parameter[at], fixed = TRUE), cells)))
+  }
+  if (m@distrib@name == "mixture") return(list(table_of("weight", "component_weight", "weights of the components", "weight")))
+  list(
+    if (!has_varying_transitions(f)) table_of("transition", "transition", "transition probabilities", "transition"),
+    if (m@distrib@values$init@name == "estimated_init") table_of("init", "initial_state", "initial probabilities", "init")
+  )
+}
+
+# The tables of the matrix of the responses: one element for each kind of its numbers (`sd`, `cor`, ...), with `blocks` in
+# place of the equations of its `parameters`. A kind with a number that depends on explanatory variables has no table.
+matrix_tables <- function(f, level, covariance) {
+  m <- f@data$model
+  d <- m@distrib
+  if (S7::S7_inherits(d, copula_class)) {
+    prefix <- "copula:"
+    table <- m@copula_parameters
+    equations <- m@copula_equations
+    struct <- d@values$correlation
+  } else if (is_vector_distrib(d)) {
+    prefix <- ""
+    table <- m@parameters
+    equations <- m@equations
+    struct <- d@matrix[[1L]]
+  } else {
     return(NULL)
   }
+  columns <- response_columns(m@response)
+  constant <- function(p) {
+    e <- equations[[p]]
+    is.null(table[[p]]$held) && length(e@same_as) == 0L && length(e@terms) == 0L && length(e@equal) == 0L &&
+      identical(unlist(f@data$linear[[paste0(prefix, p)]]$names, use.names = FALSE), "(Intercept)")
+  }
+  kinds <- intersect(
+    without_index(names(table)), c("sd", "cor", "precision_correlation", "covariance", "precision", "loading", "residual_sd", "scale", "residual_scale", "nu", "beta")
+  )
+  # outside the Gaussian these are not standard deviations
+  size <- if (d@name %in% c("mvstudent_t1", "mvstudent_t2", "mvpowerexp1", "mvpowerexp2")) "scale" else "sd"
+  shape_link <- function(kind) if (S7::S7_inherits(d, copula_class)) d@values$link_nu else d@links[[kind]]
+  lapply(kinds, function(kind) {
+    use <- names(table)[without_index(names(table)) == kind]
+    if (!all(vapply(use, constant, TRUE))) return(NULL)
+    if (kind %in% c("nu", "beta")) {
+      return(list(parameters = paste0(prefix, use), blocks = list(shape_block(f, paste0(prefix, use), kind, shape_link(kind), level, covariance))))
+    }
+    correlations <- if (kind %in% c("cor", "precision_correlation", "covariance")) {
+      list(correlation_block(f, struct, columns, level, covariance))
+    }
+    others <- if (kind == "covariance") {
+      list(sd_block(f, columns, level, covariance, size))
+    } else if (kind == "precision") {
+      precision_blocks(f, use, on_cholesky_scale(table[[use[1L]]]), columns, level, covariance, size)
+    } else if (is.null(correlations)) {
+      block <- constant_block(f, parameter_values(names = kind), kind, use, use, level, covariance)
+      list(if (kind == "loading") with_zero_loadings(block, use, zero_loadings(m)) else block)
+    }
+    list(parameters = paste0(prefix, use), blocks = c(others, correlations))
+  })
+}
+
+# The degrees of freedom or the shape of several responses, the same at every row: `parameter` is estimated on the scale of
+# `link`, and the interval is the one of that scale.
+shape_block <- function(f, parameter, label, link, level, covariance) {
+  name <- paste0(parameter, ":(Intercept)")
+  eta <- coef(f)[[name]]
+  se <- sqrt(as.matrix(vcov(f, covariance = covariance))[name, name])
+  back <- function(x) link_inverse(link, x)
+  step <- 1e-5 * max(1, abs(eta))
+  ends <- back(eta + c(-1, 1) * stats::qnorm((1 + level) / 2) * se)
+  pair_table(label, label, list(
+    estimate = back(eta), se = se * abs(back(eta + step) - back(eta - step)) / (2 * step), lower = min(ends), upper = max(ends)
+  ))
+}
+
+# The loadings that are 0 by construction, which the model does not have among its parameters: those of the first response
+# on the factors after the first, those of the second on the factors after the second. By the parameter they follow.
+zero_loadings <- function(m) {
+  if (!is_vector_distrib(m@distrib) || m@distrib@matrix[[1L]]@name != "factor_matrix") return(NULL)
+  q <- m@distrib@matrix[[1L]]@values$factors
+  if (q == 1L) return(NULL)
+  of <- function(i, j) paste0("loading[", response_columns(m@response)[i], ", factor ", j, "]")
+  first <- seq_len(q - 1L)
+  stats::setNames(lapply(first, function(i) of(i, seq(i + 1L, q))), of(first, first))
+}
+
+with_zero_loadings <- function(block, names, zeros) {
+  # the 0 is under the last digit of the estimates
+  end <- regexpr("estimate", block[2L]) + 7L
+  c(block[1:2], unlist(lapply(seq_along(names), function(k) {
+    c(block[k + 2L], if (length(zeros[[names[k]]]) > 0L) paste0(format(paste0("  ", zeros[[names[k]]]), width = end - 1L), "0 (fixed)"))
+  })))
+}
+
+# The table of quantities of the response that are the same at every row, `names` being their names in predict().
+constant_block <- function(f, what, title, names, labels, level, covariance) {
   t <- suppressWarnings(predict(f, what = what, interval = confidence_interval(level = level, covariance = covariance)))[1L, ]
-  cells <- lapply(c(estimate = "", se = ".se", lower = ".lower", upper = ".upper"), function(end) unlist(t[paste0(names(every), end)]))
-  pair_table("correlations of the responses", sub("^correlation\\((.*)\\)$", "\\1", names(every)), cells)
+  pair_table(title, labels, lapply(c(estimate = "", se = ".se", lower = ".lower", upper = ".upper"), function(end) unlist(t[paste0(names, end)])))
 }
 
-# The correlations of the effects two by two, for each term or block with three columns or more: the rows above have the
-# numbers through which they are estimated.
-effect_correlation_lines <- function(f, level) {
-  t <- tryCatch(ask_fit(f, "correlations")$correlations, laplace_error = function(e) NULL)
-  t <- t[nzchar(t$term), ]
-  if (NROW(t) == 0L) return(NULL)
-  path <- unname(f@names$terms[term_key(t$equation, t$term)])
-  path[is.na(path)] <- t$term[is.na(path)]
-  z <- stats::qnorm((1 + level) / 2) * t$standard_error / (1 - t$estimate^2)
-  pairs <- paste0(sub("^1$", "(Intercept)", t$first), ", ", sub("^1$", "(Intercept)", t$second))
-  unlist(lapply(split(seq_along(path), factor(path, unique(path))), function(i) {
-    if (length(i) < 3L) return(NULL)
-    r <- t$estimate[i]
-    cells <- list(estimate = r, se = t$standard_error[i], lower = tanh(atanh(r) - z[i]), upper = tanh(atanh(r) + z[i]))
-    pair_table(paste0("correlations of the effects of `", path[i[1L]], "`"), pairs[i], cells, trimws(said_of_state(t$state[i])))
-  }), use.names = FALSE)
+# A line for each different correlation of a structure.
+correlation_block <- function(f, struct, columns, level, covariance) {
+  if (struct@name == "common_scale_matrix") struct <- struct@values$correlation
+  pairs <- column_pairs(columns)
+  labels <- pair_names(columns)
+  use <- seq_along(pairs)
+  if (length(columns) > 2L && struct@name %in% c("ar1_matrix", "compound_symmetry_matrix")) {
+    use <- 1L
+    labels <- "cor"
+  } else if (length(columns) > 2L && struct@name == "toeplitz_matrix") {
+    use <- which(vapply(pairs, function(p) p[1L] == 1L, TRUE))
+    labels[use] <- paste0("cor[lag ", seq_along(use), "]")
+  } else if (struct@name == "graph_matrix" && !struct@values$zeros_in_inverse) {
+    use <- joined_pairs(struct, columns)
+  }
+  constant_block(f, correlation_values(), "cor", pair_names(columns)[use], labels[use], level, covariance)
 }
 
-# A title and a line for each pair of columns.
-pair_table <- function(title, pairs, cells, said = "") {
+# What a precision matrix Q = L L' says of each response given all the others: the standard deviation Q_jj^(-1/2) and the
+# partial correlation -Q_jk (Q_jj Q_kk)^(-1/2). The library estimates L, or the diagonal of a diagonal L (`full` FALSE),
+# with the logarithm on its diagonal. The standard errors are those of the delta method, and the intervals those of the
+# logarithm and of the hyperbolic arctangent.
+precision_blocks <- function(f, parameters, full, columns, level, covariance, size) {
+  names <- paste0(parameters, ":(Intercept)")
+  v <- as.matrix(vcov(f, covariance = covariance))[names, names]
+  d <- length(columns)
+  at <- if (full) cbind(rep(seq_len(d), seq_len(d)), sequence(seq_len(d))) else cbind(seq_len(d), seq_len(d))
+  on <- at[, 1L] == at[, 2L]
+  l <- matrix(0, d, d)
+  l[at] <- ifelse(on, exp(coef(f)[names]), coef(f)[names])
+  norm <- sqrt(rowSums(l^2))
+  u <- l / norm
+  # the standard error of a function whose derivatives in the entries of L are `slope`
+  error <- function(slope) {
+    g <- slope[at] * ifelse(on, l[at], 1)
+    sqrt(sum(g * (v %*% g)))
+  }
+  z <- stats::qnorm((1 + level) / 2)
+  sd <- 1 / norm
+  se <- vapply(seq_len(d), function(j) error((row(l) == j) * u / norm[j]), 0)  # of the logarithm
+  sds <- list(estimate = sd, se = sd * se, lower = sd * exp(-z * se), upper = sd * exp(z * se))
+  if (!full) return(list(pair_table(size, paste0(size, "[", columns, "]"), sds)))
+  pairs <- utils::combn(d, 2L)
+  pairs <- pairs[, order(pairs[2L, ], pairs[1L, ]), drop = FALSE]
+  r <- apply(pairs, 2L, function(p) sum(u[p[1L], ] * u[p[2L], ]))
+  se <- vapply(seq_along(r), function(k) {
+    p <- pairs[, k]
+    slope <- matrix(0, d, d)
+    slope[p, ] <- (u[rev(p), ] - r[k] * u[p, ]) / norm[p]
+    error(slope)
+  }, 0)
+  half <- z * se / (1 - r^2)
+  list(
+    pair_table(paste(size, "given the others"), paste0(size, "[", columns, " | others]"), sds),
+    pair_table("cor given the others", sub("]$", " | others]", pair_names(columns)), list(
+      estimate = -r, se = se, lower = tanh(atanh(-r) - half), upper = tanh(atanh(-r) + half)
+    ))
+  )
+}
+
+# The standard deviations of the responses from a free covariance matrix, with the intervals of their logarithms.
+sd_block <- function(f, columns, level, covariance, size) {
+  t <- suppressWarnings(
+    predict(f, what = parameter_values(names = "covariance"), interval = confidence_interval(level = level, covariance = covariance))
+  )[1L, ]
+  of <- function(end) unlist(t[paste0("covariance[", columns, "]", end)])
+  sd <- sqrt(of(""))
+  pair_table(size, paste0(size, "[", columns, "]"), list(estimate = sd, se = of(".se") / (2 * sd), lower = sqrt(of(".lower")), upper = sqrt(of(".upper"))))
+}
+
+# A title and a line for each of `pairs`, with its numbers.
+pair_table <- function(title, pairs, cells) {
   cells <- Map(function(x, nm) {
-    text <- trimws(format(x, digits = 4L))
+    text <- decimals(x, 4L)
     text[is.na(x)] <- ""
     format(c(nm, text), justify = "right")
   }, cells, names(cells))
-  c("", title, sub(" +$", "", paste0("  ", do.call(paste, c(list(format(c("", pairs))), cells, list(c("", said)), sep = "  ")))))
+  c(title, sub(" +$", "", paste0("  ", do.call(paste, c(list(format(c("", pairs))), cells, sep = "  ")))))
 }
 
 S7::method(print, summary_class) <- function(x, ...) {
@@ -163,16 +343,61 @@ S7::method(print, summary_class) <- function(x, ...) {
   invisible(x)
 }
 
-# The effective degrees of freedom of each term that has a penalty, by its path.
+# The effective degrees of freedom of each term that has a penalty, by its path, and of each block, by its name.
 effective_degrees <- function(f) {
   # the library has none for a model with break-points, and says so
-  t <- tryCatch(ask_fit(f, "degrees_of_freedom")$degrees_of_freedom, laplace_error_not_applicable = function(e) NULL)
-  if (is.null(t)) {
+  asked <- tryCatch(ask_fit(f, "degrees_of_freedom"), laplace_error_not_applicable = function(e) NULL)
+  if (is.null(asked)) {
     return(numeric(0))
   }
+  t <- asked$degrees_of_freedom
   path <- f@names$terms[term_key(t$equation, t$term)]
+  of_block <- is.na(path) & !nzchar(t$equation) & t$term %in% names(f@data$model@blocks)
+  path[of_block] <- t$term[of_block]
+  use <- !is.na(path) & !is.na(t$degrees_of_freedom)
+  c(stats::setNames(t$degrees_of_freedom[use], path[use]), effect_degrees(f, asked$by_column))
+}
+
+# The effective degrees of freedom of each column of the random effects, by its path.
+effect_degrees <- function(f, t) {
+  owner <- ifelse(nzchar(t$equation), f@names$terms[term_key(t$equation, t$term)], t$term)
+  path <- vapply(seq_along(owner), function(i) {
+    e <- f@names$effects[[owner[i]]]
+    c(e$paths[match(t$column[i], e$coordinates)], NA_character_)[1L]
+  }, "")
   use <- !is.na(path) & !is.na(t$degrees_of_freedom)
   stats::setNames(t$degrees_of_freedom[use], path[use])
+}
+
+# The entries of the free covariance matrix of random effects as the square roots of its diagonal, `sd`, and `cor`: rows
+# added below those of the table, for the print alone. With `level`, `rows` have their intervals.
+with_sd_and_cor <- function(rows, f, level = NULL) {
+  entry <- grepl(":covariance[", rows$name, fixed = TRUE)
+  if (!any(entry)) return(rows)
+  owner <- sub(":covariance\\[.*$", "", rows$name)
+  t <- ask_fit(f, "correlations")$correlations
+  of <- ifelse(nzchar(t$equation), f@names$terms[term_key(t$equation, t$term)], t$term)
+  out <- rows
+  for (o in unique(owner[entry])) {
+    own <- rows[entry & owner == o, ]
+    k <- seq_len(nrow(own))
+    diagonal <- k %in% cumsum(k)
+    sd <- own[diagonal, ]
+    sd$name <- sub(":covariance[", ":sd[", sd$name, fixed = TRUE)
+    sd$estimate <- sqrt(sd$estimate)
+    sd$se <- sd$se / (2 * sd$estimate)
+    if (!is.null(level)) sd[c("lower", "upper")] <- sqrt(sd[c("lower", "upper")])
+    cor <- own[!diagonal, ]
+    r <- t[of == o, ]
+    cor$name <- sub(":covariance[", ":cor[", cor$name, fixed = TRUE)
+    cor$estimate <- r$estimate
+    cor$se <- r$standard_error
+    cor$free_estimate <- atanh(r$estimate)
+    cor$free_se <- r$standard_error / (1 - r$estimate^2)
+    cor$state <- r$state
+    out <- rbind(out, sd, if (is.null(level)) cor else with_intervals(cor, level))
+  }
+  out
 }
 
 with_tests <- function(rows, f, level) {
@@ -187,11 +412,29 @@ with_tests <- function(rows, f, level) {
   rows
 }
 
+# The likelihood ratio interval of the position of a jump, which has no standard error, from the lowest end to the highest
+# when it is made of pieces.
+# ponytail: only with one break-point in the model. With two the search takes seconds, up to minutes: confint() has them.
+with_jump_interval <- function(rows, f, level) {
+  rows$pieces <- 1L
+  position <- grepl(":psi\\[[0-9]+\\]:", rows$name)
+  if (sum(position) != 1L || isTRUE(f@data$without_rows)) return(rows)
+  at <- match(common_positions(f, rows$name), rows$name)
+  if (length(at) != 1L || !is.na(rows$se[at])) return(rows)
+  # of a slope and a jump together the distribution of the statistic is not known
+  if (break_point_term(f@model, sub(":psi\\[.*$", "", rows$name[at]))$fn != "jump") return(rows)
+  ends <- suppressWarnings(confint(f, parm = rows$name[at], level = level))
+  rows$lower[at] <- ends$lower[1L]
+  rows$upper[at] <- ends$upper[nrow(ends)]
+  rows$pieces[at] <- nrow(ends)
+  rows
+}
+
 # The library estimates a positive number by its logarithm and a correlation of two effects by its hyperbolic arctangent.
 with_intervals <- function(rows, level) {
   z <- stats::qnorm((1 + level) / 2)
   rows$wald <- rows$p <- rows$lower <- rows$upper <- rep(NA_real_, nrow(rows))
-  for (back in list(exp, tanh)) {
+  for (back in list(exp, tanh, identity)) {
     use <- is.finite(rows$free_se) & abs(back(rows$free_estimate) - rows$estimate) <= 1e-8 * abs(rows$estimate)
     use <- use & !is.na(use) & is.na(rows$lower)
     rows$lower[use] <- back(rows$free_estimate[use] - z * rows$free_se[use])
@@ -218,12 +461,14 @@ format_table_rows <- function(rows, values) {
     x <- numbers[[nm]]
     out <- character(length(x))
     for (g in split(seq_along(x), strength)) {
-      out[g] <- if (nm == "p") format.pval(x[g], digits = 2L, eps = 1e-16) else format(x[g], digits = if (nm == "wald") 3L else 4L)
+      out[g] <- if (nm == "p") format.pval(x[g], digits = 2L, eps = 1e-16) else decimals(x[g], if (nm == "wald") 3L else 4L)
     }
     out <- trimws(out)
     out[is.na(x)] <- if (nm == "estimate") "NA" else ""
     format(c(nm, out), justify = "right")
   })
+  # the numbers of a law of effects have no test
+  if (all(rows$from[has] == "hyper")) cells <- cells[!(columns %in% c("wald", "p"))]
   table <- do.call(paste, c(cells, sep = "  "))
   text <- ifelse(is.na(rows$text), "", rows$text)
   width <- max(nchar(left[has | nzchar(text)])) + 2L

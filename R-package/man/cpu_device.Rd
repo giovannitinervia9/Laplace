@@ -8,8 +8,7 @@ cpu_device(threads = NULL)
 }
 \arguments{
 \item{threads}{An integer between \code{1} and \code{512} for the number of CPU threads, or \code{NULL}. If \code{NULL},
-\code{getOption("laplace.threads")} is used when set, and otherwise the number of the last fit of the session; the first
-fit then takes that of the environment variable \code{KOKKOS_NUM_THREADS}, or all the threads of the computer.}
+\code{getOption("laplace.threads")} is used when set, and otherwise one thread.}
 }
 \value{
 A \code{laplace_device} object.

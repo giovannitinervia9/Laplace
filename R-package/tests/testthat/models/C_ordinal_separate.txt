@@ -2,8 +2,8 @@ laplace_model(response = pain,
               distrib  = ordinal_distrib(ordlink = continuation_ordlink(), parallel = FALSE),
               formula  = list(mu ~ 1 + age))
 #----
-Laplace model of `pain`, ordinal distrib,
-    continuation_ordlink(link = logit_link()), parallel = FALSE,
+Laplace model of `pain`
+ordinal distrib, continuation_ordlink(link = logit_link()), parallel = FALSE,
     reverse = FALSE
 
 mu ~ 1 + age, logit link of P(Y = k | Y >= k), one equation for each k

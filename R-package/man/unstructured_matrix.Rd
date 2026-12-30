@@ -25,18 +25,25 @@ In \eqn{d} dimensions, the entries of the matrix depend on the argument that rec
 \item As \code{precision}: \eqn{Q_{jk} = Q_{kj}}, any symmetric positive definite matrix.
 }
 
-For \code{correlation} when \eqn{d = 2}, the single parameter is \code{correlation} with \code{\link{rhobit_link}}
-(\eqn{R_{21} = \tanh \theta}).
-For \code{correlation} when \eqn{d > 2}, the parameters \code{correlation[1]}, ..., \code{correlation[d(d - 1)/2]} are
-unconstrained canonical partial-correlation coordinates \eqn{u_{ab}} (\eqn{1 \le b < a \le d}), ordered row by row in
-the strict lower triangle (\code{k = (a - 1)(a - 2)/2 + b}) (Joe, 2006).
-With lower-triangular Cholesky factor \eqn{L_{ab} = \tanh(u_{ab}) \prod_{l < b} \operatorname{sech}(u_{al})} for
-\eqn{a > b} and \eqn{L_{aa} = \prod_{l < a} \operatorname{sech}(u_{al})}, the correlation matrix is
-\eqn{R = L L^\top}.
-For \code{covariance} and \code{precision}, the parameters \code{covariance[1]}, ..., \code{covariance[d(d + 1)/2]} and \code{precision[1]},
-..., \code{precision[d(d + 1)/2]} are the log-Cholesky coordinates of \eqn{L} in \eqn{\Sigma = L L^\top} or
-\eqn{Q = L L^\top} (\eqn{u_{jj} = \log L_{jj}} on the diagonal and \eqn{u_{jk} = L_{jk}} for \eqn{j > k}), ordered row
-by row in the lower triangle (\code{k = j(j - 1)/2 + l} for \eqn{1 \le l \le j \le d}) (Pinheiro and Bates, 1996).
+The parameters are \code{cor[a, b]} for each pair of columns \code{a} and \code{b}; \code{covariance[a]} for each column and
+\code{covariance[a, b]} for each pair; or \code{precision[a]} and \code{precision[a, b]}. \code{fitted()} and \code{predict()} give the entries of
+the matrix under these names. The coefficients of their equations are on scales without bounds, on which every value
+gives a positive definite matrix, and \code{summary()} writes the scale beside the name:
+\itemize{
+\item \verb{cor[a, b], rhobit link}: the hyperbolic arctangent of the correlation. For columns after the first the title is
+\verb{cor[b, c | a], rhobit link}, and the number is that of the partial correlation of \code{b} and \code{c} given the columns
+before \code{b} in the response (Joe, 2006). With \eqn{u_{jk}} the number of the columns \eqn{k < j}, the correlation matrix
+is \eqn{R = L L^\top}, where \eqn{L_{jk} = \tanh(u_{jk}) \prod_{l < k} \operatorname{sech}(u_{jl})} and
+\eqn{L_{jj} = \prod_{l < j} \operatorname{sech}(u_{jl})}.
+\item \verb{covariance[a], Cholesky scale}: \eqn{\log L_{jj}} for a column and \eqn{L_{jk}} for the pair of columns
+\eqn{k < j}, where \eqn{L} is the lower triangular matrix with \eqn{\Sigma = L L^\top} (Pinheiro and Bates, 1996). The
+number of \code{covariance[b | a]} is the logarithm of the standard deviation of \code{b} given the columns before it, and that
+of \code{covariance[b, c | a]} is the covariance of \code{b} and \code{c} given the columns before \code{b}, divided by the standard
+deviation of \code{b} given the same columns.
+\item \verb{precision[a], Cholesky scale}: the same numbers of the matrix \eqn{L} with \eqn{Q = L L^\top}. They have no
+conditional meaning, and the title has no bar.
+}
+
 As \code{precision}, \code{unstructured_matrix()} is allowed for a response, never for random effects or coefficients.
 }
 \examples{

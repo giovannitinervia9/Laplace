@@ -3,7 +3,7 @@ laplace_model(response = stay, distrib = gamma1_distrib(),
               formula = list(mu ~ 1 + age + random(1 | hospital, block = "u",
                                                    distrib = fixed_distrib(distrib = gamma1_distrib(), values = c(mu = 1))),
                              phi ~ 1 + random(1 | hospital, block = "u")),
-              blocks = joint_random(block = "u", distrib = gaussian_copula(subformulas = list(correlation ~ 1 + teaching))))
+              blocks = joint_random(block = "u", distrib = gaussian_copula(subformulas = list(cor ~ 1 + teaching))))
 #----
 {"format":1,"response":{"columns":["stay"],"distrib":{"name":"gamma1"}},
  "parameters":{

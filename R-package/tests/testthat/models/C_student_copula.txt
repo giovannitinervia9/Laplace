@@ -2,12 +2,13 @@ laplace_model(response = c(a, b),
               distrib  = student_t_copula(
                 margins     = list(b = student_t1_distrib(), a = fixed_distrib(distrib = student_t1_distrib(), values = c(nu = 6)))[c("a", "b")],
                 correlation = ar1_matrix(),
-                subformulas = list(nu ~ 1 + severity, correlation ~ 1 + random(1 | id))),
+                subformulas = list(nu ~ 1 + severity, cor ~ 1 + random(1 | id))),
               formula  = list(mu ~ 1 + age,
                               nu ~ 1 + sex))
 #----
-Laplace model of `a`, `b`, student_t1 distrib for `a`, student_t1 distrib for
-    `b`
+Laplace model of (`a`, `b`)
+student_t copula of student_t1 distrib for `a`, student_t1 distrib for `b`
+    correlation matrix structure: ar1_matrix()
 
 mu[a] ~ 1 + age, identity link
 mu[b] ~ 1 + age, identity link
@@ -18,9 +19,9 @@ sigma[b] ~ 1, log link
 nu[a] = 6
 nu[b] ~ 1 + sex, log link
 
-copula: student_t_copula, ar1_matrix(), for a, b
-  correlation ~ 1 + random(1 | id), rhobit link
-    random(1 | id): gaussian1 distrib
-      mu = 0
-      sigma ~ 1, log link
-  nu ~ 1 + severity, log link
+cor[a, b] ~ 1 + random(1 | id), rhobit link
+  random(1 | id): gaussian1 distrib
+    mu = 0
+    sigma ~ 1, log link
+
+nu ~ 1 + severity, log link

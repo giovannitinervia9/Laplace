@@ -58,7 +58,7 @@ test_that("effects on the columns of a factor: treatment with an intercept, one 
   expect_identical(term_of(r)$columns, list("1", "macB", "macC"))
   expect_identical(
     names_with(mu ~ 1 + random(1 + mac | id)),
-    paste0("mu:random(1 + mac | id)", c("", ":sd[(Intercept)]", ":sd[macB]", ":sd[macC]", paste0(":correlation[", 1:3, "]")))
+    paste0("mu:random(1 + mac | id)", c("", ":sd[(Intercept)]", ":sd[macB]", ":sd[macC]", paste0(":cor[", c("(Intercept), macB", "(Intercept), macC", "macB, macC"), "]")))
   )
   expect_identical(term_of(data_of(mu ~ 1 + random(0 + mac | id)))$columns, list("macA", "macB", "macC"))
   expect_identical(term_of(data_of(mu ~ 1 + random(0 + x:mac | id)))$columns, list("x:macA", "x:macB", "x:macC"))
@@ -68,7 +68,7 @@ test_that("effects on the columns of a factor: treatment with an intercept, one 
 
 test_that("one factor without an intercept has several columns, with the law of several columns", {
   f <- mu ~ 1 + random(0 + sex | id)
-  expect_identical(names_with(f), paste0("mu:random(0 + sex | id)", c("", ":sd[sexF]", ":sd[sexM]", ":correlation")))
+  expect_identical(names_with(f), paste0("mu:random(0 + sex | id)", c("", ":sd[sexF]", ":sd[sexM]", ":cor[sexF, sexM]")))
   expect_identical(
     term_of(data_of(f)),
     term_of(data_of(mu ~ 1 + random(0 + sex | id, distrib = mvgaussian1_distrib())))
@@ -122,14 +122,14 @@ test_that("an equation without brackets is for every column, each with its own c
   t <- "mu:random(0 + sex | id)"
   expect_identical(
     names_with(f),
-    paste0(t, c("", ":correlation", ":sd[sexF]", ":sd[sexF]:(Intercept)", ":sd[sexF]:big", ":sd[sexM]",
+    paste0(t, c("", ":cor[sexF, sexM]", ":sd[sexF]", ":sd[sexF]:(Intercept)", ":sd[sexF]:big", ":sd[sexM]",
                 ":sd[sexM]:(Intercept)", ":sd[sexM]:big"))
   )
   eq <- list(terms = list(list(kind = "intercept"), list(kind = "linear", columns = list("big"))))
   expect_identical(described(data_of(f))$blocks[[t]]$hyper, list("sd[sexF]" = eq, "sd[sexM]" = eq))
   # the number of correlations is known with the data: 6 for 4 columns, where the formula shows 3
-  got <- names_with(mu ~ 1 + random(1 + mac + x | id, subformulas = list(correlation ~ 1 + big)))
-  expect_identical(sum(grepl("correlation\\[[1-6]\\]:big$", got)), 6L)
+  got <- names_with(mu ~ 1 + random(1 + mac + x | id, subformulas = list(cor ~ 1 + big)))
+  expect_identical(sum(grepl(":cor\\[[^]]*, [^]]*\\]:big$", got)), 6L)
   got <- names_with(mu ~ 1 + random(0 + mac | id, subformulas = list(sd ~ 1, sd[macB] ~ 1 + big)))
   expect_identical(got[grepl("big", got)], "mu:random(0 + mac | id):sd[macB]:big")
   # known without the data, too
@@ -166,7 +166,8 @@ test_that("effects of several equations in a block", {
   got <- names_with(f, blocks = joint_random(block = "u", distrib = mvgaussian1_distrib()))
   expect_identical(
     got[startsWith(got, "u:")],
-    paste0("u:", c("sd[mu:(Intercept)]", "sd[mu:sexM]", "sd[sigma:(Intercept)]", paste0("correlation[", 1:3, "]")))
+    paste0("u:", c("sd[mu:(Intercept)]", "sd[mu:sexM]", "sd[sigma:(Intercept)]", "cor[mu:(Intercept), mu:sexM]",
+               "cor[mu:(Intercept), sigma:(Intercept)]", "cor[mu:sexM, sigma:(Intercept)]"))
   )
 })
 
@@ -254,10 +255,10 @@ test_that("groups of columns", {
   expect_identical(term_of(r)$groups, list(1L, 1L, 2L, 2L))
   refused(data_of(mu ~ 1 + group_lasso(X, groups = 1:3)), "invalid_value", c("`groups`", "3 values", "2 columns"))
   f <- mu ~ 1 + penalized(X + mac, distrib = mvgaussian1_distrib(), groups = c(1, 1, 2, 2))
-  expect_identical(names_with(f), paste0("mu:penalized(X + mac)", c("", ":sd[1]", ":sd[2]", ":correlation")))
+  expect_identical(names_with(f), paste0("mu:penalized(X + mac)", c("", ":sd[1]", ":sd[2]", ":cor[1, 2]")))
   expect_identical(
     names_with(mu ~ 1 + penalized(X, distrib = mvgaussian1_distrib())),
-    paste0("mu:penalized(X)", c("", ":sd[Xa]", ":sd[Xb]", ":correlation"))
+    paste0("mu:penalized(X)", c("", ":sd[Xa]", ":sd[Xb]", ":cor[Xa, Xb]"))
   )
   refused(
     data_of(mu ~ 1 + penalized(X + x, distrib = mvgaussian1_distrib(), groups = c(1, 1, 2))), "invalid_value",
@@ -375,7 +376,7 @@ for (path in list.files(test_path("models"), full.names = TRUE)) {
   local({
     lines <- readLines(path, warn = FALSE)
     test_that(paste("columns of", basename(path)), {
-      # its `correlation[2]` needs a factor of three levels
+      # its `cor[2]` needs a factor of three levels
       skip_if(basename(path) == "A_levels_of_a_factor.txt", "three levels")
       m <- eval(parse(text = lines[seq_len(which(lines == "#----")[1L] - 1L)]), envir = new.env(parent = environment()))
       r <- model_data(m, simulated_data(m), "`test()`")

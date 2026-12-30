@@ -4,7 +4,8 @@ laplace_model(response = admissions,
                 mu ~ 1 + x + random(1 | hospital,
                                     distrib = fixed_distrib(distrib = gamma1_distrib(), values = c(mu = 1)))))
 #----
-Laplace model of `admissions`, poisson distrib
+Laplace model of `admissions`
+poisson distrib
 
 mu ~ 1 + x + random(1 | hospital), log link
   random(1 | hospital): gamma1 distrib

@@ -8,7 +8,7 @@ mvstudent_t1_distrib(
   correlation = NULL,
   covariance = NULL,
   link_mu = identity_link(),
-  link_sd = log_link(),
+  link_scale = log_link(),
   link_nu = log_link()
 )
 }
@@ -27,9 +27,9 @@ refused.}
 In a named list, any response that is not named uses \code{\link{identity_link}}. A list is refused in random effects
 and penalties.}
 
-\item{link_sd}{Link for the scale \code{sd} in \eqn{(0, \infty)} (not the standard deviation), or a named list of links
+\item{link_scale}{Link for the scale \code{scale} in \eqn{(0, \infty)} (not the standard deviation), or a named list of links
 keyed by response name. In a named list, any response that is not named uses \code{\link{log_link}}. Passing
-\code{link_sd} with \code{covariance = unstructured_matrix()} or \code{factor_matrix()}, or passing a list in random effects or
+\code{link_scale} with \code{covariance = unstructured_matrix()} or \code{factor_matrix()}, or passing a list in random effects or
 penalties, is refused.}
 
 \item{link_nu}{Link for the degrees of freedom \code{nu} in \eqn{(0, \infty)}.}
@@ -60,24 +60,22 @@ The covariance matrix is \eqn{\frac{\nu}{\nu - 2} \Sigma} for \eqn{\nu > 2}; for
 are infinite, and for \eqn{\nu \le 1} the covariance does not exist.
 
 You choose the dependence structure with a \verb{_matrix()} function passed to \code{correlation} or \code{covariance}.
-When \code{correlation} is given, \verb{sd[<response>]} is the scale of each response (not the standard deviation), and the
+When \code{correlation} is given, \verb{scale[<response>]} is the scale of each response (not the standard deviation), and the
 correlation matrix comes from \code{\link{unstructured_matrix}}, \code{\link{ar1_matrix}},
 \code{\link{compound_symmetry_matrix}}, \code{\link{toeplitz_matrix}}, or \code{\link{graph_matrix}}.
 When \code{covariance} is given, the scale matrix comes from \code{\link{unstructured_matrix}},
 \code{\link{diagonal_matrix}}, \code{\link{common_scale_matrix}}, \code{\link{scaled_identity_matrix}}, or
 \code{\link{factor_matrix}}.
-With \code{covariance = diagonal_matrix()}, each response has its own \verb{sd[<response>]}.
-With \code{common_scale_matrix()} or \code{scaled_identity_matrix()}, all responses share one \code{sd}.
-With \code{covariance = unstructured_matrix()} or \code{factor_matrix()}, there is no \code{sd}.
-The remaining matrix parameters are named and defined as in \code{\link{mvgaussian1_distrib}}: \code{correlation} or
-\code{correlation[k]} (partial correlations for \eqn{d > 2} \code{unstructured_matrix()}, rhobit-transformed partial
-autocorrelations for \eqn{d > 2} \code{toeplitz_matrix()}, or edge parameters for \code{graph_matrix()}),
-\code{precision_correlation[k]} for \code{graph_matrix()} with \code{zeros_in_inverse = TRUE}, \code{covariance[1]}, ...,
-\code{covariance[d(d + 1)/2]} (log-Cholesky coordinates of \eqn{\Sigma = L L^\top}), or \verb{loading[<response>, <factor>]}
-and \verb{unique_sd[<response>]} for \code{factor_matrix()}.
+With \code{covariance = diagonal_matrix()}, each response has its own \verb{scale[<response>]}.
+With \code{common_scale_matrix()} or \code{scaled_identity_matrix()}, all responses share one \code{scale}.
+With \code{covariance = unstructured_matrix()} or \code{factor_matrix()}, there is no \code{scale}.
+The remaining matrix parameters are named and defined as in \code{\link{mvgaussian1_distrib}}, whose page also says how
+\code{correlation = unstructured_matrix()} and \code{covariance = unstructured_matrix()} differ: \code{cor}, \code{cor[a, b]}, \verb{cor[lag k]},
+\code{precision_correlation[a, b]}, \code{covariance[a]} and \code{covariance[a, b]}, or \verb{loading[<response>]}
+and \verb{residual_scale[<response>]} for \code{factor_matrix()}.
 
 The location of each response is \verb{mu[<response>]} with domain \eqn{(-\infty, \infty)} and default link
-\code{\link{identity_link}}, \code{sd} has domain \eqn{(0, \infty)} and default link \code{\link{log_link}}, and \code{nu} has
+\code{\link{identity_link}}, \code{scale} has domain \eqn{(0, \infty)} and default link \code{\link{log_link}}, and \code{nu} has
 domain \eqn{(0, \infty)} and default link \code{\link{log_link}}.
 In \code{formula} of \code{\link{laplace_model}}, \code{mu ~ 1 + x} sets the equation of every \verb{mu[<response>]}, each with its
 own coefficients, and \code{mu[y1] ~ 1} replaces it for that response.

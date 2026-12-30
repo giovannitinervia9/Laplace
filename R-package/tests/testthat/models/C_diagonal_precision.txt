@@ -3,12 +3,14 @@ laplace_model(response = c(a, b),
               formula  = list(mu           ~ 1,
                               precision[b] ~ 1 + x))
 #----
-Laplace model of `a`, `b`, mvstudent_t2 distrib, diagonal_matrix()
+Laplace model of (`a`, `b`)
+mvstudent_t2 distrib
+    precision matrix structure: diagonal_matrix()
 
 mu[a] ~ 1, identity link
 mu[b] ~ 1, identity link
 
-precision[a] ~ 1, log link
-precision[b] ~ 1 + x, log link
+precision[a] ~ 1, log link of the square root
+precision[b] ~ 1 + x, log link of the square root
 
 nu = 4

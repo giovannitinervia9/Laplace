@@ -23,7 +23,7 @@ categories, or one built by \code{\link{inflated_distrib}}, \code{\link{adjusted
 \code{\link{graph_matrix}} is refused inside \code{\link{joint_random}}.}
 
 \item{subformulas}{List of two-sided formulas for the correlation parameters of the copula, such as
-\code{list(correlation ~ 1 + x)}, or \code{NULL}. With \code{NULL}, each correlation parameter has an intercept only. A formula
+\code{list(cor ~ 1 + x)}, or \code{NULL}. With \code{NULL}, each correlation parameter has an intercept only. A formula
 outside a list, or a left side that is not a correlation parameter of the copula, is refused by
 \code{\link{laplace_model}}.}
 }
@@ -51,7 +51,7 @@ rectangle probability \eqn{P\bigl(z_{a,k} < X_k \le z_{b,k} \text{ for } k \in e
 \eqn{X \sim \mathcal{N}_d(0, R)}, where \eqn{z_{a,k} = \Phi^{-1}\bigl(F_k(a_k; \theta_k)\bigr)} and
 \eqn{z_{b,k} = \Phi^{-1}\bigl(F_k(b_k; \theta_k)\bigr)} (Song, Li and Yuan, 2009; Genz, 1992).
 At most three responses may be discrete or censored.
-The correlation parameters are named \code{correlation}, \code{correlation[k]}, or \code{precision_correlation[k]}, as determined
+The correlation parameters are named \code{cor[a, b]} for two responses \code{a} and \code{b}, \code{cor}, \verb{cor[lag k]}, or \code{precision_correlation[a, b]}, as determined
 by \code{correlation}.
 
 When the copula models several responses in \code{\link{laplace_model}}, the response \code{c(y1, y2)} is a matrix with
@@ -66,7 +66,7 @@ In \code{\link{joint_random}}, \code{margins} is omitted because the laws of the
 gaussian_copula()
 gaussian_copula(
   margins = list(gaussian1_distrib(), gamma1_distrib()),
-  subformulas = list(correlation ~ 1 + x)
+  subformulas = list(cor ~ 1 + x)
 )
 }
 \references{

@@ -14,7 +14,7 @@ The default is \code{parameter_values()}.}
 }
 \value{
 A data frame with one row for each row of the fit data and one column for each requested quantity, such as \code{mu},
-\code{link(mu)} on the equation scale, \code{probability[mild]} for a category, \code{correlation(a, b)}, \code{mean}, \code{variance}, or
+\code{link(mu)} on the equation scale, \code{probability[mild]} for a category, \code{cor[a, b]}, \code{mean}, \code{variance}, or
 \code{quantile(0.95)}.
 }
 \description{

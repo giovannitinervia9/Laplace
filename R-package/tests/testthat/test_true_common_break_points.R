@@ -69,6 +69,19 @@ test_that("a jump at one place", {
   expect_warning(i <- confint(f), NA)
   expect_true(i$lower[2L] <= coef(f)[["mu:jump(t):psi[1]:(Intercept)"]] && coef(f)[["mu:jump(t):psi[1]:(Intercept)"]] <= i$upper[2L])
   expect_identical(i$state[2L], "found")
+  # summary() has the same interval, at any level, and one row for each number of the break-point
+  s <- summary(f, level = 0.9)
+  expect_equal(unlist(s@coefficients[2L, c("lower", "upper")], use.names = FALSE), range(confint(f, level = 0.9)[c("lower", "upper")][confint(f, level = 0.9)$parameter == names(coef(f))[2L], ]))
+  shown <- capture.output(print(s))
+  expect_match(shown, "^    psi\\[1\\], position +[-0-9.]+ +[-0-9.]+ +[-0-9.]+", all = FALSE)
+  expect_match(shown, "^    delta\\[1\\], change of level +[-0-9.]+", all = FALSE)
+  expect_identical(sum(grepl("(Intercept)", shown, fixed = TRUE)), 2L)
+  # the place of the jump has no covariance; the other entries are those of the regression with the jump held there
+  v <- vcov(f)
+  expect_identical(rownames(v), names(coef(f)))
+  expect_true(all(is.na(v[2L, ])) && all(is.na(v[, 2L])))
+  g <- stats::lm(j ~ I(t > coef(f)[[2L]]), data = d)
+  expect_equal(unname(v[c(1L, 3L), c(1L, 3L)]), unname(vcov(g)) * g$df.residual / nrow(d), tolerance = 1e-6)
 })
 
 test_that("anova() against a model without effects or without the break-point", {
