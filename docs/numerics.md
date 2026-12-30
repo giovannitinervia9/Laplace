@@ -25976,3 +25976,13 @@ With two changes of slope by points some points leave the order of the break-poi
 The errors of the mean hold also near the break-point, where the curve bends and the first order is an approximation. The term alone does not reach its share at 0.25 after the break-point: before the estimated position the term is zero and so is its standard error, whatever the distance. Before the break-point the share of the term is near one for the same reason.
 
 **Limits.** The position of a jump is taken as known. The simulation has no jump, no second break-point and no effects with another law. CUDA was not run.
+
+## Standard deviations and correlations of the effects, with intervals (2026-12-28)
+
+**What.** `fitted_model::correlation_table(correlation_request)`: the correlations of a matrix with Wald intervals, and the standard deviations of the coefficients of a law with a matrix. New for it: `standard_deviation_d1_of_block()`, the derivative of the standard deviations in each free number of the law.
+
+**Formulas.** The standard deviation of coefficient i is \f$d_i = c \sqrt{M_{ii}}\f$, with M the matrix of the law and c the factor of its shape: 1 for a Gaussian, \f$\sqrt{\nu / (\nu - 2)}\f$ for a Student t, whose derivative in \f$\nu\f$ is \f$-c / \{\nu (\nu - 2)\}\f$, and the square root of the covariance factor for a power exponential. The interval of a correlation r with standard error s is \f$\tanh\{\operatorname{atanh} r \mp z s / (1 - r^2)\}\f$, that of a standard deviation \f$d \exp(\mp z s / d)\f$, with z the Gaussian quantile.
+
+**Checks, gcc, 1 and 3 threads.** The derivatives against central differences with step 1e-5, for the Gaussian over eleven structures, the Gaussian by its precision, the Student t in both forms with \f$\nu = 6\f$, and the power exponential: largest absolute difference 9.8e-11, bound 1e-8. The standard errors of three standard deviations and three correlations against the delta method with differences: 3.9e-12, bound 1e-7. With two coefficients the estimates, the errors and the ends are those of the table of the hyperparameters and of its Wald intervals, at levels 0.95 and 0.8: largest difference 1.8e-16.
+
+**Limits.** With \f$\nu\f$ of 2 or less the standard deviations are infinite and have no error. CUDA was not run.

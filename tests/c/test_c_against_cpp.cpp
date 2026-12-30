@@ -119,6 +119,8 @@ void compare(const char* text, const laplace_data* data, const lm::data_table& t
   t = ask(fit, "{\"format\": 1, \"ask\": \"hyperparameters\"}", nullptr);
   same_table(t, "hyperparameters", expected.hyper_table());
   laplace_tables_free(t);
+  same_answer(fit, "\"correlations\", \"interval\": {\"level\": 0.9}, \"standard_deviations\": true", "correlations", nullptr,
+              [&] { return expected.correlation_table({.interval = {.level = 0.9}, .standard_deviations = true}); });
   t = ask(fit, "{\"format\": 1, \"ask\": \"subject_break_points\"}", nullptr);
   same_table(t, "subject_break_points", expected.subject_break_points());
   laplace_tables_free(t);

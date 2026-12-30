@@ -95,6 +95,23 @@ double deviation_factor(const block_law_table& t, const std::vector<double>& fre
   return std::sqrt(distrib::detail_mvpowerexp::covariance_factor(static_cast<int>(t.coordinates.size()), shape));
 }
 
+// The derivative of deviation_factor() in the free coordinate of the shape, when the shape is the last hyperparameter.
+double deviation_factor_d1(const block_law_table& t, const std::vector<double>& free) {
+  const block_law_entry& e = t.laws.front();
+  const bool student = e.law.starts_with("mvstudent");
+  if ((!student && !e.law.starts_with("mvpowerexp")) || !e.constants.empty()) return 0.0;
+  const double shape = hyperparameter_natural_value(t.hyperparameters.back(), free.back());
+  const double c = deviation_factor(t, free);
+  double dc_dshape = 0.0;
+  if (student) {
+    if (!(shape > 2.0)) return std::numeric_limits<double>::quiet_NaN();
+    dc_dshape = -c / (shape * (shape - 2.0));
+  } else {
+    dc_dshape = distrib::detail_mvpowerexp::covariance_factor_d1(static_cast<int>(t.coordinates.size()), shape) / (2.0 * c);
+  }
+  return dc_dshape * hyperparameter_natural_derivative(t.hyperparameters.back(), free.back());
+}
+
 // Writes into `free` the parameters of the matrix nearest to a packed covariance.
 void read_matrix(const block_law_entry& e, int d, std::vector<double> packed, std::vector<double>& free) {
   if (is_precision(e)) {
@@ -349,6 +366,43 @@ std::vector<double> correlation_d1_of_block(const block_law_table& t, const std:
         const double dr = at(d1, i, j) / denom - 0.5 * r * (dii / mii + djj / mjj);
         out[static_cast<std::size_t>(i * d + j)] = out[static_cast<std::size_t>(j * d + i)] = dr;
       }
+    }
+  });
+  return out;
+}
+
+std::vector<double> standard_deviation_d1_of_block(const block_law_table& t, const std::vector<double>& free, int k) {
+  const block_law_entry& e = elliptical_entry(t);
+  check_free(t, free);
+  if (k < 0 || static_cast<std::size_t>(k) >= free.size())
+    throw std::out_of_range("standard_deviation_d1_of_block: there is no free coordinate " + std::to_string(k));
+  const int d = static_cast<int>(t.coordinates.size());
+  const double factor = deviation_factor(t, free);
+  if (!std::isfinite(factor))
+    return std::vector<double>(static_cast<std::size_t>(d), std::numeric_limits<double>::quiet_NaN());
+  std::vector<double> out(static_cast<std::size_t>(d), 0.0);
+  with_structure(e.structure, d, [&](const auto& s) {
+    std::vector<double> w(static_cast<std::size_t>(s.scratch_size()) + 1);
+    std::vector<double> packed(static_cast<std::size_t>(pdmat::packed_size(d)));
+    const auto at = [](const std::vector<double>& m, int i, int j) {
+      return m[static_cast<std::size_t>(pdmat::packed_index(i, j))];
+    };
+    if (k < s.n_params()) {
+      std::vector<double> d1(static_cast<std::size_t>(pdmat::packed_size(d)));
+      const int index[1] = {k};
+      const bool nonzero = is_precision(e) ? s.inverse_d1(free.data(), index, d1.data(), w.data())
+                                           : s.matrix_d1(free.data(), index, d1.data(), w.data());
+      if (!nonzero) return;
+      if (is_precision(e)) s.inverse(free.data(), packed.data(), w.data());
+      else s.matrix(free.data(), packed.data(), w.data());
+      for (int i = 0; i < d; ++i)
+        out[static_cast<std::size_t>(i)] = factor * at(d1, i, i) / (2.0 * std::sqrt(at(packed, i, i)));
+    } else if (e.constants.empty()) {
+      const double df = deviation_factor_d1(t, free);
+      if (df == 0.0) return;
+      if (is_precision(e)) s.inverse(free.data(), packed.data(), w.data());
+      else s.matrix(free.data(), packed.data(), w.data());
+      for (int i = 0; i < d; ++i) out[static_cast<std::size_t>(i)] = std::sqrt(at(packed, i, i)) * df;
     }
   });
   return out;

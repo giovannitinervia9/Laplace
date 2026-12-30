@@ -153,6 +153,8 @@ The tables `summary`, `criterion` and `integration` have a row for each property
 
 The question `state_probabilities` has a member of its own, `given`: `whole_series` (default), `rows_so_far` or `earlier_rows`, the responses that are taken as known, as in \ref laplace::model::state_information "state_information".
 
+The question `correlations` takes the members `interval`, as `wald_intervals`, and `standard_deviations`, `true` or `false` (default); with one of them its table has the intervals.
+
 The others compute, and need laplace_start(). The questions marked with a star need the argument `new_data`, which every other question refuses:
 
 | `ask` | Members | Tables |

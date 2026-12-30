@@ -5,6 +5,7 @@
 #include "../engine_map.hpp"
 #include "../lower_latent.hpp"
 
+#include <laplace/math/normal.hpp>
 #include <laplace/model/block_penalties.hpp>
 #include <laplace/model/distrib_catalogue.hpp>
 
@@ -24,6 +25,7 @@ namespace {
 
 using detail_fit::nan;
 using detail_fit::numbers;
+using code = model_error_code;
 using texts = std::vector<std::string>;
 
 std::size_t parameter_index(const lowered_model& model, const std::string& name) {
@@ -38,13 +40,225 @@ std::string matrix_state(const block_law_table& table, const texts& states) {
   const std::size_t first = structure == "scaled" ? table.coordinates.size() : structure == "common_scale" ? 1 : 0;
   bool all_held = true, any_boundary = false;
   for (std::size_t k = first; k < table.hyperparameters.size(); ++k) {
-    if (table.hyperparameters[k].name == "beta") continue;
+    if (table.hyperparameters[k].name == "beta" || table.hyperparameters[k].name == "nu") continue;  // not of the matrix
     if (states[k] == "boundary") any_boundary = true;
     if (states[k] != "held") all_held = false;
   }
   if (all_held) return "held";
   if (any_boundary) return "boundary";
   return "estimated";
+}
+
+// The state of the standard deviation of coordinate i looks at the hyperparameters that it reads, and a shape `nu` or `beta`.
+std::string sd_state(const block_law_table& table, const texts& states, std::size_t i) {
+  const block_law_entry& law = table.laws.front();
+  const std::string& structure = law.structure.name;
+  // scales of a precision: a standard deviation is a root of the diagonal of its inverse, which reads the correlations too
+  const bool whole = law.law.ends_with('2') && (structure == "scaled" || structure == "common_scale") &&
+                     !detail_block::scales_an_inverse(law.structure);
+  const std::size_t nh = table.hyperparameters.size();
+  const bool has_shape =
+      nh > 0 && (table.hyperparameters.back().name == "nu" || table.hyperparameters.back().name == "beta");
+  const std::size_t n_struct = has_shape ? nh - 1 : nh;
+  bool all_held = true, any_boundary = false;
+  const auto consider = [&](std::size_t k) {
+    if (states[k] == "boundary") any_boundary = true;
+    if (states[k] != "held") all_held = false;
+  };
+  if (whole) {
+    for (std::size_t k = 0; k < n_struct; ++k) consider(k);
+  } else if (structure == "scaled" || structure == "diagonal") {
+    consider(i);
+  } else if (structure == "common_scale" || structure == "scaled_identity") {
+    consider(0);
+  } else {
+    for (std::size_t k = 0; k < n_struct; ++k) consider(k);
+  }
+  if (has_shape) consider(nh - 1);
+  if (all_held) return "held";
+  if (any_boundary) return "boundary";
+  return "estimated";
+}
+
+struct spread_row {
+  std::string quantity, equation, term, part, first, second;
+  double estimate = nan, standard_error = nan;
+  std::string state, note;
+};
+
+// The rows of the correlations and, when asked, of the standard deviations of the coefficients; with `varying`, also rows
+// for the matrix of a response that has an equation. A matrix of effects has none: the fit refuses it.
+std::vector<spread_row> spread_rows(const fitted_model_data& f, covariance_kind kind, bool standard_deviations, bool varying) {
+  const model_content& content = f.description.content();
+  std::vector<spread_row> out;
+
+  const auto append_correlations = [&](const std::string& eq, const std::string& tm, const std::string& pt,
+                                       const block_law_table& table, const numbers& corr, const numbers& se,
+                                       const std::string& mat_state) {
+    const auto pairs = detail_fit::correlation_pairs(table);
+    const std::size_t d = table.coordinates.size();
+    std::size_t pair = 0;
+    for (std::size_t i = 1; i < d; ++i)
+      for (std::size_t j = 0; j < i; ++j, ++pair)
+        out.push_back({"correlation", eq, tm, pt, pairs[pair].first, pairs[pair].second, corr[i * d + j], se[pair], mat_state,
+                       ""});
+  };
+
+  if (const auto matrix = detail_fit::response_matrix(*content.distrib, content.response->columns)) {
+    const block_law_table& m = *matrix;
+    const std::size_t nh = m.hyperparameters.size();
+    numbers free(nh);
+    std::vector<int> coord(nh, -1);
+    texts states(nh);
+    bool constant = true;
+    for (std::size_t k = 0; k < nh; ++k) {
+      const block_hyperparameter& h = m.hyperparameters[k];
+      const std::size_t p = parameter_index(f.lowered, h.name);
+      const lowered_parameter& parameter = f.lowered.parameters[p];
+      if (parameter.held) {
+        free[k] = detail_lowering::engine_map(parameter.link).forward(*parameter.held);
+        states[k] = "held";
+        continue;
+      }
+      const detail_lowering::parameter_source src = detail_lowering::source_of(content, h);
+      if (src.terms && src.terms->terms.size() > 1) {
+        constant = false;
+        break;
+      }
+      std::vector<int> readers;
+      for (std::size_t j = 0; j < f.lowered.coordinates.size(); ++j)
+        if (std::ranges::find(f.lowered.coordinates[j].parameters, static_cast<int>(p)) !=
+            f.lowered.coordinates[j].parameters.end())
+          readers.push_back(static_cast<int>(j));
+      if (readers.size() != 1) {
+        constant = false;
+        break;
+      }
+      const int j = readers.front();
+      const auto found = std::ranges::find_if(f.lowered.terms, [&](const lowered_term& t) {
+        return t.grouping < 0 && t.first == j && t.source &&
+               std::holds_alternative<intercept_content>(t.source->content);
+      });
+      if (found == f.lowered.terms.end()) {
+        constant = false;
+        break;
+      }
+      free[k] = f.x[static_cast<std::size_t>(j)];
+      coord[k] = j;
+      states[k] = f.coefficients.text("state")[static_cast<std::size_t>(j)];
+    }
+    if (constant) {
+      const std::string mat_state = matrix_state(m, states);
+      const numbers corr = covariance_of_block(m, free).correlation;
+      const std::size_t d = m.coordinates.size();
+      const std::size_t n_pairs = d * (d - 1) / 2;
+      numbers se(n_pairs, nan);
+      if (mat_state == "estimated") {
+        std::vector<std::map<int, double>> rows(n_pairs);
+        for (std::size_t k = 0; k < nh; ++k) {
+          if (coord[k] < 0) continue;
+          const numbers dr = correlation_d1_of_block(m, free, static_cast<int>(k));
+          std::size_t pair = 0;
+          for (std::size_t i = 1; i < d; ++i)
+            for (std::size_t j = 0; j < i; ++j, ++pair)
+              if (const double v = dr[i * d + j]; v != 0.0) rows[pair][coord[k]] += v;
+        }
+        se = detail_fit::standard_errors(f, rows, kind);
+      }
+      append_correlations("", "", "", m, corr, se, mat_state);
+    } else if (varying) {
+      for (const auto& [first_name, second_name] : detail_fit::correlation_pairs(m))
+        out.push_back({"correlation", "", "", "", first_name, second_name, nan, nan, "varies",
+                       "a number of the matrix has an equation, so the correlations differ between the rows; a prediction gives them"});
+    }
+  }
+
+  const std::size_t n = f.u.size();
+  const auto error_of = [&](const numbers& g) {
+    double var = 0.0;
+    for (std::size_t col = 0; col < n; ++col)
+      for (std::size_t row = 0; row < n; ++row) var += g[row] * g[col] * f.criterion_covariance[col * n + row];
+    return var >= 0.0 ? std::sqrt(var) : (std::isnan(var) ? nan : 0.0);
+  };
+  const bool can_error = !f.criterion_covariance.empty() && f.certificate.state != certificate_state::not_converged;
+
+  for (const penalized_block& b : f.penalties.blocks) {
+    if (b.table.laws.size() != 1 || b.table.laws.front().form != block_law_form::elliptical ||
+        b.table.difference_order != 0)
+      continue;
+    if (b.owner == block_owner_kind::block && content.blocks.at(b.term).across_levels) continue;
+    const bool want_sd = standard_deviations;
+    const bool want_corr = detail_fit::has_correlations(b.table);
+    if (!want_sd && !want_corr) continue;
+
+    const std::size_t nh = b.table.hyperparameters.size();
+    numbers free(nh);
+    texts states(nh);
+    for (std::size_t k = 0; k < nh; ++k) {
+      const int a = b.sources[k].coordinate;
+      if (a >= 0) {
+        free[k] = f.u[static_cast<std::size_t>(a)];
+        const bool at_boundary =
+            !f.criterion_covariance.empty() && f.criterion_covariance[static_cast<std::size_t>(a) * (n + 1)] == 0.0;
+        states[k] = at_boundary ? "boundary" : "estimated";
+      } else {
+        free[k] = hyperparameter_free_value(b.table.hyperparameters[k], *b.sources[k].value);
+        states[k] = "held";
+      }
+    }
+    const block_covariance cov = covariance_of_block(b.table, free);
+    const std::size_t d = b.table.coordinates.size();
+
+    if (want_sd) {
+      texts sd_states(d);
+      bool any_sd_error = false;
+      for (std::size_t i = 0; i < d; ++i) {
+        sd_states[i] = sd_state(b.table, states, i);
+        if (sd_states[i] == "estimated" && std::isfinite(cov.sd[i])) any_sd_error = true;
+      }
+      std::vector<numbers> sd_deriv(nh);
+      if (can_error && any_sd_error)
+        for (std::size_t k = 0; k < nh; ++k)
+          if (b.sources[k].coordinate >= 0)
+            sd_deriv[k] = standard_deviation_d1_of_block(b.table, free, static_cast<int>(k));
+      for (std::size_t i = 0; i < d; ++i) {
+        double se = nan;
+        std::string note;
+        if (!std::isfinite(cov.sd[i])) {
+          note = "a Student t with `nu` of 2 or less has no finite standard deviation";
+        } else if (sd_states[i] == "estimated" && can_error) {
+          numbers g(n, 0.0);
+          for (std::size_t k = 0; k < nh; ++k)
+            if (const int a = b.sources[k].coordinate; a >= 0) g[static_cast<std::size_t>(a)] += sd_deriv[k][i];
+          se = error_of(g);
+        }
+        out.push_back({"standard_deviation", b.equation, b.term, b.part, b.table.coordinates[i], "", cov.sd[i], se,
+                       sd_states[i], std::move(note)});
+      }
+    }
+
+    if (want_corr) {
+      const std::string mat_state = matrix_state(b.table, states);
+      const std::size_t n_pairs = d * (d - 1) / 2;
+      numbers se(n_pairs, nan);
+      if (mat_state == "estimated" && can_error) {
+        std::vector<numbers> deriv(nh);
+        for (std::size_t k = 0; k < nh; ++k)
+          if (b.sources[k].coordinate >= 0) deriv[k] = correlation_d1_of_block(b.table, free, static_cast<int>(k));
+        std::size_t pair = 0;
+        for (std::size_t i = 1; i < d; ++i)
+          for (std::size_t j = 0; j < i; ++j, ++pair) {
+            numbers g(n, 0.0);
+            for (std::size_t k = 0; k < nh; ++k)
+              if (const int a = b.sources[k].coordinate; a >= 0) g[static_cast<std::size_t>(a)] += deriv[k][i * d + j];
+            se[pair] = error_of(g);
+          }
+      }
+      append_correlations(b.equation, b.term, b.part, b.table, cov.correlation, se, mat_state);
+    }
+  }
+
+  return out;
 }
 
 }  // namespace
@@ -134,142 +348,19 @@ numbers correlation_derivatives(const lowered_model& model, const block_law_tabl
 }  // namespace detail_fit
 
 result_table fitted_model::correlation_table() const {
-  const fitted_model_data& f = *data_;
-  const model_content& content = f.description.content();
+  const std::vector<spread_row> rows = spread_rows(*data_, covariance_kind::with_criterion_uncertainty, false, false);
   texts equation, term, part, first, second, state;
   numbers estimate, standard_error;
-
-  const auto append = [&](const std::string& eq, const std::string& tm, const std::string& pt,
-                          const block_law_table& table, const numbers& corr, const numbers& se,
-                          const std::string& mat_state) {
-    const auto pairs = detail_fit::correlation_pairs(table);
-    const std::size_t d = table.coordinates.size();
-    std::size_t pair = 0;
-    for (std::size_t i = 1; i < d; ++i)
-      for (std::size_t j = 0; j < i; ++j, ++pair) {
-        equation.push_back(eq);
-        term.push_back(tm);
-        part.push_back(pt);
-        first.push_back(pairs[pair].first);
-        second.push_back(pairs[pair].second);
-        estimate.push_back(corr[i * d + j]);
-        standard_error.push_back(se[pair]);
-        state.push_back(mat_state);
-      }
-  };
-
-  if (const auto matrix = detail_fit::response_matrix(*content.distrib, content.response->columns)) {
-    const block_law_table& m = *matrix;
-    const std::size_t nh = m.hyperparameters.size();
-    numbers free(nh);
-    std::vector<int> coord(nh, -1);
-    texts states(nh);
-    bool constant = true;
-    for (std::size_t k = 0; k < nh; ++k) {
-      const block_hyperparameter& h = m.hyperparameters[k];
-      const std::size_t p = parameter_index(f.lowered, h.name);
-      const lowered_parameter& parameter = f.lowered.parameters[p];
-      if (parameter.held) {
-        free[k] = detail_lowering::engine_map(parameter.link).forward(*parameter.held);
-        states[k] = "held";
-        continue;
-      }
-      const detail_lowering::parameter_source src = detail_lowering::source_of(content, h);
-      if (src.terms && src.terms->terms.size() > 1) {
-        constant = false;
-        break;
-      }
-      std::vector<int> readers;
-      for (std::size_t j = 0; j < f.lowered.coordinates.size(); ++j)
-        if (std::ranges::find(f.lowered.coordinates[j].parameters, static_cast<int>(p)) !=
-            f.lowered.coordinates[j].parameters.end())
-          readers.push_back(static_cast<int>(j));
-      if (readers.size() != 1) {
-        constant = false;
-        break;
-      }
-      const int j = readers.front();
-      const auto found = std::ranges::find_if(f.lowered.terms, [&](const lowered_term& t) {
-        return t.grouping < 0 && t.first == j && t.source &&
-               std::holds_alternative<intercept_content>(t.source->content);
-      });
-      if (found == f.lowered.terms.end()) {
-        constant = false;
-        break;
-      }
-      free[k] = f.x[static_cast<std::size_t>(j)];
-      coord[k] = j;
-      states[k] = f.coefficients.text("state")[static_cast<std::size_t>(j)];
-    }
-    if (constant) {
-      const std::string mat_state = matrix_state(m, states);
-      const numbers corr = covariance_of_block(m, free).correlation;
-      const std::size_t d = m.coordinates.size();
-      const std::size_t n_pairs = d * (d - 1) / 2;
-      numbers se(n_pairs, nan);
-      if (mat_state == "estimated") {
-        std::vector<std::map<int, double>> rows(n_pairs);
-        for (std::size_t k = 0; k < nh; ++k) {
-          if (coord[k] < 0) continue;
-          const numbers dr = correlation_d1_of_block(m, free, static_cast<int>(k));
-          std::size_t pair = 0;
-          for (std::size_t i = 1; i < d; ++i)
-            for (std::size_t j = 0; j < i; ++j, ++pair)
-              if (const double v = dr[i * d + j]; v != 0.0) rows[pair][coord[k]] += v;
-        }
-        se = detail_fit::standard_errors(f, rows, covariance_kind::with_criterion_uncertainty);
-      }
-      append("", "", "", m, corr, se, mat_state);
-    }
+  for (const spread_row& r : rows) {
+    equation.push_back(r.equation);
+    term.push_back(r.term);
+    part.push_back(r.part);
+    first.push_back(r.first);
+    second.push_back(r.second);
+    estimate.push_back(r.estimate);
+    standard_error.push_back(r.standard_error);
+    state.push_back(r.state);
   }
-
-  const std::size_t n = f.u.size();
-  for (const penalized_block& b : f.penalties.blocks) {
-    if (b.table.laws.size() != 1 || b.table.laws.front().form != block_law_form::elliptical ||
-        b.table.difference_order != 0 || !detail_fit::has_correlations(b.table))
-      continue;
-    if (std::ranges::any_of(b.sources, [](const hyperparameter_source& s) { return !s.equation.empty(); })) continue;
-    if (b.owner == block_owner_kind::block && content.blocks.at(b.term).across_levels) continue;
-    const std::size_t nh = b.table.hyperparameters.size();
-    numbers free(nh);
-    texts states(nh);
-    for (std::size_t k = 0; k < nh; ++k) {
-      const int a = b.sources[k].coordinate;
-      if (a >= 0) {
-        free[k] = f.u[static_cast<std::size_t>(a)];
-        const bool at_boundary =
-            !f.criterion_covariance.empty() && f.criterion_covariance[static_cast<std::size_t>(a) * (n + 1)] == 0.0;
-        states[k] = at_boundary ? "boundary" : "estimated";
-      } else {
-        free[k] = hyperparameter_free_value(b.table.hyperparameters[k], *b.sources[k].value);
-        states[k] = "held";
-      }
-    }
-    const std::string mat_state = matrix_state(b.table, states);
-    const numbers corr = covariance_of_block(b.table, free).correlation;
-    const std::size_t d = b.table.coordinates.size();
-    const std::size_t n_pairs = d * (d - 1) / 2;
-    numbers se(n_pairs, nan);
-    if (mat_state == "estimated" && !f.criterion_covariance.empty() &&
-        f.certificate.state != certificate_state::not_converged) {
-      std::vector<numbers> deriv(nh);
-      for (std::size_t k = 0; k < nh; ++k)
-        if (b.sources[k].coordinate >= 0) deriv[k] = correlation_d1_of_block(b.table, free, static_cast<int>(k));
-      std::size_t pair = 0;
-      for (std::size_t i = 1; i < d; ++i)
-        for (std::size_t j = 0; j < i; ++j, ++pair) {
-          numbers g(n, 0.0);
-          for (std::size_t k = 0; k < nh; ++k)
-            if (const int a = b.sources[k].coordinate; a >= 0) g[static_cast<std::size_t>(a)] += deriv[k][i * d + j];
-          double var = 0.0;
-          for (std::size_t col = 0; col < n; ++col)
-            for (std::size_t row = 0; row < n; ++row) var += g[row] * g[col] * f.criterion_covariance[col * n + row];
-          se[pair] = var >= 0.0 ? std::sqrt(var) : (std::isnan(var) ? nan : 0.0);
-        }
-    }
-    append(b.equation, b.term, b.part, b.table, corr, se, mat_state);
-  }
-
   return result_table({{"equation", std::move(equation)},
                        {"term", std::move(term)},
                        {"part", std::move(part)},
@@ -278,6 +369,73 @@ result_table fitted_model::correlation_table() const {
                        {"estimate", std::move(estimate)},
                        {"standard_error", std::move(standard_error)},
                        {"state", std::move(state)}});
+}
+
+result_table fitted_model::correlation_table(const correlation_request& request) const {
+  if (!(request.interval.level > 0.0 && request.interval.level < 1.0))
+    throw model_error(code::invalid_number, {}, "the level of an interval is between 0 and 1");
+  const auto* wald = std::get_if<engine::wald_statistic>(&request.interval.statistic);
+  if (!wald || wald->reference != engine::wald_reference::chi_squared)
+    throw model_error(code::not_applicable, {},
+                      "the intervals of the correlations of a matrix are Wald intervals with a chi-squared reference",
+                      "Ask for the profile of the hyperparameter for the correlation of two columns");
+
+  const fitted_model_data& f = *data_;
+  const covariance_kind kind = wald->covariance.value_or(
+      f.plan.route == fit_route::break_points ? covariance_kind::conditional : covariance_kind::with_criterion_uncertainty);
+  const double z = math::Phi_inv(0.5 * (1.0 + request.interval.level));
+  const std::string cov_label = covariance_name(kind);
+  const std::vector<spread_row> rows = spread_rows(f, kind, request.standard_deviations, true);
+
+  texts quantity, equation, term, part, first, second, state, covariance, note;
+  numbers estimate, standard_error, lower, upper;
+  for (const spread_row& r : rows) {
+    double lo = nan, hi = nan;
+    if (r.standard_error > 0.0 && std::isfinite(r.standard_error)) {
+      if (r.quantity == "correlation") {
+        if (std::fabs(r.estimate) < 1.0) {
+          const double at = std::atanh(r.estimate);
+          const double step = z * r.standard_error / (1.0 - r.estimate * r.estimate);
+          lo = std::tanh(at - step);
+          hi = std::tanh(at + step);
+        }
+      } else if (r.estimate > 0.0 && std::isfinite(r.estimate)) {
+        const double step = z * r.standard_error / r.estimate;
+        lo = r.estimate * std::exp(-step);
+        hi = r.estimate * std::exp(step);
+      }
+    }
+    std::string row_note = r.note;
+    if (f.certificate.state == certificate_state::not_converged && r.state == "estimated" && row_note.empty())
+      row_note = "the fit did not converge";
+
+    quantity.push_back(r.quantity);
+    equation.push_back(r.equation);
+    term.push_back(r.term);
+    part.push_back(r.part);
+    first.push_back(r.first);
+    second.push_back(r.second);
+    estimate.push_back(r.estimate);
+    standard_error.push_back(r.standard_error);
+    lower.push_back(lo);
+    upper.push_back(hi);
+    state.push_back(r.state);
+    covariance.push_back(cov_label);
+    note.push_back(std::move(row_note));
+  }
+  return result_table({{"quantity", std::move(quantity)},
+                       {"equation", std::move(equation)},
+                       {"term", std::move(term)},
+                       {"part", std::move(part)},
+                       {"first", std::move(first)},
+                       {"second", std::move(second)},
+                       {"estimate", std::move(estimate)},
+                       {"standard_error", std::move(standard_error)},
+                       {"lower", std::move(lower)},
+                       {"upper", std::move(upper)},
+                       {"state", std::move(state)},
+                       {"covariance", std::move(covariance)},
+                       {"note", std::move(note)}});
 }
 
 }  // namespace laplace::model

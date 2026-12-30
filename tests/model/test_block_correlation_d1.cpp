@@ -102,3 +102,65 @@ TEST_CASE("block correlation d1: exact zeros for scales and shape, and out-of-ra
   CHECK_THROWS_AS(lm::correlation_d1_of_block(power, u_power, static_cast<int>(power.hyperparameters.size())),
                   std::out_of_range);
 }
+
+TEST_CASE("block standard deviation d1: against central differences of covariance_of_block") {
+  constexpr double sd_fd_bound = 1e-8;
+  const std::vector<std::pair<std::string, lm::structure_description>> cases = {
+      {"mvgaussian", lm::scaled_structure(lm::unstructured_correlation())},
+      {"mvgaussian", lm::scaled_structure(lm::ar1_correlation())},
+      {"mvgaussian", lm::scaled_structure(lm::compound_symmetry_correlation())},
+      {"mvgaussian", lm::scaled_structure(lm::toeplitz_correlation())},
+      {"mvgaussian", lm::scaled_structure(lm::graph_correlation({{1, 2}, {2, 3}}))},
+      {"mvgaussian", lm::common_scale_structure(lm::ar1_correlation())},
+      {"mvgaussian", lm::unstructured_structure()},
+      {"mvgaussian", lm::matrix_log_structure()},
+      {"mvgaussian", lm::factor_structure(1)},
+      {"mvgaussian", lm::diagonal_structure()},
+      {"mvgaussian", lm::scaled_identity_structure()},
+      {"mvgaussian2", lm::scaled_structure(lm::unstructured_correlation())},
+      {"mvpowerexp", lm::scaled_structure(lm::unstructured_correlation())},
+      {"mvstudent", lm::scaled_structure(lm::unstructured_correlation())},
+      {"mvstudent2", lm::scaled_structure(lm::unstructured_correlation())},
+  };
+  double worst = 0.0;
+  const auto check_table = [&](const std::string& label, const lm::block_law_table& t) {
+    std::vector<double> free = cycle_free(t.hyperparameters.size());
+    if (!t.hyperparameters.empty() && t.hyperparameters.back().name == "nu")
+      free.back() = lm::hyperparameter_free_value(t.hyperparameters.back(), 6.0);
+    for (int k = 0; k < static_cast<int>(free.size()); ++k) {
+      const std::vector<double> ds = lm::standard_deviation_d1_of_block(t, free, k);
+      REQUIRE(ds.size() == 3);
+      std::vector<double> plus = free, minus = free;
+      plus[static_cast<std::size_t>(k)] += fd_step;
+      minus[static_cast<std::size_t>(k)] -= fd_step;
+      const auto sp = lm::covariance_of_block(t, plus).sd;
+      const auto sm = lm::covariance_of_block(t, minus).sd;
+      for (std::size_t i = 0; i < 3; ++i) {
+        const double ref = (sp[i] - sm[i]) / (2.0 * fd_step);
+        const double err = std::fabs(ds[i] - ref);
+        INFO(label, " k=", k, " i=", i, " err=", err);
+        CHECK(err <= sd_fd_bound);
+        worst = std::fmax(worst, err);
+      }
+    }
+    CHECK_THROWS_AS(lm::standard_deviation_d1_of_block(t, free, -1), std::out_of_range);
+    CHECK_THROWS_AS(lm::standard_deviation_d1_of_block(t, free, static_cast<int>(free.size())), std::out_of_range);
+  };
+  for (const auto& [law, structure] : cases)
+    check_table(law + " " + text(structure), describe(over(law, structure), 3));
+  // a shape held as a constant (group_lasso has mvpowerexp1 with constant beta = 0.5)
+  check_table("group_lasso", describe(lm::group_lasso_law().hold("sigma", 0.7), 3));
+  print_error("standard_deviation_d1_of_block against differences", worst);
+
+  // Student t with nu <= 2: infinite standard deviations, NaN derivatives for every k
+  const lm::block_law_table student = describe(over("mvstudent", lm::scaled_structure(lm::unstructured_correlation())), 3);
+  std::vector<double> low = cycle_free(student.hyperparameters.size());
+  low.back() = lm::hyperparameter_free_value(student.hyperparameters.back(), 1.5);
+  const auto cov = lm::covariance_of_block(student, low);
+  for (std::size_t i = 0; i < 3; ++i) CHECK((std::isinf(cov.sd[i]) && cov.sd[i] > 0.0));
+  for (int k = 0; k < static_cast<int>(low.size()); ++k) {
+    const std::vector<double> ds = lm::standard_deviation_d1_of_block(student, low, k);
+    REQUIRE(ds.size() == 3);
+    for (std::size_t i = 0; i < 3; ++i) CHECK(std::isnan(ds[i]));
+  }
+}

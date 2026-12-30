@@ -373,6 +373,20 @@ lm::interval_request interval_of(json_object& request) {
   return at ? lm::detail_parts::interval_request_from(*at) : lm::interval_request{};
 }
 
+tables correlations(json_object& request, const question_context& c) {
+  const auto interval = request.find("interval");
+  const auto sd = request.find("standard_deviations");
+  if (!interval && !sd) {
+    request.finish();
+    return one_table("correlations", c.fit().correlation_table());
+  }
+  lm::correlation_request r;
+  if (interval) r.interval = lm::detail_parts::interval_request_from(*interval);
+  if (sd) r.standard_deviations = read_bool(*sd);
+  request.finish();
+  return one_table("correlations", c.fit().correlation_table(r));
+}
+
 // of every estimate, without a restricted fit
 tables wald_intervals(json_object& request, const question_context& c) {
   const lm::interval_request r = interval_of(request);
@@ -439,7 +453,7 @@ constexpr question questions[] = {
     {"effects", false, false, false, effects},
     {"hyperparameters", false, false, false, member_table<&fm::hyper_table>},
     {"constant_parameters", false, false, false, constant_parameters},
-    {"correlations", false, false, false, member_table<&fm::correlation_table>},
+    {"correlations", false, false, false, correlations},
     {"subject_break_points", false, false, false, member_table<&fm::subject_break_points>},
     {"break_points", false, false, false, member_table<&fm::break_point_table>},
     {"rows", false, false, false, member_table<&fm::row_table>},

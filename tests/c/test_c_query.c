@@ -18,6 +18,7 @@ static const struct {
     {ASK("hyperparameters"), 0},
     {ASK("constant_parameters"), 0},
     {ASK("correlations"), 0},
+    {ASK_WITH("correlations", "\"interval\": {\"level\": 0.9}, \"standard_deviations\": true"), 0},
     {ASK("rows"), 0},
     {ASK("certificate"), 0},
     {ASK("plan"), 0},
@@ -301,6 +302,7 @@ int main(void) {
   refused(one, 1, ASK_WITH("confidence_intervals", "\"interval\": {}"), d, LAPLACE_INVALID_TEXT, "of");
   refused(one, 1, ASK_WITH("wald_intervals", "\"interval\": {\"statistic\": \"rao\"}"), NULL, LAPLACE_INVALID_TEXT, "score");
   refused(one, 1, ASK_WITH("wald_intervals", "\"interval\": {\"statistic\": \"lrt\"}"), NULL, LAPLACE_NOT_APPLICABLE, "");
+  refused(one, 1, ASK_WITH("correlations", "\"interval\": {\"statistic\": \"lrt\"}"), NULL, LAPLACE_NOT_APPLICABLE, "Wald");
   refused(one, 1, ASK("coefficient"), NULL, LAPLACE_INVALID_TEXT, "coefficients");
   refused(one, 1, ASK_WITH("coefficients", "\"bogus\": 1"), NULL, LAPLACE_INVALID_TEXT, "bogus");
   refused(one, 1, "{\"format\": 1}", NULL, LAPLACE_INVALID_TEXT, "ask");

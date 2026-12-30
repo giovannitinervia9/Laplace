@@ -114,6 +114,14 @@ const lm::result_table effects = fit.effect_table();
 const lm::result_table correlations = fit.correlation_table();
 \endcode
 
+`correlation_table()` also takes a `correlation_request` to add Wald intervals and, when `standard_deviations` is `true`, rows for the standard deviations of the coefficients before the correlations of each law. Its columns are `quantity`, `equation`, `term`, `part`, `first`, `second`, `estimate`, `standard_error`, `lower`, `upper`, `state`, `covariance` and `note`, with `second` empty for a standard deviation. With \f$r\f$ a correlation, \f$d\f$ a standard deviation, \f$s\f$ the standard error and \f$z\f$ the standard Gaussian quantile, the intervals are \f$\tanh\{\operatorname{atanh} r \mp z s / (1 - r^2)\}\f$ and \f$d \exp(\mp z s / d)\f$. The ends are NaN where there is no standard error, and only `wald_statistic` with `wald_reference::chi_squared` is admitted.
+
+Standard deviations are those of the coefficients, not of the response. For a Student t law of coefficients they are the standard deviations of the law rather than of its scale matrix. When \f$\nu \le 2\f$ they are infinite, have no standard error or interval, and `note` says so. When a number of the matrix of a response has an equation the correlations differ between the rows: they appear with NaN, the state `varies` and the reason in `note`.
+
+\code{.cpp}
+const lm::result_table spread = fit.correlation_table({.interval = {.level = 0.9}, .standard_deviations = true});
+\endcode
+
 ## The law of each row
 
 `fitted_value_table()` gives the law of the rows of the fit, and `predict()` that of the rows of other data. Both tables have one row for each row of the data, in the same order. A row that the fit dropped for a missing value is NaN, and so is one of the new data under `missing_rule::drop_rows`; the default refuses it by column and row.

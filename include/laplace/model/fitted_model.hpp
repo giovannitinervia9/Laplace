@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include <laplace/engine/interval_request.hpp>
 #include <laplace/model/description.hpp>
 #include <laplace/model/lowering_decision.hpp>
 #include <laplace/model/model_plan.hpp>
@@ -194,6 +195,14 @@ enum class state_information {
   earlier_rows   ///< those before the row
 };
 
+/// \ingroup model_after_fit
+/// \brief What fitted_model::correlation_table() adds to the correlations.
+struct correlation_request {
+  /// the level and the covariances of the intervals; only `wald_statistic` with `wald_reference::chi_squared`
+  engine::interval_request interval{};
+  bool standard_deviations = false;  ///< whether the standard deviations of the coefficients have rows too
+};
+
 struct fitted_model_data;
 
 /// \ingroup model_fits
@@ -261,6 +270,23 @@ class fitted_model {
   /// predicted_correlations() gives that one for each row. For a Student t law they are the correlations of its scale matrix,
   /// and for a copula those of the scores.
   result_table correlation_table() const;
+  /// \brief The correlations, and optionally the standard deviations of the coefficients, with Wald intervals.
+  ///
+  /// Columns: `quantity` (`correlation` or `standard_deviation`), `equation`, `term`, `part`, `first`, `second` (empty for
+  /// a standard deviation), `estimate`, `standard_error`, `lower`, `upper`, `state`, `covariance` (the kind, `conditional`
+  /// or `with_criterion_uncertainty`), `note`. The rows of a law are its standard deviations, when asked, and then its
+  /// correlations.
+  ///
+  /// With \f$r\f$, \f$s\f$ and \f$z\f$ the correlation, its standard error and the Gaussian quantile, the interval is
+  /// \f$\tanh\{\operatorname{atanh} r \mp z s / (1 - r^2)\}\f$; for a standard deviation \f$d\f$ it is
+  /// \f$d \exp(\mp z s / d)\f$. The ends are NaN where there is no standard error. Standard deviations are those of the
+  /// coefficients, not of the response, and for a Student t law those of the law itself, not of its scale matrix: with `nu`
+  /// of 2 or less they are infinite, and `note` says so. The correlation of a response of whose matrix a number has an
+  /// equation has a row with NaN, the state `varies` and the reason in `note`: predicted_correlations() gives it for each row.
+  /// \param request The interval options and whether to include standard deviations.
+  /// \throw laplace::model::model_error With code `invalid_number` for a level outside (0, 1), and `not_applicable` for
+  ///   another statistic or reference.
+  result_table correlation_table(const correlation_request& request) const;
   /// \brief The law of the response at the estimates, one row for each row of the data that the fit used, in their order.
   ///
   /// Columns: `row`, the row of the data counted from one; one column for each parameter of the law, by its name; and
