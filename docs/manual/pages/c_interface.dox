@@ -55,7 +55,7 @@ The errors are kept for each thread. laplace_last_error() gives their text, and 
 
 ## Start
 
-laplace_start() starts Kokkos with a number of threads. This happens once in a process: the same number, or 0, may be given again, and another number is refused with `LAPLACE_OTHER_START`. The versions, the data, the tables, the catalogue, a check without data, saving and the questions that only read a fitted model need no start.
+laplace_start() starts Kokkos with a number of threads. Kokkos starts once in a process. A later call with the same number, or with 0, does nothing, and with another number it changes the threads, also those of the loaded libraries of laws. The call waits for the end of what computes in another thread; a progress function that asks for a change has the code `LAPLACE_BUSY`. Fitted models stay valid, whatever the number of threads they were made with. In a build for the GPU the threads are those of the host. The number stays the same, and the call is refused with `LAPLACE_OTHER_START`, in a process copied by fork, in a parallel region of OpenMP and in a library built without OpenMP. The versions, the data, the tables, the catalogue, a check without data, saving and the questions that only read a fitted model need no start.
 
 The start refuses what would otherwise make Kokkos end the process: an environment variable with a value that Kokkos does not read, such as `KOKKOS_NUM_THREADS=many`, and a call from inside a parallel region of OpenMP. A number of threads given to laplace_start() prevails over the variable. The number of threads that the calling program has set for its own OpenMP loops is left as it was.
 

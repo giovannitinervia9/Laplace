@@ -34,6 +34,14 @@ LAPLACE_LAW_PLUGIN_EXPORT bool laplace_law_plugin_start(void* catalogue, int thr
   return false;
 }
 
+LAPLACE_LAW_PLUGIN_EXPORT bool laplace_law_plugin_threads(int threads, std::string* error) try {
+  if (Kokkos::num_threads() != threads) laplace::detail_process_end::change_host_threads(threads);
+  return true;
+} catch (const std::exception& e) {
+  *error = e.what();
+  return false;
+}
+
 LAPLACE_LAW_PLUGIN_EXPORT void laplace_law_plugin_stop() {
   if (!Kokkos::is_initialized()) return;
   laplace::detail_process_end::release_kokkos_instances();

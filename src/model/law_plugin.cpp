@@ -6,6 +6,7 @@
 
 #include "law_plugin_entry.hpp"
 #include "law_plugin_messages.hpp"
+#include "law_plugin_threads.hpp"
 #include "name_list.hpp"
 #include "open_library.hpp"
 
@@ -24,6 +25,7 @@ using detail_plugin::path_text;
 struct open_plugin {
   void* library;
   loaded_law_plugin answer;
+  detail_plugin::threads_function threads;
 };
 
 std::vector<open_plugin>& open_plugins() {
@@ -63,6 +65,17 @@ void check_build(const std::string& file, const std::vector<law_library_property
 
 }  // namespace
 
+void detail_plugin::change_law_library_threads(int now, int threads) {
+  std::string error, unused;
+  const std::vector<open_plugin>& all = open_plugins();
+  for (std::size_t i = 0; i < all.size(); ++i) {
+    if (all[i].threads(threads, &error)) continue;
+    while (i-- > 0) all[i].threads(now, &unused);
+    throw model_error(model_error_code::not_applicable, {},
+                      "a library of compiled laws did not change its number of threads: " + error);
+  }
+}
+
 loaded_law_plugin load_law_plugin(const std::filesystem::path& file) {
   if (!Kokkos::is_initialized() || Kokkos::is_finalized())
     not_loaded("a library of compiled laws is loaded while Kokkos runs, and it is not running",
@@ -88,6 +101,10 @@ loaded_law_plugin load_law_plugin(const std::filesystem::path& file) {
   const auto stop = holder.function<detail_plugin::stop_function>("laplace_law_plugin_stop");
   if (laws == nullptr || start == nullptr || stop == nullptr)
     not_loaded(name + " is not a library of compiled laws", how_to_make);
+  const auto threads = holder.function<detail_plugin::threads_function>("laplace_law_plugin_threads");
+  if (threads == nullptr)  // with a number of its own its kernels would write beyond the memory of the program
+    throw model_error(model_error_code::incompatible_library, {},
+                      name + " was built by an earlier version, whose number of threads cannot change", rebuild_remedy);
 
   const auto& own = *static_cast<const distrib_registry*>(laws());
   distrib_registry& catalogue = distrib_catalogue();
@@ -103,7 +120,7 @@ loaded_law_plugin load_law_plugin(const std::filesystem::path& file) {
     not_loaded("the Kokkos of " + name + " did not start: " + error);
   Kokkos::push_finalize_hook(stop);
   catalogue.add_all(own);
-  open_plugins().push_back({library, answer});
+  open_plugins().push_back({library, answer, threads});
   return answer;
 }
 

@@ -2,7 +2,7 @@
 # programs and the library are in one directory, where Windows looks for it.
 set_target_properties(laplace_c PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 find_package(Threads REQUIRED)
-foreach(name IN ITEMS versions start start_environment errors data catalogue load_laws check progress query categories transformed_law threads save)
+foreach(name IN ITEMS versions start start_environment errors data catalogue load_laws check progress query categories transformed_law threads change_threads save)
   set(t test_c_${name})
   add_executable(${t} ${t}.c)
   set_target_properties(${t} PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF
@@ -15,6 +15,10 @@ foreach(name IN ITEMS versions start start_environment errors data catalogue loa
 endforeach()
 target_link_libraries(test_c_errors PRIVATE Threads::Threads)
 target_link_libraries(test_c_threads PRIVATE Threads::Threads $<$<BOOL:${UNIX}>:m>)
+target_link_libraries(test_c_change_threads PRIVATE Threads::Threads $<$<BOOL:${UNIX}>:m>)
+target_compile_definitions(test_c_change_threads PRIVATE PLUGIN_DIR="${LAPLACE_TEST_PLUGIN_DIR}/"
+  PLUGIN_SUFFIX="${CMAKE_SHARED_MODULE_SUFFIX}")
+add_dependencies(test_c_change_threads test_same_law)
 target_compile_definitions(test_c_versions PRIVATE EXPECTED_VERSION="${PROJECT_VERSION}"
   EXPECTED_DEVICE=$<IF:$<BOOL:${Kokkos_ENABLE_CUDA}>,LAPLACE_GPU,LAPLACE_CPU>)
 string(REPLACE ";" "," units "${LAPLACE_LAW_UNIT_NAMES}")

@@ -668,8 +668,8 @@ fitted_model fit(const model_description& model, const data_table& data, const f
   if (const int running = Kokkos::DefaultHostExecutionSpace().concurrency(); options.threads && *options.threads != running)
     throw model_error(code::not_applicable, {},
                       "option `threads`: the program runs on " + std::to_string(running) +
-                          " threads, a number fixed when it started",
-                      "Leave the option out, or start the program with the number that you want");
+                          " threads, and a fit does not change their number",
+                      "Leave the option out, or start the library again with the number that you want before the fit");
   if (d->plan.route == fit_route::break_points) {
     fit_with_break_points(*d, data, options, callback);
     d->certificate.elapsed_seconds = progress.seconds();

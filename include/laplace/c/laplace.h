@@ -106,7 +106,7 @@ enum laplace_error_code {
   LAPLACE_INVALID_ARGUMENT = 202,        /**< a null pointer, or a number out of its range */
   LAPLACE_NOT_STARTED = 203,             /**< a function that computes was called before laplace_start() */
   LAPLACE_BUSY = 204,                    /**< a function that computes was called by a progress function */
-  LAPLACE_OTHER_START = 205,             /**< the library runs already, with another number of threads or in the process that this one was copied from */
+  LAPLACE_OTHER_START = 205,             /**< the library runs, and its number of threads cannot change: in a process copied by fork, in a parallel region, or in a library without OpenMP */
   LAPLACE_STOPPED = 206                  /**< the progress function stopped a question, or a fit before the choice among candidate values */
 };
 
@@ -170,12 +170,14 @@ LAPLACE_C_API const char* laplace_error_name(int code);
 /* ---------------------------------------------------------------- start */
 
 /** \ingroup c_interface
- * \brief Starts the library. It is called once in a process, before the first function that computes.
+ * \brief Starts the library, before the first function that computes, or changes its number of threads.
  *
- * A second call with 0 or with the same number does nothing. The number cannot be changed: another one is refused with
- * `LAPLACE_OTHER_START`. The library is never stopped and stays in memory until the process ends.
- * \param threads The number of threads, at most 1024. 0: that of the environment variable `KOKKOS_NUM_THREADS`, or the
- * one that Kokkos chooses.
+ * A later call with 0 or with the same number does nothing. With another number the threads change, also those of the loaded
+ * libraries of laws: the call waits for the end of what computes in another thread, and the fitted models stay valid. A
+ * progress function cannot change the number (`LAPLACE_BUSY`). The library is never stopped and stays in memory until the
+ * process ends.
+ * \param threads The number of threads, at most 512. 0, at the first call: that of the environment variable
+ * `KOKKOS_NUM_THREADS`, or the one that Kokkos chooses.
  * \return 0 or a code. */
 LAPLACE_C_API int laplace_start(int threads);
 

@@ -1,10 +1,11 @@
 // What a library of compiled laws exports, and the text by which it is recognized: read by both sides
 // (law_plugin.cpp in the program, law_plugin_entry.cpp in the library). The library also holds the build text as a
-// record that read_law_library() finds without loading it. Four functions with C names, looked up one by one:
+// record that read_law_library() finds without loading it. Five functions with C names, looked up one by one:
 //
 //   laplace_law_plugin_build   the build text below; called first, and nothing else is when it differs
 //   laplace_law_plugin_laws    the catalogue of the library, with what its units entered when it was loaded
 //   laplace_law_plugin_start   starts the Kokkos of the library and gives it the catalogue of the program
+//   laplace_law_plugin_threads gives the Kokkos of the library another number of threads
 //   laplace_law_plugin_stop    ends the Kokkos of the library
 #pragma once
 
@@ -28,6 +29,7 @@ namespace laplace::model::detail_plugin {
 using build_function = const char* (*)();
 using laws_function = const void* (*)();                         // a const distrib_registry*
 using start_function = bool (*)(void*, int, int, std::string*);  // a distrib_registry*, threads, device, the error
+using threads_function = bool (*)(int, std::string*);            // threads, the error
 using stop_function = void (*)();
 
 constexpr std::string number(int v) {

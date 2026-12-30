@@ -255,7 +255,7 @@ What `check()` refuses is refused with the same error. The other codes are:
 | Code | When |
 |---|---|
 | `missing_statement` | Kokkos is not initialized, the law finds no starting values and none is given, or two components start equal |
-| `not_applicable` | `threads` is not the number of threads of the program, which is fixed when it starts |
+| `not_applicable` | `threads` is not the number of threads with which the program runs, which a fit does not change |
 | `unknown_name`, `contradictory_statement`, `invalid_number` | a start names nothing, names something held, or is outside its domain |
 | `not_identified` | the columns of the other terms give what a penalty on differences, or a random walk of order 2 or more, leaves free: only the rows show it |
 | `unsupported_combination` | the option `restarts` is given and the law has no components |

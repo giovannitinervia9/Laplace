@@ -1,7 +1,11 @@
-// The end of a process whose Kokkos nobody finalized: see process_end.hpp.
+// The end of a process whose Kokkos nobody finalized, and the change of its threads: see process_end.hpp.
 #include "process_end.hpp"
 
 #include <Kokkos_Core.hpp>
+
+#include <mutex>
+#include <stdexcept>
+#include <string>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -40,6 +44,35 @@ void release_kokkos_instances() {
   delete kept;
   kept = nullptr;
 }
+
+// Kokkos has no function for it. Read in its version 5.2.2 (core/src/OpenMP): every kernel takes its number of threads from
+// its instance, OpenMP() copies `default_instance`, and `hardware_max_threads` is the size of a global UniqueToken. In
+// another version these may differ, so its sources are read again before this line is changed.
+#ifdef KOKKOS_ENABLE_OPENMP
+static_assert(KOKKOS_VERSION == 50202, "change_host_threads() was written for Kokkos 5.2.2: read its OpenMP instance again");
+
+void change_host_threads(int threads) {
+  using internal = Kokkos::Impl::OpenMPInternal;
+  if (threads < 1 || threads > Kokkos::Impl::OpenMPTraits::MAX_THREAD_COUNT)
+    throw std::invalid_argument("Kokkos has from 1 to " + std::to_string(Kokkos::Impl::OpenMPTraits::MAX_THREAD_COUNT) +
+                                " threads, and " + std::to_string(threads) + " were asked");
+  Kokkos::fence("laplace: before the change of the number of threads");
+  const std::size_t before = internal::all_instances.size();
+  Kokkos::Impl::HostSharedPtr<internal> fresh;
+  try {
+    fresh = Kokkos::Impl::HostSharedPtr<internal>(new internal(threads));
+  } catch (...) {  // the constructor has entered itself in the list before it asked for memory
+    const std::lock_guard<std::mutex> lock(internal::all_instances_mutex);
+    if (internal::all_instances.size() > before) internal::all_instances.resize(before);
+    throw;
+  }
+  internal::hardware_max_threads = threads;
+  internal::default_instance = fresh;
+  if (kept != nullptr) kept->openmp = Kokkos::OpenMP();  // the last copy of the old instance goes, and its memory
+}
+#else
+void change_host_threads(int) { throw std::runtime_error("this Kokkos has no OpenMP, and its number of threads is fixed"); }
+#endif
 
 }  // namespace laplace::detail_process_end
 

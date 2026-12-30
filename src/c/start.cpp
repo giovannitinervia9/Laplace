@@ -1,5 +1,7 @@
-// The versions of the library, and its start: Kokkos is started once in a process and never stopped.
+// The versions of the library, its start, and the change of its threads: Kokkos is started once in a process and never
+// stopped.
 #include "call_guard.hpp"
+#include "../model/law_plugin_threads.hpp"
 #include "../process_end.hpp"
 
 #include <laplace/model/description.hpp>
@@ -31,10 +33,10 @@ namespace {
 using laplace::c_interface::call_error;
 using laplace::c_interface::refuse_argument;
 
-constexpr int max_threads = 1024;
+constexpr int max_threads = 512;  // Kokkos::Impl::OpenMPTraits::MAX_THREAD_COUNT, which its start does not check
 
 std::mutex start_lock;
-int asked = 0;                // the number given at the start
+int asked = 0;                // the number given last
 std::atomic<int> running{0};  // 0: not started
 #ifndef _WIN32
 pid_t started_in = 0;  // a process copied by fork has none of the threads
@@ -80,22 +82,55 @@ void stay_in_memory() {
 #endif
 }
 
+void refuse_parallel_region() {
+#ifdef _OPENMP
+  if (omp_in_parallel())
+    throw call_error(LAPLACE_OTHER_START, "laplace_start: called from inside a parallel region of OpenMP. Call it outside");
+#endif
+}
+
+// With start_lock held. It waits for the end of what computes in another thread.
+void change_threads(int threads) {
+  using laplace::model::detail_plugin::change_law_library_threads;
+#ifndef _WIN32
+  if (getpid() != started_in)
+    throw call_error(LAPLACE_OTHER_START, "laplace_start: this process is a copy, made by fork, of one that had started the "
+                                          "library, whose threads it does not have. Use new processes instead of copies");
+#endif
+  refuse_parallel_region();
+#ifdef KOKKOS_ENABLE_OPENMP
+  const std::lock_guard<std::mutex> hold(compute_lock);
+  const int now = running;
+  laplace::detail_process_end::change_host_threads(threads);
+  try {
+    change_law_library_threads(now, threads);
+  } catch (...) {
+    laplace::detail_process_end::change_host_threads(now);
+    throw;
+  }
+  asked = threads;
+  running = Kokkos::num_threads();
+#else
+  throw call_error(LAPLACE_OTHER_START, "laplace_start: " + std::to_string(threads) + " threads asked, and the library "
+                                        "has no OpenMP: it computes on " + std::to_string(running));
+#endif
+}
+
 void start(int threads) {
   if (threads < 0 || threads > max_threads)
     refuse_argument("laplace_start", "`threads` is " + std::to_string(threads) + ", and must be from 0 to " +
                                          std::to_string(max_threads));
-  const std::lock_guard<std::mutex> hold(start_lock);
-  if (const int now = running) {
-    if (threads == 0 || threads == asked || threads == now) return;
-    throw call_error(LAPLACE_OTHER_START, "laplace_start: the library runs with " + std::to_string(now) +
-                                              " threads, and " + std::to_string(threads) +
-                                              " were asked. The number is fixed at the first start: restart the process "
-                                              "to change it");
+  const auto runs_already = [&] { return running != 0 && (threads == 0 || threads == asked || threads == running); };
+  if (computes) {  // without start_lock, whose owner may wait for this computation; compute_lock keeps the numbers
+    if (runs_already()) return;
+    throw call_error(LAPLACE_BUSY, "laplace_start: called by a progress function, while the library computes with " +
+                                       std::to_string(running) + " threads. The number can change when the function that "
+                                       "computes has returned");
   }
-#ifdef _OPENMP
-  if (omp_in_parallel())
-    throw call_error(LAPLACE_OTHER_START, "laplace_start: called from inside a parallel region of OpenMP. Call it before");
-#endif
+  const std::lock_guard<std::mutex> hold(start_lock);
+  if (runs_already()) return;
+  if (running != 0) return change_threads(threads);
+  refuse_parallel_region();
   check_environment();
   stay_in_memory();
   Kokkos::InitializationSettings settings;
@@ -144,8 +179,7 @@ namespace laplace::c_interface {
 
 computing::computing(const char* function) {
   const std::string f = function;
-  const int threads = running;
-  if (threads == 0) throw call_error(LAPLACE_NOT_STARTED, f + ": the library is not started. Call laplace_start() before");
+  if (running == 0) throw call_error(LAPLACE_NOT_STARTED, f + ": the library is not started. Call laplace_start() before");
 #ifndef _WIN32
   if (getpid() != started_in)
     throw call_error(LAPLACE_OTHER_START, f + ": this process is a copy, made by fork, of one that had started the library, "
@@ -159,7 +193,7 @@ computing::computing(const char* function) {
   computes = true;
 #ifdef _OPENMP
   host_threads_ = omp_get_max_threads();
-  omp_set_num_threads(threads);
+  omp_set_num_threads(running);  // read under the lock: another thread may have changed it
 #endif
 }
 
