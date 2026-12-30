@@ -76,11 +76,20 @@ std::set<int> constants_of_readers(const lowered_model& low, const std::vector<c
   return with_constant == read ? out : std::set<int>{};
 }
 
+numbers mean_of_functions(const lowered_smooth& m, const std::vector<numbers>& x) {
+  if (x.empty() || x.front().empty()) return {};
+  const auto n = static_cast<double>(x.front().size());
+  const engine::design_entries rows = detail_lowering::smooth_rows_at(m, x);  // without the multiplier
+  numbers mean(static_cast<std::size_t>(m.columns), 0.0);
+  for (std::size_t e = 0; e < rows.value.size(); ++e)
+    if (rows.coefficient[e] >= 0) mean[static_cast<std::size_t>(rows.coefficient[e])] += rows.value[e] / n;
+  return mean;
+}
+
 std::vector<centred_intercept> centred_intercepts(const fit_setup& s, const data_table& data,
                                                   const std::vector<std::int64_t>& used) {
   const lowered_model& low = s.lowered;
   const std::vector<const lowered_term*> term = terms_of(low);
-  const auto n = static_cast<double>(used.size());
   std::map<std::string, numbers> columns;
   const auto column = [&](const std::string& name) -> const numbers& {
     const auto [at, added] = columns.try_emplace(name);
@@ -113,18 +122,164 @@ std::vector<centred_intercept> centred_intercepts(const fit_setup& s, const data
       if (m.free_columns >= 0 || !m.also_at.empty()) continue;  // each of its functions has mean zero already
       if (m.equation != low.coordinates[c].equation && !of_readers[k].contains(one.coordinate)) continue;
       if (m.by != (number ? label : std::string{}) || !m.levels.empty()) continue;
-      if (m.margins.front().column.empty()) continue;  // a smooth of a value moves with the coefficients
+      if (m.margins.front().column.empty()) continue;  // a smooth of a value: centred_at()
       std::vector<numbers> x;
       for (const lowered_margin& margin : m.margins) x.push_back(column(margin.column));
-      const engine::design_entries rows = detail_lowering::smooth_rows_at(m, x);  // without the multiplier
-      numbers mean(static_cast<std::size_t>(m.columns), 0.0);
-      for (std::size_t e = 0; e < rows.value.size(); ++e)
-        if (rows.coefficient[e] >= 0) mean[static_cast<std::size_t>(rows.coefficient[e])] += rows.value[e] / n;
+      const numbers mean = mean_of_functions(m, x);
       for (int j = 0; j < m.columns; ++j) one.means.emplace_back(m.first + j, mean[static_cast<std::size_t>(j)]);
     }
     if (!one.means.empty()) out.push_back(std::move(one));
   }
   return out;
+}
+
+struct curve_of_value {
+  const lowered_smooth* smooth;
+  int argument;
+  std::vector<int> coordinates;
+};
+
+// The smooths of a value whose mean can enter coordinates: the sums that add the curve have one constant each, and these
+// constants are added nowhere without the curve.
+std::vector<curve_of_value> curves_of_values(const fit_setup& s) {
+  const engine::row_model_spec& spec = s.lowered.spec;
+  const int R = spec.n_predictors;
+  const std::vector<const lowered_term*> term = terms_of(s.lowered);
+  const auto inputs_of = [&](const engine::pointwise_node& nd) -> std::vector<int> {
+    if (nd.kind == engine::pointwise_node_kind::formula)
+      return spec.formulas[static_cast<std::size_t>(nd.formula)].input;
+    if (nd.kind == engine::pointwise_node_kind::link || nd.kind == engine::pointwise_node_kind::smooth_of_value)
+      return {nd.input[0]};
+    std::vector<int> out;
+    for (const int v : nd.input)
+      if (v >= 0) out.push_back(v);
+    return out;
+  };
+  const auto is_sum = [&](std::size_t ni) {
+    const engine::pointwise_node& nd = spec.nodes[ni];
+    if (nd.kind != engine::pointwise_node_kind::formula) return false;
+    const engine::formula_node_spec& f = spec.formulas[static_cast<std::size_t>(nd.formula)];
+    if (!f.data_column.empty()) return false;
+    std::string joined;
+    for (std::size_t i = 0; i < f.param_names.size(); ++i) {
+      if (i > 0) joined += " + ";
+      joined += f.param_names[i];
+    }
+    return f.text == joined;
+  };
+  const auto readers = [&](int v) {
+    std::vector<std::size_t> out;
+    for (std::size_t i = 0; i < spec.nodes.size(); ++i) {
+      const std::vector<int> in = inputs_of(spec.nodes[i]);
+      if (std::ranges::find(in, v) != in.end()) out.push_back(i);
+    }
+    return out;
+  };
+  const auto direct = [&](int v) {
+    return std::ranges::find(spec.param_value, v) != spec.param_value.end() || v == spec.response_value ||
+           v == spec.contribution_value;
+  };
+
+  std::vector<curve_of_value> out;
+  std::size_t k = 0;
+  for (std::size_t idx = 0; idx < spec.nodes.size(); ++idx) {
+    const engine::pointwise_node& node = spec.nodes[idx];
+    if (node.kind != engine::pointwise_node_kind::smooth_of_value) continue;
+    const lowered_smooth* smooth =
+        &*std::ranges::find(s.lowered.smooths, spec.smooths[k++].coefficient_first, &lowered_smooth::first);
+    const int argument = node.input[0];
+    int value = R + static_cast<int>(idx);
+    if (!smooth->by.empty()) {
+      int product = -1;
+      for (std::size_t ni = 0; ni < spec.nodes.size(); ++ni) {
+        if (spec.nodes[ni].kind != engine::pointwise_node_kind::formula) continue;
+        const engine::formula_node_spec& f = spec.formulas[static_cast<std::size_t>(spec.nodes[ni].formula)];
+        if (f.text == "curve * number" && f.input.size() == 1 && f.input[0] == value) {
+          product = R + static_cast<int>(ni);
+          break;
+        }
+      }
+      if (product < 0) continue;
+      value = product;
+    }
+    const auto wanted = [&](int c) {
+      if (c < 0) return false;
+      const auto u = static_cast<std::size_t>(c);
+      if (!term[u] || !term[u]->source || term[u]->grouping >= 0 || !s.roles[u]) return false;
+      const std::string& label = s.lowered.coordinates[u].label;
+      if (term[u]->source->shared_coefficients.contains(label)) return false;
+      if (smooth->by.empty()) return is_intercept(term[u]) && term[u]->source->shared_coefficients.empty();
+      const auto* linear = std::get_if<linear_content>(&term[u]->source->content);
+      return linear && std::ranges::find(linear->columns, label) != linear->columns.end() && label == smooth->by &&
+             s.lowered.coordinates[u].equation == smooth->equation;
+    };
+    const std::vector<std::size_t> value_readers = readers(value);
+    if (direct(value) || value_readers.empty() || !std::ranges::all_of(value_readers, is_sum)) continue;
+    std::set<int> beside, coords;
+    bool ok = true;
+    for (const std::size_t r : value_readers) {
+      std::set<int> reader_coords, reader_predictors;
+      for (const int p : inputs_of(spec.nodes[r])) {
+        if (p < 0 || p >= R) continue;
+        for (const engine::design_entries& d : spec.design) {
+          if (d.predictor != p) continue;
+          for (const int c : d.coefficient)
+            if (wanted(c)) reader_coords.insert(c), reader_predictors.insert(p);
+        }
+      }
+      if (reader_coords.size() != 1) {
+        ok = false;
+        break;
+      }
+      coords.insert(*reader_coords.begin());
+      beside.insert(reader_predictors.begin(), reader_predictors.end());
+    }
+    if (!ok) continue;
+    for (const int p : beside) {
+      if (direct(p)) {
+        ok = false;
+        break;
+      }
+      for (const std::size_t r : readers(p)) {
+        const std::vector<int> in = inputs_of(spec.nodes[r]);
+        if (!is_sum(r) || std::ranges::find(in, value) == in.end()) {
+          ok = false;
+          break;
+        }
+      }
+      if (!ok) break;
+    }
+    if (!ok) continue;
+    for (const engine::design_entries& d : spec.design) {
+      if (beside.contains(d.predictor)) continue;
+      if (std::ranges::any_of(d.coefficient, [&](int c) { return coords.contains(c); })) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) out.push_back({smooth, argument, {coords.begin(), coords.end()}});
+  }
+  return out;
+}
+
+// A value of the model in every row at x.
+numbers values_in_rows(const fit_setup& s, int value, const numbers& x) {
+  engine::row_model_spec spec = s.lowered.spec;
+  spec.param_value.front() = value;  // the engine reports the parameters of the law of every row
+  const compiled_form_choice found = find_compiled_form(s.lowered.law, s.form_request);
+  const int parameters = found.form.write_instance(s.lowered.law, spec.response_dimension, spec);
+  engine::row_model m = engine::build_row_model(spec, parameters);
+  engine::attach_law(m, *found.form.operations);
+  const engine::unit_law_values v = engine::row_model_unit_law_values<engine::law_table>(m, x);
+  numbers out(static_cast<std::size_t>(v.n_units));
+  for (std::size_t i = 0; i < out.size(); ++i) out[i] = v.parameters[i * static_cast<std::size_t>(v.n_params)];
+  return out;
+}
+
+numbers means_at(const fit_setup& s, const curve_of_value& c, const numbers& x) {
+  const numbers values = values_in_rows(s, c.argument, x);
+  if (values.empty() || !std::ranges::all_of(values, [](double v) { return std::isfinite(v); })) return {};
+  return mean_of_functions(*c.smooth, {values});
 }
 
 // the rows of the design that have the coefficients of a smooth; the end: those of a smooth of a value
@@ -493,6 +648,21 @@ void place_named_numbers(const fit_setup& s, const std::map<int, double>& given,
   for (const centred_intercept& m : s.centred)  // the constant is given as it is shown
     if (given.contains(m.coordinate))
       for (const auto& [c, mean] : m.means) x[static_cast<std::size_t>(m.coordinate)] -= mean * x[static_cast<std::size_t>(c)];
+  // the argument of a curve reads only curves before it, whose constants are right by then
+  for (const curve_of_value& curve : curves_of_values(s)) {
+    if (std::ranges::none_of(curve.coordinates, [&](int c) { return given.contains(c); })) continue;
+    bool nonzero = false;
+    for (int j = 0; j < curve.smooth->columns; ++j)
+      if (x[static_cast<std::size_t>(curve.smooth->first + j)] != 0.0) nonzero = true;
+    if (!nonzero) continue;
+    const numbers mean = means_at(s, curve, x);
+    if (mean.empty()) continue;
+    double shift = 0.0;
+    for (int j = 0; j < curve.smooth->columns; ++j)
+      shift += mean[static_cast<std::size_t>(j)] * x[static_cast<std::size_t>(curve.smooth->first + j)];
+    for (const int c : curve.coordinates)
+      if (given.contains(c)) x[static_cast<std::size_t>(c)] -= shift;
+  }
 }
 
 void find_starts(fit_setup& s, const model_description& model, const data_table& data, const model_plan& plan,
@@ -648,6 +818,26 @@ std::vector<std::optional<coordinate_role>> coordinate_roles(const model_descrip
     roles[c] = likelihood || location ? integrated : on_criterion;
   }
   return roles;
+}
+
+std::vector<centred_intercept> centred_at(const fit_setup& s, const numbers& x) {
+  std::vector<centred_intercept> out = s.centred;
+  if (x.empty()) return out;
+  for (const curve_of_value& curve : curves_of_values(s)) {
+    const numbers mean = means_at(s, curve, x);
+    if (mean.empty()) continue;
+    for (const int coord : curve.coordinates) {
+      auto at = std::ranges::find(out, coord, &centred_intercept::coordinate);
+      if (at == out.end()) {
+        out.push_back({coord, {}});
+        at = std::prev(out.end());
+      }
+      for (int j = 0; j < curve.smooth->columns; ++j)
+        at->means.emplace_back(curve.smooth->first + j, mean[static_cast<std::size_t>(j)]);
+    }
+  }
+  std::ranges::sort(out, {}, &centred_intercept::coordinate);
+  return out;
 }
 
 fit_setup prepare_fit(const model_description& model, const data_table& data, const model_plan& plan,

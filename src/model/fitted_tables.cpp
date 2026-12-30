@@ -68,8 +68,8 @@ struct table_writer {
       }
     for (const closed_component& c : o.closed)
       for (const int j : c.coordinates) error[static_cast<std::size_t>(j)] = nan, state[static_cast<std::size_t>(j)] = "boundary";
-    for (std::size_t k = 0; k < s.centred.size(); ++k) {
-      const centred_intercept& c = s.centred[k];
+    for (std::size_t k = 0; k < o.centred.size(); ++k) {
+      const centred_intercept& c = o.centred[k];
       const auto j = static_cast<std::size_t>(c.coordinate);
       for (const auto& [i, mean] : c.means) estimate[j] += mean * o.x[static_cast<std::size_t>(i)];
       if (std::isnan(error[j]) || k >= o.centred_variance.size()) continue;
@@ -114,11 +114,11 @@ struct table_writer {
         const numbers slope = slope_of(j);
         error[j] = std::sqrt(o.variance[j] + form_of_u(slope, slope));
       }
-    for (std::size_t k = 0; k < s.centred.size() && k < o.centred_variance.size(); ++k) {
-      const auto j = static_cast<std::size_t>(s.centred[k].coordinate);
+    for (std::size_t k = 0; k < o.centred.size() && k < o.centred_variance.size(); ++k) {
+      const auto j = static_cast<std::size_t>(o.centred[k].coordinate);
       if (std::isnan(error[j])) continue;
       numbers slope = slope_of(j);
-      for (const auto& [i, mean] : s.centred[k].means) {
+      for (const auto& [i, mean] : o.centred[k].means) {
         const numbers one = slope_of(static_cast<std::size_t>(i));
         for (std::size_t a = 0; a < slope.size(); ++a) slope[a] += mean * one[a];
       }

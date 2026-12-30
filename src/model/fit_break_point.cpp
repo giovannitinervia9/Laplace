@@ -672,6 +672,7 @@ void fit_with_break_points(fitted_model_data& d, const data_table& data, const f
     fit_outcome o;
     place_estimates(*s, solution, o);
     if (!solution.moments.empty()) add_changes(*s, o.x);
+    o.centred = s->centred;
     o.conditional = conditional_log_likelihood(s->model, o.x);
     const criterion_covariance w = covariance_of(*s, solution, o);
     d.criterion.options = d.plan.options;

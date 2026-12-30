@@ -134,7 +134,7 @@ void read_inverse(const fit_setup& s, fit_outcome& o, Entry&& entry, Times&& tim
       o.ratio_columns[static_cast<int>(j)] = times(e);
     }
   }
-  for (const centred_intercept& c : s.centred) {
+  for (const centred_intercept& c : o.centred) {
     numbers w(n, 0.0);
     w[static_cast<std::size_t>(c.coordinate)] = 1.0;
     for (const auto& [j, mean] : c.means) w[static_cast<std::size_t>(j)] = mean;
@@ -321,6 +321,7 @@ fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const 
   for (std::size_t k = 0; k < s.on_criterion.size(); ++k)
     o.x[static_cast<std::size_t>(s.on_criterion[k])] = o.u[s.penalties.coordinates.size() + k];
   o.conditional = log_likelihood_at(s.model, o.x);
+  o.centred = centred_at(s, o.x);
   o.at_kink.assign(o.x.size(), 0);
   o.variance.assign(o.x.size(), nan);
   o.coefficient_search.tolerance = o.inner_tolerance;
@@ -418,6 +419,7 @@ fit_outcome maximize_likelihood(const fit_setup& s, const model_plan& plan, cons
     o.x = to_numbers(best->optimizer.point);
     o.value = best->optimizer.value;
     o.conditional = log_likelihood_at(s.model, o.x);
+    o.centred = centred_at(s, o.x);
     o.coefficient_search = summary_of(best->optimizer, o.inner_tolerance);
     o.coefficient_search_ended_well = optimizers::optimizer_succeeded(best->optimizer.status);
     o.counts.inner_kernels = best->kernels;
@@ -607,7 +609,7 @@ void keep_for_later(fitted_model_data& d, fit_setup& s, fit_outcome& o, const cr
   d.data_rows = data_rows;
   d.response_mark = mark_of({&s.lowered.spec.y, &s.lowered.spec.weight});
   d.form_request = s.form_request;
-  d.on_criterion = std::move(s.on_criterion), d.centred = std::move(s.centred);
+  d.on_criterion = std::move(s.on_criterion), d.centred = std::move(o.centred);
   d.smooth_products = std::move(s.smooth_products);
   d.lowered = std::move(s.lowered);
   // of the rows, what lower_new_rows() reads: a response

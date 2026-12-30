@@ -81,6 +81,9 @@ fit_setup prepare_fit(const model_description& model, const data_table& data, co
 fit_setup prepare_simulation(const model_description& model, const data_table& data, const model_plan& plan,
                              const std::vector<start_value>& values, bool drawn_effects);
 
+// fit_setup::centred, and the same for the curves of values of the model, whose argument is taken at the coordinates x.
+std::vector<centred_intercept> centred_at(const fit_setup& s, const numbers& x);
+
 // The derivatives of the log-likelihood in the coordinates.
 numbers log_likelihood_gradient(const engine::row_model& m, const numbers& x);
 
@@ -145,6 +148,7 @@ struct fit_outcome {
   numbers variance;                           // the diagonal of the inverse curvature; NaN where it says nothing
   std::vector<int> undetermined;              // coordinates that data and penalties leave free
   std::vector<closed_component> closed;       // of a law with components
+  std::vector<centred_intercept> centred;     // of the setup, and those beside a smooth of a value at x
   numbers centred_variance;                   // of each centred constant, the hyperparameters fixed
   std::vector<numbers> centred_slope;         // its derivative in u
   std::map<int, numbers> ratio_columns;       // columns of the inverse curvature for integrated ratio coordinates

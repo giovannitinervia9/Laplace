@@ -229,7 +229,8 @@ std::string curve_part_on_criterion(const fitted_model_data& f, const lowered_te
     if (!other.source || other.grouping >= 0) continue;
     if (other.equation == term.equation && std::ranges::find(added, other.term) != added.end()) continue;
     const auto* linear = std::get_if<linear_content>(&other.source->content);
-    const bool constant = s->dropped_column >= 0 && std::holds_alternative<intercept_content>(other.source->content);
+    const bool constant = (s->dropped_column >= 0 || s->margins.front().column.empty()) &&
+                          std::holds_alternative<intercept_content>(other.source->content);
     if (!constant && !(linear && std::ranges::any_of(linear->columns, read_by_smooth))) continue;
     if (!stands_beside(f, other, term)) continue;
     std::vector<int> coordinates = other.coordinates;

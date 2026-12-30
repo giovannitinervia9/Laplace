@@ -1106,6 +1106,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     model/test_fit_smooth_options.cpp model/test_fit_smooth_by_factor.cpp model/test_fit_smooth_free_part.cpp
     model/test_two_coordinate_correlations.cpp
     model/test_after_fit_term_curve.cpp model/test_after_fit_effects.cpp model/test_after_fit_correlations.cpp
+    model/test_value_smooth_curve.cpp
     model/test_inference_degrees.cpp model/test_inference_group_degrees.cpp
     model/test_inference_profile.cpp model/test_inference_profile_refusals.cpp
     model/test_inference_profile_likelihood.cpp
