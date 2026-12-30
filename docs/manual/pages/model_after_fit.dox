@@ -65,7 +65,7 @@ const lm::result_table ratio = lm::confidence_intervals(f, data, {{"mu", "random
                                                         {.statistic = lm::lrt_statistic{}, .level = 0.9});
 \endcode
 
-A request that names a statistic uses it for every quantity; without one (or with `usual_statistics`), the place of a common break-point uses the likelihood ratio and every other number Wald. A place may give several rows, one for each separate piece of its confidence set (\ref model_break_points "Fitting a model with break-points"), while the column `note` is empty for other numbers.
+A request that names a statistic uses it for every quantity; without one (or with `usual_statistics`), the place of a common break-point, and an average position of each subject that is one coefficient, use the likelihood ratio and every other number Wald. A place may give several rows, one for each separate piece of its confidence set (\ref model_break_points "Fitting a model with break-points"), while the column `note` is empty for other numbers, except after a fit by the restricted likelihood with break-points of each subject, where it says that the interval is by the marginal likelihood. Beside common break-points, \f$F(t)\f$ below is a minimum over their places too, which are searched again at every \f$t\f$.
 
 Let \f$t\f$ be the quantity on its free scale, \f$\hat t\f$ its estimate, and \f$F(t)\f$ the minimum over the other numbers of the function that the fit minimized for it: the criterion for a number on the criterion, and the penalized minus log-likelihood, with the numbers on the criterion held at their estimates, for an integrated coefficient. With \f$F'\f$ its derivative, \f$F''\f$ its second derivative and \f$z\f$ the standard error, an end of the interval is where the statistic reaches the quantile `level` of a chi-square law with one degree of freedom.
 
@@ -88,7 +88,7 @@ The columns `lower_state` and `upper_state` say what each end is:
 | `no_fit_beyond` | NaN: the search stopped at a place beyond which no restricted fit reaches a minimum |
 | `below_the_fit` | NaN, both ends: a restricted fit is lower than the fit at the estimate |
 | `from_inflection` | an end of a score interval, on a function that loses convexity before the bound of the likelihood ratio |
-| `stopped` | NaN, both ends: `progress` stopped the search of the place of a common break-point |
+| `stopped` | NaN, both ends: `progress` stopped the search of the place of a common break-point, or the search with break-points of each subject |
 | `no_estimate` | NaN: a Wald interval of a number without a standard error |
 
 \f$F\f$ counts as flat when over a step of at least two standard errors, or of 4 on the free scale of a hyperparameter if that is shorter, it rises by no more than its rounding, or by less than \f$10^{-4}\f$ of what is missing to the bound with a slope that would not add more in another such step. `profile()` gives \f$F\f$ itself at several places, for a number on the criterion.

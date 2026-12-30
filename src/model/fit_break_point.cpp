@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <exception>
 #include <iterator>
+#include <limits>
 #include <numeric>
 #include <optional>
 #include <set>
@@ -150,8 +151,7 @@ criterion_covariance covariance_of(const fit_setup& s, const break_point_solutio
   return w;
 }
 
-void add_changes(fit_setup& s, const break_point_solution& r, const numbers& x) {
-  if (r.moments.empty()) return;
+void add_changes(fit_setup& s, const numbers& x) {
   lowered_model& low = s.lowered;
   engine::row_model_spec& spec = low.spec;
   add_break_points(low, x, false);
@@ -520,6 +520,90 @@ void write_break_points(const fit_setup& s, const std::vector<engine::break_poin
                                  {"note", std::move(b_note)}});
 }
 
+break_point_problem break_point_problem_of(const fit_setup& s, const break_point_fit_settings& used,
+                                           const fit_options& options) {
+  const lowered_model& low = s.lowered;
+  const int H = static_cast<int>(s.penalties.coordinates.size());
+  const int C = low.spec.n_global;
+
+  break_point_problem p;
+  p.model = &s.model;
+  p.terms = engine_break_points(low);
+  p.penalties = make_lowered_penalty_terms(s.penalties, 0);
+  p.hyperparameters = lowered_outer_hyperparameters(s.penalties);
+  p.integration.n_points = used.points;
+  if (options.memory_limit) p.integration.memory_limit = static_cast<std::size_t>(*options.memory_limit);
+
+  numbers u = s.hyper_start;
+  u.insert(u.end(), s.starts.front().begin(), s.starts.front().begin() + C);
+  p.starts = {u};
+
+  p.fit.criterion = engine::break_point_criterion::maximum_likelihood;  // automatic would be the restricted one by merged histories
+  p.fit.last_points = used.points;
+  p.fit.first_points = std::min(p.fit.first_points, used.points);
+  p.fit.search_points = std::min(p.fit.search_points, used.points);
+  p.fit.max_points = used.max_points;
+  p.fit.tolerance = used.tolerance;
+  p.fit.level_intervals = used.intervals;
+  p.fit.interval = used.interval;
+  if (options.iteration_budget) p.fit.max_rounds = *options.iteration_budget;
+  for (int c = 0; c < C; ++c)
+    if (!s.roles[static_cast<std::size_t>(c)])
+      p.fit.held.push_back({H + c, s.starts.front()[static_cast<std::size_t>(c)]});
+  return p;
+}
+
+break_point_solution solved(const std::string& law, break_point_problem& p, const fit_progress_callback& callback,
+                            std::exception_ptr& thrown) {
+  const auto began = std::chrono::steady_clock::now();
+  bool stopped = false;  // once it has asked to stop the user's function is not called again
+  if (callback) {
+    p.fit.progress = [&](const engine::break_point_progress& at) -> optimizers::optimizer_request {
+      if (stopped) return optimizers::optimizer_request::stop;
+      fit_phase phase = fit_phase::break_point_starts;
+      switch (at.stage) {
+        case engine::break_point_stage::starts: phase = fit_phase::break_point_starts; break;
+        case engine::break_point_stage::finish: phase = fit_phase::break_point_search; break;
+        case engine::break_point_stage::check: phase = fit_phase::break_point_check; break;
+        case engine::break_point_stage::limits: phase = fit_phase::break_point_limits; break;
+        case engine::break_point_stage::intervals: phase = fit_phase::break_point_intervals; break;
+        case engine::break_point_stage::restricted: phase = fit_phase::break_point_search; break;
+      }
+      const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+      try {
+        const fit_progress info{
+            .phase = phase, .iteration = at.rounds, .value = -at.log_likelihood, .elapsed_seconds = elapsed};
+        stopped = callback(info) == fit_request::stop;
+        return stopped ? optimizers::optimizer_request::stop : optimizers::optimizer_request::proceed;
+      } catch (...) {
+        thrown = std::current_exception();
+        throw;
+      }
+    };
+  }
+
+  const break_point_solver solver = find_break_point_solver(law);
+  if (!solver) throw std::logic_error("the plan names a law without a break-point unit");
+  return solver(p);
+}
+
+[[noreturn]] void rethrow_break_point_refusal(const engine::break_point_refusal& e, const lowered_model* lowered,
+                                              const std::vector<std::int64_t>& rows) {
+  const std::string text = e.what();
+  if (text.find("memory_limit") != std::string::npos)
+    throw model_error(model_error_code::capacity_exceeded,
+                      {.capacity = exceeded_capacity("memory_bytes", nan, nan)},
+                      "the points of the subjects take more than the option `memory_limit` allows",
+                      "Give a larger `memory_limit`, or fewer `points` in the option `break_points`");
+  if (text.find("restricted likelihood") != std::string::npos) {  // the engine's reason is between brackets
+    const std::size_t from = text.find("(") + 1, to = text.find(")", from);
+    throw model_error(model_error_code::unsupported_combination, {},
+                      "the restricted likelihood is computed by merged histories only, which do not take " + text.substr(from, to - from),
+                      "Leave `method` out: the model is then fitted by maximum likelihood");
+  }
+  throw_engine_refusal(text, lowered, rows);
+}
+
 }  // namespace
 
 void add_break_points(lowered_model& low, const numbers& x, bool new_rows) {
@@ -554,27 +638,14 @@ void add_break_points(lowered_model& low, const numbers& x, bool new_rows) {
 
 void fit_with_break_points(fitted_model_data& d, const data_table& data, const fit_options& options,
                            const fit_progress_callback& callback) {
-  const auto began = std::chrono::steady_clock::now();
   std::optional<fit_setup> s;
   std::exception_ptr thrown;  // by the user's function, which the errors of the engine must not hide
   try {
     s = prepare_fit(d.description, data, d.plan, options);
     const break_point_fit_settings used = options.break_points.value_or(break_point_fit_settings{});
-    const lowered_model& low = s->lowered;
     const int H = static_cast<int>(s->penalties.coordinates.size());
-    const int C = low.spec.n_global;
+    break_point_problem p = break_point_problem_of(*s, used, options);
 
-    break_point_problem p;
-    p.model = &s->model;
-    p.terms = engine_break_points(low);
-    p.penalties = make_lowered_penalty_terms(s->penalties, 0);
-    p.hyperparameters = lowered_outer_hyperparameters(s->penalties);
-    p.integration.n_points = used.points;
-    if (options.memory_limit) p.integration.memory_limit = static_cast<std::size_t>(*options.memory_limit);
-
-    numbers u = s->hyper_start;
-    u.insert(u.end(), s->starts.front().begin(), s->starts.front().begin() + C);
-    p.starts = {u};
     const auto starts_count = std::ranges::find(d.plan.counts, "starts", &planned_count::what);
     if (starts_count == d.plan.counts.end() || starts_count->count > 1) {
       for (const engine::break_point_term& term : p.terms) {
@@ -589,58 +660,18 @@ void fit_with_break_points(fitted_model_data& d, const data_table& data, const f
     }
 
     const bool restricted = options.method == fit_method::marginal_laplace;
-    p.fit.criterion = engine::break_point_criterion::maximum_likelihood;  // automatic would be the restricted one by merged histories
     if (restricted) {
       check_integrated(*s);
       p.fit.criterion = engine::break_point_criterion::restricted_likelihood;
       for (const int c : s->on_criterion)
         if (s->roles[static_cast<std::size_t>(c)] == on_criterion) p.fit.on_criterion.push_back(c);
     }
-    p.fit.last_points = used.points;
-    p.fit.first_points = std::min(p.fit.first_points, used.points);
-    p.fit.search_points = std::min(p.fit.search_points, used.points);
-    p.fit.max_points = used.max_points;
-    p.fit.tolerance = used.tolerance;
-    p.fit.level_intervals = used.intervals;
-    p.fit.interval = used.interval;
-    if (options.iteration_budget) p.fit.max_rounds = *options.iteration_budget;
-    for (int c = 0; c < C; ++c)
-      if (!s->roles[static_cast<std::size_t>(c)])
-        p.fit.held.push_back({H + c, s->starts.front()[static_cast<std::size_t>(c)]});
 
-    bool stopped = false;  // once it has asked to stop the user's function is not called again
-    if (callback) {
-      p.fit.progress = [&](const engine::break_point_progress& at) -> optimizers::optimizer_request {
-        if (stopped) return optimizers::optimizer_request::stop;
-        fit_phase phase = fit_phase::break_point_starts;
-        switch (at.stage) {
-          case engine::break_point_stage::starts: phase = fit_phase::break_point_starts; break;
-          case engine::break_point_stage::finish: phase = fit_phase::break_point_search; break;
-          case engine::break_point_stage::check: phase = fit_phase::break_point_check; break;
-          case engine::break_point_stage::limits: phase = fit_phase::break_point_limits; break;
-          case engine::break_point_stage::intervals: phase = fit_phase::break_point_intervals; break;
-          case engine::break_point_stage::restricted: phase = fit_phase::break_point_search; break;
-        }
-        const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
-        try {
-          const fit_progress info{
-              .phase = phase, .iteration = at.rounds, .value = -at.log_likelihood, .elapsed_seconds = elapsed};
-          stopped = callback(info) == fit_request::stop;
-          return stopped ? optimizers::optimizer_request::stop : optimizers::optimizer_request::proceed;
-        } catch (...) {
-          thrown = std::current_exception();
-          throw;
-        }
-      };
-    }
-
-    const break_point_solver solver = find_break_point_solver(d.plan.law.law);
-    if (!solver) throw std::logic_error("the plan names a law without a break-point unit");
-    const break_point_solution solution = solver(p);
+    const break_point_solution solution = solved(d.plan.law.law, p, callback, thrown);
 
     fit_outcome o;
     place_estimates(*s, solution, o);
-    add_changes(*s, solution, o.x);
+    if (!solution.moments.empty()) add_changes(*s, o.x);
     o.conditional = conditional_log_likelihood(s->model, o.x);
     const criterion_covariance w = covariance_of(*s, solution, o);
     d.criterion.options = d.plan.options;
@@ -653,19 +684,86 @@ void fit_with_break_points(fitted_model_data& d, const data_table& data, const f
     keep_for_later(d, *s, o, w, data.rows());
   } catch (const engine::break_point_refusal& e) {
     if (thrown) std::rethrow_exception(thrown);
-    const std::string text = e.what();
-    if (text.find("memory_limit") != std::string::npos)
-      throw model_error(model_error_code::capacity_exceeded,
-                        {.capacity = exceeded_capacity("memory_bytes", nan, nan)},
-                        "the points of the subjects take more than the option `memory_limit` allows",
-                        "Give a larger `memory_limit`, or fewer `points` in the option `break_points`");
-    if (text.find("restricted likelihood") != std::string::npos) {  // the engine's reason is between brackets
-      const std::size_t from = text.find("(") + 1, to = text.find(")", from);
-      throw model_error(model_error_code::unsupported_combination, {},
-                        "the restricted likelihood is computed by merged histories only, which do not take " + text.substr(from, to - from),
-                        "Leave `method` out: the model is then fitted by maximum likelihood");
+    rethrow_break_point_refusal(e, s ? &s->lowered : nullptr, d.plan.rows);
+  } catch (const std::logic_error& e) {
+    if (thrown) std::rethrow_exception(thrown);
+    throw_engine_refusal(e.what(), s ? &s->lowered : nullptr, d.plan.rows);
+  }
+}
+
+std::pair<int, int> average_position_of(const lowered_model& low, std::size_t j) {
+  for (std::size_t t = 0; t < low.break_points.size(); ++t) {
+    const lowered_break_point& b = low.break_points[t];
+    if (b.group_effect.empty()) continue;
+    const int block = static_cast<int>(b.group_effect.size()) / b.count;
+    for (int k = 0; k < b.count; ++k) {
+      int found = 0;
+      bool alone = false;
+      for (const lowered_break_point_constant& c : b.constants)
+        if (c.effect == (k + 1) * block - 1) ++found, alone = c.coordinate == static_cast<int>(j) && c.value.empty();
+      if (found == 1 && alone) return {static_cast<int>(t), k};
     }
-    throw_engine_refusal(text, s ? &s->lowered : nullptr, d.plan.rows);
+  }
+  return {-1, 0};
+}
+
+std::vector<engine::break_point_interval> break_point_intervals(const fitted_model& fit, const data_table& data,
+                                                                const std::vector<std::size_t>& entries,
+                                                                const engine::interval_request& request,
+                                                                const fit_progress_callback& callback) {
+  const fitted_model_data& d = fit.data();
+  const auto other_data = [] {
+    return model_error(model_error_code::not_applicable, {}, "these are not the data of the fit",
+                       "Give the data that the model was fitted to");
+  };
+  if (!Kokkos::is_initialized())
+    throw model_error(model_error_code::missing_statement, {}, "the library is not started", "Start it before the first fit");
+  if (data.rows() != d.data_rows) throw other_data();
+  std::optional<fit_setup> s;
+  std::exception_ptr thrown;
+  try {
+    const fit_options options{.starts = start_from(fit)};
+    s = prepare_fit(d.description, data, d.plan, options);
+    if (s->lowered.coordinates != d.lowered.coordinates || s->lowered.held != d.lowered.held || s->on_criterion != d.on_criterion)
+      throw other_data();
+    s->penalties = d.penalties;
+    {
+      fit_setup at_estimates = *s;
+      add_changes(at_estimates, d.x);
+      const double again = conditional_log_likelihood(at_estimates.model, d.x);
+      if (!(std::abs(again - d.conditional_log_likelihood) <= 1e-8 * (1.0 + std::abs(again)))) throw other_data();
+    }
+
+    // one start, at the estimates, with the points that the fit ended with
+    break_point_fit_settings used;
+    if (!d.certificate.break_points->merged_histories) used.points = used.max_points = d.certificate.break_points->points;
+    used.tolerance = std::numeric_limits<double>::max();  // the fit has judged its numerical error
+    used.intervals = false;
+    used.interval = request;
+    break_point_problem p = break_point_problem_of(*s, used, options);
+    const std::size_t H = s->penalties.coordinates.size();
+    for (std::size_t a = 0; a < H; ++a) p.starts.front()[a] = d.u[a];
+    for (const std::size_t e : entries) {
+      asked_break_point_interval a{.entry = static_cast<int>(e)};
+      if (e < H) {
+        // beyond this distance on the free scale a standard deviation is zero or infinite, and a correlation one
+        a.lower = d.u[e] - 12.0, a.upper = d.u[e] + 12.0;
+      } else if (const auto [term, k] = average_position_of(s->lowered, e - H); term >= 0) {
+        const auto [lowest, highest] = std::ranges::minmax(s->lowered.break_points[static_cast<std::size_t>(term)].z);
+        a.term = term, a.break_point = k, a.lower = lowest, a.upper = highest;
+      }
+      p.intervals.push_back(a);
+    }
+    break_point_solution solution = solved(d.plan.law.law, p, callback, thrown);
+    if (!solution.fit.converged && !solution.fit.stopped)
+      throw model_error(model_error_code::not_applicable, {},
+                        "the likelihood was maximized again from the estimates, and that search did not converge: " + solution.fit.message);
+    if (d.criterion.kind == criterion_kind::marginal_likelihood && -solution.fit.criterion_value < d.criterion.value - 0.05 - 3.0 * solution.fit.log_likelihood_error)
+      for (engine::break_point_interval& i : solution.intervals) i.higher = solution.fit.estimate;  // the fit was not at the maximum
+    return std::move(solution.intervals);
+  } catch (const engine::break_point_refusal& e) {
+    if (thrown) std::rethrow_exception(thrown);
+    rethrow_break_point_refusal(e, s ? &s->lowered : nullptr, d.plan.rows);
   } catch (const std::logic_error& e) {
     if (thrown) std::rethrow_exception(thrown);
     throw_engine_refusal(e.what(), s ? &s->lowered : nullptr, d.plan.rows);

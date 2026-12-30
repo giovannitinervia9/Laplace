@@ -49,6 +49,10 @@ result_table information_criterion_comparison(const std::vector<named_fitted_mod
 /// With another difference that is only in the larger model, such as two variances, a smooth or a break-point, the p-value is NaN
 /// and `no_p_value_because` has the reason. A place common to all the rows counts one in `added_coefficients`.
 ///
+/// Two models with break-points of each subject are compared by the likelihood that the fit integrated numerically. By weighted
+/// points it has an error, `break_point_integration::log_likelihood_error`, and a statistic below zero by less than three
+/// standard errors of its own counts as zero.
+///
 /// The laws hold when every coefficient of the smaller model is estimated in the same way in the larger one. By `reml` the two
 /// must therefore integrate the same coefficients without a law, and the test is of variances, or of coefficients that have the
 /// role `on_criterion`. Models with other coefficients are compared by `ml`, with that role for every coefficient without a law.
@@ -57,7 +61,8 @@ result_table information_criterion_comparison(const std::vector<named_fitted_mod
 /// \param larger The fit of the model that contains it, to the same rows.
 /// \throw laplace::model::model_error With code `not_applicable`: if a fit has not converged, the rows, the response, its law,
 ///   the links or the criteria differ, a penalized likelihood has a penalty, the larger model does not contain the smaller
-///   one, or its criterion is worse than that of the smaller one; and for break-points of each subject.
+///   one, or its criterion is worse than that of the smaller one; if only one of the two models has break-points of each
+///   subject; or if a restricted likelihood of such a model is known only within more than 0.1.
 result_table likelihood_ratio_test(const fitted_model& smaller, const fitted_model& larger);
 
 }  // namespace laplace::model

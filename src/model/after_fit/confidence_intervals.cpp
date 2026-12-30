@@ -3,8 +3,10 @@
 
 #include "coefficient_curvature.hpp"
 #include "coefficient_restricted_fit.hpp"
+#include "common_place_walk.hpp"
 #include "common_places.hpp"
 #include "criterion_profile.hpp"
+#include "effect_spread.hpp"
 
 #include <laplace/math/incomplete_inverse.hpp>
 #include <laplace/math/normal.hpp>
@@ -61,8 +63,6 @@ struct interval_rows {
 };
 
 void check_request(const fitted_model_data& d, const interval_request& request) {
-  refuse_break_points(d, "an interval of a coefficient",
-                      "The table of the break-points has the intervals of the average positions");
   if (!(request.level > 0.0 && request.level < 1.0))
     throw model_error(code::invalid_number, {}, "the level of an interval is between 0 and 1");
   if (request.iteration_budget < 1)
@@ -71,10 +71,13 @@ void check_request(const fitted_model_data& d, const interval_request& request) 
     throw model_error(code::not_applicable, {}, "the fit did not reach an estimate: " + d.certificate.reason);
 }
 
-// The covariance of a Wald interval, when the request leaves it to the library.
-covariance_kind covariance_of(const wald_statistic& wald) {
-  return wald.covariance.value_or(wald.reference == wald_reference::satterthwaite ? covariance_kind::conditional
-                                                                                  : covariance_kind::with_criterion_uncertainty);
+// The covariance of a Wald interval, when the request leaves it to the library; with break-points of each subject the errors
+// called conditional contain the uncertainty of the numbers on the criterion.
+covariance_kind covariance_of(const fitted_model_data& d, const wald_statistic& wald) {
+  return wald.covariance.value_or(
+      d.plan.route == fit_route::break_points || wald.reference == wald_reference::satterthwaite
+          ? covariance_kind::conditional
+          : covariance_kind::with_criterion_uncertainty);
 }
 
 bool at_criterion_boundary(const fitted_model_data& d, std::size_t a) {
@@ -283,7 +286,7 @@ result_table confidence_intervals(const fitted_model& fit, const interval_reques
                       "Give the data and the quantities");
 
   const double z = math::Phi_inv(0.5 * (1.0 + request.level));
-  const covariance_kind kind = covariance_of(*wald);
+  const covariance_kind kind = covariance_of(d, *wald);
   const numbers& errors = coefficient_errors(d, kind);
   const result_table constants = fit.constant_parameter_table(kind);
 
@@ -321,6 +324,58 @@ result_table confidence_intervals(const fitted_model& fit, const interval_reques
 
 namespace {
 
+// With break-points of each subject: the engine's intervals, by the marginal likelihood also after a fit by the restricted one.
+void push_break_point_intervals(interval_rows& out, const fitted_model& fit, const data_table& data,
+                                const std::vector<fitted_quantity>& quantities, const std::vector<moved_number>& resolved,
+                                const interval_request& request, const fit_progress_callback& progress) {
+  const fitted_model_data& d = fit.data();
+  const std::size_t H = d.penalties.coordinates.size();
+  const bool restricted = d.criterion.kind == criterion_kind::restricted_likelihood;
+  std::vector<std::size_t> entries;
+  for (std::size_t i = 0; i < resolved.size(); ++i) {
+    const moved_number& r = resolved[i];
+    const model_error_place at{.parameter = quantities[i].equation, .term = quantities[i].term};
+    if (r.coordinate >= 0 && is_effect_of_level(d.lowered, r.coordinate))
+      throw model_error(code::not_applicable, at, "the effect of a level is integrated out, and has no likelihood of its own",
+                        "Use a Wald interval");
+    if (restricted && r.coordinate < 0)
+      throw model_error(code::not_applicable, at, "the restricted likelihood is maximized on this number, and only a Wald interval is computed from it",
+                        "Use a Wald interval, or fit by maximum likelihood");
+    entries.push_back(r.coordinate >= 0 ? H + static_cast<std::size_t>(r.coordinate)
+                      : r.index < H     ? r.index
+                                        : H + static_cast<std::size_t>(d.on_criterion[r.index - H]));
+  }
+  const std::vector<engine::break_point_interval> intervals = break_point_intervals(fit, data, entries, request, progress);
+  const auto state_of = [](const engine::break_point_limit& l) -> std::string {
+    using enum engine::break_point_limit_state;
+    switch (l.state) {
+      case found: return l.from_inflection ? "from_inflection" : "found";
+      case open: return "domain_end";
+      case searches_ran_out: return "not_found";
+      case failed: return "no_fit_beyond";
+      case not_computed: break;
+    }
+    return "stopped";
+  };
+  for (std::size_t i = 0; i < quantities.size(); ++i) {
+    const fitted_quantity& q = quantities[i];
+    const moved_number& r = resolved[i];
+    const double estimate = r.natural(r.coordinate >= 0 ? d.x[static_cast<std::size_t>(r.coordinate)] : d.u[r.index]);
+    if (i >= intervals.size() || intervals[i].stopped) {
+      out.push(q.equation, q.term, q.name, estimate, nan, nan, "stopped", "stopped");
+    } else if (!intervals[i].higher.empty()) {
+      out.push(q.equation, q.term, q.name, estimate, nan, nan, "below_the_fit", "below_the_fit");
+    } else {
+      const engine::break_point_limit *lower = &intervals[i].lower, *upper = &intervals[i].upper;
+      if (r.natural(intervals[i].estimate - 1e-3) > r.natural(intervals[i].estimate + 1e-3)) std::swap(lower, upper);
+      const auto end = [&](const engine::break_point_limit& l) { return std::isnan(l.value) ? nan : r.natural(l.value); };
+      out.push(q.equation, q.term, q.name, estimate, end(*lower), end(*upper), state_of(*lower), state_of(*upper),
+               lower->likelihood_ratio, upper->likelihood_ratio);
+    }
+    if (restricted) out.note.back() = "by the marginal likelihood: the fit is by the restricted one";
+  }
+}
+
 interval_rows intervals_of_numbers(const fitted_model& fit, const data_table& data,
                                    const std::vector<fitted_quantity>& quantities, const interval_request& request,
                                    const fit_progress_callback& progress) {
@@ -347,7 +402,7 @@ interval_rows intervals_of_numbers(const fitted_model& fit, const data_table& da
 
   // Wald intervals
   if (wald) {
-    const covariance_kind kind = covariance_of(*wald);
+    const covariance_kind kind = covariance_of(d, *wald);
     const numbers& errors = coefficient_errors(d, kind);
     if (wald->reference == wald_reference::satterthwaite) {
       if (d.criterion.kind != criterion_kind::laplace_marginal)
@@ -425,6 +480,29 @@ interval_rows intervals_of_numbers(const fitted_model& fit, const data_table& da
       throw model_error(code::not_applicable, {.parameter = quantities[i].equation, .term = quantities[i].term},
                         "a gradient interval is not defined at a boundary estimate");
   }
+  if (d.plan.route == fit_route::break_points) {
+    push_break_point_intervals(out, fit, data, quantities, resolved, request, progress);
+    return out;
+  }
+
+  if (has_common_break_points(d.lowered)) {
+    const std::unique_ptr<opened_places> opened = open_common_places(fit, data);
+    try {
+      for (std::size_t i = 0; i < quantities.size(); ++i) {
+        common_place_walk search(d, *opened, resolved[i], request.level, request.iteration_budget, progress);
+        const auto place = [&](double t) -> restricted_place {
+          const profile_place& p = search.at(t);
+          if (p.state == "not_converged") return {{}, false};
+          return {{.value = p.value, .slope = p.slope, .variance = 1.0 / p.curvature}, true};
+        };
+        push_searched_interval(out, quantities[i], place, search.estimate(), search.scale(), search.longest_step(), search.flat_side(),
+                               search.tolerance(), resolved[i].natural, request, z);
+      }
+      return out;
+    } catch (const std::logic_error& e) {
+      throw_engine_refusal(e.what(), &opened->setup.lowered, d.plan.rows);
+    }
+  }
 
   const std::unique_ptr<opened_criterion> opened = open_criterion(fit, data);
   try {
@@ -468,7 +546,7 @@ static result_table intervals_of(const fitted_model& fit, const data_table& data
   const bool place_is_wald = std::holds_alternative<wald_statistic>(of_places);
   std::vector<std::optional<place_of_break_point>> places(quantities.size());
   std::vector<char> is_new(quantities.size(), 0);
-  std::vector<fitted_quantity> other_quantities;
+  std::vector<char> is_level(quantities.size(), 0);
   bool any_new = false;
   for (std::size_t i = 0; i < quantities.size(); ++i) {
     places[i] = find_place(d, quantities[i]);
@@ -477,10 +555,24 @@ static result_table intervals_of(const fitted_model& fit, const data_table& data
       if (!place_is_wald || kind != break_point_change::slope) {
         is_new[i] = 1;
         any_new = true;
-        continue;
       }
     }
-    other_quantities.push_back(quantities[i]);
+  }
+  if (d.plan.route == fit_route::break_points && !place_is_wald && std::holds_alternative<wald_statistic>(request.statistic)) {
+    const std::size_t H = d.penalties.coordinates.size();
+    for (std::size_t i = 0; i < quantities.size(); ++i) {
+      if (is_new[i] || quantities[i].term.empty()) continue;
+      const moved_number r = find_number(d, quantities[i], true);
+      if (r.coordinate < 0 && r.index < H) continue;
+      const std::size_t j =
+          r.coordinate >= 0 ? static_cast<std::size_t>(r.coordinate) : static_cast<std::size_t>(d.on_criterion[r.index - H]);
+      if (average_position_of(d.lowered, j).first >= 0) is_level[i] = 1;
+    }
+  }
+  std::vector<fitted_quantity> other_quantities, level_quantities;
+  for (std::size_t i = 0; i < quantities.size(); ++i) {
+    if (is_new[i]) continue;
+    (is_level[i] ? level_quantities : other_quantities).push_back(quantities[i]);
   }
 
   interval_request place_request = request;
@@ -488,9 +580,11 @@ static result_table intervals_of(const fitted_model& fit, const data_table& data
   for (std::size_t i = 0; i < quantities.size(); ++i)
     if (is_new[i]) check_place_request(d, *places[i], quantities[i], place_request);
 
-  interval_rows others;
+  interval_rows others, levels;
   if (!other_quantities.empty() || quantities.empty())
     others = intervals_of_numbers(fit, data, other_quantities, request, progress);
+  if (!level_quantities.empty())
+    levels = intervals_of_numbers(fit, data, level_quantities, place_request, progress);
 
   std::vector<place_set> sets(quantities.size());
   if (any_new) {
@@ -523,7 +617,14 @@ static result_table intervals_of(const fitted_model& fit, const data_table& data
   }
 
   interval_rows out;
-  std::size_t other_row = 0;
+  std::size_t other_row = 0, level_row = 0;
+  const auto copy_row = [&](const interval_rows& from, std::size_t& row) {
+    out.push(from.equation[row], from.term[row], from.name[row], from.estimate[row], from.lower[row], from.upper[row],
+             from.lower_state[row], from.upper_state[row], from.lower_lr[row], from.upper_lr[row]);
+    out.covariance.back() = from.covariance[row];
+    out.note.back() = from.note[row];
+    ++row;
+  };
   for (std::size_t i = 0; i < quantities.size(); ++i) {
     const fitted_quantity& q = quantities[i];
     if (is_new[i]) {
@@ -532,13 +633,10 @@ static result_table intervals_of(const fitted_model& fit, const data_table& data
         out.push(q.equation, q.term, q.name, s.estimate, p.lower, p.upper, p.lower_state, p.upper_state);
         out.note.back() = s.note;
       }
+    } else if (is_level[i]) {
+      copy_row(levels, level_row);
     } else {
-      out.push(others.equation[other_row], others.term[other_row], others.name[other_row], others.estimate[other_row],
-               others.lower[other_row], others.upper[other_row], others.lower_state[other_row],
-               others.upper_state[other_row], others.lower_lr[other_row], others.upper_lr[other_row]);
-      out.covariance.back() = others.covariance[other_row];
-      out.note.back() = others.note[other_row];
-      ++other_row;
+      copy_row(others, other_row);
     }
   }
   return out.table();

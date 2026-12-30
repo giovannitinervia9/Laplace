@@ -484,9 +484,11 @@ class fitted_model {
                               std::optional<covariance_kind> kind = {}) const;
   /// \brief The effective degrees of freedom: a row for each term, and a last row `total`.
   ///
-  /// Columns: `equation`, `term`, `coefficients`, those not held; `degrees_of_freedom`, with the numbers on the criterion
-  /// taken as known; and `corrected_degrees_of_freedom`, which also counts that they were estimated. NaN where the fit
-  /// did not reach an estimate, or lacks the second derivative that a number needs.
+  /// Columns: `equation`, `term`, `coefficients`, those not held, and the places of break-points common to all the rows, one
+  /// each; `degrees_of_freedom`, with the numbers on the criterion taken as known; and `corrected_degrees_of_freedom`, which
+  /// also counts that they were estimated. NaN where the fit did not reach an estimate, or lacks the second derivative that a
+  /// number needs.
+  /// \throw laplace::model::model_error With break-points of each subject (code `not_applicable`).
   result_table degrees_of_freedom_table() const;
   /// \brief The information criteria, one row each.
   ///
@@ -496,7 +498,7 @@ class fitted_model {
   /// criterion or break-points, read the marginal likelihood and count the numbers on the criterion and the integrated
   /// coefficients without a law: they compare only fits in which the latter are the same. With a break-point term only the
   /// two marginal rows are present, when its places are of each subject. Each place common to all the rows counts one, that of a
-  /// jump too, which has no coefficient in degrees_of_freedom_table().
+  /// jump too.
   /// \param observations The number whose logarithm the two BIC take for each degree of freedom, such as the number of
   ///   groups; empty: the number of rows used, or the sum of their weights.
   /// \throw laplace::model::model_error If `observations` is not a positive number (code `invalid_number`).

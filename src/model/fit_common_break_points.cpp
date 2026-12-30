@@ -115,8 +115,14 @@ void set_roles_of_places(const lowered_model& low, std::vector<std::optional<coo
     for (int k = 0; k < b.count; ++k) {
       const int g = working_coordinate(b, k);
       if (g < 0) continue;
-      roles[static_cast<std::size_t>(g)] = std::nullopt;  // that of a jump stays 0
+      const std::optional<coordinate_role> own = std::exchange(roles[static_cast<std::size_t>(g)], std::nullopt);  // that of a jump stays 0
       if (b.kind != break_point_change::slope) continue;
+      // a change held at a value moves with its place; one held at 0 says nothing of it, and the place stays held
+      if (std::ranges::any_of(b.constants, [&](const lowered_break_point_constant& c) {
+            const auto at = std::ranges::find(low.held, c.coordinate, &held_coordinate::coordinate);
+            return c.effect == 2 * k && at != low.held.end() && at->value != 0.0;
+          }))
+        roles[static_cast<std::size_t>(g)] = own;
       for (const lowered_break_point_constant& c : b.constants)
         if (c.effect == 2 * k && roles[static_cast<std::size_t>(c.coordinate)]) {
           roles[static_cast<std::size_t>(g)] = roles[static_cast<std::size_t>(c.coordinate)];

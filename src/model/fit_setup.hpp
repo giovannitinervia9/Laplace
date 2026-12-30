@@ -4,12 +4,14 @@
 
 #include "fitted_model_data.hpp"
 
+#include <laplace/engine/break_point_fit.hpp>
 #include <laplace/engine/common_break_points.hpp>
 #include <laplace/engine/law_operations.hpp>
 #include <laplace/model/data_table.hpp>
 #include <laplace/model/description.hpp>
 #include <laplace/model/fit.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
@@ -17,6 +19,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace laplace::model::detail_fit {
@@ -204,6 +207,17 @@ void write_common_break_points(const fit_setup& s, fitted_model_data& d);  // af
 // The route of a model with break-points: from the plan in d to all the rest of it, the elapsed time apart.
 void fit_with_break_points(fitted_model_data& d, const data_table& data, const fit_options& options,
                            const fit_progress_callback& callback);
+
+// The break-point whose average position is the coordinate j alone: its term and its number, or -1 and 0. With explanatory
+// variables in the equation of the position no coordinate is.
+std::pair<int, int> average_position_of(const lowered_model& low, std::size_t j);
+
+// Intervals of entries of the outer vector of a fit with break-points of each subject, by the likelihood ratio, the score or the
+// gradient of the marginal likelihood, whose maximum is searched again from the estimates.
+std::vector<engine::break_point_interval> break_point_intervals(const fitted_model& fit, const data_table& data,
+                                                                const std::vector<std::size_t>& entries,
+                                                                const engine::interval_request& request,
+                                                                const fit_progress_callback& callback);
 
 std::string status_text(optimizers::optimizer_status status);
 

@@ -114,7 +114,7 @@ TEST_CASE("fit, common break-points: a jump is at the best of all the places") {
   check_close("jump: level", coefficient(f, "mu", "intercept"), best.before, 1e-8);
   check_close("jump: change", coefficient(f, "mu.change[1]", "intercept"), best.beyond - best.before, 1e-8);
   check_close("jump: sigma", constant(f, "sigma"), std::sqrt(best.loss / static_cast<double>(d.y.size())), 1e-8);
-  // the level, the jump, sigma and the place, whose row has no standard error and counts no coefficient
+  // the level, the jump, sigma and the place, whose row has no standard error and counts one
   const lm::result_table c = f.coefficient_table();
   CHECK(c.row_count() == 4);
   const std::size_t row = row_of(c, {{"equation", "mu.position[1]"}});
@@ -124,7 +124,11 @@ TEST_CASE("fit, common break-points: a jump is at the best of all the places") {
   CHECK(c.text("state")[row] == "between_values");
   CHECK(c.text("held_because")[row] == "Every place between two values of the column is the same fit.");
   const lm::result_table count = f.degrees_of_freedom_table();
-  CHECK(count.numbers("coefficients")[row_of(count, {{"equation", "mu.position[1]"}})] == 0.0);
+  CHECK(count.numbers("coefficients")[row_of(count, {{"equation", "mu.position[1]"}})] == 1.0);
+  const std::size_t last = count.row_count() - 1;
+  CHECK(count.numbers("coefficients")[last] == doctest::Approx(4.0).epsilon(1e-8));
+  CHECK(count.numbers("degrees_of_freedom")[last] == doctest::Approx(4.0).epsilon(1e-8));
+  CHECK(count.numbers("corrected_degrees_of_freedom")[last] == doctest::Approx(4.0).epsilon(1e-8));
   CHECK(criterion_number(f, "conditional_aic", "degrees_of_freedom") == doctest::Approx(4.0).epsilon(1e-8));
   const auto& remarks = f.plan().remarks;
   CHECK(std::ranges::any_of(remarks, [](const std::string& r) { return r.starts_with("The place of a jump is taken as known"); }));

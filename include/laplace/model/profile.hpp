@@ -60,6 +60,9 @@ struct fitted_profile {
 /// With a marginal criterion the number is a hyperparameter or a coefficient on the criterion. A fit by penalized likelihood
 /// has the coefficients alone. Without penalties its profile is that of the likelihood, and the interval that of the
 /// likelihood ratio. With penalties it is the profile of the penalized likelihood, which is no likelihood ratio.
+///
+/// Beside break-points at places common to all the rows the places are searched again at every value that the profile tries,
+/// so a profile takes as many searches as it takes places. The place of a break-point itself has no profile.
 /// \param fit A fit that reached an estimate.
 /// \param data The data of the fit, which it does not keep.
 /// \param coordinate The number to move.
@@ -67,8 +70,9 @@ struct fitted_profile {
 /// \param progress Called after each place, with the number of places so far as its iteration.
 /// \throw laplace::model::model_error With code `unknown_name` for a number that the criterion does not have;
 ///   `not_applicable` for a coefficient that the marginal criterion integrates, a coefficient shown with the means of the
-///   smooths beside it, a model whose penalty has kinks when the fit is by penalized likelihood, a model with break-points,
-///   a fit without an estimate, and data that are not those of the fit; `invalid_number` for a level or a count out of range.
+///   smooths beside it, a model whose penalty has kinks when the fit is by penalized likelihood, a model with break-points of
+///   each subject, the place of a break-point common to all the rows, a fit without an estimate, and data that are not those
+///   of the fit; `invalid_number` for a level or a count out of range.
 fitted_profile profile(const fitted_model& fit, const data_table& data, const fitted_quantity& coordinate,
                        const profile_request& request = {}, const fit_progress_callback& progress = {});
 

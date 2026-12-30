@@ -161,9 +161,6 @@ TEST_CASE("fit: one jump of each subject by restricted likelihood against its cl
               coefficient(f, "mu.position[1]", "intercept", "standard_error"), 1e-12);
   CHECK(bp.text("note")[0].find("The interval is by maximum likelihood") != std::string::npos);
 
-  const std::string refused = error_of([&] { (void)lm::likelihood_ratio_test(f, f); }).what();
-  CHECK(refused.find("break-points of each subject") != std::string::npos);
-
   // the curve of the average subject: nothing before the position, the jump and its error after it
   lm::data_table grid;
   grid.add_column("z", numbers{p[3] - 1.0, p[3] + 1.0});

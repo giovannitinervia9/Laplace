@@ -120,10 +120,18 @@ TEST_CASE("fit, common break-points: under the marginal criterion the place is a
   check_close("marginal: sigma", constant(f, "sigma"), std::sqrt(best.rss / (static_cast<double>(d.y.size()) - 4.0)), 1e-6);
   CHECK(criterion_number(f, "marginal_aic", "degrees_of_freedom") == doctest::Approx(5.0));
 
-  // a Wald interval of the change needs no other fit; the others do
   const lm::result_table w = lm::confidence_intervals(f, d.table, {{"mu.change[1]", "intercept", "intercept"}}, {.statistic = le::wald_statistic{}});
   CHECK(w.text("lower_state")[0] == "found");
-  CHECK(error_of([&] { lm::confidence_intervals(f, d.table, {lm::fitted_quantity{"sigma"}}, {.statistic = le::lrt_statistic{}}); }).code() == code::not_applicable);
+  // the place does not depend on sigma: the criterion with sigma held is that of least squares with this place
+  const lm::result_table r = lm::confidence_intervals(f, d.table, {lm::fitted_quantity{"sigma"}}, {.statistic = le::lrt_statistic{}});
+  const double free_rows = static_cast<double>(d.y.size()) - 4.0;
+  for (const char* end : {"lower", "upper"}) {
+    CHECK(r.text(std::string(end) + "_state")[0] == "found");
+    const double t = r.numbers(end)[0];
+    check_close(std::string("marginal: ratio at the ") + end + " end of sigma",
+                2.0 * free_rows * std::log(t) + best.rss / (t * t) - free_rows * std::log(best.rss / free_rows) - free_rows,
+                3.841458820694124, 1e-8);
+  }
 }
 
 TEST_CASE("fit, common break-points: a change on the criterion takes its place there") {

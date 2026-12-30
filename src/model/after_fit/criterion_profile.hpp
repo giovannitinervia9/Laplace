@@ -86,6 +86,39 @@ struct profile_place {
   std::string state = "not_converged";
 };
 
+inline numbers tangent_of(const optimizers::dense_curvature_matrix& h, std::size_t moved) {
+  const std::size_t m = h.extent(0) - 1;
+  numbers out(m, 0.0);
+  if (m == 0) return out;
+  const auto full = [&](std::size_t i) { return i < moved ? i : i + 1; };
+  optimizers::dense_curvature_matrix a("laplace::model::profile_block", m, m), l("laplace::model::profile_factor", m, m),
+      b("laplace::model::profile_tangent", m, 1);
+  for (std::size_t i = 0; i < m; ++i) {
+    b(i, 0) = -h(full(i), moved);
+    for (std::size_t j = 0; j < m; ++j) a(i, j) = h(full(i), full(j));
+  }
+  if (!dense::cholesky_decomposition(a, l).success || !dense::cholesky_solve(l, b).success) return out;
+  for (std::size_t i = 0; i < m; ++i) out[i] = b(i, 0);
+  return out;
+}
+
+inline void add_criterion_derivatives(engine::law_criterion& c, std::size_t moved, profile_place& p) {
+  const std::size_t n = p.u.size();
+  const optimizers::optimizer_vector g("laplace::model::profile_gradient", n);
+  optimizers::dense_curvature_matrix h("laplace::model::profile_curvature", n, n);
+  p.value = c.value_gradient_curvature(host_copy(p.u), g, h);
+  if (!std::isfinite(p.value)) return;
+  p.tangent = tangent_of(h, moved);
+  p.slope = g(moved);  // along the path of the minima: the rest of the gradient enters only at the second order
+  p.curvature = h(moved, moved);
+  for (std::size_t i = 0; i < p.tangent.size(); ++i) {
+    const std::size_t k = i < moved ? i : i + 1;
+    p.slope += p.tangent[i] * g(k);
+    p.curvature += p.tangent[i] * h(k, moved);
+  }
+  p.state = "estimated";
+}
+
 // The longest step along a hyperparameter, whose free scale is a logarithm or an inverse hyperbolic tangent: a factor of 55 in
 // a standard deviation, of 3000 in the distance of a correlation from 1. The standard error of a number that the data do
 // not determine is longer, and would lead to places where the criterion is only rounding.
@@ -266,41 +299,14 @@ class profile_search final : public profile_walk {
       if (!optimizers::optimizer_succeeded(r.status)) return p;
       for (std::size_t i = 0; i + 1 < n; ++i) p.u[f.full(i)] = r.point(i);
     }
-    const optimizers::optimizer_vector g("laplace::model::profile_gradient", n);
-    optimizers::dense_curvature_matrix h("laplace::model::profile_curvature", n, n);
-    p.value = c_.value_gradient_curvature(host_copy(p.u), g, h);
-    if (!std::isfinite(p.value)) return p;
-    p.tangent = tangent_of(h);
-    p.slope = g(moved_);  // along the path of the minima: the rest of the gradient enters only at the second order
-    p.curvature = h(moved_, moved_);
-    for (std::size_t i = 0; i < p.tangent.size(); ++i) {
-      const std::size_t k = i < moved_ ? i : i + 1;
-      p.slope += p.tangent[i] * g(k);
-      p.curvature += p.tangent[i] * h(k, moved_);
-    }
-    p.state = "estimated";
+    add_criterion_derivatives(c_, moved_, p);
+    if (p.state != "estimated") return p;
     if (progress_ && progress_({.phase = fit_phase::criterion_search, .iteration = ++computed_, .value = p.value,
                                 .elapsed_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began_).count()}) ==
                          fit_request::stop)
       throw model_error(model_error_code::unsupported_combination, {}, "a profile cannot be stopped in this version",
                         "Ask for fewer points, or throw an exception to abandon it");
     return p;
-  }
-
-  numbers tangent_of(const optimizers::dense_curvature_matrix& h) const {
-    const std::size_t m = h.extent(0) - 1;
-    numbers out(m, 0.0);
-    if (m == 0) return out;
-    const auto full = [&](std::size_t i) { return i < moved_ ? i : i + 1; };
-    optimizers::dense_curvature_matrix a("laplace::model::profile_block", m, m), l("laplace::model::profile_factor", m, m),
-        b("laplace::model::profile_tangent", m, 1);
-    for (std::size_t i = 0; i < m; ++i) {
-      b(i, 0) = -h(full(i), moved_);
-      for (std::size_t j = 0; j < m; ++j) a(i, j) = h(full(i), full(j));
-    }
-    if (!dense::cholesky_decomposition(a, l).success || !dense::cholesky_solve(l, b).success) return out;
-    for (std::size_t i = 0; i < m; ++i) out[i] = b(i, 0);
-    return out;
   }
 
   engine::law_criterion& c_;

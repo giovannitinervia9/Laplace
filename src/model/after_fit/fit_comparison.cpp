@@ -243,7 +243,7 @@ added_places compare_places(const std::vector<lowered_break_point>& smaller, con
   for (const lowered_break_point& b : larger) {
     const auto at = partner(smaller, b);
     const int more = b.count - (at == smaller.end() ? 0 : at->count);
-    out.count += more;
+    if (b.common) out.count += more;  // those of each subject have coefficients
     if (more > 0) out.unknown = "the law of the statistic is not known for a break-point that only the larger model has, of " + text(b);
     else if (at->kind != b.kind) out.unknown = "the law of the statistic is not known for another kind of change at the break-points of " + text(b);
   }
@@ -341,8 +341,13 @@ result_table likelihood_ratio_test(const fitted_model& smaller, const fitted_mod
   for (const fitted_model_data* d : {&s, &l}) {
     if (d->certificate.state == certificate_state::not_converged)
       throw not_comparable(std::string("the fit of the ") + (d == &s ? "smaller" : "larger") + " model has not converged");
-    if (d->plan.route == fit_route::break_points)
-      throw not_comparable("a likelihood ratio test of models with break-points of each subject is not in this version");
+    if (d->criterion.kind == criterion_kind::restricted_likelihood) {
+      const break_point_integration& by = *d->certificate.break_points;
+      if (!(std::fabs(by.laplace_error) <= 0.1 && by.laplace_effective_share >= 0.1))
+        throw not_comparable(std::string("the restricted likelihood of the ") + (d == &s ? "smaller" : "larger") +
+                                 " model is known only within " + detail_names::number_text(std::fabs(by.laplace_error)),
+                             "Fit both models by maximum likelihood");
+    }
   }
   need_same_rows(s, l, "the two models");
   const model_content &a = s.description.content(), &b = l.description.content();
@@ -352,6 +357,9 @@ result_table likelihood_ratio_test(const fitted_model& smaller, const fitted_mod
   if (a.blocks != b.blocks || a.values != b.values || a.recursions != b.recursions)
     throw not_comparable("the two models have different declared values, blocks of coefficients or recursions",
                          "Write the effects as terms of the equations, as with random_term");
+  if ((s.plan.route == fit_route::break_points) != (l.plan.route == fit_route::break_points))
+    throw not_comparable("only one of the two models has break-points of each subject: the two likelihoods are not computed in the same way, "
+                         "and the law of the statistic is not known");
   for (const fitted_model_data* d : {&s, &l})
     if (d->criterion.kind == criterion_kind::penalized_likelihood && !has_no_integral(*d))
       throw not_comparable("a penalized likelihood has no likelihood ratio test", "Fit both models with the marginal criterion");
@@ -411,7 +419,12 @@ result_table likelihood_ratio_test(const fitted_model& smaller, const fitted_mod
   const double statistic = 2.0 * ((s.criterion.value - s.criterion.free_part_constant) -
                                   (l.criterion.value - l.criterion.free_part_constant));
   const double rounding = 1e-4 * std::max(1.0, 1e-3 * std::fabs(l.criterion.value));
-  if (statistic < -rounding)
+  // by weighted points each log-likelihood has a numerical error, of which three standard errors are allowed
+  const auto error_of = [](const fitted_model_data& d) {
+    const double e = d.certificate.break_points ? d.certificate.break_points->log_likelihood_error : 0.0;
+    return std::isfinite(e) ? e : 0.0;
+  };
+  if (statistic < -rounding - 6.0 * std::hypot(error_of(s), error_of(l)))
     throw not_comparable("the larger model has a worse criterion than the smaller one, by " +
                              detail_names::number_text(-0.5 * statistic) + ": the search of one of them has missed its minimum, or they are not nested",
                          "Fit the larger model again from other starting values");
@@ -429,7 +442,8 @@ result_table likelihood_ratio_test(const fitted_model& smaller, const fitted_mod
     }
   }
   const bool restricted = std::ranges::any_of(of_l.coefficients, [&](const auto& c) {
-    return l.criterion.kind == criterion_kind::laplace_marginal && c.second.role == integrated;
+    return (l.criterion.kind == criterion_kind::laplace_marginal || l.criterion.kind == criterion_kind::restricted_likelihood) &&
+           c.second.role == integrated;
   });
   const auto hyperparameters = static_cast<double>(l.penalties.coordinates.size()) - static_cast<double>(s.penalties.coordinates.size());
   return result_table({{"estimation", texts{restricted ? "reml" : "ml"}},

@@ -5,6 +5,8 @@
 // straight line. The ends of the interval solve |r| = z by Newton's method, with dr/dt = V_p'(t) / r and V_p'(t) the
 // derivative of the criterion in t at the minimum, inside a bracket.
 #include "coefficient_restricted_fit.hpp"
+#include "common_place_walk.hpp"
+#include "common_places.hpp"
 #include "criterion_profile.hpp"
 
 #include "../break_point_values.hpp"
@@ -18,6 +20,22 @@
 #include <utility>
 
 namespace laplace::model {
+
+namespace {
+
+void make_criterion(const fitted_model_data& d, detail_fit::opened_criterion& out) {
+  if (d.criterion.kind != criterion_kind::laplace_marginal) return;
+  optimizers::newton_optimizer<> inner;
+  inner.stop_rule.tolerance = d.certificate.coefficient_search.tolerance;
+  out.criterion = std::make_unique<engine::law_criterion>(
+      out.setup.model, make_lowered_penalty_terms(out.setup.penalties, 0),
+      lowered_outer_hyperparameters(out.setup.penalties), out.setup.on_criterion, out.setup.fixed, d.x,
+      inner);
+  detail_fit::set_criterion_options(*out.criterion, d.plan.options);
+  if (!out.setup.counted.empty()) out.criterion->count_held_coordinates(out.setup.counted);
+}
+
+}  // namespace
 
 namespace detail_fit {
 
@@ -107,10 +125,23 @@ std::unique_ptr<opened_criterion> open_criterion(const fitted_model& fit, const 
     return model_error(code::not_applicable, {}, "these are not the data of the fit",
                        "Give the data that the model was fitted to");
   };
-  if (detail_fit::has_common_break_points(d.lowered))
-    throw model_error(code::not_applicable, {}, "the model has break-points at places common to all the rows, and to fit it again with one "
-                      "number held would take a search of the places at every value, which is not in this version",
-                      "Use the Wald intervals, which need no other fit");
+  if (has_common_break_points(d.lowered)) {  // the places stay those of the fit
+    const std::unique_ptr<opened_places> at = open_common_places(fit, data);
+    const engine::common_break_point_problem& p = at->search.problem;
+    auto out = std::make_unique<opened_criterion>(opened_criterion{.setup = std::move(at->setup), .criterion = nullptr});
+    fit_setup& s = out->setup;
+    try {
+      s.model = p.build(engine::with_break_point_columns(p, at->found.place, at->found.share, at->found.x));
+      s.on_criterion = d.on_criterion;
+      s.fixed.clear();
+      for (std::size_t j = 0; j < d.roles.size(); ++j)
+        if (!d.roles[j]) s.fixed.push_back(static_cast<int>(j));
+      make_criterion(d, *out);
+      return out;
+    } catch (const std::logic_error& e) {
+      throw_engine_refusal(e.what(), &out->setup.lowered, d.plan.rows);
+    }
+  }
   if (data.rows() != d.data_rows) throw other_data();
 
   std::unique_ptr<opened_criterion> out;
@@ -123,14 +154,7 @@ std::unique_ptr<opened_criterion> open_criterion(const fitted_model& fit, const 
     out->setup.penalties = d.penalties;  // with the values chosen among candidates
     const double again = conditional_log_likelihood(out->setup.model, d.x);
     if (!(std::abs(again - d.conditional_log_likelihood) <= 1e-8 * (1.0 + std::abs(again)))) throw other_data();
-    if (d.criterion.kind == criterion_kind::laplace_marginal) {
-      optimizers::newton_optimizer<> inner;
-      inner.stop_rule.tolerance = d.certificate.coefficient_search.tolerance;
-      out->criterion = std::make_unique<engine::law_criterion>(
-          out->setup.model, make_lowered_penalty_terms(out->setup.penalties, 0),
-          lowered_outer_hyperparameters(out->setup.penalties), out->setup.on_criterion, out->setup.fixed, d.x, inner);
-      set_criterion_options(*out->criterion, d.plan.options);
-    }
+    make_criterion(d, *out);
     return out;
   } catch (const std::logic_error& e) {
     throw_engine_refusal(e.what(), out ? &out->setup.lowered : nullptr, d.plan.rows);
@@ -208,8 +232,23 @@ fitted_profile profile(const fitted_model& fit, const data_table& data, const fi
     throw model_error(code::invalid_number, {}, "a profile takes no negative number of points and at least one step per search");
   if (d.certificate.state != certificate_state::converged && d.certificate.state != certificate_state::boundary)
     throw model_error(code::not_applicable, {}, "the fit did not reach an estimate: " + d.certificate.reason);
+  if (find_place(d, coordinate))
+    throw model_error(code::not_applicable, {.parameter = coordinate.equation, .term = coordinate.term},
+                      "the place of a break-point has no profile in this version",
+                      "Ask for its confidence interval, which can have several pieces");
   const bool marginal = d.criterion.kind == criterion_kind::laplace_marginal;
   const moved_number number = find_number(d, coordinate, !marginal);
+  if (has_common_break_points(d.lowered)) {
+    const std::unique_ptr<opened_places> opened = open_common_places(fit, data);
+    try {
+      common_place_walk search(d, *opened, number, request.level, request.iteration_budget, progress);
+      const interval_end lower = search.find_end(-1), upper = search.find_end(1);
+      search.fill(request.points);
+      return write_profile(search, number, search.estimate(), lower, upper);
+    } catch (const std::logic_error& e) {
+      throw_engine_refusal(e.what(), &opened->setup.lowered, d.plan.rows);
+    }
+  }
   const std::unique_ptr<opened_criterion> opened = open_criterion(fit, data);
   try {
     if (!marginal) {

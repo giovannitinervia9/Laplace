@@ -20,25 +20,53 @@ struct restricted_place {
   bool available = false;
 };
 
+inline void refuse_restricted_coefficient(const fitted_model_data& d, std::size_t j,
+                                          const std::vector<engine::penalty_term>& terms) {
+  if (std::ranges::any_of(d.centred, [&](const centred_intercept& c) { return c.coordinate == static_cast<int>(j); }))
+    throw model_error(model_error_code::not_applicable, {},
+                      "a coefficient shown with the means of the smooths beside it is a sum of coordinates, and has no single-coordinate "
+                      "restricted fit");
+  if (d.at_kink[j])
+    throw model_error(model_error_code::not_applicable, {}, "a coefficient at the kink of its penalty has no restricted fit");
+  if (d.closed[j])
+    throw model_error(model_error_code::not_applicable, {}, "a coefficient of a component that has closed has no restricted fit");
+  for (const engine::penalty_term& t : terms)
+    if (t.penalty->kinks() != penalty::penalty_kink_geometry::none)
+      throw model_error(model_error_code::not_applicable, {},
+                        "a restricted fit for a coefficient under a kinked penalty is not computed in this version");
+}
+
+template <class Objective>
+restricted_place restricted_place_at(Objective& whole, const optimizers::optimizer_point& point,
+                                     const std::vector<int>& held, std::size_t j, numbers& y) {
+  const std::size_t n = point.extent(0);
+  const optimizers::optimizer_vector g("laplace::model::ci_gradient", n);
+  const double val = whole.value_gradient(point, g);
+  if (!std::isfinite(val)) return {};
+  double variance = 0.0, slope = g(j);
+  try {
+    engine::factorized_inner_curvature<engine::law_table> k(whole, point, held);
+    numbers e(n, 0.0);
+    e[j] = 1.0;
+    y = k.inverse_curvature_times(std::move(e));
+    variance = y[j];
+    double yg = 0.0;
+    for (std::size_t i = 0; i < n; ++i) yg += y[i] * g(i);
+    slope = yg / y[j];
+  } catch (const std::invalid_argument&) {
+    // curvature not positive definite: variance 0, slope g_j, y unchanged from start
+  }
+  return {{.value = val, .slope = slope, .variance = variance}, true};
+}
+
 // Restricted fits for one integrated coefficient j, with the numbers on the criterion held at their estimates.
 class coefficient_restricted_fit {
  public:
   coefficient_restricted_fit(const fitted_model_data& d, const fit_setup& setup, std::size_t j, int budget,
                              const fit_progress_callback& progress)
       : j_(j), progress_(progress), tolerance_(d.certificate.coefficient_search.tolerance) {
-    if (std::ranges::any_of(d.centred, [&](const centred_intercept& c) { return c.coordinate == static_cast<int>(j); }))
-      throw model_error(model_error_code::not_applicable, {},
-                        "a coefficient shown with the means of the smooths beside it is a sum of coordinates, and has no single-coordinate "
-                        "restricted fit");
-    if (d.at_kink[j])
-      throw model_error(model_error_code::not_applicable, {}, "a coefficient at the kink of its penalty has no restricted fit");
-    if (d.closed[j])
-      throw model_error(model_error_code::not_applicable, {}, "a coefficient of a component that has closed has no restricted fit");
     const std::vector<engine::penalty_term> terms = make_lowered_penalty_terms(setup.penalties, 0);
-    for (const engine::penalty_term& t : terms)
-      if (t.penalty->kinks() != penalty::penalty_kink_geometry::none)
-        throw model_error(model_error_code::not_applicable, {},
-                          "a restricted fit for a coefficient under a kinked penalty is not computed in this version");
+    refuse_restricted_coefficient(d, j, terms);
     const std::vector<engine::penalty_hyperparameter> hyper = lowered_outer_hyperparameters(setup.penalties);
     numbers nat(hyper.size());
     for (std::size_t a = 0; a < hyper.size(); ++a) nat[a] = hyper[a].map.inverse(d.u[a]);
@@ -104,29 +132,14 @@ class coefficient_restricted_fit {
       if (!optimizers::optimizer_succeeded(r.optimizer.status) || !std::isfinite(r.optimizer.value)) return out;
       point = r.optimizer.point;
     }
-    const std::size_t n = point.extent(0);
-    const optimizers::optimizer_vector g("laplace::model::ci_gradient", n);
-    const double val = whole_->value_gradient(point, g);
-    if (!std::isfinite(val)) return out;
-    out.x.assign(point.data(), point.data() + n);
     out.y = start_y;
-    double variance = 0.0, slope = g(j_);
-    try {
-      engine::factorized_inner_curvature<engine::law_table> k(*whole_, point, held_);
-      numbers e(n, 0.0);
-      e[j_] = 1.0;
-      out.y = k.inverse_curvature_times(std::move(e));
-      variance = out.y[j_];
-      double yg = 0.0;
-      for (std::size_t i = 0; i < n; ++i) yg += out.y[i] * g(i);
-      slope = yg / out.y[j_];
-    } catch (const std::invalid_argument&) {
-      // curvature not positive definite: variance 0, slope g_j, y unchanged from start
-    }
-    out.place = {{.value = val, .slope = slope, .variance = variance}, true};
+    out.place = restricted_place_at(*whole_, point, held_, j_, out.y);
+    if (!out.place.available) return out;
+    const std::size_t n = point.extent(0);
+    out.x.assign(point.data(), point.data() + n);
     if (progress_ && progress_({.phase = fit_phase::coefficient_search,
                                 .iteration = ++computed_,
-                                .value = val,
+                                .value = out.place.values.value,
                                 .elapsed_seconds =
                                     std::chrono::duration<double>(std::chrono::steady_clock::now() - began_).count()}) ==
                          fit_request::stop)

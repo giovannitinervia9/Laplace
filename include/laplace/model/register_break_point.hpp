@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -12,6 +14,16 @@
 #include <laplace/model/break_point_laws.hpp>
 
 namespace laplace::model {
+
+/// \ingroup model_compiled_forms
+/// \brief One entry of the outer vector whose confidence interval is asked for.
+struct asked_break_point_interval {
+  int entry = 0;                                             ///< in the outer vector: hyperparameters, then shared coefficients
+  int term = -1;                                             ///< the break_point_term whose average position the entry is, or \f$-1\f$
+  int break_point = 0;                                       ///< the break-point of that term
+  double lower = -std::numeric_limits<double>::infinity();   ///< the search does not go below it
+  double upper = std::numeric_limits<double>::infinity();    ///< the search does not go above it
+};
 
 /// \ingroup model_compiled_forms
 /// \brief What a unit needs to fit a model with break-points.
@@ -23,6 +35,7 @@ struct break_point_problem {
   engine::break_point_subjects_options integration;         ///< how the effects are integrated out
   std::vector<std::vector<double>> starts;                  ///< starts of the outer vector: hyperparameters, then shared coefficients
   engine::break_point_fit_options fit;                      ///< the search, its accuracy, its intervals and its progress
+  std::vector<asked_break_point_interval> intervals;        ///< found after the fit has converged, by `fit.interval`; with any, `moments` is left empty
 };
 
 /// \ingroup model_compiled_forms
@@ -33,10 +46,11 @@ struct break_point_solution {
   std::string no_histories;                                 ///< why the merged histories did not run; empty when they did
   std::vector<engine::break_point_effect_place> effects;    ///< what the entries of `moments` are
   std::vector<engine::break_point_effect_moments> moments;  ///< by subject, at the estimates; empty when the likelihood has no value there
+  std::vector<engine::break_point_interval> intervals;      ///< one for each asked, in the same order; fewer when `progress` stopped them
 };
 
 /// \ingroup model_compiled_forms
-/// \brief Fits a model with break-points for one law and computes the moments of the subject effects at the estimates.
+/// \brief Fits a model with break-points for one law and computes the moments of the subject effects at the estimates and the intervals that `intervals` asks for.
 /// \tparam D The law, a univariate distrib without wrappers.
 /// \param p The problem to fit.
 /// \return The estimates, the route that ran, and the subject effect moments when the log-likelihood is finite.
@@ -51,11 +65,19 @@ break_point_solution solve_break_points(const break_point_problem& p) {
   s.route = subjects.route();
   s.no_histories = subjects.no_histories();
   s.effects = subjects.effects();
-  if (std::isfinite(s.fit.log_likelihood)) {
+  if (p.intervals.empty() && std::isfinite(s.fit.log_likelihood)) {
     optimizers::optimizer_vector point("u", s.fit.estimate.size());
     std::copy(s.fit.estimate.begin(), s.fit.estimate.end(), point.data());
     s.moments = subjects.effect_moments(point);
   }
+  if (s.fit.converged)
+    for (const asked_break_point_interval& a : p.intervals) {
+      std::vector<double> weights(s.fit.estimate.size(), 0.0);
+      weights[static_cast<std::size_t>(a.entry)] = 1.0;
+      s.intervals.push_back(
+          engine::break_point_profile_interval(subjects, s.fit, weights, a.lower, a.upper, p.fit, a.term, a.break_point));
+      if (s.intervals.back().stopped) break;
+    }
   return s;
 }
 

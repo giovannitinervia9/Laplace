@@ -17,8 +17,8 @@ using engine::wald_reference;
 using engine::wald_statistic;
 
 /// \ingroup model_fits
-/// \brief Each number with its usual statistic: the likelihood ratio for the place of a break-point common to all the rows,
-/// Wald for every other.
+/// \brief Each number with its usual statistic: the likelihood ratio for the place of a break-point common to all the rows
+/// and for an average position that is one coefficient, Wald for every other.
 struct usual_statistics {
   double level = 0.95;  ///< the confidence level
   int iteration_budget = interval_request{}.iteration_budget;  ///< the most steps of a restricted fit
@@ -49,20 +49,31 @@ result_table confidence_intervals(const fitted_model& fit, const interval_reques
 /// of the description), `covariance`, the kind of a Wald interval and empty for the other statistics, `lower_state`,
 /// `upper_state`, `lower_likelihood_ratio` and `upper_likelihood_ratio` (twice the increase of the minimized function at
 /// each found end; NaN for a Wald interval, an end not found, or a place of a common break-point), and `note` (sentences
-/// about the confidence set of a place of a common break-point; empty for other quantities).
+/// about the confidence set of a place of a common break-point, or about the likelihood used after a fit by the restricted
+/// likelihood with break-points of each subject; empty for other quantities).
 ///
 /// A place of a common break-point may have a confidence set of separate pieces, giving one row for each piece in increasing
 /// order, or one row with NaN ends when no piece is found; every other quantity gives one row.
 ///
+/// Beside break-points at places common to all the rows the places are searched again at every value that a statistic tries,
+/// so an interval takes as many searches as it takes restricted fits. With Satterthwaite's degrees of freedom the places are
+/// taken as known.
+///
+/// With break-points of each subject the Wald errors are those of coefficient_table() and hyper_table(), of the kind
+/// `conditional`, which there contain the uncertainty of the numbers on the criterion. The other statistics maximize the
+/// marginal likelihood again from the estimates, and after a fit by the restricted likelihood `note` says so; a number on
+/// which the restricted likelihood is maximized has only the Wald interval, and so has the effect of a level.
+///
 /// States: `found`, an end where the statistic crosses its quantile; `domain_end`, when the function stays below the bound
-/// up to the end of the domain (or, for a place of a common break-point, when the first or last place that the search admits
-/// is not rejected), which is then the end of the interval; `not_found`, when the search reached its limit of places (or
-/// every fit with a place held failed); `no_fit_beyond`, when it stopped because no restricted fit reaches a minimum beyond
-/// the last place; `below_the_fit`, when a restricted fit is lower than the fit at the estimate (both ends NaN);
-/// `from_inflection`, for a score interval whose end lies on a profile that loses convexity below the likelihood-ratio bound;
-/// `stopped`, when `progress` asked to stop while searching a place of a common break-point (both ends NaN); and
-/// `no_estimate`, when a Wald interval has no standard error or the fit at the places found cannot be repeated (both ends
-/// NaN).
+/// up to the end of the domain (for a place of a common break-point, when the first or last place that the search admits
+/// is not rejected; for break-points of each subject, the end of a range of 12 on the free scale for a hyperparameter and
+/// the ends of the column for an average position), which is then the end of the interval; `not_found`, when the search
+/// reached its limit of places (or every fit with a place held failed); `no_fit_beyond`, when it stopped because no
+/// restricted fit reaches a minimum beyond the last place; `below_the_fit`, when a restricted fit is lower than the fit at
+/// the estimate (both ends NaN); `from_inflection`, for a score interval whose end lies on a profile that loses convexity
+/// below the likelihood-ratio bound; `stopped`, when `progress` asked to stop while searching a place of a common
+/// break-point or an interval with break-points of each subject (both ends NaN); and `no_estimate`, when a Wald interval has
+/// no standard error or the fit at the places found cannot be repeated (both ends NaN).
 ///
 /// Each found end is a crossing of the statistic, not surely the only one. `from_inflection` does not say that the
 /// likelihood ratio has no end on that side; its absence means that no inflection was seen; the likelihood ratio at the end
@@ -87,7 +98,8 @@ result_table confidence_intervals(const fitted_model& fit, const data_table& dat
 /// \ingroup model_fits
 /// \brief Confidence intervals for the named quantities of a fit, each with its usual statistic.
 ///
-/// Uses `lrt_statistic` for the place of a break-point common to all the rows and `wald_statistic` for every other quantity.
+/// Uses `lrt_statistic` for the place of a break-point common to all the rows and `wald_statistic` for every other quantity;
+/// with break-points of each subject, an average position that is one coefficient uses the likelihood ratio too.
 /// Columns, rows per quantity, states (`domain_end` and `stopped` included for a place), `note` and errors are as in the
 /// overload taking `interval_request`.
 /// \param fit A fit that reached an estimate.

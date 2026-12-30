@@ -105,7 +105,9 @@ std::vector<double> detail_fit::coefficient_curvature::degrees_of_freedom(const 
 
 result_table fitted_model::degrees_of_freedom_table() const {
   const fitted_model_data& d = *data_;
-  refuse_break_points(d, "the table of the degrees of freedom");
+  refuse_break_points(d, "the table of the degrees of freedom",
+                      "The effect of a subject on a position does not enter the predictor in a linear way, so it has no effective number of "
+                      "coefficients: the information criteria count the numbers that the fit estimated");
   const coefficient_counts k = counts_of(d);
   std::map<std::pair<std::string, std::string>, std::size_t> place;
   std::vector<std::string> equation, term;
@@ -121,9 +123,19 @@ result_table fitted_model::degrees_of_freedom_table() const {
     coefficients[at->second] += d.roles[j] ? 1.0 : 0.0;
     given_u[at->second] += k.given_u[j], corrected[at->second] += k.corrected[j];
   }
+  // the place of a jump, or one that the last fit held, is a number that the search estimated
+  for (const lowered_break_point& b : d.lowered.break_points)
+    for (int p = 0; p < b.count; ++p) {
+      const int j = detail_fit::working_coordinate(b, p);
+      if (j < 0 || d.roles[static_cast<std::size_t>(j)]) continue;
+      const lowered_coordinate& c = d.lowered.coordinates[static_cast<std::size_t>(j)];
+      const std::size_t row = place.at({c.equation, c.term});
+      coefficients[row] += 1.0, given_u[row] += 1.0, corrected[row] += 1.0;
+    }
+  const double places = detail_fit::places_without_coefficient(d);
   const double all = total(coefficients);
   add_row("", "total");
-  coefficients.back() = all, given_u.back() = total(k.given_u), corrected.back() = total(k.corrected);
+  coefficients.back() = all, given_u.back() = total(k.given_u) + places, corrected.back() = total(k.corrected) + places;
   return result_table({{"equation", equation}, {"term", term}, {"coefficients", coefficients},
                        {"degrees_of_freedom", given_u}, {"corrected_degrees_of_freedom", corrected}});
 }
