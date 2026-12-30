@@ -1656,6 +1656,8 @@ struct search_context {
     return starts;
   }
 
+  std::map<std::pair<int, std::vector<int>>, std::vector<double>> last_without;  // by term and changes left out, the coefficients
+
   std::vector<place_proposal> propose(int t, const std::vector<int>& removed_k, const search_state& st,
                                       double& F0_out, std::vector<double>& x0_out) {
     std::vector<place_proposal> out;
@@ -1669,8 +1671,17 @@ struct search_context {
     const std::vector<double> zero_s(static_cast<std::size_t>(meta.total_K), 0.0);
     const std::vector<char> none_free(static_cast<std::size_t>(meta.total_K), 0);
 
-    const f_fit_result base_fit = fit_at_places(rem_places, st.x, st);
+    // from the last fit without these changes: the present one has a scale too small for it
+    std::vector<double>& last_x = last_without[{t, removed_k}];
+    f_fit_result base_fit;
+    if (!last_x.empty()) {
+      for (int c : problem.on_criterion)
+        if (!meta.read_by_term_pred[static_cast<std::size_t>(c)]) last_x[static_cast<std::size_t>(c)] = st.x[static_cast<std::size_t>(c)];
+      base_fit = fit_at_places(rem_places, last_x, st);
+    }
+    if (!base_fit.ok) base_fit = fit_at_places(rem_places, st.x, st);
     if (!base_fit.ok) return out;
+    last_x = base_fit.x;
     F0_out = base_fit.value;
     x0_out = base_fit.x;
 
@@ -1840,11 +1851,11 @@ struct search_context {
     std::vector<fitted_cand> cands;
     const bool with_jump = problem.terms[static_cast<std::size_t>(t)].kind != break_point_kind::slope;
     const bool one_by_scan = removed_k.size() == 1 && trial_by_scan;
-    // a fit at new places; false when it fails or when the places are not admissible
+    // a fit at new places, from the fit without the moved changes; false when it fails or when the places are not admissible
     const auto fit_at = [&](const std::vector<double>& places, const search_state& from, const std::vector<int>& moved,
                             search_state& cs) {
       std::vector<double> cand_p, cand_x;
-      apply_places_to_term(t, moved, places, from.place, from.x, cand_p, cand_x);
+      apply_places_to_term(t, moved, places, from.place, x0, cand_p, cand_x);
       if (!admissible_all(cand_p)) return false;
       const f_fit_result fr = fit_at_places(cand_p, cand_x, st);
       if (!fr.ok) return false;

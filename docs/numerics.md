@@ -25749,3 +25749,21 @@ Gaussian response: effects of 40 groups with crossed effects in the model 5.2 (4
 **A case without a test.** A random slope beside a random constant of the same groups, as two terms, was rejected in 10.3 per cent of 4000 samples without the slope: the variance of the constant is estimated with the slope in the model, and is too small without it. Both terms have a reason in place of a test.
 
 **Limits.** The variances of the other terms are taken as known, which shows where they and the term explain the same thing, as for a curve in a variable of the groups. With a Student t response and few groups the test rejects a little too often. The size with `invgauss` was not simulated.
+
+
+## Common break-points: where the fits at new places start
+
+**What.** In the search of the places, a trial takes one change away, fits the model without it, and fits the model again with the change at each place that the scan proposes. The fit without the change now starts from the last fit without the same change, and from the present coefficients only when there is none or when it fails. The fits at the new places start from the fit without the change, no longer from the present coefficients with those of the change at 0: these have a scale of the residuals that is too small for a model without the change, and Newton's method spent 11 to 23 steps on such a fit.
+
+**Measured**, gcc, one thread, rough, because the machine was in use: the confidence sets of the two places of a model with two changes of slope, 60 rows, 384 places held.
+
+| start | time, s | Newton steps | values of the function |
+|---|---|---|---|
+| as before | 6.5 | 67160 | 328975 |
+| new places from the fit without the change | 4.0 | 53448 | 176293 |
+| fit without the change from the last one | 6.3 | 65799 | 298217 |
+| both | 3.6 | 50017 | 139541 |
+
+**What it says.** The 18 sets of the tests of the model layer, 20 pieces, have the same ends to the 12 digits printed; they took 7.4 s before and 4.3 s now. 98 per cent of the time of such a set is in the fits of the coefficients; building the model again at every place takes 2 per cent.
+
+**Limits.** The number of fits is the same or a little larger, 16697 and 17708 over the 18 sets. The gain is in models with at least two break-points: with one, nothing is searched again while its place is held. CUDA was not run.
