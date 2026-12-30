@@ -366,10 +366,12 @@ effective_degrees <- function(f) {
   c(stats::setNames(t$degrees_of_freedom[use], path[use]), effect_degrees(f, asked$by_column))
 }
 
-# The effective degrees of freedom of each column of the random effects, by its path.
+# The effective degrees of freedom of each column of the random effects, by its path, and of each level of a smooth with a
+# factor in `by`, by the path of the smooth and the level. A library that does not give them has no rows for the levels.
 effect_degrees <- function(f, t) {
   owner <- ifelse(nzchar(t$equation), f@names$terms[term_key(t$equation, t$term)], t$term)
   path <- vapply(seq_along(owner), function(i) {
+    if (!nzchar(t$grouping[i])) return(if (is.na(owner[i])) NA_character_ else paste0(owner[i], ":", t$column[i]))
     e <- f@names$effects[[owner[i]]]
     c(e$paths[match(t$column[i], e$coordinates)], NA_character_)[1L]
   }, "")

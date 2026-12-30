@@ -586,10 +586,10 @@ equation_print_rows <- function(eq, path, values, indent) {
   do.call(rbind, out)
 }
 
-# The effective degrees of freedom of a term, `all`, and of each column of its random effects, `each`.
+# The effective degrees of freedom of a term, `all`, and of each column of its random effects or level of its `by`, `each`.
 edf_text <- function(tm, path, edf) {
   if (tm@kind != "random" && !(path %in% names(edf))) return(NULL)
-  own <- edf[tm@kind == "random" & startsWith(as.character(names(edf)), paste0(path, ":"))]
+  own <- edf[tm@kind %in% c("random", "s", "te") & startsWith(as.character(names(edf)), paste0(path, ":"))]
   all <- if (path %in% names(edf)) edf[[path]] else if (length(own) > 0L) sum(own)
   if (is.null(all)) return(NULL)
   short <- function(x) format(x, digits = 3L)

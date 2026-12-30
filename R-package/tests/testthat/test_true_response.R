@@ -569,3 +569,42 @@ test_that("a fit without a covariance has NA for it, and its reason names the co
   expect_match(convergence(f)@reason, "`mu:(Intercept)`; `mu:penalized(0 + x + g):ga`", fixed = TRUE)
   expect_no_error(summary(f))
 })
+
+test_that("the edf of a smooth with a factor in `by` are printed for each level when the library gives them", {
+  set.seed(6)
+  d <- data.frame(x = stats::runif(300), z = stats::runif(300), w = stats::runif(300), sex = gl(2, 1, 300, labels = c("F", "M")))
+  d$y <- sin(6 * d$x) + stats::rnorm(300, sd = 0.3)
+  f <- laplace(
+    model = laplace_model(
+      response = y, distrib = gaussian1_distrib(),
+      formula = list(mu ~ 1 + sex + s(x, by = sex) + te(w, z, by = sex, smooths = bspline_smooth(k = 4)))
+    ),
+    data = d
+  )
+  edf_lines <- function() grep("by = sex)  *edf", summary(f)@lines, value = TRUE)
+  ask <- ask_fit
+  # the rows of the levels as the library gives them, with made-up numbers
+  answer <- function(levels) {
+    function(f, question, ...) {
+      out <- ask(f, question, ...)
+      if (question != "degrees_of_freedom") return(out)
+      out$by_column <- out$by_column[nzchar(out$by_column$grouping), ]
+      if (!levels) return(out)
+      total <- out$degrees_of_freedom
+      total <- total[!is.na(f@names$terms[term_key(total$equation, total$term)]), ]
+      rows <- total[rep(seq_len(nrow(total)), each = 2L), ]
+      out$by_column <- data.frame(
+        grouping = "", equation = rows$equation, term = rows$term, column = c("F", "M"), coefficients = 1,
+        degrees_of_freedom = c(1.25, 2.5, 3.75, 4.5), corrected_degrees_of_freedom = 1
+      )
+      out
+    }
+  }
+  local_mocked_bindings(ask_fit = answer(levels = FALSE))
+  expect_match(edf_lines(), "edf [0-9.]+$")
+  local_mocked_bindings(ask_fit = answer(levels = TRUE))
+  lines <- edf_lines()
+  expect_length(lines, 2L)
+  expect_match(lines[1L], "s\\(x, by = sex\\) .*edf [0-9.]+ \\(F 1.25, M 2.5\\)$")
+  expect_match(lines[2L], "te\\(w, z, by = sex\\) .*edf [0-9.]+ \\(F 3.75, M 4.5\\)$")
+})
