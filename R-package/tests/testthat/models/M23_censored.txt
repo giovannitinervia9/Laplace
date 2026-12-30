@@ -3,7 +3,7 @@ laplace_model(response = right_censored_response(time = time, event = died),
               formula  = list(m     ~ 1 + age + treatment,
                               sigma ~ 1 + treatment))
 #----
-Laplace model of right_censored_response(time = `time`, event = `died`)
+Laplace model of `time`, right censored, event = `died`
 weibull distrib
 
 m ~ 1 + age + treatment, log link

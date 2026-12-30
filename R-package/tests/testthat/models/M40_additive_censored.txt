@@ -3,7 +3,7 @@ laplace_model(response = right_censored_response(time = time, event = event),
               formula  = list(m     ~ 1 + treated + s(age, smoother = bspline_smooth(k = 10)) + random(1 | patient),
                               sigma ~ 1 + treated))
 #----
-Laplace model of right_censored_response(time = `time`, event = `event`)
+Laplace model of `time`, right censored, event = `event`
 weibull distrib
 
 m ~ 1 + treated + s(age) + random(1 | patient), log link

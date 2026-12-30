@@ -789,7 +789,9 @@ fit_head <- function(f, ended) {
   # a hyperparameter at the end of its domain shows by its value; a coefficient does not
   silent <- ended@state == "converged" || (ended@state == "boundary" && !any(coefficient_rows(f)$state == "boundary"))
   c(
-    model_title(f@model, "Laplace fit of "), paste("observations:", f@data$rows), paste0("converged: ", state_words[[ended@state]]),
+    model_title(f@model, "Laplace fit of "),
+    paste0("observations: ", f@data$rows, if (!is.null(f@data$censoring)) paste0(" (", f@data$censoring, ")")),
+    paste0("converged: ", state_words[[ended@state]]),
     if (!silent && nzchar(ended@reason)) strwrap(ended@reason, width = 80L, indent = 2L, exdent = 2L),
     if (!is.null(f@options$outer_criterion)) paste0("outer criterion: ", f@options$outer_criterion@name, "()"),
     if (!is.null(f@options$sparse_criterion)) paste0("sparse criterion: ", f@options$sparse_criterion@name, "()")

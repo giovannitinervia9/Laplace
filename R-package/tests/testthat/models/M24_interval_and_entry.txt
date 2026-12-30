@@ -3,8 +3,7 @@ laplace_model(response = interval_censored_response(lower = time, upper = time_u
               formula  = list(m     ~ 1 + age + treatment,
                               sigma ~ 1 + treatment))
 #----
-Laplace model of interval_censored_response(lower = `time`,
-    upper = `time_upper`, entry = `entry`)
+Laplace model of `time` to `time_upper`, interval censored, entry = `entry`
 weibull distrib
 
 m ~ 1 + age + treatment, log link

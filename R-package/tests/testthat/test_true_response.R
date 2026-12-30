@@ -620,3 +620,31 @@ test_that("a smoothing parameter whose interval says nothing is printed without 
   expect_identical(is.na(out$upper), c(TRUE, TRUE, FALSE, FALSE, TRUE, TRUE))
   expect_identical(out$estimate, rows$estimate)
 })
+
+test_that("the head of a fit names a censored response and counts its observations", {
+  d <- data.frame(
+    a = c(1, 2, 3, -Inf, 2, 1.5), b = c(2, 2, Inf, 1, 3, 1.5), seen = c(TRUE, TRUE, FALSE, TRUE, TRUE, FALSE), from = 0
+  )
+  of <- function(response) c(response_text(response), censoring_text(response, d))
+  expect_identical(of(right_censored_response(time = b, event = seen)), c("`b`, right censored, event = `seen`", "4 exact, 2 right censored"))
+  expect_identical(of(left_censored_response(time = b, event = seen, exit = a, entry = from)), c(
+    "`b`, left censored, event = `seen`, entry = `from`, exit = `a`", "4 exact, 2 left censored"
+  ))
+  expect_identical(of(interval_censored_response(lower = a, upper = b)), c(
+    "`a` to `b`, interval censored", "2 exact, 1 right censored, 1 left censored, 2 interval censored"
+  ))
+  expect_identical(of(exact_response(y = b, entry = from)), "`b`, entry = `from`")
+  expect_identical(censoring_text(interval_censored_response(lower = from, upper = seen), d[1:2, ]), "all interval censored")
+
+  set.seed(7)
+  d <- data.frame(y = stats::rnorm(60), seen = rep(c(TRUE, TRUE, FALSE), 20))
+  f <- laplace(
+    model = laplace_model(
+      response = right_censored_response(time = y, event = seen), distrib = gaussian1_distrib(), formula = list(mu ~ 1)
+    ),
+    data = d, control = laplace_control(keep_data = FALSE)
+  )
+  head <- c("Laplace fit of `y`, right censored, event = `seen`", "gaussian1 distrib", "observations: 60 (40 exact, 20 right censored)")
+  expect_identical(summary(f)@lines[1:3], head)
+  expect_identical(utils::capture.output(print(f))[1:3], head)
+})

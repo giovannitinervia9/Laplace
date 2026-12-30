@@ -335,6 +335,37 @@ response_text <- function(response) {
     columns <- quoted(vapply(response@values, function(v) as.character(v$expression), character(1)))
     return(if (length(response@values) > 1L) paste0("(", columns, ")") else columns)
   }
+  kind <- c(
+    exact_response = "", right_censored_response = ", right censored", left_censored_response = ", left censored",
+    interval_censored_response = ", interval censored"
+  )
+  if (response@name %in% names(kind)) {
+    columns <- vapply(response@values, function(v) paste0("`", as.character(v$expression), "`"), character(1))
+    ends <- names(columns) %in% c("y", "time", "lower", "upper")
+    others <- columns[!ends]
+    return(paste0(
+      paste(columns[ends], collapse = " to "), kind[[response@name]],
+      paste0(", ", names(others), " = ", others, recycle0 = TRUE, collapse = "")
+    ))
+  }
   response@values$exponent <- NULL
   call_text(response)
+}
+
+# How many observations of a censored response are exact and how many are censored, in words; NULL for another response.
+censoring_text <- function(response, columns) {
+  if (!grepl("censored", response@name, fixed = TRUE)) return(NULL)
+  y <- lapply(response@values, function(v) as.double(columns[[as.character(v$expression)]]))
+  state <- switch(
+    response@name,
+    right_censored_response = ifelse(y$event == 1, "exact", "right censored"),
+    left_censored_response = ifelse(y$event == 1, "exact", "left censored"),
+    interval_censored_response = ifelse(
+      y$lower == y$upper, "exact",
+      ifelse(y$upper == Inf, "right censored", ifelse(y$lower == -Inf, "left censored", "interval censored"))
+    )
+  )
+  n <- table(factor(state, levels = c("exact", "right censored", "left censored", "interval censored")))
+  n <- n[n > 0L]
+  if (length(n) == 1L) paste("all", names(n)) else paste(n, names(n), collapse = ", ")
 }
