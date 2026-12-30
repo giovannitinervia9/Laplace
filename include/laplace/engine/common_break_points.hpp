@@ -105,7 +105,8 @@ fitted_row_derivatives fitted_row_derivatives_of_predictor(
     out.penalty = penalty_curvature(all, [&](int j) { return x[static_cast<std::size_t>(j)]; }, N);
     out.held = held;
   } else {
-    row_model_composite_objective<List, optimizers::sparse_curvature_matrix> objective(build(spec), penalties, hyperparameters,
+    const row_model model = build(spec);  // the objective keeps its address
+    row_model_composite_objective<List, optimizers::sparse_curvature_matrix> objective(model, penalties, hyperparameters,
                                                                                       curvature, held);
     optimizers::optimizer_vector xv("laplace::engine::fitted_row_derivatives::x", x.size());
     for (int j = 0; j < N; ++j) xv(j) = x[static_cast<std::size_t>(j)];
@@ -2087,12 +2088,12 @@ struct search_context {
       if (!meta.has_kinked) {
         row_model_objective<List, optimizers::sparse_curvature_matrix> obj(
             model, problem.penalties, h_nat, options.inner_curvature, held);
-        factorized_inner_curvature<List> fic(obj, optimizers::optimizer_point(xv), held);
+        factorized_inner_curvature<List> fic(obj, optimizers::optimizer_point(xv), held, free_direction_rule::hold);
         inspect(fic);
       } else {
         row_model_composite_objective<List, optimizers::sparse_curvature_matrix> obj(
             model, problem.penalties, h_nat, options.inner_curvature, held);
-        factorized_inner_curvature<List> fic(obj, optimizers::optimizer_point(xv), held);
+        factorized_inner_curvature<List> fic(obj, optimizers::optimizer_point(xv), held, free_direction_rule::hold);
         inspect(fic);
       }
     } catch (const std::invalid_argument&) {

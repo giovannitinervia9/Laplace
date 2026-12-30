@@ -820,6 +820,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_fit_accessors_kinked.cpp
   engine/test_radial_curvature.cpp
   engine/test_fit_report.cpp
+  engine/test_free_directions.cpp
   engine/test_fit_counters.cpp
   engine/test_recursion_fit_report.cpp
   engine/test_stop_request_fit.cpp
@@ -930,6 +931,10 @@ foreach(t IN ITEMS laplace_tests laplace_tests_engine laplace_tests_recursion)
     LAPLACE_TEST_CUDA_STACK=${LAPLACE_TEST_CUDA_STACK})
   target_include_directories(${t} PRIVATE ${PROJECT_SOURCE_DIR}/benchmarks)
   add_test(NAME ${t} COMMAND ${t})
+endforeach()
+# the rounding of the sums depends on the number of threads
+foreach(threads IN ITEMS 4 8)
+  add_test(NAME laplace_tests_engine_free_directions_${threads} COMMAND laplace_tests_engine --kokkos-num-threads=${threads} "-sf=*test_free_directions.cpp")
 endforeach()
 
 if(TARGET laplace_formula)
@@ -1251,7 +1256,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   endif()
   list(APPEND laplace_tests_fit_sources model/test_predictive_quantile.cpp)
   if("poisson-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
-    list(APPEND laplace_tests_fit_sources model/test_predictive_quantile_fit.cpp)
+    list(APPEND laplace_tests_fit_sources model/test_predictive_quantile_fit.cpp model/test_fit_free_direction.cpp)
   endif()
   list(APPEND laplace_tests_fit_sources model/test_fit_transformed.cpp)
   if("gaussian1-response" IN_LIST LAPLACE_LAW_UNIT_NAMES)
@@ -1267,6 +1272,9 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     target_compile_definitions(laplace_tests_fit PRIVATE LAPLACE_TEST_HAS_FORMULA)
   endif()
   add_test(NAME laplace_tests_fit COMMAND laplace_tests_fit)
+  foreach(threads IN ITEMS 4 8)
+    add_test(NAME laplace_tests_fit_free_direction_${threads} COMMAND laplace_tests_fit --kokkos-num-threads=${threads} "-sf=*test_fit_free_direction.cpp")
+  endforeach()
 endif()
 # gaussian1-transformed is in no set: it is compiled once for laplace_tests_fit and for the library of tests/c
 if(NOT "gaussian1-transformed" IN_LIST LAPLACE_LAW_UNIT_NAMES)

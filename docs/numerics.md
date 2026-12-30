@@ -25847,3 +25847,35 @@ The whole of `laplace_tests_fit`, 122 files: every test passes by both rules. Th
 The three cases of `test_inner_fit_indefinite.cpp`: a search of 118 steps takes 30 and reaches the same point within 1.4e-11; one that was called converged 0.51 above the minimum reaches it in 17 steps; one with fewer than 20 uses keeps its trace to the last digit.
 
 **Limits.** The rules make the search shorter; they do not give a model a maximum. For one model of a real set, 50 animals with four effects each and a gamma response, no regular maximum of the criterion was found from six starts. For another model of the same set the criterion is lower at a point where H is almost singular than at either of its two regular optima: there the Laplace approximation is not valid, and where a search ends depends on the start. One of the two lost fits above, 0.5 and 119, is such a case: it now stalls where the criterion, which is minimized, is 410.79, and by the rule before it ended regularly at 422.41. The other, 0.2 and 128, stalls at 355.740 and ended at 355.845. CUDA was not run.
+## A curvature with a free direction
+
+**What.** `factorized_inner_curvature` factorizes H, the curvature of the inner objective, after a fit without a marginal criterion. Where the data and the penalties leave a direction free, H is singular and its last pivot is only rounding. The sign of that pivot decided the answer, and it depends on the order of the sums over the rows, hence on the number of threads. A Poisson model with 200 rows, an intercept, a column x and a random constant of 4 groups whose standard deviation is held at 1e9: at 1, 8 and 16 threads the curvature had no factor, and no coefficient a standard error; at 4 threads it had one, and x its standard error of 0.0614, which is right.
+
+**The measure of a determined coordinate** is 1 / (H_jj P_jj), P the inverse of H: 1 - R^2 of coordinate j on all the others. The ratio of a pivot to its diagonal entry is 1 - R^2 on the coordinates eliminated before, so it depends on the order of elimination: on a singular matrix with 30000 rows, with the dependent column placed first, it reached 3.8e-6. On the same matrices the ratio of the inverse stayed at its rounding.
+
+**The rounding** comes from the sums over the n rows that form H. The number of coordinates, 5 to 101, hardly matters. Largest ratio of a singular matrix, 40 sets of each kind (10 with 1e6 rows), eps = 2.2e-16:
+
+| rows n | weights that vary | one weight for every row |
+|---|---|---|
+| 1e3 | 0.7 sqrt(n) eps | 0.12 n eps |
+| 3e4 | 0.5 sqrt(n) eps | 0.12 n eps |
+| 1e6 | 0.3 sqrt(n) eps | 0.12 n eps |
+
+With one weight all the roundings go the same way.
+
+**Chosen.** A coordinate is determined where the ratio is at least max(1e-12, n eps) (`determined_curvature_limit()`), 8 times the largest rounding measured. n eps passes 1e-12 from 4504 rows. A column with 1 - R^2 = 1e-8 is determined up to 4.5e7 rows. `fit()` reads the same limit; it had 1e-12 for any number of rows.
+
+**What happens to a free direction** (`free_direction_rule`). `refuse` throws, as for a matrix that is not positive definite. `hold` holds one coordinate for each free direction and factorizes the rest: the variance of a determined coefficient does not depend on which one is held. The coordinates to hold are found with 2 limit H_jj added to each diagonal entry, which gives a free direction a curvature that rounding changes by 6 per cent at most; two ratios within a factor of 2 are a tie, and the lower index is held. The coefficients named are those that a free direction moves, by more than 1e-6 of its largest move in the scale of H_jj, and these do not depend on the coordinate held either.
+
+**Measured**, gcc:
+
+- The Poisson model above, with the standard deviation held at 1e7 and at 1e9: the same reason and the same names at 1, 4, 8 and 16 threads, and a standard error of x that agrees within 1e-5 with the fit where the standard deviation is held at 1e3. With a formula b z beside a linear z, the coefficient of z and b have no standard error and the other two have one, at each of those numbers of threads.
+- 200 groups with a free direction each, 402 coordinates: 1.5 ms, against 0.13 ms for a model of 202 coordinates without free directions. The directions of groups that do not meet are held in one round.
+- The selected inverse is now computed with every factor: 0.4, 15 and 279 ms for a dense block of 200, 1000 and 3000, against 0.2, 9 and 157 ms of the factor.
+- `laplace_tests_fit`, 123 files at one thread: 0 failed.
+
+**A model read after its end.** `fitted_row_derivatives_of_predictor()`, which the search of common break-points uses, gave its objective a temporary model. The objective keeps the address, so the curvature was then assembled from freed memory. It showed when the program allocated more between the two: a break-point beside a lasso stopped with an allocation of 1.7e7 TiB, 6 times of 6, and never without the extra allocations. The model now has a name and lives as long as the objective. It was the only call of this kind.
+
+**The marginal criterion has no such rule.** The smallest ratio at each of the 61113 outer points of `laplace_tests_fit` where the criterion has a value: 1873 are below the limit, of which 1847 in `test_fit_plateau.cpp` (down to 5e-19), 19 in `test_fit_comparison.cpp`, 5 in `test_term_tests.cpp` and 2 in `test_fit_flat_smooth.cpp`. There log|H| holds the logarithm of a rounding. A rule for the criterion would move the searches of these four files.
+
+**Limits.** At a ratio close to the limit the answer can still change with the number of threads. A model with a free direction that is fitted through the marginal criterion can still end differently with the number of threads. CUDA was not run.

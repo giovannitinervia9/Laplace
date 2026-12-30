@@ -123,11 +123,12 @@ void read_inverse(const fit_setup& s, fit_outcome& o, Entry&& entry, Times&& tim
     const std::string& name = s.lowered.parameters[static_cast<std::size_t>(p)].name;
     return name == "component_weight" || name == "transition" || name == "initial_state";
   };
+  const double largest = 1.0 / engine::determined_curvature_limit(s.model.n_data_units());
   o.variance.assign(n, nan);
   for (std::size_t j = 0; j < n; ++j) {
     if (s.roles[j] != integrated || o.at_kink[j]) continue;
     o.variance[j] = entry(static_cast<int>(j));
-    if (o.variance[j] * diagonal[j] > 1e12) o.undetermined.push_back(static_cast<int>(j));
+    if (std::isinf(o.variance[j]) || o.variance[j] * diagonal[j] > largest) o.undetermined.push_back(static_cast<int>(j));
     if (std::ranges::any_of(s.lowered.coordinates[j].parameters, is_ratio_parameter)) {
       numbers e(n, 0.0);
       e[j] = 1.0;
@@ -461,7 +462,8 @@ fit_outcome maximize_likelihood(const fit_setup& s, const model_plan& plan, cons
     std::ranges::sort(held);
     held.erase(std::ranges::unique(held).begin(), held.end());
     try {
-      engine::factorized_inner_curvature<engine::law_table> k(objective, best->optimizer.point, held);
+      engine::factorized_inner_curvature<engine::law_table> k(objective, best->optimizer.point, held,
+                                                              engine::free_direction_rule::hold);
       o.coefficient_pivots = k.pivots();
       o.information = k.log_likelihood_information();
       o.penalty_curvature = k.penalty_curvature();

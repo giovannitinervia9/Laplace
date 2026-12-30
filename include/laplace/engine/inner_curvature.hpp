@@ -305,6 +305,30 @@ inline curvature_pivots pivots_of(const sparse::sparse_ldlt& f) {
 
 /**
  * \ingroup engine_inner_fit
+ * \brief The smallest share \f$1 / (H_{jj} P_{jj})\f$ that tells a determined coordinate from rounding: \f$\max(10^{-12}, n \varepsilon)\f$.
+ *
+ * The rounding of \f$H\f$ comes from the sums over the \f$n\f$ rows and reaches \f$0.12\, n \varepsilon\f$ when all the
+ * terms are alike.
+ * \param rows Number of data units \f$n\f$.
+ * \return The threshold.
+ * \see factorized_inner_curvature, free_direction_rule, \ref engine
+ */
+inline double determined_curvature_limit(int rows) {
+  return std::max(1e-12, static_cast<double>(rows) * std::numeric_limits<double>::epsilon());
+}
+
+/**
+ * \ingroup engine_inner_fit
+ * \brief What factorized_inner_curvature does when the curvature has a free direction.
+ * \see factorized_inner_curvature, determined_curvature_limit(), \ref engine
+ */
+enum class free_direction_rule {
+  refuse,  ///< a curvature with a free direction throws, as one that is not positive definite
+  hold     ///< one coordinate for each free direction is held by the class, the rest is factorized, and the coordinates that the directions move are listed in undetermined()
+};
+
+/**
+ * \ingroup engine_inner_fit
  * \brief The curvature of an inner objective at a point, factorized once, with its two parts.
  *
  * For a fit of fit_inner() alone, a model without hyperparameters to estimate. With \f$\mathcal I\f$ the observed information of
@@ -323,12 +347,15 @@ class factorized_inner_curvature {
    * \param objective The inner objective; its cached assembly becomes the one at `x`.
    * \param x Host vector of length \f$N\f$, the minimum of a fit.
    * \param held Coordinates held in the fit, those that the objective holds included.
+   * \param rule What to do when the curvature has a free direction.
    * \throws std::invalid_argument when a coordinate of `held` is outside \f$[0, N)\f$, when the objective holds a
-   *         coordinate that is not in `held`, or when the matrix is not positive definite.
+   *         coordinate that is not in `held`, or when the matrix is not positive definite (or has a free direction under
+   *         `free_direction_rule::refuse`).
    */
   factorized_inner_curvature(row_model_objective<List, optimizers::sparse_curvature_matrix>& objective,
-                             const optimizers::optimizer_point& x, const std::vector<int>& held = {})
-      : n_(static_cast<int>(x.extent(0))) {
+                             const optimizers::optimizer_point& x, const std::vector<int>& held = {},
+                             free_direction_rule rule = free_direction_rule::refuse)
+      : n_(static_cast<int>(x.extent(0))), rule_(rule) {
     hold(held);
     assemble(objective, objective, x);
     factorize();
@@ -344,12 +371,14 @@ class factorized_inner_curvature {
    * \param objective The composite objective; its cached assembly becomes the one at `x`.
    * \param x Host vector of length \f$N\f$, the minimum of a fit.
    * \param held Coordinates held in the fit.
+   * \param rule What to do when the curvature has a free direction.
    * \throws std::invalid_argument also for a kink of infinite slope, for a product of penalties with radial kinks, and for an
    *         index at its kink through a map that reads more than one coordinate.
    */
   factorized_inner_curvature(row_model_composite_objective<List, optimizers::sparse_curvature_matrix>& objective,
-                             const optimizers::optimizer_point& x, const std::vector<int>& held = {})
-      : n_(static_cast<int>(x.extent(0))) {
+                             const optimizers::optimizer_point& x, const std::vector<int>& held = {},
+                             free_direction_rule rule = free_direction_rule::refuse)
+      : n_(static_cast<int>(x.extent(0))), rule_(rule) {
     hold(held);
     const auto& kinked = objective.kinked();
     std::vector<detail_inner_curvature::kink_functional> kinks;
@@ -394,30 +423,37 @@ class factorized_inner_curvature {
   /**
    * \brief The product \f$P w\f$, one solve.
    * \param w Vector of length \f$N\f$; its held entries are not read.
-   * \return \f$P w\f$, zero on held coordinates.
+   * \return \f$P w\f$, zero on held coordinates; all NaN when `w` reads an undetermined coordinate.
    */
   std::vector<double> inverse_curvature_times(std::vector<double> w) const {
     if (static_cast<int>(w.size()) != n_)
       throw std::invalid_argument("factorized_inner_curvature: a vector of N entries is needed");
+    for (int j : undetermined_)
+      if (w[static_cast<std::size_t>(j)] != 0.0)
+        return std::vector<double>(static_cast<std::size_t>(n_), std::numeric_limits<double>::quiet_NaN());
     for (std::size_t j = 0; j < w.size(); ++j)
-      if (held_[j]) w[j] = 0.0;
+      if (held_[j] || free_[j]) w[j] = 0.0;
     ldlt_.solve(w.data());
     for (std::size_t j = 0; j < w.size(); ++j)
-      if (held_[j]) w[j] = 0.0;
+      if (held_[j] || free_[j]) w[j] = 0.0;
     return w;
   }
   /**
    * \brief The entry \f$P_{ij}\f$, from the selected inverse, which the first call computes.
    * \param i Row.
    * \param j Column.
-   * \return \f$P_{ij}\f$, zero on a held coordinate; throws `std::out_of_range` outside the pattern of the factor.
+   * \return \f$P_{ij}\f$, zero on a held coordinate, \f$+\infty\f$ on the diagonal of an undetermined coordinate, and NaN
+   *         off the diagonal when either coordinate is undetermined; throws `std::out_of_range` outside the pattern of the
+   *         factor.
    */
   double inverse_curvature_entry(int i, int j) {
     if (i < 0 || i >= n_ || j < 0 || j >= n_)
       throw std::out_of_range("factorized_inner_curvature: a coordinate outside [0, N)");
     if (held_[static_cast<std::size_t>(i)] || held_[static_cast<std::size_t>(j)]) return 0.0;
-    if (!selected_) selected_ = ldlt_.compute_selected_inverse();
-    return ldlt_.selected_inverse_entry(i, j);
+    if (std::binary_search(undetermined_.begin(), undetermined_.end(), i) ||
+        std::binary_search(undetermined_.begin(), undetermined_.end(), j))
+      return i == j ? std::numeric_limits<double>::infinity() : std::numeric_limits<double>::quiet_NaN();
+    return raw_entry(i, j);
   }
   /** \brief The observed information \f$\mathcal I\f$ of the log-likelihood. \return Its entries, held coordinates included. */
   const symmetric_entries& log_likelihood_information() const { return information_; }
@@ -425,23 +461,34 @@ class factorized_inner_curvature {
   const symmetric_entries& penalty_curvature() const { return penalty_; }
   /** \brief Whether a coordinate has no variance here: held in the fit, or at its kink. \param j The coordinate. \return `true` when its row and column of \f$P\f$ are zero. */
   bool is_held(int j) const { return held_.at(static_cast<std::size_t>(j)) != 0; }
-  /** \brief The diagonal of \f$P \mathcal I\f$ (degrees_of_freedom_by_coordinate()). \return One number per coordinate, zero on held ones. */
+  /** \brief The coordinates that a free direction moves, in increasing order; empty with `refuse`. \return Sorted coordinate indices. */
+  const std::vector<int>& undetermined() const { return undetermined_; }
+  /** \brief The diagonal of \f$P \mathcal I\f$ (degrees_of_freedom_by_coordinate()). \return One number per coordinate, zero on held ones and on coordinates held for a free direction. */
   std::vector<double> degrees_of_freedom() {
-    return degrees_of_freedom_by_coordinate(information_, [&](int i, int j) { return inverse_curvature_entry(i, j); });
+    return degrees_of_freedom_by_coordinate(information_, [&](int i, int j) { return raw_entry(i, j); });
   }
 
  private:
   void hold(const std::vector<int>& held) {
     held_.assign(static_cast<std::size_t>(n_), 0);
+    free_.assign(static_cast<std::size_t>(n_), 0);
     for (int h : held) {
       if (h < 0 || h >= n_) throw std::invalid_argument("factorized_inner_curvature: a held coordinate outside [0, N)");
       held_[static_cast<std::size_t>(h)] = 1;
     }
   }
+  double raw_entry(int i, int j) {
+    if (held_[static_cast<std::size_t>(i)] || held_[static_cast<std::size_t>(j)] ||
+        free_[static_cast<std::size_t>(i)] || free_[static_cast<std::size_t>(j)])
+      return 0.0;
+    if (!selected_) selected_ = ldlt_.compute_selected_inverse();
+    return ldlt_.selected_inverse_entry(i, j);
+  }
   // the two parts of the smooth objective at x (`evaluated` is that objective or the composite one that owns it)
   template <class Objective>
   void assemble(Objective& evaluated, const row_model_objective<List, optimizers::sparse_curvature_matrix>& smooth,
                 const optimizers::optimizer_point& x) {
+    rows_ = detail_inner_start::model_access::of(smooth).n_data_units();
     optimizers::optimizer_vector g("laplace::engine::factorized_inner_curvature::g", static_cast<std::size_t>(n_));
     optimizers::sparse_curvature_matrix A;
     (void)evaluated.observed_value_gradient_curvature(x, g, A);
@@ -499,25 +546,188 @@ class factorized_inner_curvature {
     }
     penalty_ = detail_inner_curvature::sum(penalty_, detail_inner_curvature::merged(std::move(all), n_));
   }
+  bool factorized_and_determined(const symmetric_entries& a, const std::vector<int>& start,
+                                 const std::vector<double>& d) {
+    selected_ = false;
+    std::vector<double> value = a.value;
+    for (std::size_t q = 0; q < value.size(); ++q) {
+      const int r = a.row[q], c = a.column[q];
+      if (held_[static_cast<std::size_t>(r)] || held_[static_cast<std::size_t>(c)] ||
+          free_[static_cast<std::size_t>(r)] || free_[static_cast<std::size_t>(c)])
+        value[q] = r == c ? 1.0 : 0.0;
+    }
+    if (ldlt_.factorize(n_, start.data(), a.row.data(), value.data()) != sparse::sparse_ldlt_outcome::positive_definite)
+      return false;
+    if (!ldlt_.compute_selected_inverse()) return false;
+    const double limit = determined_curvature_limit(rows_);
+    for (int j = 0; j < n_; ++j) {
+      if (held_[static_cast<std::size_t>(j)] || free_[static_cast<std::size_t>(j)]) continue;
+      if (!(1.0 / (d[static_cast<std::size_t>(j)] * ldlt_.selected_inverse_entry(j, j)) >= limit)) return false;
+    }
+    selected_ = true;
+    return true;
+  }
+  void hold_free_directions(const symmetric_entries& a, const std::vector<int>& start, const std::vector<double>& d) {
+    const double limit = determined_curvature_limit(rows_);
+    std::vector<double> value = a.value;
+    for (std::size_t q = 0; q < value.size(); ++q) {
+      const int r = a.row[q], c = a.column[q];
+      if (held_[static_cast<std::size_t>(r)] || held_[static_cast<std::size_t>(c)] ||
+          free_[static_cast<std::size_t>(r)] || free_[static_cast<std::size_t>(c)]) {
+        value[q] = r == c ? 1.0 : 0.0;
+      } else if (r == c) {
+        // the shift gives a free direction a curvature that rounding cannot change by more than about 6 per cent
+        value[q] += 2.0 * limit * d[static_cast<std::size_t>(r)];
+      }
+    }
+    if (ldlt_.factorize(n_, start.data(), a.row.data(), value.data()) != sparse::sparse_ldlt_outcome::positive_definite ||
+        !ldlt_.compute_selected_inverse())
+      throw std::invalid_argument("factorized_inner_curvature: the curvature at x is not positive definite");
+    std::vector<double> q(static_cast<std::size_t>(n_), 0.0);
+    std::vector<char> open(static_cast<std::size_t>(n_), 0);
+    double first = 0.0;
+    for (int j = 0; j < n_; ++j) {
+      if (held_[static_cast<std::size_t>(j)] || free_[static_cast<std::size_t>(j)]) continue;
+      const double qj = d[static_cast<std::size_t>(j)] * ldlt_.selected_inverse_entry(j, j);
+      q[static_cast<std::size_t>(j)] = qj;
+      if (qj > 0.0) {
+        open[static_cast<std::size_t>(j)] = 1;
+        if (qj > first) first = qj;
+      }
+    }
+    std::vector<double> p(static_cast<std::size_t>(n_), 0.0);
+    for (;;) {
+      double most = 0.0;
+      bool any_open = false;
+      for (int j = 0; j < n_; ++j) {
+        if (!open[static_cast<std::size_t>(j)]) continue;
+        if (!any_open || q[static_cast<std::size_t>(j)] > most) {
+          most = q[static_cast<std::size_t>(j)];
+          any_open = true;
+        }
+      }
+      if (!any_open || most < 0.25 * first) break;
+      int h = -1;
+      for (int j = 0; j < n_; ++j) {
+        if (open[static_cast<std::size_t>(j)] && q[static_cast<std::size_t>(j)] >= 0.5 * most) {
+          h = j;
+          break;
+        }
+      }
+      if (h < 0) break;
+      free_[static_cast<std::size_t>(h)] = 1;
+      std::fill(p.begin(), p.end(), 0.0);
+      p[static_cast<std::size_t>(h)] = 1.0;
+      ldlt_.solve(p.data());
+      const double ph = p[static_cast<std::size_t>(h)];
+      open[static_cast<std::size_t>(h)] = 0;
+      for (int i = 0; i < n_; ++i) {
+        if (!open[static_cast<std::size_t>(i)]) continue;
+        const double pii = q[static_cast<std::size_t>(i)] / d[static_cast<std::size_t>(i)];
+        if (p[static_cast<std::size_t>(i)] * p[static_cast<std::size_t>(i)] > 1e-4 * ph * pii)
+          open[static_cast<std::size_t>(i)] = 0;
+      }
+    }
+  }
   void factorize() {
     symmetric_entries diagonal;  // every column starts with its diagonal entry
     diagonal.n = n_;
     for (int j = 0; j < n_; ++j) diagonal.row.push_back(j), diagonal.column.push_back(j), diagonal.value.push_back(0.0);
     const auto a = detail_inner_curvature::sum(detail_inner_curvature::sum(diagonal, information_), penalty_);
     std::vector<int> start(static_cast<std::size_t>(n_) + 1, 0);
-    std::vector<double> value = a.value;
-    for (std::size_t q = 0; q < value.size(); ++q) {
-      ++start[static_cast<std::size_t>(a.column[q]) + 1];
-      if (held_[static_cast<std::size_t>(a.row[q])] || held_[static_cast<std::size_t>(a.column[q])])
-        value[q] = a.row[q] == a.column[q] ? 1.0 : 0.0;
-    }
+    for (std::size_t q = 0; q < a.value.size(); ++q) ++start[static_cast<std::size_t>(a.column[q]) + 1];
     for (int c = 0; c < n_; ++c) start[static_cast<std::size_t>(c) + 1] += start[static_cast<std::size_t>(c)];
-    if (ldlt_.factorize(n_, start.data(), a.row.data(), value.data()) != sparse::sparse_ldlt_outcome::positive_definite)
+
+    std::vector<double> d(static_cast<std::size_t>(n_), 0.0);
+    for (int c = 0; c < n_; ++c) d[static_cast<std::size_t>(c)] = a.value[static_cast<std::size_t>(start[static_cast<std::size_t>(c)])];
+
+    if (factorized_and_determined(a, start, d)) return;
+    if (rule_ == free_direction_rule::refuse)
       throw std::invalid_argument("factorized_inner_curvature: the curvature at x is not positive definite");
+
+    // zero rows are free by themselves; any other non-positive diagonal is indefinite
+    std::vector<char> has_nonzero(static_cast<std::size_t>(n_), 0);
+    for (std::size_t q = 0; q < a.value.size(); ++q) {
+      const int r = a.row[q], c = a.column[q];
+      if (held_[static_cast<std::size_t>(r)] || held_[static_cast<std::size_t>(c)]) continue;
+      if (a.value[q] != 0.0) {
+        has_nonzero[static_cast<std::size_t>(r)] = 1;
+        has_nonzero[static_cast<std::size_t>(c)] = 1;
+      }
+    }
+    for (int j = 0; j < n_; ++j) {
+      if (held_[static_cast<std::size_t>(j)]) continue;
+      if (d[static_cast<std::size_t>(j)] == 0.0 && !has_nonzero[static_cast<std::size_t>(j)]) {
+        free_[static_cast<std::size_t>(j)] = 1;
+      } else if (!(d[static_cast<std::size_t>(j)] > 0.0)) {
+        throw std::invalid_argument("factorized_inner_curvature: the curvature at x is not positive definite");
+      }
+    }
+
+    int rounds = 0;
+    while (!factorized_and_determined(a, start, d)) {
+      if (rounds >= n_)
+        throw std::invalid_argument("factorized_inner_curvature: the curvature at x is not positive definite");
+      hold_free_directions(a, start, d);
+      ++rounds;
+    }
+
+    // gather the columns of `a` for every coordinate held for a free direction in one pass
+    std::vector<int> free_coords;
+    std::vector<int> free_index(static_cast<std::size_t>(n_), -1);
+    for (int j = 0; j < n_; ++j) {
+      if (free_[static_cast<std::size_t>(j)]) {
+        free_index[static_cast<std::size_t>(j)] = static_cast<int>(free_coords.size());
+        free_coords.push_back(j);
+      }
+    }
+    std::vector<std::vector<std::pair<int, double>>> columns(free_coords.size());
+    for (std::size_t q = 0; q < a.value.size(); ++q) {
+      const int r = a.row[q], c = a.column[q];
+      const double val = a.value[q];
+      if (free_[static_cast<std::size_t>(c)] && !held_[static_cast<std::size_t>(r)] && !free_[static_cast<std::size_t>(r)])
+        columns[static_cast<std::size_t>(free_index[static_cast<std::size_t>(c)])].push_back({r, val});
+      else if (free_[static_cast<std::size_t>(r)] && !held_[static_cast<std::size_t>(c)] && !free_[static_cast<std::size_t>(c)])
+        columns[static_cast<std::size_t>(free_index[static_cast<std::size_t>(r)])].push_back({c, val});
+    }
+
+    std::vector<char> is_undetermined(static_cast<std::size_t>(n_), 0);
+    const double limit = determined_curvature_limit(rows_);
+    std::vector<double> v(static_cast<std::size_t>(n_), 0.0);
+    for (std::size_t k = 0; k < free_coords.size(); ++k) {
+      const int h = free_coords[k];
+      is_undetermined[static_cast<std::size_t>(h)] = 1;
+      std::fill(v.begin(), v.end(), 0.0);
+      for (const auto& [row, val] : columns[k]) v[static_cast<std::size_t>(row)] = -val;
+      ldlt_.solve(v.data());
+      for (int j = 0; j < n_; ++j)
+        if (held_[static_cast<std::size_t>(j)] || free_[static_cast<std::size_t>(j)]) v[static_cast<std::size_t>(j)] = 0.0;
+      v[static_cast<std::size_t>(h)] = 1.0;
+      double big = d[static_cast<std::size_t>(h)];
+      for (int j = 0; j < n_; ++j) {
+        if (held_[static_cast<std::size_t>(j)] || free_[static_cast<std::size_t>(j)]) continue;
+        const double e = v[static_cast<std::size_t>(j)] * v[static_cast<std::size_t>(j)] * d[static_cast<std::size_t>(j)];
+        if (e > big) big = e;
+      }
+      if (big > 0.0) {
+        for (int j = 0; j < n_; ++j) {
+          if (held_[static_cast<std::size_t>(j)] || free_[static_cast<std::size_t>(j)]) continue;
+          const double e = v[static_cast<std::size_t>(j)] * v[static_cast<std::size_t>(j)] * d[static_cast<std::size_t>(j)];
+          if (e > limit * big) is_undetermined[static_cast<std::size_t>(j)] = 1;
+        }
+      }
+    }
+    undetermined_.clear();
+    for (int j = 0; j < n_; ++j)
+      if (is_undetermined[static_cast<std::size_t>(j)]) undetermined_.push_back(j);
   }
 
   int n_;
+  int rows_ = 0;
+  free_direction_rule rule_;
   std::vector<char> held_;
+  std::vector<char> free_;
+  std::vector<int> undetermined_;
   symmetric_entries information_, penalty_;
   sparse::sparse_ldlt ldlt_;
   bool selected_ = false;
