@@ -159,7 +159,8 @@ quantity_columns quantities_of(const fitted_model_data& f, std::vector<predicted
   quantity_columns out;
   if (of) out.no_error_because = of->no_error_because;
   const bool predicts = asks_predictive_quantile(quantities);
-  for (std::size_t p = 0; p < parameters.size() && (link_covariances || predicts); ++p) {
+  // `parameters` also has the exponent of a transform of the response, last, which the law does not read
+  for (std::size_t p = 0; p < read.size() && (link_covariances || predicts); ++p) {
     if (link_covariances) out.link_name.push_back(detail_fit::column_name(parameters[p]));
     if (of) out.link.push_back(of->link[p].empty() ? of->read[p] : of->link[p]);
   }
