@@ -10,6 +10,10 @@
 #' A coefficient held by `fixed` in \code{\link{laplace_model}} enters with its held value and zero variance and
 #' covariance.
 #' A coefficient left out because its column is a linear combination of earlier columns has no estimate and is refused.
+#' A combination that has a coefficient without a standard error has none either. One that adds coefficients that go to
+#' infinity (state `"to_plus_infinity"` or `"to_minus_infinity"` in \code{\link{summary.laplace_fit}}) has a standard error
+#' only when its sum is finite. For example, if the first level of a factor has only zero counts, the intercept and the
+#' coefficients of the other levels go to infinity, while the intercept plus the coefficient of a level is finite.
 #'
 #' For a combination with weight vector \eqn{w} (where omitted coefficients have weight `0`), the estimate is
 #' \eqn{\hat{\theta} = w^\top \hat{b}} with standard error \eqn{\mathrm{se} = \sqrt{w^\top V w}}.
@@ -83,30 +87,26 @@ linear_combination <- function(object, combinations, level = 0.95, covariance = 
   b <- coef(object, all = TRUE)
   weights <- combination_weights(combinations, b, where)
   used <- colnames(weights)[colSums(weights != 0) > 0]
-  v <- matrix(0, length(used), length(used), dimnames = list(used, used))
   rows <- coefficient_rows(object)
-  state <- rows$state[match(used, rows$name)]
+  rows <- rows[match(used, rows$name), ]
+  state <- rows$state
   if (any(state == "left_out")) {
     stop_laplace(
       "not_applicable", paste0("`", used[state == "left_out"][1L], "` has no estimate: its column follows from the columns before it."),
       where = where, argument = "combinations"
     )
   }
-  free <- used[state != "held"]
-  if (length(free) > 0L) {
-    known <- vcov(object, all = !all(free %in% names(coef(object))), covariance = covariance)
-    if (!all(free %in% rownames(known))) {
-      stop_laplace(
-        "not_applicable", paste0("`conditional_covariance()` has no variance of `", setdiff(free, rownames(known))[1L], "`, which is estimated with the hyperparameters."),
-        "Use `full_covariance()`.", where, "covariance"
-      )
-    }
-    # a value that is held has no variance
-    v[free, free] <- known[free, free]
+  outside <- used[state != "held" & rows$role == "on_criterion"]
+  if (covariance@name == "conditional_covariance" && length(outside) > 0L) {
+    stop_laplace(
+      "not_applicable", paste0("`conditional_covariance()` has no variance of `", outside[1L], "`, which is estimated with the hyperparameters."),
+      "Use `full_covariance()`.", where, "covariance"
+    )
   }
   weights <- weights[, used, drop = FALSE]
   estimate <- drop(weights %*% b[used])
-  v <- weights %*% v %*% t(weights)
+  # a value that is held has no variance
+  v <- combination_covariance(object, weights[, state != "held", drop = FALSE], covariance, where)
   se <- sqrt(pmax(diag(v), 0))
   z <- stats::qnorm((1 + level) / 2)
   tested <- !is.na(se) & se > 0
@@ -116,6 +116,31 @@ linear_combination <- function(object, combinations, level = 0.95, covariance = 
     row.names = rownames(weights)
   )
   linear_combination_class(table = table, joint = joint_test(estimate, v))
+}
+
+# The covariance matrix of the combinations, from the library: NA for one that is not finite or reads a coefficient without a
+# standard error.
+combination_covariance <- function(f, weights, covariance, where) {
+  v <- matrix(0, nrow(weights), nrow(weights), dimnames = list(rownames(weights), rownames(weights)))
+  sums <- which(rowSums(weights != 0) > 0)
+  if (length(sums) == 0L) return(v)
+  known <- ask_fit(f, "coefficients")$coefficients
+  known <- known[match(colnames(weights), coefficient_paths(known, f@names)), ]
+  asked <- lapply(unname(sums), function(i) {
+    lapply(unname(which(weights[i, ] != 0)), function(j) {
+      list(equation = known$equation[j], term = known$term[j], name = known$label[j], weight = weights[[i, j]])
+    })
+  })
+  # with break-points of each subject the library has one covariance, which it gives when none is named
+  kind <- if (covariance@name == "conditional_covariance") {
+    "conditional"
+  } else if (!fit_traits(f@data$model)$break_points) {
+    "with_criterion_uncertainty"
+  }
+  values <- as.matrix(ask_fit(f, "linear_combinations", combinations = asked, covariance = kind, where = where)$values)
+  values[is.nan(values)] <- NA_real_
+  v[sums, sums] <- values
+  v
 }
 
 # The matrix of the weights, a row for each combination and a column for each coefficient.

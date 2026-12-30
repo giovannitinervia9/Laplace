@@ -26,7 +26,8 @@ Reports whether the optimization of a model fitted by \code{\link{laplace}} reac
 \details{
 The slot \verb{@state} of the returned object is one of four values:
 \itemize{
-\item \code{"converged"}: the searches ended, and the second derivatives at the estimates confirm a minimum.
+\item \code{"converged"}: the searches ended, and the second derivatives at the estimates confirm a minimum. A coefficient can
+still go to infinity, which the column \code{state} of \code{\link{summary.laplace_fit}} says.
 \item \code{"boundary"}: as \code{"converged"}, except that at least one estimate lies at the end of its domain (such as a standard
 deviation of \code{0}) or, in a mixture or hidden Markov model, the expected number of rows (or groups) in a
 component, or the expected number of moves between two states, is below \code{0.05}.

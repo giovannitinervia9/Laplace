@@ -20,7 +20,11 @@ A model summary of class \code{laplace_summary} with slots \verb{@coefficients},
 \verb{@lines}.
 The slots \verb{@coefficients} and \verb{@hyperparameters} are data frames with columns \code{name}, \code{estimate}, \code{se}, \code{wald}, \code{p},
 \code{lower}, \code{upper}, and \code{state}. For coefficients, \code{state} is \code{"estimated"}, \code{"held"}, \code{"at_kink"} (set to 0 by a
-sparse penalty), \code{"boundary"}, or \code{"left_out"}; for hyperparameters, it is \code{"estimated"}, \code{"held"}, \code{"chosen"}, or \code{"boundary"}.
+sparse penalty), \code{"boundary"}, \code{"left_out"}, \code{"to_plus_infinity"}, or \code{"to_minus_infinity"}; for hyperparameters, it is
+\code{"estimated"}, \code{"held"}, \code{"chosen"}, or \code{"boundary"}.
+With \code{"to_plus_infinity"} or \code{"to_minus_infinity"} the likelihood keeps growing as the coefficient goes to infinity, as
+for the level of a factor with only zero counts. The estimate is the number where the search stopped, and \code{se}, \code{wald},
+\code{p}, \code{lower}, and \code{upper} are \code{NA}.
 }
 \description{
 Computes estimates, standard errors, Wald tests, and confidence intervals for a model fitted by \code{\link{laplace}}.

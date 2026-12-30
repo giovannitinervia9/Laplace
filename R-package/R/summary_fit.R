@@ -79,7 +79,11 @@
 #'   `@lines`.
 #'   The slots `@coefficients` and `@hyperparameters` are data frames with columns `name`, `estimate`, `se`, `wald`, `p`,
 #'   `lower`, `upper`, and `state`. For coefficients, `state` is `"estimated"`, `"held"`, `"at_kink"` (set to 0 by a
-#'   sparse penalty), `"boundary"`, or `"left_out"`; for hyperparameters, it is `"estimated"`, `"held"`, `"chosen"`, or `"boundary"`.
+#'   sparse penalty), `"boundary"`, `"left_out"`, `"to_plus_infinity"`, or `"to_minus_infinity"`; for hyperparameters, it is
+#'   `"estimated"`, `"held"`, `"chosen"`, or `"boundary"`.
+#'   With `"to_plus_infinity"` or `"to_minus_infinity"` the likelihood keeps growing as the coefficient goes to infinity, as
+#'   for the level of a factor with only zero counts. The estimate is the number where the search stopped, and `se`, `wald`,
+#'   `p`, `lower`, and `upper` are `NA`.
 #' @references
 #' Wald, A. (1943). Tests of statistical hypotheses concerning several parameters when the number of observations is
 #' large. *Transactions of the American Mathematical Society*, 54(3), 426--482. \doi{10.1090/s0002-9947-1943-0012401-3}

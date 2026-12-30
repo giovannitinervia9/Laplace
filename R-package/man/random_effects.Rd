@@ -11,7 +11,8 @@ random_effects(object)
 }
 \value{
 A data frame with columns \code{grouping}, \code{level}, \code{parameter}, \code{column}, \code{estimate}, \code{se}, and \code{state}
-(\code{"estimated"}, \code{"held"}, \code{"at_kink"} when a sparse penalty sets the effect to 0, \code{"boundary"}, or \code{"left_out"}).
+(\code{"estimated"}, \code{"held"}, \code{"at_kink"} when a sparse penalty sets the effect to 0, \code{"boundary"}, \code{"left_out"}, or
+\code{"to_plus_infinity"} and \code{"to_minus_infinity"}, explained in \code{\link{summary.laplace_fit}}).
 }
 \description{
 Returns a table of the estimated random effects for every \code{\link{random}} term in a model fitted by

@@ -275,7 +275,8 @@ refuse_dots <- function(fn, ...) {
 #' Reports whether the optimization of a model fitted by \code{\link{laplace}} reached a minimum.
 #'
 #' The slot `@state` of the returned object is one of four values:
-#' - `"converged"`: the searches ended, and the second derivatives at the estimates confirm a minimum.
+#' - `"converged"`: the searches ended, and the second derivatives at the estimates confirm a minimum. A coefficient can
+#'   still go to infinity, which the column `state` of \code{\link{summary.laplace_fit}} says.
 #' - `"boundary"`: as `"converged"`, except that at least one estimate lies at the end of its domain (such as a standard
 #'   deviation of `0`) or, in a mixture or hidden Markov model, the expected number of rows (or groups) in a
 #'   component, or the expected number of moves between two states, is below `0.05`.

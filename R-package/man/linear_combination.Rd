@@ -48,6 +48,10 @@ Coefficients of smooths and random effects of groups can appear in a combination
 A coefficient held by \code{fixed} in \code{\link{laplace_model}} enters with its held value and zero variance and
 covariance.
 A coefficient left out because its column is a linear combination of earlier columns has no estimate and is refused.
+A combination that has a coefficient without a standard error has none either. One that adds coefficients that go to
+infinity (state \code{"to_plus_infinity"} or \code{"to_minus_infinity"} in \code{\link{summary.laplace_fit}}) has a standard error
+only when its sum is finite. For example, if the first level of a factor has only zero counts, the intercept and the
+coefficients of the other levels go to infinity, while the intercept plus the coefficient of a level is finite.
 
 For a combination with weight vector \eqn{w} (where omitted coefficients have weight \code{0}), the estimate is
 \eqn{\hat{\theta} = w^\top \hat{b}} with standard error \eqn{\mathrm{se} = \sqrt{w^\top V w}}.

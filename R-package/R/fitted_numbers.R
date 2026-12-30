@@ -104,8 +104,8 @@ conditional_covariance <- function() {
 #'
 #' @return A numeric matrix named by the coefficients. Entries are `NA` for coefficients that a sparse penalty sets to
 #'   0, coefficients of a mixture component to which almost no row belongs, coefficients not determined by the data,
-#'   coefficients at a boundary of their domain, and positions of a \code{\link{jump}} or \code{\link{jseg}}, which have
-#'   no standard error.
+#'   coefficients that go to infinity, coefficients at a boundary of their domain, and positions of a \code{\link{jump}} or
+#'   \code{\link{jseg}}, which have no standard error.
 #'   When `long = TRUE`, a data frame with columns `parameter_1`, `parameter_2`, and `covariance`, listing the variances
 #'   first and then each covariance once.
 #' @references
@@ -572,7 +572,8 @@ free_lines <- function(f) {
 #' @param object A model fitted by \code{\link{laplace}}. Models without a `random()` term are refused.
 #'
 #' @return A data frame with columns `grouping`, `level`, `parameter`, `column`, `estimate`, `se`, and `state`
-#'   (`"estimated"`, `"held"`, `"at_kink"` when a sparse penalty sets the effect to 0, `"boundary"`, or `"left_out"`).
+#'   (`"estimated"`, `"held"`, `"at_kink"` when a sparse penalty sets the effect to 0, `"boundary"`, `"left_out"`, or
+#'   `"to_plus_infinity"` and `"to_minus_infinity"`, explained in \code{\link{summary.laplace_fit}}).
 #' @seealso \code{\link{coef.laplace_fit}}, \code{\link{vcov.laplace_fit}}, \code{\link{effects_plot}},
 #'   \code{\link{predict.laplace_fit}}, \code{\link{laplace}}
 #' @examples
