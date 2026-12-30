@@ -25334,7 +25334,7 @@ One of the 8 samples has a set of two pieces or more; the pieces are those of th
 | p-value of the bootstrap, k = 0, jump, 99 samples | 0 |
 | p-value of the bootstrap, k = 1, jump, 99 samples | 0 |
 
-**Limits.** With k = 0 the size of the tested change is constant. A penalty with a kink is refused. The size of the test by the score is measured in the entry of the engine; that of the bootstrap was not measured. Speed was not measured. CUDA was not run.
+**Limits.** With k = 0 the size of the tested change is constant. A penalty with a kink is refused. The size of the test by the score is measured in the entry of the engine; that of the bootstrap, and that of the score from a fit, in the entry "The size and the power of the test of one more common break-point". Speed was not measured. CUDA was not run.
 
 ## The derivatives of the mean, the variance, a quantile and the distribution function in the parameters (2026-12-28)
 
@@ -25487,3 +25487,47 @@ The two rounds of the old headers differ by up to 25 per cent on one pass, so no
 **Time**, 40 subjects with 18 rows, 4 threads, rough, because the machine was in use: the fourth derivatives take 14 to 20 gradients of the log-likelihood (0.4 to 0.5 s with 1024 points for each subject, 1.7 to 2.1 s with 4096), with one and two break-points and 10 entries; the third ones take 3.3 to 4.6. They are needed once, at the end of a fit.
 
 **Open.** The restricted likelihood by weighted points stays refused: its search does not use these derivatives yet.
+## The size and the power of the test of one more common break-point (2026-12-28)
+
+**What.** How often `break_point_test()` rejects when the true number of break-points is k, by the law of the score and by the bootstrap with 199 samples, and how often it finds one more change. Both p-values come from the same fit, with the default options.
+
+**Data.** z uniform on (0, 10). Gaussian: 1 + 0.05 z with standard deviation 1. Poisson: log mean 0.7 + 0.05 z. The model has the line and k break-points, their places searched. With k = 1 the change at 6 is a slope of 1 (Poisson 0.2), a jump of 2 (0.7), or a jump of 2 with a slope of 0.6 (0.7 and 0.1). For the power there is one more change, at 6 with k = 0 and at 3 with k = 1: a slope of 0.4 (0.15), with the opposite sign when k = 1, a jump of 1 (0.5), or a jump of 1 with a slope of 0.3 (0.5 and 0.05).
+
+**Results.** Shares of the data sets that have a p-value. `sets`: data sets for the size; `none`: those without a p-value. The standard error of a size is 0.007 at 0.05 and 0.003 at 0.01 with 1000 data sets, 0.003 and 0.0014 with 5000. The power is on 400 data sets, standard error at most 0.025. Cells of one law and one number of rows use the same seeds, so their deviations go together.
+
+| k | change | law | rows | sets | none | score, 0.05 | score, 0.01 | bootstrap, 0.05 | bootstrap, 0.01 | power at 0.05, score | power at 0.05, bootstrap |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | slope | Gaussian | 60 | 5000 | 0 | 0.039 | 0.006 | 0.047 | 0.010 | 0.365 | 0.403 |
+| 0 | slope | Gaussian | 200 | 1000 | 0 | 0.040 | 0.004 | 0.044 | 0.006 | 0.915 | 0.910 |
+| 0 | slope | Poisson | 60 | 5000 | 0 | 0.048 | 0.011 | 0.052 | 0.010 | 0.188 | 0.203 |
+| 0 | slope | Poisson | 200 | 1000 | 0 | 0.047 | 0.006 | 0.045 | 0.006 | 0.573 | 0.588 |
+| 0 | jump | Gaussian | 60 | 5000 | 0 | 0.041 | 0.007 | 0.050 | 0.012 | 0.180 | 0.212 |
+| 0 | jump | Gaussian | 200 | 1000 | 0 | 0.043 | 0.006 | 0.043 | 0.005 | 0.755 | 0.750 |
+| 0 | jump | Poisson | 60 | 5000 | 0 | 0.050 | 0.010 | 0.048 | 0.010 | 0.200 | 0.193 |
+| 0 | jump | Poisson | 200 | 1000 | 0 | 0.044 | 0.010 | 0.041 | 0.008 | 0.652 | 0.627 |
+| 0 | slope_and_jump | Gaussian | 60 | 5000 | 0 | 0.035 | 0.005 | 0.051 | 0.012 | 0.405 | 0.468 |
+| 0 | slope_and_jump | Gaussian | 200 | 1000 | 0 | 0.042 | 0.004 | 0.041 | 0.008 | 0.983 | 0.985 |
+| 0 | slope_and_jump | Poisson | 60 | 5000 | 0 | 0.059 | 0.016 | 0.052 | 0.010 | 0.205 | 0.172 |
+| 0 | slope_and_jump | Poisson | 200 | 1000 | 0 | 0.055 | 0.010 | 0.041 | 0.005 | 0.632 | 0.578 |
+| 1 | slope | Gaussian | 60 | 1000 | 0 | 0.036 | 0.004 | 0.053 | 0.005 | 0.080 | 0.107 |
+| 1 | slope | Gaussian | 200 | 1000 | 0 | 0.041 | 0.007 | 0.049 | 0.011 | 0.240 | 0.273 |
+| 1 | slope | Poisson | 60 | 1000 | 20 | 0.036 | 0.006 | 0.053 | 0.012 | 0.064 | 0.079 |
+| 1 | slope | Poisson | 200 | 1000 | 8 | 0.034 | 0.005 | 0.052 | 0.013 | 0.099 | 0.130 |
+| 1 | jump | Gaussian | 60 | 1000 | 0 | 0.020 | 0.003 | 0.041 | 0.010 | 0.095 | 0.150 |
+| 1 | jump | Gaussian | 200 | 1000 | 0 | 0.035 | 0.004 | 0.051 | 0.004 | 0.660 | 0.695 |
+| 1 | jump | Poisson | 60 | 1000 | 0 | 0.024 | 0.005 | 0.035 | 0.009 | 0.102 | 0.130 |
+| 1 | jump | Poisson | 200 | 1000 | 0 | 0.043 | 0.003 | 0.050 | 0.009 | 0.655 | 0.685 |
+| 1 | slope_and_jump | Gaussian | 60 | 1000 | 0 | 0.013 | 0.002 | 0.039 | 0.004 | 0.045 | 0.095 |
+| 1 | slope_and_jump | Gaussian | 200 | 1000 | 0 | 0.036 | 0.004 | 0.051 | 0.009 | 0.390 | 0.415 |
+| 1 | slope_and_jump | Poisson | 60 | 1000 | 4 | 0.026 | 0.006 | 0.039 | 0.007 | 0.043 | 0.058 |
+| 1 | slope_and_jump | Poisson | 200 | 1000 | 0 | 0.040 | 0.012 | 0.048 | 0.009 | 0.207 | 0.212 |
+
+**What it says.**
+- The bootstrap has the right size: 0.034 to 0.055 at 0.05 and 0.004 to 0.016 at 0.01 on the first 1000 data sets of every cell, none more than 2.5 standard errors away; on 5000, 0.047 to 0.052 and 0.010 to 0.012.
+- The score rejects too seldom for a Gaussian law with 60 rows and k = 0 (0.035 to 0.041 at 0.05) and, with 60 rows and k = 1, for the kinds with a jump (0.013 to 0.026). For a slope, whose default it is, it is between 0.034 and 0.048 at 0.05, never too often.
+- In one cell the score rejects slightly too often: Poisson, `slope_and_jump`, k = 0, 60 rows, 0.059 at 0.05 and 0.016 at 0.01, on 5000 data sets. The default there is the bootstrap.
+- With one break-point in the model and 60 rows, a second change of these sizes is seldom found by either; the bootstrap finds it more often than the score.
+
+**Data sets without a p-value.** They are all Poisson with k = 1: the fit has no estimate, because the data do not locate the place or do not separate its coefficients (in one, the search of the places did not settle), and the test is refused with that reason. In the others at most 16 of the 199 samples were left out.
+
+**Not measured.** Random effects, other laws, more than one break-point in the model, other numbers of samples. The programs ran on the CPU, one thread each. CUDA was not run.
