@@ -247,6 +247,10 @@ std::string curve_part_on_criterion(const fitted_model_data& f, const lowered_te
 
 namespace detail_fit {
 
+const char* const no_effect_covariance =
+    "the effects of the subject on its break-points have no covariance matrix with an inverse, or the fit was saved by a "
+    "version that did not keep it";
+
 const numbers& coefficient_errors(const fitted_model_data& f, covariance_kind kind) {
   return kind == covariance_kind::conditional ? f.conditional_errors : f.coefficients.numbers("standard_error");
 }
@@ -316,8 +320,8 @@ struct term_values {
 
 // A break-point term. With places common to all the rows it is the shared part of the changes: the coordinate of the place
 // of a slope is a step from it, and that of a jump is taken as known. Otherwise it is the curve of the subject that each row
-// names if the grid has their column, or of the average subject, whose effects are zero. The curve of a subject has no
-// standard errors: they would need the covariance of its effects with the shared coefficients.
+// names if the grid has their column, or of the average subject, whose effects are zero; the curve of a subject reads its
+// deviations too.
 term_values break_point_values(const fitted_model_data& f, const lowered_break_point& b, const data_table& grid) {
   const lowered_model& low = f.lowered;
   const lowered_term named{.equation = b.equation, .term = b.term};
@@ -346,13 +350,15 @@ term_values break_point_values(const fitted_model_data& f, const lowered_break_p
   if (of_subjects) subject = own.places(subjects.column, subjects.levels);
 
   numbers estimate(rows, 0.0), effects(count);
-  std::vector<weights> slope(rows);  // of the estimate in the shared coefficients
+  std::vector<weights> slope(rows);  // of the estimate in the shared coefficients and the subject's deviations
   for (std::size_t i = 0; i < rows; ++i) {
+    const auto coordinate = [&](std::size_t effect) {
+      return subjects.first_coordinate + subject[i] * subjects.width + b.group_effect[effect];
+    };
     for (std::size_t e = 0; e < count; ++e) {
       effects[e] = b.common && (e + 1) % block == 0 ? b.places[e / block]
-                   : !of_subjects || b.group_effect[e] < 0
-                       ? 0.0
-                       : f.x[static_cast<std::size_t>(subjects.first_coordinate + subject[i] * subjects.width + b.group_effect[e])];
+                   : !of_subjects || b.group_effect[e] < 0 ? 0.0
+                                                           : f.x[static_cast<std::size_t>(coordinate(e))];
       for (const auto& [j, v] : shared[e][i]) effects[e] += v * f.x[static_cast<std::size_t>(j)];
     }
     for (std::size_t e = 0; e < count; e += block) {
@@ -360,14 +366,14 @@ term_values break_point_values(const fitted_model_data& f, const lowered_break_p
       estimate[i] += at.value;
       const auto add = [&](std::size_t effect, double derivative) {
         for (const auto& [j, v] : shared[effect][i]) slope[i][j] += derivative * v;
+        if (of_subjects && b.group_effect[effect] >= 0) slope[i][coordinate(effect)] += derivative;
       };
       add(e, at.in_change);
       if (block == 3) add(e + 1, at.in_jump);
       add(e + block - 1, at.in_position);
     }
   }
-  return {std::move(estimate), std::move(slope),
-          of_subjects ? "the curve of one subject has no standard error in this version" : ""};
+  return {std::move(estimate), std::move(slope), {}};
 }
 
 term_values coefficient_term_values(const fitted_model_data& f, const lowered_term& t, const data_table& grid,
@@ -430,6 +436,12 @@ result_table detail_fit::sum_of_terms(const fitted_model_data& f, const std::vec
     sum.no_error_because = "the fit lacks the uncertainty of the numbers on the criterion";
   if (!sum.no_error_because.empty()) std::ranges::fill(error, nan);
   texts because(error.size(), sum.no_error_because), used(error.size(), covariance_name(kind));
+  if (f.plan.route == fit_route::break_points) {
+    const char* const missing = f.certificate.state == certificate_state::not_converged ? "the fit has not converged"
+                                                                                        : detail_fit::no_effect_covariance;
+    for (std::size_t i = 0; i < error.size(); ++i)
+      if (because[i].empty() && std::isnan(error[i]) && !std::isnan(sum.estimate[i])) because[i] = missing;
+  }
   return result_table({{"estimate", std::move(sum.estimate)},
                        {"standard_error", std::move(error)},
                        {"covariance", std::move(used)},

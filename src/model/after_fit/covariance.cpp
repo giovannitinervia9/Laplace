@@ -59,6 +59,9 @@ coefficient_curvature::coefficient_curvature(const fitted_model_data& f) : left_
   for (int j = 0; j < n; ++j) diagonal.row.push_back(j), diagonal.column.push_back(j), diagonal.value.push_back(0.0);
   using engine::detail_inner_curvature::sum;
   engine::symmetric_entries a = sum(sum(diagonal, f.information), f.penalty_curvature);
+  if (f.plan.route == fit_route::break_points)
+    for (std::size_t q = 0; q < a.value.size(); ++q)
+      if (a.row[q] == a.column[q] && a.value[q] == 0.0) left_out_[static_cast<std::size_t>(a.row[q])] = 1;
   std::vector<int> start(static_cast<std::size_t>(n) + 1, 0);
   for (std::size_t q = 0; q < a.value.size(); ++q) {
     const auto r = static_cast<std::size_t>(a.row[q]), c = static_cast<std::size_t>(a.column[q]);

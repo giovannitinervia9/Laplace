@@ -70,9 +70,10 @@ TEST_CASE("prediction errors: break-points of each subject") {
   }
   const lm::result_table own = f.predict(at, {.standard_errors = true});
   for (std::size_t i = 0; i < 3; ++i) {
-    CHECK(std::isnan(own.numbers("mu.standard_error")[i]));
+    CHECK(std::isfinite(own.numbers("mu.standard_error")[i]));
+    CHECK(own.numbers("mu.standard_error")[i] > 0.0);
     CHECK(own.numbers("sigma.standard_error")[i] > 0.0);
-    CHECK(own.text("no_error_because")[i].find("a subject") != std::string::npos);
+    CHECK(own.text("no_error_because")[i].empty());
   }
   CHECK(error_of([&] { (void)f.predict(at, {.covariance = joint}); }).code() == code::not_applicable);
 }

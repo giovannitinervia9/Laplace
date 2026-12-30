@@ -15,7 +15,9 @@
 namespace laplace::model::detail_fit {
 
 // P, the inverse of the information plus the curvature of the penalties on the integrated coefficients that are not at a
-// kink nor of a component that has closed, and zero on the others.
+// kink nor of a component that has closed, and zero on the others. With break-points of each subject it is zero too where the
+// fit keeps no curvature: a shared coefficient, whose covariance is with the numbers on the criterion, and the effects of a
+// subject whose covariance matrix is singular.
 class coefficient_curvature {
  public:
   // Throws a model_error (`not_applicable`) if the matrix has no factor, or if a sum of coefficients is at its kink.
@@ -55,5 +57,7 @@ result_table sum_of_terms(const fitted_model_data& fit, const std::vector<std::p
 
 // The kind of the standard errors when `asked` is empty; refuses the joint one for break-points by subject.
 covariance_kind error_kind(const fitted_model_data& fit, std::optional<covariance_kind> asked);
+
+extern const char* const no_effect_covariance;  // why the effects of a subject on its break-points have no standard error
 
 }  // namespace laplace::model::detail_fit

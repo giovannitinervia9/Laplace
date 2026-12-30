@@ -25953,3 +25953,26 @@ With two changes of slope by points some points leave the order of the break-poi
 **Time.** The derivatives are computed once, at the end of a fit. In the cheapest fit (one start, maximum likelihood, no intervals), 4 threads, the machine in use, they took at most 0.9 per cent of its time by histories and 0.12 per cent by points, for changes of slope and jumps, one and two break-points, with 4096 to 16384 points. In absolute terms: 0.6 to 82 ms by histories and 13 to 77 ms by points, 3 to 6 times the moments. Five of the eight fits did not converge on these data, which have no break-point.
 
 **Limits.** CUDA was not run.
+
+## Standard error of the curve of a subject with break-points (2026-12-30)
+
+**What.** `predict()`, `term_table()` and `term_sum_table()` give a standard error for a row of a subject of the fit with break-points of its own. Its square is g'Vg + J'WJ: V is the covariance matrix of the deviations of the subject given its response, g the derivative of the curve in them, W the covariance matrix of the numbers on the criterion and J the derivative of the curve in these numbers, through the shared coefficients and through the means of the deviations.
+
+**Against quadrature.** One change of slope with a random level and a random position, fitted by maximum likelihood and by the restricted likelihood. For three subjects the means and the covariance matrix of the deviations were computed by quadrature, and their derivatives by differences. On six rows for each subject the largest relative difference of the standard error, of the mean and of the term, is 1.6e-6 by maximum likelihood and 1.4e-6 by the restricted likelihood. The bound of the test is 1e-5. Where the standard deviation of the position ends at zero, the error of a subject agrees with that of the average subject within 1 per cent.
+
+**Share of the true curves within 1.96 standard errors.** 200 samples for each number of rows, 40 subjects, z uniform in ten units, slope 0.2, change of slope 1, standard deviations 0.5 of the level, 0.7 of the position and 0.4 of the error, 8000 curves for each number; no fit was left out. Maximum likelihood; the restricted likelihood differs by at most 0.4 points.
+
+| distance from the break-point | mean, 5 rows | 10 rows | 20 rows | term alone, 5 rows | 10 rows | 20 rows |
+|---|---|---|---|---|---|---|
+| -3 | 0.938 | 0.950 | 0.953 | 1.000 | 1.000 | 1.000 |
+| -1.5 | 0.937 | 0.948 | 0.950 | 1.000 | 1.000 | 1.000 |
+| -0.75 | 0.940 | 0.949 | 0.951 | 1.000 | 1.000 | 1.000 |
+| -0.25 | 0.958 | 0.963 | 0.961 | 0.995 | 0.997 | 1.000 |
+| 0.25 | 0.958 | 0.959 | 0.958 | 0.741 | 0.812 | 0.882 |
+| 0.75 | 0.947 | 0.946 | 0.948 | 0.942 | 0.949 | 0.942 |
+| 1.5 | 0.944 | 0.945 | 0.949 | 0.941 | 0.949 | 0.943 |
+| 3 | 0.947 | 0.945 | 0.948 | 0.941 | 0.947 | 0.947 |
+
+The errors of the mean hold also near the break-point, where the curve bends and the first order is an approximation. The term alone does not reach its share at 0.25 after the break-point: before the estimated position the term is zero and so is its standard error, whatever the distance. Before the break-point the share of the term is near one for the same reason.
+
+**Limits.** The position of a jump is taken as known. The simulation has no jump, no second break-point and no effects with another law. CUDA was not run.

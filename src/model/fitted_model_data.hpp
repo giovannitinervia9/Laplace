@@ -67,8 +67,10 @@ struct fitted_model_data {
   std::vector<char> closed;                           // by coordinate: those of a component that has closed
   std::vector<double> criterion_hessian;              // in `u`, by columns; empty when it was not computed
   std::vector<double> mode_derivative;                // of `x` in `u`, by columns; empty when absent or above 10^7 numbers;
-                                                      // with break-points NaN for the effects of the subjects
-  engine::symmetric_entries information;              // of the log-likelihood
+                                                      // NaN for a subject whose effects have a singular covariance matrix
+  // Of the log-likelihood. With break-points of each subject: for each subject the inverse of the covariance matrix of its
+  // effects given its response, their law included, and nothing where that matrix is singular.
+  engine::symmetric_entries information;
   engine::symmetric_entries penalty_curvature;
   std::vector<centred_intercept> centred;
   // For each smooth of `lowered`, curve after curve, the cross products of its design columns over the rows of the curve,

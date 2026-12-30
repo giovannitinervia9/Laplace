@@ -74,6 +74,50 @@ numbers effects_of_subject(const break_point_solution& r, std::size_t g, int ter
   return out;
 }
 
+// The inverse of a covariance matrix of the effects of a subject, `n` by `n` and scaled to unit diagonal before the factor;
+// empty when it is singular.
+numbers inverse_of_covariance(const numbers& V, std::size_t n) {
+  if (n == 0) return {};
+  numbers d(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    const double v = V[i * n + i];
+    if (!(v > 0.0) || !std::isfinite(v)) return {};
+    d[i] = std::sqrt(v);
+  }
+  numbers L(n * n, 0.0);
+  for (std::size_t i = 0; i < n; ++i) {
+    for (std::size_t j = 0; j <= i; ++j) {
+      double sum = i == j ? 1.0 : V[i * n + j] / (d[i] * d[j]);
+      if (!std::isfinite(sum)) return {};
+      for (std::size_t k = 0; k < j; ++k) sum -= L[i * n + k] * L[j * n + k];
+      if (i == j) {
+        if (!(sum > 1e-12) || !std::isfinite(sum)) return {};
+        L[i * n + i] = std::sqrt(sum);
+      } else {
+        L[i * n + j] = sum / L[j * n + j];
+      }
+    }
+  }
+  numbers inv(n * n, 0.0), y(n), z(n);
+  for (std::size_t c = 0; c < n; ++c) {
+    y[c] = 1.0 / L[c * n + c];
+    for (std::size_t i = c + 1; i < n; ++i) {
+      double sum = 0.0;
+      for (std::size_t k = c; k < i; ++k) sum += L[i * n + k] * y[k];
+      y[i] = -sum / L[i * n + i];
+    }
+    for (std::size_t i = n; i-- > c;) {
+      double sum = y[i];
+      for (std::size_t k = i + 1; k < n; ++k) sum -= L[k * n + i] * z[k];
+      z[i] = sum / L[i * n + i];
+      const double v = z[i] / (d[i] * d[c]);
+      if (!std::isfinite(v)) return {};
+      inv[i * n + c] = inv[c * n + i] = v;
+    }
+  }
+  return inv;
+}
+
 void place_estimates(const fit_setup& s, const break_point_solution& r, fit_outcome& o) {
   const std::size_t H = s.penalties.coordinates.size();
   const auto C = static_cast<std::size_t>(s.lowered.spec.n_global);
@@ -86,24 +130,66 @@ void place_estimates(const fit_setup& s, const break_point_solution& r, fit_outc
   o.x.assign(C + G * W, nan);
   o.variance.assign(C + G * W, nan);
   for (std::size_t c = 0; c < C; ++c) o.x[c] = r.fit.estimate[H + c];
-  if (!r.moments.empty()) {
-    for (std::size_t g = 0; g < G; ++g) {
-      const engine::break_point_effect_moments& m = r.moments[g];
-      for (std::size_t p = 0; p < r.effects.size(); ++p) {
-        const int column = r.effects[p].column;
-        if (column < 0) continue;
-        const std::size_t j = C + g * W + static_cast<std::size_t>(column);
-        o.x[j] = m.mean[p] - m.constant[p];
-        o.variance[j] = m.covariance[p * (p + 1) / 2 + p];
-      }
-    }
-  }
 
-  // the shared coefficients are themselves on the criterion; how the deviations move with them is not computed
+  // The shared coefficients are themselves on the criterion. The information of a subject is the inverse of the covariance of
+  // its effects given its response, law included, so the curvature of the penalties stays empty; and where that matrix is
+  // singular nothing is kept and the derivatives stay NaN, so that what reads those effects has no standard error.
   o.mode_derivative.assign(o.u.size() * o.x.size(), nan);
   for (std::size_t a = 0; a < o.u.size(); ++a)
     for (std::size_t c = 0; c < C; ++c)
       o.mode_derivative[a * o.x.size() + c] = a >= H && s.on_criterion[a - H] == static_cast<int>(c) ? 1.0 : 0.0;
+  o.information.n = static_cast<int>(o.x.size());
+  o.penalty_curvature.n = static_cast<int>(o.x.size());
+
+  if (!r.moments.empty()) {
+    std::vector<std::pair<std::size_t, std::size_t>> present;  // (column, p), sorted by column
+    for (std::size_t p = 0; p < r.effects.size(); ++p)
+      if (r.effects[p].column >= 0) present.emplace_back(static_cast<std::size_t>(r.effects[p].column), p);
+    std::ranges::sort(present);
+    const std::size_t n_sub = present.size();
+    numbers V(n_sub * n_sub, 0.0);
+
+    for (std::size_t g = 0; g < G; ++g) {
+      const engine::break_point_effect_moments& m = r.moments[g];
+      for (const auto& [column, p] : present) {
+        const std::size_t j = C + g * W + column;
+        o.x[j] = m.mean[p] - m.constant[p];
+        o.variance[j] = m.covariance[p * (p + 1) / 2 + p];
+      }
+      for (std::size_t a = 0; a < n_sub; ++a) {
+        const std::size_t pa = present[a].second;
+        for (std::size_t b = 0; b <= a; ++b) {
+          const std::size_t pb = present[b].second;
+          const std::size_t hi = std::max(pa, pb), lo = std::min(pa, pb);
+          V[a * n_sub + b] = V[b * n_sub + a] = m.covariance[hi * (hi + 1) / 2 + lo];
+        }
+      }
+      const numbers inv = inverse_of_covariance(V, n_sub);
+      if (inv.empty()) continue;
+      for (std::size_t col = 0; col < n_sub; ++col) {
+        const int c_idx = static_cast<int>(C + g * W + present[col].first);
+        for (std::size_t row = col; row < n_sub; ++row) {
+          const int r_idx = static_cast<int>(C + g * W + present[row].first);
+          o.information.row.push_back(r_idx);
+          o.information.column.push_back(c_idx);
+          o.information.value.push_back(inv[row * n_sub + col]);
+        }
+      }
+      if (r.mean_derivatives.size() <= g) continue;
+      const engine::break_point_effect_mean_derivatives& md = r.mean_derivatives[g];
+      const std::size_t m_entries = md.entry.size();
+      for (std::size_t a = 0; a < o.u.size(); ++a) {
+        const std::size_t target = outer_entry(s, a);
+        const auto at = std::ranges::lower_bound(md.entry, target);
+        const bool found = at != md.entry.end() && *at == target;
+        const std::size_t k = found ? static_cast<std::size_t>(at - md.entry.begin()) : 0;
+        for (const auto& [column, p] : present) {
+          const std::size_t j = C + g * W + column;
+          o.mode_derivative[a * o.x.size() + j] = found ? md.value[p * m_entries + k] : 0.0;
+        }
+      }
+    }
+  }
 
   o.at_kink.assign(C + G * W, 0);
   o.starts_tried = static_cast<int>(r.fit.maxima.size());

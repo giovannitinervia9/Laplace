@@ -178,7 +178,8 @@ TEST_CASE("break-points on new rows: the table of the term, with standard errors
   const double place = deviation(o.f, "mu.position[1]", "s5");
   for (std::size_t i = 0; i < n.z.size(); ++i) {
     check_close("curve of a subject", own.numbers("estimate")[i], o.curve(c, n.z[i], n.w[i], place), 1e-14);
-    CHECK(std::isnan(own.numbers("standard_error")[i]));
+    CHECK(std::isfinite(own.numbers("standard_error")[i]));
+    if (n.z[i] <= c[4] + c[5] * n.w[i] + place) CHECK(own.numbers("standard_error")[i] == 0.0);
   }
 
   // the other terms of the model, and those of the equations of the break-point

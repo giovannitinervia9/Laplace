@@ -139,9 +139,15 @@ TEST_CASE("term_table: the curve of a break-point whose position reads a matrix"
       check_close("the average subject", whole.numbers("estimate")[i], p.numbers("link(mu)")[i], 1e-13);
       check_close("its error", whole.numbers("standard_error")[i], p.numbers("link(mu).standard_error")[i], 1e-12);
     }
-    const lm::result_table own = f.term_sum_table("mu", {"linear(z)", "break_point(z)"}, grid);
-    CHECK(std::isnan(own.numbers("standard_error")[0]));
-    CHECK(own.text("no_error_because")[0].find("one subject") != std::string::npos);
+    // on the curve of one subject: a sum of one term is that term, and with the line it has an error too
+    const lm::result_table own = f.term_sum_table("mu", {"break_point(z)"}, grid), one = f.term_table("mu", "break_point(z)", grid);
+    const lm::result_table line = f.term_sum_table("mu", {"linear(z)", "break_point(z)"}, grid);
+    for (std::size_t i = 0; i < 4; ++i) {
+      check_close("the subject", own.numbers("estimate")[i], one.numbers("estimate")[i], 1e-13);
+      check_close("its error", own.numbers("standard_error")[i], one.numbers("standard_error")[i], 1e-12);
+      CHECK(line.numbers("standard_error")[i] > 0.0);
+      CHECK(line.text("no_error_because")[i].empty());
+    }
   }
   CHECK(curves[0].numbers("estimate")[1] != curves[0].numbers("estimate")[2]);
   for (const auto* pair : {&curves, &sums})

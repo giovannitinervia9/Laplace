@@ -90,7 +90,7 @@ To check the numerical error, the engine estimates again at the end of the searc
 
 ## New rows and the curve of the term
 
-`predict()` places the break-points of a new row with its own explanatory variables. A row of a subject of the fit adds the deviations of that subject, those of `effect_table()`; with `effect_reading::at_zero` the deviations are zero, and the row belongs to the average subject. A subject that the fit does not have, or that had no rows in it, follows `new_levels` (\ref model_after_fit "after a fit"). A row of the average subject has standard errors, of the kind `conditional`; a quantity that reads the break-points of one subject has none, for the reason given below for its curve.
+`predict()` places the break-points of a new row with its own explanatory variables. A row of a subject of the fit adds the deviations of that subject, those of `effect_table()`; with `effect_reading::at_zero` the deviations are zero, and the row belongs to the average subject. A subject that the fit does not have, or that had no rows in it, follows `new_levels` (\ref model_after_fit "after a fit"). Rows of the average subject and rows of a subject of the fit have standard errors, of the kind `conditional`; those of a subject of the fit contain the uncertainty of its deviations, as given below for its curve.
 
 `term_table()` gives the curve of the term on a grid with the column of the term and the explanatory variables of its equations. If the grid also has the column of the subjects, each row is on the curve of the subject that it names; otherwise it is on that of the average subject.
 
@@ -100,7 +100,19 @@ grid.add_column("t", std::vector<double>{0.0, 2.5, 5.0});
 const lm::result_table curve = f.term_table("mu", "break_point(t)", grid);  // columns estimate, standard_error
 \endcode
 
-The standard error of the average curve is \f$\sqrt{s^\top V s}\f$, with \f$V\f$ the covariance matrix of the shared coefficients and \f$s\f$ the derivative of the curve in them. For a change of slope \f$\beta\f$ at the position \f$\psi\f$, the derivative of \f$\beta (z - \psi)_+\f$ in \f$\psi\f$ is \f$-\beta\f$ after the break-point and zero before it. A jump has no derivative in its position, which is taken as known: near a jump the standard error is too small. The curve of one subject has no standard error, because that would need the covariance between the deviations of the subject and the shared coefficients, which the fit does not compute.
+The standard error of the average curve is \f$\sqrt{s^\top V s}\f$, with \f$V\f$ the covariance matrix of the shared coefficients and \f$s\f$ the derivative of the curve in them. For a change of slope \f$\beta\f$ at the position \f$\psi\f$, the derivative of \f$\beta (z - \psi)_+\f$ in \f$\psi\f$ is \f$-\beta\f$ after the break-point and zero before it. A jump has no derivative in its position, which is taken as known: near a jump the standard error is too small.
+
+For the curve of a subject of the fit, let \f$d\f$ be the means of its deviations given its response and \f$V_g\f$ their covariance matrix given the response. Let \f$t\f$ be the numbers on the criterion, which are the hyperparameters and the shared coefficients, and \f$W\f$ the matrix of `criterion_covariance()`. With \f$g\f$ the derivative of the curve in the deviations and \f$J\f$ its derivative in \f$t\f$, through the shared coefficients and through \f$d\f$, the squared standard error is
+
+\f[
+\text{error}^2 = g^\top V_g\, g + J^\top W J .
+\f]
+
+The first part is what the response of the subject leaves unknown about its break-points, and the second is what comes from the estimates of the model. The curve is taken as linear in the deviations around their means; near the break-point of the subject, where it bends, the error is approximate. The position of a jump is taken as known, as for the average subject.
+
+A simulation measured how often the true curve of a subject is within \f$1.96\f$ standard errors: 200 samples of 40 subjects with 5, 10 or 20 rows each, over a range of \f$10\f$, with a common change of slope of \f$1\f$, random levels and random positions (standard deviations \f$0.5\f$ and \f$0.7\f$) and an error of standard deviation \f$0.4\f$. For the mean of a subject, `predict()`, the share is between 93.7 and 96.4 per cent at every distance from the break-point, from \f$3\f$ before it to \f$3\f$ after it, by maximum likelihood and by the restricted likelihood. For the curve of the term alone, `term_table()`, it is between 94.1 and 95.0 per cent from \f$0.75\f$ after the break-point on, but at \f$0.25\f$ after it 74, 81 and 88 per cent with 5, 10 and 20 rows: before the estimated position the term is zero, and so is its standard error. Close to the break-point read the error of the mean.
+
+Where the covariance matrix of the deviations of a subject has no inverse, such as with a correlation estimated at one, there is no standard error, and `no_error_because` says so. A fit saved by a version without these errors has none either: fit the model again.
 
 For a change of slope the term does not contain the slope before the break-point. `term_sum_table()` with the linear term and the break-point term gives the whole broken line, with its standard error (\ref model_after_fit "after a fit").
 

@@ -31,12 +31,12 @@ std::vector<row_weights> predictor_weights(const engine::row_model_spec& s, std:
   return out;
 }
 
-// The break-points at places of each subject, which `low` has in its offsets. The effects of a subject have no covariance with
-// the shared coefficients here, so a row that reads them has no standard error.
+// The break-points at places of each subject, which `low` has in its offsets: the weights of the shared coefficients and,
+// for a row of a known subject, of its deviations.
 void add_break_point_weights(const lowered_model& low, const numbers& x, const std::vector<int>& subjects,
-                             bool effects_at_zero, std::vector<row_weights>& of_predictor,
-                             std::vector<std::string>& because) {
-  if (has_common_break_points(low)) return;  // they are columns of the design
+                             bool effects_at_zero, std::vector<row_weights>& of_predictor) {
+  if (has_common_break_points(low) || low.break_points.empty()) return;  // common places are columns of the design
+  const lowered_grouping& grouping = low.groupings.front();
   for (const lowered_break_point& b : low.break_points) {
     const std::size_t count = b.group_effect.size(), block = count / static_cast<std::size_t>(b.count);
     for (std::size_t i = 0; i < b.z.size(); ++i) {
@@ -47,12 +47,15 @@ void add_break_point_weights(const lowered_model& low, const numbers& x, const s
         shared[static_cast<std::size_t>(c.effect)][c.coordinate] += v;
         effects[static_cast<std::size_t>(c.effect)] += v * x[static_cast<std::size_t>(c.coordinate)];
       }
-      coefficient_weights& to = of_predictor[static_cast<std::size_t>(b.predictor)][i];
       if (!effects_at_zero && subjects[i] >= 0) {
-        to[b.constants.front().coordinate] = nan;
-        because[i] = "the effects of a subject on its break-points have no covariance with the shared coefficients in this version";
-        continue;
+        for (std::size_t e = 0; e < count; ++e) {
+          if (b.group_effect[e] < 0) continue;
+          const int j = grouping.first_coordinate + subjects[i] * grouping.width + b.group_effect[e];
+          shared[e][j] += 1.0;
+          effects[e] += x[static_cast<std::size_t>(j)];
+        }
       }
+      coefficient_weights& to = of_predictor[static_cast<std::size_t>(b.predictor)][i];
       for (std::size_t e = 0; e < count; e += block) {
         const break_point_value at = break_point_value_at(b.kind, &effects[e], b.z[i]);
         add(to, shared[e], at.in_change);
@@ -74,7 +77,7 @@ row_gradients gradients_of_rows(const lowered_model& low, const engine::row_mode
   std::vector<row_weights> of_predictor = predictor_weights(s, rows);
   row_gradients out{std::vector<row_weights>(count, row_weights(rows)), std::vector<row_weights>(count),
                     std::vector<std::string>(rows)};
-  add_break_point_weights(low, x, subjects, effects_at_zero, of_predictor, out.no_error_because);
+  add_break_point_weights(low, x, subjects, effects_at_zero, of_predictor);
   if (effects_at_zero)
     for (row_weights& of_rows : of_predictor)
       for (coefficient_weights& w : of_rows)

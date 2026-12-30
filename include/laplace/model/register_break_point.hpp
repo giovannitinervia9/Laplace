@@ -46,6 +46,7 @@ struct break_point_solution {
   std::string no_histories;                                 ///< why the merged histories did not run; empty when they did
   std::vector<engine::break_point_effect_place> effects;    ///< what the entries of `moments` are
   std::vector<engine::break_point_effect_moments> moments;  ///< by subject, at the estimates; empty when the likelihood has no value there
+  std::vector<engine::break_point_effect_mean_derivatives> mean_derivatives;  ///< how the means of `moments` move with the outer vector; empty with them
   std::vector<engine::break_point_interval> intervals;      ///< one for each asked, in the same order; fewer when `progress` stopped them
 };
 
@@ -69,6 +70,7 @@ break_point_solution solve_break_points(const break_point_problem& p) {
     optimizers::optimizer_vector point("u", s.fit.estimate.size());
     std::copy(s.fit.estimate.begin(), s.fit.estimate.end(), point.data());
     s.moments = subjects.effect_moments(point);
+    s.mean_derivatives = subjects.effect_mean_derivatives(point);
   }
   if (s.fit.converged)
     for (const asked_break_point_interval& a : p.intervals) {

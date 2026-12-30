@@ -295,9 +295,14 @@ result_table quantity_table(const fitted_model_data& f, quantity_columns q, std:
   }
   numbers error = detail_fit::standard_errors(f, all_rows, *kind);
   const bool joint = *kind == covariance_kind::with_criterion_uncertainty;
-  const auto missing_reason = [&] {
-    return f.certificate.state == certificate_state::not_converged ? "the fit has not converged"
-           : joint && !detail_fit::has_criterion_uncertainty(f)
+  const auto missing_reason = [&](const detail_fit::coefficient_weights& w) {
+    if (f.certificate.state == certificate_state::not_converged) return "the fit has not converged";
+    if (f.plan.route == fit_route::break_points && !f.lowered.break_points.empty() && !f.lowered.groupings.empty()) {
+      const int first = f.lowered.groupings.front().first_coordinate;
+      if (std::ranges::any_of(w, [&](const auto& e) { return e.second != 0.0 && e.first >= first; }))
+        return detail_fit::no_effect_covariance;
+    }
+    return joint && !detail_fit::has_criterion_uncertainty(f)
                ? "the fit lacks the uncertainty of the numbers on the criterion"
                : "a coefficient that the row reads has no standard error";
   };
@@ -307,7 +312,7 @@ result_table quantity_table(const fitted_model_data& f, quantity_columns q, std:
     std::string why;
     if (std::ranges::any_of(all_rows[e], [](const auto& w) { return std::isnan(w.second); })) why = q.no_error_because[e % used];
     if (!why.empty()) error[e] = detail_fit::nan;
-    else if (std::isnan(error[e]) && !std::isnan(q.value[e / used][e % used])) why = missing_reason();
+    else if (std::isnan(error[e]) && !std::isnan(q.value[e / used][e % used])) why = missing_reason(all_rows[e]);
     if (because[e % used].empty()) because[e % used] = std::move(why);
   }
   std::vector<result_column> covariance_columns;
@@ -328,7 +333,7 @@ result_table quantity_table(const fitted_model_data& f, quantity_columns q, std:
         }
         const double sp = error[sum_at + i], sm = error[diff_at + i];
         if (std::isnan(sp) || std::isnan(sm)) {
-          if (because[i].empty()) because[i] = missing_reason();
+          if (because[i].empty()) because[i] = missing_reason(std::isnan(sp) ? all_rows[sum_at + i] : all_rows[diff_at + i]);
           continue;
         }
         cov[i] = (sp * sp - sm * sm) / 4.0;
