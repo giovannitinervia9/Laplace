@@ -421,6 +421,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_hidden_chain_list_outer.cpp
   engine/test_latent_class_inner.cpp
   engine/test_latent_class_unit.cpp
+  engine/test_latent_class_binomial.cpp
   engine/test_latent_class_outer.cpp
   engine/test_latent_class_criterion.cpp
   engine/test_latent_class_free_coefficients.cpp

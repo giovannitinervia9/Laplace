@@ -60,6 +60,9 @@ struct observation_regularity<D, distrib_kind::continuous> {
 template <class D>
 concept has_log_cdf = requires(const D d) { d.log_cdf(0.0); };
 
+template <class D>
+concept has_log_cdf_derivatives = has_log_cdf<D> && requires(const D d) { d.log_cdf_d1(0.0); };
+
 // which log quantity of a component the terms read
 enum class target : int { density = 0, cdf = 1, ccdf = 2 };
 
@@ -313,26 +316,26 @@ struct finite_mixture_distrib : detail_finite_mixture::observation_regularity<D,
   LAPLACE_HD double ccdf(double y) const requires(detail_finite_mixture::has_log_cdf<D>) { return math::exp(log_ccdf(y)); }
   /// The derivatives of order \f$N\f$ of \f$\log F\f$ in the parameters.
   template <int N>
-  LAPLACE_HD sym_tensor<n_params, N> log_cdf_dk(double y) const requires(detail_finite_mixture::has_log_cdf<D>) {
+  LAPLACE_HD sym_tensor<n_params, N> log_cdf_dk(double y) const requires(detail_finite_mixture::has_log_cdf_derivatives<D>) {
     return log_value_dk<N, target::cdf>(y);
   }
   /// The derivatives of order \f$N\f$ of \f$\log(1 - F)\f$ in the parameters.
   template <int N>
-  LAPLACE_HD sym_tensor<n_params, N> log_ccdf_dk(double y) const requires(detail_finite_mixture::has_log_cdf<D>) {
+  LAPLACE_HD sym_tensor<n_params, N> log_ccdf_dk(double y) const requires(detail_finite_mixture::has_log_cdf_derivatives<D>) {
     return log_value_dk<N, target::ccdf>(y);
   }
-  LAPLACE_HD sym_tensor<n_params, 1> log_cdf_d1(double y) const requires(detail_finite_mixture::has_log_cdf<D>) { return log_cdf_dk<1>(y); }
-  LAPLACE_HD sym_tensor<n_params, 2> log_cdf_d2(double y) const requires(detail_finite_mixture::has_log_cdf<D>) { return log_cdf_dk<2>(y); }
-  LAPLACE_HD sym_tensor<n_params, 3> log_cdf_d3(double y) const requires(detail_finite_mixture::has_log_cdf<D>) { return log_cdf_dk<3>(y); }
-  LAPLACE_HD sym_tensor<n_params, 4> log_cdf_d4(double y) const requires(detail_finite_mixture::has_log_cdf<D>) { return log_cdf_dk<4>(y); }
-  LAPLACE_HD sym_tensor<n_params, 5> log_cdf_d5(double y) const requires(detail_finite_mixture::has_log_cdf<D>) { return log_cdf_dk<5>(y); }
-  LAPLACE_HD sym_tensor<n_params, 6> log_cdf_d6(double y) const requires(detail_finite_mixture::has_log_cdf<D>) { return log_cdf_dk<6>(y); }
-  LAPLACE_HD sym_tensor<n_params, 1> log_ccdf_d1(double y) const requires(detail_finite_mixture::has_log_cdf<D>) { return log_ccdf_dk<1>(y); }
-  LAPLACE_HD sym_tensor<n_params, 2> log_ccdf_d2(double y) const requires(detail_finite_mixture::has_log_cdf<D>) { return log_ccdf_dk<2>(y); }
-  LAPLACE_HD sym_tensor<n_params, 3> log_ccdf_d3(double y) const requires(detail_finite_mixture::has_log_cdf<D>) { return log_ccdf_dk<3>(y); }
-  LAPLACE_HD sym_tensor<n_params, 4> log_ccdf_d4(double y) const requires(detail_finite_mixture::has_log_cdf<D>) { return log_ccdf_dk<4>(y); }
-  LAPLACE_HD sym_tensor<n_params, 5> log_ccdf_d5(double y) const requires(detail_finite_mixture::has_log_cdf<D>) { return log_ccdf_dk<5>(y); }
-  LAPLACE_HD sym_tensor<n_params, 6> log_ccdf_d6(double y) const requires(detail_finite_mixture::has_log_cdf<D>) { return log_ccdf_dk<6>(y); }
+  LAPLACE_HD sym_tensor<n_params, 1> log_cdf_d1(double y) const requires(detail_finite_mixture::has_log_cdf_derivatives<D>) { return log_cdf_dk<1>(y); }
+  LAPLACE_HD sym_tensor<n_params, 2> log_cdf_d2(double y) const requires(detail_finite_mixture::has_log_cdf_derivatives<D>) { return log_cdf_dk<2>(y); }
+  LAPLACE_HD sym_tensor<n_params, 3> log_cdf_d3(double y) const requires(detail_finite_mixture::has_log_cdf_derivatives<D>) { return log_cdf_dk<3>(y); }
+  LAPLACE_HD sym_tensor<n_params, 4> log_cdf_d4(double y) const requires(detail_finite_mixture::has_log_cdf_derivatives<D>) { return log_cdf_dk<4>(y); }
+  LAPLACE_HD sym_tensor<n_params, 5> log_cdf_d5(double y) const requires(detail_finite_mixture::has_log_cdf_derivatives<D>) { return log_cdf_dk<5>(y); }
+  LAPLACE_HD sym_tensor<n_params, 6> log_cdf_d6(double y) const requires(detail_finite_mixture::has_log_cdf_derivatives<D>) { return log_cdf_dk<6>(y); }
+  LAPLACE_HD sym_tensor<n_params, 1> log_ccdf_d1(double y) const requires(detail_finite_mixture::has_log_cdf_derivatives<D>) { return log_ccdf_dk<1>(y); }
+  LAPLACE_HD sym_tensor<n_params, 2> log_ccdf_d2(double y) const requires(detail_finite_mixture::has_log_cdf_derivatives<D>) { return log_ccdf_dk<2>(y); }
+  LAPLACE_HD sym_tensor<n_params, 3> log_ccdf_d3(double y) const requires(detail_finite_mixture::has_log_cdf_derivatives<D>) { return log_ccdf_dk<3>(y); }
+  LAPLACE_HD sym_tensor<n_params, 4> log_ccdf_d4(double y) const requires(detail_finite_mixture::has_log_cdf_derivatives<D>) { return log_ccdf_dk<4>(y); }
+  LAPLACE_HD sym_tensor<n_params, 5> log_ccdf_d5(double y) const requires(detail_finite_mixture::has_log_cdf_derivatives<D>) { return log_ccdf_dk<5>(y); }
+  LAPLACE_HD sym_tensor<n_params, 6> log_ccdf_d6(double y) const requires(detail_finite_mixture::has_log_cdf_derivatives<D>) { return log_ccdf_dk<6>(y); }
 
   /// The quantile, by the generic root (continuous) or search (discrete) on the cumulative function.
   LAPLACE_HD double quantile(double p) const requires(detail_finite_mixture::has_log_cdf<D>) {

@@ -41,9 +41,10 @@ in \f$u_k\f$, and zero otherwise. The mixture's tensor itself is dense, since th
 `logpdf()` (or `logpmf()` for a discrete family) and `logpdf_dk<N>()`, `logpdf_d1()` to `logpdf_d6()` give the
 value and the derivatives to order 6.
 
-When the family has its own `log_cdf`, the law also has `log_cdf()`, `log_ccdf()`, `cdf()`, `ccdf()`, their
-derivatives to order 6 (`log_cdf_dk<N>()`, `log_ccdf_dk<N>()` and the `_d1` to `_d6` members) by the same identity with
-\f$\ell_k\f$ the component's log cumulative, and `quantile()`, by the generic root search for a continuous family and
+When the family has its own `log_cdf`, the law also has `log_cdf()`, `log_ccdf()`, `cdf()`, `ccdf()`; when the
+family has the derivatives of its `log_cdf` too, their derivatives to order 6 (`log_cdf_dk<N>()`, `log_ccdf_dk<N>()` and the
+`_d1` to `_d6` members) by the same identity with \f$\ell_k\f$ the component's log cumulative, and otherwise, as for the
+binomial, \ref laplace::distrib::distrib_log_cdf_dk "distrib_log_cdf_dk()" sums those of the mass; and `quantile()`, by the generic root search for a continuous family and
 the generic search for a discrete one (\ref distrib_generic "the generic routes"). When \f$\log F(y)\f$ lies above
 \f$-\log 2\f$ it is computed as \f$\log(1 - (1 - F(y)))\f$ from \f$\log(1 - F(y))\f$, so a value close to zero keeps
 its digits; \f$\log(1 - F(y))\f$ is computed the same way from \f$\log F(y)\f$. The law also declares `loses_mass()`;
