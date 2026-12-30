@@ -39,6 +39,7 @@
 #include <laplace/distrib/multivariate_unit.hpp>
 #include <laplace/engine/predictor_tensor.hpp>
 #include <laplace/engine/row_model.hpp>
+#include <laplace/engine/row_space.hpp>
 #include <laplace/engine/coordinate_chart.hpp>
 
 #include <Kokkos_Core.hpp>
@@ -955,7 +956,8 @@ void assemble_rows(const row_model_view& M, const D& instance,
   using S = detail_rows::kernel_sizes<D, Q, Resp>;
   static_assert(S::P <= row_param_capacity, "the distrib has more parameters than row_param_capacity");
   const int N = M.n_coordinates();
-  SV sv(acc);
+  const exec space = detail_row_space::row_space(detail_row_space::pass_work<D>(M));
+  SV sv(space, acc);
   const int Lh = M.n_local();
   // the node layer's run-time form (detail_runtime) runs on the scratch route only, its workspace after the sums
   const bool rt = S::want_g && row_runtime_layer(M);
@@ -964,7 +966,7 @@ void assemble_rows(const row_model_view& M, const D& instance,
 #define LAPLACE_ENGINE_ROWS_RT 0
     detail_device_stack::clear_device_launch_error();
     Kokkos::parallel_for(
-        "laplace::engine::assemble_rows", Kokkos::RangePolicy<exec>(0, M.n_blocks), LAPLACE_KERNEL_LAMBDA(const int b) {
+        "laplace::engine::assemble_rows", Kokkos::RangePolicy<exec>(space, 0, M.n_blocks), LAPLACE_KERNEL_LAMBDA(const int b) {
           auto a = sv.access();
           (void)N, (void)instance;  // captured here: nvcc refuses a first capture inside if constexpr
           const int L = M.n_local();
@@ -984,8 +986,8 @@ void assemble_rows(const row_model_view& M, const D& instance,
     const std::size_t bytes = row_block_scratch_bytes(M, Q);
     const int ts = row_scratch_team_size(bytes);
     if (ts == 0) throw std::invalid_argument("assemble_rows: a thread's scratch buffer exceeds a team's level-1 scratch");
-    team_policy pol((M.n_blocks + ts - 1) / ts, ts);
-    const detail_scratch::scratch_token token;
+    team_policy pol(space, (M.n_blocks + ts - 1) / ts, ts);
+    const detail_scratch::scratch_token token(space);
     const int slots = detail_scratch::scratch_slots(M.n_blocks, token);
     detail_scratch::reserve_scratch(M, bytes, slots);
     const row_model_view::dview buf = M.scratch_buffer;
@@ -1015,7 +1017,8 @@ void assemble_rows(const row_model_view& M, const D& instance,
     detail_device_stack::check_device_launch("laplace::engine::assemble_rows_scratch");
 #undef LAPLACE_ENGINE_ROWS_RT
   }
-  Kokkos::Experimental::contribute(acc, sv);
+  sv.contribute_into(space, acc);
+  space.fence("laplace::engine::assemble_rows");
 }
 
 namespace detail_rows {

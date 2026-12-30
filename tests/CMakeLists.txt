@@ -397,6 +397,7 @@ set(LAPLACE_TEST_SOURCES
   optimizers/test_first_order.cpp
   optimizers/test_stop_request.cpp
   engine/test_row_kernels.cpp
+  engine/test_row_space.cpp
   engine/test_discrete.cpp
   engine/test_penalty_design.cpp
   engine/test_penalty_design_criterion.cpp

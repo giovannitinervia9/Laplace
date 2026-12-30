@@ -26114,3 +26114,61 @@ At `p = 2` and `p = 3` the error is that of `exp(-t)` where `t` is large and `lo
 **A fit** (`test_censored_powerexp_fit.cpp`): 600 rows, observed exactly, censored on the right, on the left and in intervals, with and without a window in each row. The value agrees with a log-likelihood written in the test within 1.1e-15 relative, the gradient with its differences within 4e-11 and the curvature within 1.3e-11 of the largest entry; the fit ends in 6 and 4 iterations, where the differences of that log-likelihood are below 3e-6. The derivatives are compared at `p = 4.5`: for a smaller `p` the differences meet the kink of the density.
 
 **Not measured.** The card; the time.
+
+## Small models on one thread (2026-12-30)
+
+**What.** On the host with OpenMP, a pass of `assemble_rows()` over a small model runs on an instance of the execution space with one thread, whatever the number of threads of the program. With several threads the start and the end of a parallel region, and the copies of the sums for each thread, cost more than the rows. A program with one thread, which is the default, does not change.
+
+**The rule** (`engine/row_space.hpp`). The work of a pass is estimated as `n (c + 40 + 1.5 L (L + 1))` ns, with `n` the rows, `L` the local coordinates of a row and `c` the cost of the law. Below 5e4 ns the pass takes one thread. The estimate reads the model and never a clock, so a fit always takes the same route. Every thread is kept by a law without a cost in the table, a wrapped law, a law of a vector, and a model with a node other than a link. A pass inside a parallel region and a pass on a device stay as they were. The recursions have passes of their own, which the rule does not touch.
+
+**Costs of the laws.** Log-density with its first and second derivatives, ns for one row, one thread, gcc:
+
+| cost in the rule | laws and measured times |
+|---|---|
+| 25 | `gaussian3`, `laplace2` 3; `gaussian1`, `gaussian2`, `laplace1`, `exponential` 4; `invgauss` 10; `lognormal1` 11; `bernoulli` 12 |
+| 150 | `geometric` 45; `poisson` 72; `gumbel` 87; `beta` 114; `chisq` 135 |
+| 300 | `betabinom` 139; `binomial` 169; `powerexp` 175; `weibull` 189; `gamma1` 202 |
+| 750 | `cauchy` 255; `logistic` 274; `lognormal2` 373; `pig` 391; `student_t1` 453; `student_t2` 574; `skewnormal` 596 |
+| none, every thread | `gamma2` 627; `negbin2` 1049; `negbin1` 1661; `vonmises` 2856; `skewt` 4261; `pseudohuber` 5828 |
+
+**The threshold.** One pass with the information, median of 9, microseconds:
+
+| law | rows | one thread | 4 threads | 8 threads |
+|---|---|---|---|---|
+| `gaussian1` | 60 | 13 | 68 | 93 |
+| `gaussian1` | 500 | 42 | 81 | 108 |
+| `gaussian1` | 1000 | 75 | 94 | 137 |
+| `gaussian1` | 2000 | 140 | 124 | 161 |
+| `pig` | 60 | 42 | 87 | 105 |
+| `pig` | 120 | 76 | 101 | 122 |
+| `pig` | 200 | 119 | 128 | 145 |
+| `pig` | 500 | 284 | 162 | 188 |
+
+The one-thread column is that of the program with 4 threads. At 4 and at 8 threads one thread is still the faster with 1000 rows of `gaussian1`, 75 microseconds, and with 120 rows of `pig`, 76 microseconds; the threshold of 50 leaves a margin below both.
+
+**Whole fits.** The best of 5 rounds, ms, every thread and then the rule:
+
+| model | rows | 4 threads | with the rule | 8 threads | with the rule |
+|---|---|---|---|---|---|
+| `gaussian1`, a line | 60 | 1.18 | 0.68 | 1.67 | 0.86 |
+| `gaussian1`, a line and 10 groups | 60 | 3.60 | 1.44 | 4.55 | 1.62 |
+| `gaussian1`, a line and 10 groups | 200 | 4.39 | 2.20 | 6.00 | 2.62 |
+| `poisson`, a line and 10 groups | 60 | 14.0 | 5.3 | 18.4 | 5.8 |
+| `poisson`, a line and 10 groups | 200 | 13.1 | 8.0 | 17.1 | 8.3 |
+| `student_t1`, a line | 60 | 24.1 | 12.8 | 30.5 | 13.5 |
+
+Fits of these models with 1000 and 5000 rows, and of `student_t1` with groups or with 200 rows, are above the threshold: both columns take the same route, and their medians differ by at most 7 per cent, which is the noise of the measurement. No fit became slower beyond it. At one thread the estimates of the two routes are equal to the bit; at 4 and 8 threads they are within 4e-15, but for one fit of `poisson` with groups at 6.2e-10.
+
+**Many small fits.** 60 rows, a Gaussian law, the best of 2 rounds:
+
+| what | 1 thread | 4 threads | with the rule | 8 threads | with the rule |
+|---|---|---|---|---|---|
+| confidence set of one common break-point, ms | 25 | - | - | 145 | 26 |
+| confidence sets of two, s | 2.4 | - | - | 13.6 | 2.4 |
+| bootstrap of `break_point_test()`, 99 samples, ms | 46 | 153 | 56 | 197 | 56 |
+
+The sets at 4 threads have no number: in each of four attempts other programs used one core or more in over a tenth of the readings.
+
+**The machine.** The use of the whole processor was read every second during each series, and the time of the measured program taken away. In the series given here other programs used 0.24 to 0.64 cores on average.
+
+**Limits.** These small fits remain no faster with more threads than with one. `gamma2` and the laws below it in the table keep every thread also where one would be faster. The costs are those of one machine. CUDA was not run.

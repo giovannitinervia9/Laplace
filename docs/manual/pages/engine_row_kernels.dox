@@ -35,6 +35,10 @@ On the `scratch` route, the threads holding a buffer at once are the teams launc
 
 On MSVC with CUDA, a translation unit that instantiates the row kernels for many distribs may need the compiler option `/bigobj` (`-Xcompiler=/bigobj` for `nvcc`), which the project's own build sets for its tests and benchmarks.
 
+### Small models on one thread
+
+On a host with OpenMP, a row kernel over a small model runs on one thread, whatever the number of threads of the program: the start and the end of a parallel region would cost more than the rows. The choice is made from the number of rows, the number \f$L\f$ of local coordinates and the cost of the distrib's log-density, never from a measured time, so the same model always takes the same route. Every thread is kept for a wrapped distrib, a vector response and a model with a node other than a link, and in a pass on a device. The sums of a small model are then those of one thread. The costs and the threshold are in `docs/numerics.md`.
+
 ### The node layer
 
 The node layer performs every step of a unit that does not depend on the distrib, in functions shared by every distrib with the same \f$P\f$. In the forward step, it computes the linear predictors \f$\eta\f$ from the design, walks the pointwise nodes, and evaluates \f$\theta\f$. A distrib's kernel calls the distrib between the forward and backward steps. In the backward step, the node layer applies the chain rule from \f$\theta\f$ to \f$\eta\f$ and spreads the result over the design entries, or runs the outer pass's contractions. Let \f$E\f$ denote the number of directions of a unit's tensors: \f$R\f$, plus one for each `smooth_of_value` node of the model.

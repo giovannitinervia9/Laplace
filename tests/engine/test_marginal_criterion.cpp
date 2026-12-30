@@ -499,7 +499,8 @@ using scaled_list = le::distrib_list<scaled_info_gaussian>;
 
 // Where I_E is not positive definite or not finite the criterion is +inf and the point is counted in
 // expected_not_positive_definite (not in not_positive_definite); with the factor 1 the law is gaussian1 and
-// the criterion equals the engine's own under expected, bit for bit. Setting the information again drops the
+// the criterion equals the engine's own under expected, within rounding: the engine's law runs a small model on one
+// thread, this one on all of them, and the sums take another order. Setting the information again drops the
 // cached evaluation; the default (observed) is unchanged by the law's factor.
 TEST_CASE("engine marginal criterion: an expected information not positive definite or not finite gives +inf, counted") {
   using namespace expected_test;
@@ -522,15 +523,14 @@ TEST_CASE("engine marginal criterion: an expected information not positive defin
     le::laplace_marginal_criterion<scaled_list> c(m, pen, {log_scale()}, {}, {}, x0, tight());
     // observed: the factor enters only through the inner Newton's fallback to the expected information on an
     // indefinite step, which moves the path and not the minimum
-    if (f == 1.0) CHECK(c.value(u) == v_obs);
-    else CHECK(std::abs(c.value(u) - v_obs) <= 1e-12 * std::abs(v_obs));
+    CHECK(std::abs(c.value(u) - v_obs) <= (f == 1.0 ? 1e-14 : 1e-12) * std::abs(v_obs));
     c.set_determinant_information(ex);
     lo::optimizer_vector g("g", 1);
     const double v = c.value_gradient(u, g);
     MESSAGE("factor ", f, ": V ", v, ", expected not positive definite ", c.counts().expected_not_positive_definite,
             ", observed not positive definite ", c.counts().not_positive_definite);
     if (f == 1.0) {
-      CHECK(v == v_exp);
+      CHECK(std::abs(v - v_exp) <= 1e-14 * std::abs(v_exp));
       CHECK(c.counts().expected_not_positive_definite == 0);
     } else {
       CHECK(v == std::numeric_limits<double>::infinity());
