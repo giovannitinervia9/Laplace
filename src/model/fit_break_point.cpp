@@ -477,7 +477,7 @@ std::string limit_state_text(engine::break_point_limit_state state) {
 }
 
 void write_break_points(const fit_setup& s, const std::vector<engine::break_point_term>& terms,
-                        const break_point_solution& r, bool trusted, fitted_model_data& d) {
+                        const break_point_solution& r, bool trusted, bool intervals, fitted_model_data& d) {
   const lowered_model& low = s.lowered;
   const lowered_grouping& subjects = low.groupings.front();
   const std::size_t G = subjects.levels.size();
@@ -571,6 +571,9 @@ void write_break_points(const fit_setup& s, const std::vector<engine::break_poin
       if (iv != r.fit.levels.end() && iv->criterion != r.fit.criterion)
         note += (note.empty() ? "" : " ") + std::string("The interval is by maximum likelihood") +
                 (avg < lo || avg > hi ? ", and the estimate by restricted likelihood is outside it." : ".");
+      if (!intervals && r.fit.converged)
+        note += (note.empty() ? "" : " ") + std::string("The option `intervals` left the interval out") +
+                (explained ? "." : "; the confidence intervals of the fit give it.");
 
       b_eq.push_back(b.equation);
       b_term.push_back(b.term);
@@ -766,7 +769,7 @@ void fit_with_break_points(fitted_model_data& d, const data_table& data, const f
     d.conditional_log_likelihood = o.conditional;
     d.certificate = break_point_certificate(*s, solution, o, w, used, restricted);
     write_tables(*s, o, w, d);
-    write_break_points(*s, p.terms, solution, d.certificate.state != certificate_state::not_converged, d);
+    write_break_points(*s, p.terms, solution, d.certificate.state != certificate_state::not_converged, used.intervals, d);
     keep_for_later(d, *s, o, w, data.rows());
   } catch (const engine::break_point_refusal& e) {
     if (thrown) std::rethrow_exception(thrown);

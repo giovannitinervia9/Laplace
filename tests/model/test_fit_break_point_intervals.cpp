@@ -4,6 +4,7 @@
 #include "fit_common.hpp"
 
 #include <laplace/model/confidence_intervals.hpp>
+#include <laplace/model/save_fit.hpp>
 
 #include <array>
 #include <cmath>
@@ -255,4 +256,39 @@ TEST_CASE("confidence intervals of break-points of each subject: other data and 
   REQUIRE(stopped.row_count() == 1);
   CHECK(stopped.text("lower_state")[0] == "stopped");
   CHECK(stopped.text("upper_state")[0] == "stopped");
+}
+
+TEST_CASE("confidence intervals of break-points of each subject: a fit that leaves them out") {
+  const data& d = small();
+  const lm::fitted_model with = lm::fit(d.model, d.table);
+  CAPTURE(with.certificate().reason);
+  REQUIRE(with.certificate().state == lm::certificate_state::converged);
+  const lm::fitted_model without =
+      lm::fit(d.model, d.table, lm::fit_options_from_text(R"json({"format": 1, "break_points": {"intervals": false}})json"));
+  CAPTURE(without.certificate().reason);
+  REQUIRE(without.certificate().state == lm::certificate_state::converged);
+
+  const lm::result_table& t = without.break_point_table();
+  CHECK(t.text("lower_state")[0] == "not_computed");
+  CHECK(t.text("upper_state")[0] == "not_computed");
+  CHECK(std::isnan(t.numbers("lower")[0]));
+  CHECK(std::isnan(t.numbers("upper")[0]));
+  CHECK(t.text("note")[0] == "The option `intervals` left the interval out; the confidence intervals of the fit give it.");
+  const lm::result_table& bp = with.break_point_table();
+  CHECK(bp.text("note")[0].empty());
+
+  const lm::fitted_model loaded = lm::fitted_model_from_bytes(lm::fitted_model_to_bytes(without));
+  const lm::fitted_quantity position = coef_quantity(without, "mu.position[1]");
+  const lm::result_table r_without = lm::confidence_intervals(without, d.table, {position}, {lm::lrt_statistic{}, 0.95});
+  const lm::result_table r_loaded = lm::confidence_intervals(loaded, d.table, {position}, {lm::lrt_statistic{}, 0.95});
+  CHECK(r_without.text("lower_state")[0] == "found");
+  CHECK(r_without.text("upper_state")[0] == "found");
+  check_close("without lower", r_without.numbers("lower")[0], bp.numbers("lower")[0], 1e-6);
+  check_close("without upper", r_without.numbers("upper")[0], bp.numbers("upper")[0], 1e-6);
+  CHECK(r_loaded.text("lower_state")[0] == "found");
+  CHECK(r_loaded.text("upper_state")[0] == "found");
+  check_close("loaded lower", r_loaded.numbers("lower")[0], bp.numbers("lower")[0], 1e-6);
+  check_close("loaded upper", r_loaded.numbers("upper")[0], bp.numbers("upper")[0], 1e-6);
+  CHECK(r_loaded.numbers("lower")[0] == r_without.numbers("lower")[0]);
+  CHECK(r_loaded.numbers("upper")[0] == r_without.numbers("upper")[0]);
 }
