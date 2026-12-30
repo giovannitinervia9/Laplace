@@ -26023,3 +26023,40 @@ The two sets that the rule for an indefinite observed information loses, 0.2/128
 **Temporary models.** The objectives, the marginal criterion and the subjects of the random break-points keep the address of their model. Each has a deleted constructor for a temporary one, so the reading of a model after its end that the search of common break-points had does not compile any more.
 
 **Limits.** The sentence says where the search stopped, not that the criterion has no minimum elsewhere. CUDA was not run.
+
+## Coefficients that go to infinity (2026-12-30)
+
+Where the likelihood goes on growing as a coefficient grows, as when an explanatory variable separates the zeros and the ones of a Bernoulli response, the search stops at a point that depends on its tolerance. The fit now names such a coefficient, and gives it no standard error (src/model/infinite_estimates.hpp).
+
+**The rule.** Far out the gain that is left is about C exp(-c t), so that a Newton step has the length 1/c and each one multiplies the expected gain (1/2) g'H^-1 g by exp(-1) = 0.37. The rule makes two more steps after the search, without moving the estimates. When each gain is more than 0.1 of the one before, the coefficients whose step keeps more than 0.8 of its length are the ones that go to infinity. It runs only when the last gain of the search was itself more than 0.1 of the one before, or, for integrated coefficients under a criterion, when one is below 0.1 of its standard error.
+
+**Against the exact answer.** One explanatory variable, 30 rows, 2000 data sets for each link: the coefficient goes to infinity when the variable separates the response, which is read from the order of the values. For `negbin2`, 200 counts and constants only, it is the size, when the variance of the counts, with n as the divisor, is not above their mean.
+
+| Model | Data sets | To infinity | Missed | False |
+| --- | --- | --- | --- | --- |
+| bernoulli, logit | 2000 | 38 | 0 | 0 |
+| bernoulli, probit | 2000 | 38 | 0 | 0 |
+| bernoulli, cauchit | 2000 | 38 | 0 | 0 |
+| bernoulli, cloglog | 2000 | 38 | 0 | 0 |
+| negbin2, the size | 2000 | 823 | 0 | 1 |
+
+The false one has a variance equal to the mean within 5e-16 of it. The condition on the last gain of the search left out none of them. Comparing also the likelihood one standard error away on the two sides found nothing more, and gave 5 false answers for `negbin2` in place of 1, so it is not used.
+
+**Finite estimates far from zero or badly determined**, 300 data sets each: 1 case in 1000 rows, 2 in 20000, 5 in 500 with the variable multiplied by 1e6 and by 1e-6, a level with 1 case in 50 (logit and cauchit), and a variable that separates all rows but two that overlap by 1e-2, 1e-4 and 1e-6. None is named; the second gain is at most 3.9e-4 of the first, against 0.37.
+
+**With a random effect.** Bernoulli response, 300 rows, 30 groups, a factor of four levels, 200 data sets for each line. The coefficients that must be named are the effect of level 4 when level 4 has only zeros, and all four when it is level 1.
+
+| Coefficients | Level of zeros | All named, no other | Fit not converged | Not determined |
+| --- | --- | --- | --- | --- |
+| on the criterion | none | none in 200 | 0 | 0 |
+| on the criterion | 1 | 200 | 0 | 0 |
+| on the criterion | 4 | 200 | 0 | 0 |
+| integrated | none | none in 200 | 0 | 0 |
+| integrated | 1 | 187 | 12 | 1 |
+| integrated | 4 | 200 | 0 | 0 |
+
+The 12 fits that do not converge did not converge before either: when the constant is integrated and goes to infinity, the search over the criterion can stall. Before, 133 of the 200 fits of that line were said not to be determined by the data.
+
+**The other numbers** are those of the fit without the rows of the level of zeros: estimates and standard errors within 1e-5 for a Poisson response, and within 1e-4 and 1e-3 with a random effect (tests/model/test_fit_infinite.cpp). When level 1 has only zeros, the means of the others read the constant and an effect that both go to infinity. In the fits of the table the variance of such a sum was between 2.2e-8 and 1.1e-7 of the sum of the two variances with the coefficients on the criterion, and between 1.9e-15 and 9.0e-11 with integrated ones; for the mean of level 1 it was all of it. Below 1e-4 the mean keeps its standard error, within 1e-3 of that of the smaller fit in the tests. Below 1e-13 the difference has no correct digits and there is no standard error: 61 of the 561 means with integrated coefficients.
+
+**Time**, one thread, the best of 5: with a variable that separates the response the two steps take 2.1 to 2.7 per cent of the fit, for 1000 to 1000000 rows; for a Poisson response with ten explanatory variables 0.5 per cent or less.

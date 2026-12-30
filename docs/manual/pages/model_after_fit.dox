@@ -49,7 +49,7 @@ The coefficients are those that `coefficient_table()` shows. A constant that is 
 
 ## The covariance of the numbers on the criterion
 
-`criterion_covariance()` is the inverse \f$W\f$ of the second derivative of the criterion, in the coordinates in which the criterion is minimized: the free value of each estimated hyperparameter, such as the logarithm of a standard deviation, and then the coefficients on the criterion. The square roots of its diagonal are the column `free_standard_error` of `hyper_table()`. An estimate at the end of its domain has a row and a column of NaN, and \f$W\f$ is the inverse without it.
+`criterion_covariance()` is the inverse \f$W\f$ of the second derivative of the criterion, in the coordinates in which the criterion is minimized: the free value of each estimated hyperparameter, such as the logarithm of a standard deviation, and then the coefficients on the criterion. The square roots of its diagonal are the column `free_standard_error` of `hyper_table()`. An estimate at the end of its domain has a row and a column of NaN, and \f$W\f$ is the inverse without it. A coefficient that goes to infinity has a row and a column of NaN too.
 
 The constant of an equation with smooths is the one that the tables show, here too: its row has the covariances of the sum with the means of the smooths, and its diagonal entry is the square of the standard error in `coefficient_table()`.
 

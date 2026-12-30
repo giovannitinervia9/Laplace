@@ -191,6 +191,9 @@ std::vector<term_row> rows_of(const fitted_model_data& d) {
     if (!r.reason.empty()) continue;
     if (shared[j] > 1) r.reason = "another term has the same coefficient";
     if (d.closed[j]) r.reason = "it belongs to a component of the law that has closed";
+    if (detail_fit::goes_to_infinity(d, j))
+      r.reason = "an estimate of the term goes to infinity, where a Wald test does not see its effect. Use a likelihood ratio "
+                 "test against the fit without this term";
     if (!law[j]) continue;
     for (const block_law_entry& e : block[j]->table.laws) {
       const bool gaussian = e.form == block_law_form::quadratic ||

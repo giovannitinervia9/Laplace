@@ -122,8 +122,10 @@ struct common_break_point_search {
 /// It is about the point where the fit ended: another point may be better.
 struct fit_certificate {
   certificate_state state = certificate_state::unknown;  ///< what the fit reached
-  std::string reason;                                    ///< why, in a sentence
-  std::string reason_code;                               ///< the cause that decides the state, a code (\ref model_error_codes)
+  std::string reason;                                    ///< why, in a sentence; empty with `reason_code` `estimate_at_infinity`
+  /// The cause that decides the state, a code (\ref model_error_codes). With `estimate_at_infinity` the state is `converged`
+  /// and `reason` is empty.
+  std::string reason_code;
   bool stopped_by_request = false;                       ///< the callback of fit() asked to stop
   fit_route route = fit_route::marginal_criterion;       ///< what the fit maximized
   std::optional<search_summary> criterion_search;        ///< the search over the criterion; not set: nothing is on it
@@ -215,9 +217,10 @@ class fitted_model {
   /// \brief The coefficients, one row each.
   ///
   /// Columns: `equation`, `term`, `label`, `estimate`, `standard_error`, `covariance`, `role` (`integrated`, `on_criterion`
-  /// or `held`), `state` (`estimated`, `held`, `at_kink`, `boundary`, or for the place of a break-point also `not_located`,
-  /// and `between_values` for that of a jump) and `held_because`, a sentence for a held
-  /// coefficient. The coefficients of a block have an empty `equation`.
+  /// or `held`), `state` (`estimated`, `held`, `at_kink`, `boundary`, `to_plus_infinity` or `to_minus_infinity` (the
+  /// likelihood goes on growing as the coefficient goes there: the estimate is where the search stopped, and has no standard
+  /// error), or for the place of a break-point also `not_located`, and `between_values` for that of a jump) and
+  /// `held_because`, a sentence for a held coefficient. The coefficients of a block have an empty `equation`.
   ///
   /// The standard errors are the square roots of the diagonal of covariance() with
   /// `covariance_kind::with_criterion_uncertainty`: they count that the numbers on the criterion were estimated. They are NaN

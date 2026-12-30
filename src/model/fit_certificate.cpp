@@ -247,7 +247,13 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
   }
 
   describe_boundary(s, o);
-  c.boundary = o.boundary;
+  // A coefficient that goes to infinity is not at the end of its domain: the state is that of the other numbers, and the
+  // tables name it. Keep `o.boundary` parallel to `o.boundary_index` in case `make_certificate` is called again on `o`.
+  std::vector<boundary_coordinate> hyper_boundary;
+  for (std::size_t k = 0; k < o.boundary.size(); ++k)
+    if (static_cast<std::size_t>(o.boundary_index[k]) < s.penalties.coordinates.size())
+      hyper_boundary.push_back(o.boundary[k]);
+  c.boundary = hyper_boundary;
   const component_kind kind = s.lowered.law.components ? s.lowered.law.components->kind : component_kind::mixture;
   for (const closed_component& e : o.closed) c.boundary.push_back(table_entry(e, kind));
   for (const std::vector<int>& k : o.kinks) {
@@ -296,9 +302,9 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
         o.criterion_hessian.empty() ? std::string("The second derivative of the criterion was not computed at the estimate")
                                     : "The second derivative of the criterion is not positive definite at the estimate" +
                                           (o.vanishing ? vanishing_text(s, *o.vanishing) : ""));
-  } else if (!o.boundary.empty()) {
+  } else if (!hyper_boundary.empty()) {
     std::vector<std::string> names;
-    for (const boundary_coordinate& b : o.boundary) names.push_back(b.owner + ", " + quoted(b.name));
+    for (const boundary_coordinate& b : hyper_boundary) names.push_back(b.owner + ", " + quoted(b.name));
     say(boundary, "at_boundary", "The criterion no longer changes along: " + listed(names));
   } else if (!o.curvature_has_factor_by_design) {
     say(converged, "converged_with_kinks",
@@ -311,8 +317,12 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
         : marginal              ? "The criterion has a minimum at the estimate"
                                 : "The penalized likelihood has a maximum at the estimate");
   }
+  if (c.state == converged && !o.infinite.empty()) {
+    c.reason_code = "estimate_at_infinity";
+    c.reason.clear();
+  }
   if (!o.closed.empty()) {
-    c.reason.pop_back();  // the full stop
+    if (!c.reason.empty()) c.reason.pop_back();  // the full stop
     c.reason += closed_text(o.closed, kind) + ".";
     if (std::ranges::any_of(o.closed, &closed_component::unbounded)) {
       c.state = not_converged;

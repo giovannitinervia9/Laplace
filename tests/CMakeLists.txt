@@ -1134,7 +1134,8 @@ add_test(NAME laplace_tests_laws COMMAND laplace_tests_laws)
 # compiled forms of gaussian1 and gamma1; without them there is none.
 if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
   set(laplace_tests_fit_sources model/test_fit_linear.cpp model/test_fit_additive.cpp model/test_fit_crossed.cpp
-    model/test_fit_lasso.cpp model/test_fit_starts.cpp model/test_fit_certificate.cpp model/test_fit_progress.cpp
+    model/test_fit_lasso.cpp model/test_fit_starts.cpp model/test_fit_certificate.cpp model/test_fit_infinite.cpp
+    model/test_fit_progress.cpp
     model/test_fit_tables.cpp model/test_fit_errors.cpp model/test_fit_flat_smooth.cpp model/test_fit_flat_block.cpp model/test_fit_flat_surface.cpp
     model/test_fit_component_own_start.cpp
     model/test_fit_factor_boundary.cpp

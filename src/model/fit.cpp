@@ -2,6 +2,7 @@
 #include "fit_setup.hpp"
 
 #include "break_point_values.hpp"
+#include "infinite_estimates.hpp"
 #include "name_list.hpp"
 #include "selection.hpp"
 #include "ordinal_response.hpp"
@@ -19,6 +20,7 @@
 #include <new>
 #include <numeric>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 
 namespace laplace::model {
@@ -154,6 +156,28 @@ constexpr double flat_curvature_multiple = 200.0;
 
 // A coefficient that goes to infinity is small beside its standard error: below this, the curvature times its square.
 constexpr double small_beside_error = 0.01;
+
+// An estimate on its way to infinity is small beside its standard error, in any units.
+constexpr double small_beside_own_error = 0.1;
+
+// Keeps in `o` the coordinates of `list`, in order and with the sign that the tables show. The data do determine them.
+void keep_infinite(const fit_setup& s, fit_outcome& o, std::vector<infinite_estimate> list) {
+  std::ranges::sort(list, {}, &infinite_estimate::coordinate);
+  list.erase(std::ranges::unique(list, {}, &infinite_estimate::coordinate).begin(), list.end());
+  std::erase_if(list, [&](const infinite_estimate& e) {
+    for (const closed_component& c : o.closed)
+      if (std::ranges::find(c.coordinates, e.coordinate) != c.coordinates.end()) return true;
+    if (s.common_places)
+      for (const common_place_search::place& p : s.common_places->places)
+        if (p.coordinate == e.coordinate) return true;
+    return false;
+  });
+  for (infinite_estimate& e : list) {
+    if (s.lowered.coordinates[static_cast<std::size_t>(e.coordinate)].negated) e.direction = -e.direction;
+    std::erase(o.undetermined, e.coordinate);
+  }
+  o.infinite = std::move(list);
+}
 
 // Far out on a flat part a value of the criterion can be wrong by more than its rounding as criterion_rounding() measures it:
 // two values are different when this many times that rounding is between them.
@@ -334,8 +358,9 @@ fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const 
   inner.stop_rule.tolerance = o.inner_tolerance;
   outer.stop_rule.tolerance = o.outer_tolerance;
   if (options.iteration_budget) outer.max_iterations = *options.iteration_budget;
+  decrement_watch watch;
   inner.trace = progress.trace(fit_phase::coefficient_search);
-  outer.trace = progress.trace(fit_phase::criterion_search);
+  outer.trace = watch.around(progress.trace(fit_phase::criterion_search));
   const std::vector<engine::penalty_term> terms = make_lowered_penalty_terms(s.penalties, 0);
   engine::law_criterion c(s.model, terms, hyper, s.on_criterion, s.fixed,
                           s.starts.front(), inner);
@@ -479,6 +504,50 @@ fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const 
       o.boundary_index.push_back(static_cast<int>(a));
     }
   }
+  std::vector<infinite_estimate> found;
+  const std::size_t hypers = s.penalties.coordinates.size();
+  if (!kinked && optimizers::optimizer_succeeded(r.optimizer.status) && !progress.stopped()) {
+    if (!s.on_criterion.empty() && watch.may_go_on()) {
+      const tail_of_search tail = tail_after_search<optimizers::dense_curvature_matrix>(
+          optimizer_point(host_copy(o.u)),
+          [&](const optimizer_point& u, const optimizer_vector& g, optimizers::dense_curvature_matrix& H) {
+            return c.value_gradient_curvature(u, g, H);
+          });
+      for (const infinite_estimate& e : tail.infinite)
+        if (static_cast<std::size_t>(e.coordinate) >= hypers)
+          found.push_back({.coordinate = s.on_criterion[static_cast<std::size_t>(e.coordinate) - hypers],
+                           .direction = e.direction});
+    }
+    numbers pen_diag(o.x.size(), 0.0);
+    for (std::size_t q = 0; q < o.penalty_curvature.value.size(); ++q)
+      if (o.penalty_curvature.row[q] == o.penalty_curvature.column[q])
+        pen_diag[static_cast<std::size_t>(o.penalty_curvature.row[q])] += o.penalty_curvature.value[q];
+    std::vector<char> candidate(o.x.size(), 0);
+    bool any_candidate = false;
+    for (std::size_t j = 0; j < o.x.size(); ++j)
+      if (s.roles[j] == integrated && !o.at_kink[j] && pen_diag[j] == 0.0 &&
+          std::abs(o.x[j]) < small_beside_own_error * std::sqrt(o.variance[j]))
+        candidate[j] = 1, any_candidate = true;
+    if (any_candidate) {
+      numbers nat(hyper.size());
+      for (std::size_t a = 0; a < hyper.size(); ++a) nat[a] = hyper[a].map.inverse(o.u[a]);
+      std::vector<int> held = s.fixed;
+      held.insert(held.end(), s.on_criterion.begin(), s.on_criterion.end());
+      using matrix = optimizers::sparse_curvature_matrix;
+      engine::law_objective<matrix> inner_obj(s.model, terms, nat, engine::row_curvature::observed_else_expected, held);
+      const tail_of_search tail = tail_after_search<matrix>(
+          optimizer_point(host_copy(o.x)), [&](const optimizer_point& x, const optimizer_vector& g, matrix& H) {
+            return inner_obj.observed_value_gradient_curvature(x, g, H);
+          });
+      for (const infinite_estimate& e : tail.infinite)
+        if (candidate[static_cast<std::size_t>(e.coordinate)]) found.push_back(e);
+    }
+  }
+  for (std::size_t k = 0; k < o.boundary_index.size(); ++k) {  // the criterion is flat along these
+    const auto a = static_cast<std::size_t>(o.boundary_index[k]);
+    if (a >= hypers) found.push_back({.coordinate = s.on_criterion[a - hypers], .direction = o.boundary[k].direction});
+  }
+  keep_infinite(s, o, std::move(found));
   // a start of the user from which the search has nothing to follow
   for (const int a : s.user_hyper_start) {
     if (progress.stopped()) break;
@@ -510,17 +579,19 @@ fit_outcome maximize_likelihood(const fit_setup& s, const model_plan& plan, cons
   const auto run = [&](auto& objective, auto newton) {
     newton.stop_rule.tolerance = o.inner_tolerance;
     if (options.iteration_budget) newton.max_iterations = *options.iteration_budget;
-    newton.trace = progress.trace(fit_phase::coefficient_search);
     std::optional<engine::inner_fit_report> best;
+    decrement_watch best_watch;
     o.starts_tried = 0;
     for (const numbers& x : s.starts) {
       ++o.starts_tried;
+      decrement_watch watch;
+      newton.trace = watch.around(progress.trace(fit_phase::coefficient_search));
       engine::inner_fit_report r = engine::fit_inner(objective, optimizer_point(host_copy(x)), newton);
       const auto rank = [](const engine::inner_fit_report& f) {
         return std::pair(!optimizers::optimizer_succeeded(f.optimizer.status),
                          std::isfinite(f.optimizer.value) ? f.optimizer.value : std::numeric_limits<double>::infinity());
       };
-      if (!best || rank(r) < rank(*best)) best = std::move(r);
+      if (!best || rank(r) < rank(*best)) best = std::move(r), best_watch = watch;
       if (progress.stopped()) break;
     }
     o.x = to_numbers(best->optimizer.point);
@@ -552,6 +623,15 @@ fit_outcome maximize_likelihood(const fit_setup& s, const model_plan& plan, cons
           [&](const numbers& w) { return k.inverse_curvature_times(w); }, [](const numbers&) { return numbers{}; });
     } catch (const std::invalid_argument&) {
       // no factor, or kinks without a second derivative: the certificate says it, and there are no standard errors
+    }
+    if constexpr (std::is_same_v<std::decay_t<decltype(objective)>, engine::law_objective<matrix>>) {
+      if (o.coefficient_search_ended_well && !progress.stopped() && best_watch.may_go_on()) {
+        const tail_of_search tail = tail_after_search<matrix>(
+            best->optimizer.point, [&](const optimizer_point& x, const optimizer_vector& g, matrix& H) {
+              return objective.observed_value_gradient_curvature(x, g, H);
+            });
+        keep_infinite(s, o, tail.infinite);
+      }
     }
   };
   bool kinked = false;

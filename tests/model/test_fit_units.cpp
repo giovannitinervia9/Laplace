@@ -1,7 +1,7 @@
 // A fit whose coefficients are on the marginal criterion does not depend on the units of the response and of the
 // explanatory variable: the same evaluations, the same estimates after the change of units, and no boundary where the
-// second derivative of the criterion is small only because a coefficient is large. A coefficient that goes to infinity is a
-// boundary in every unit.
+// second derivative of the criterion is small only because a coefficient is large. A coefficient that goes to infinity is
+// found in every unit.
 #include "fit_common.hpp"
 
 #include <algorithm>
@@ -20,6 +20,7 @@ struct fit_in_units {
   long evaluations;
   double value;
   numbers estimate, error;  // the constant and the slope, in the units of the response and of the variable
+  labels states;            // of the two
 };
 
 // 25 groups of 10 rows; y is multiplied by `y_unit` and x by `x_unit`. `separated`: y is 1 where x is positive, 0 elsewhere
@@ -49,7 +50,9 @@ fit_in_units fit_with(const std::string& law, int seed, double y_unit, double x_
   const lm::result_table table = f.coefficient_table();
   numbers estimate = table.numbers("estimate"), error = table.numbers("standard_error");
   estimate.resize(2), error.resize(2);
-  return {c.state, c.boundary.size(), c.criterion_search->value_evaluations, f.criterion().value, estimate, error};
+  labels states = table.text("state");
+  states.resize(2);
+  return {c.state, c.boundary.size(), c.criterion_search->value_evaluations, f.criterion().value, estimate, error, states};
 }
 
 void check_same_fit(const std::string& law, double y_unit, double x_unit, double& worst, double& worst_value) {
@@ -92,16 +95,18 @@ TEST_CASE("fit: a coefficient of a variable in small units is not a boundary") {
   CHECK(worst_value <= 1e-8);
 }
 
-TEST_CASE("fit: a coefficient that goes to infinity is a boundary in every unit") {
+TEST_CASE("fit: a coefficient that goes to infinity is found in every unit") {
   for (const int seed : {1, 2, 3}) {
     CAPTURE(seed);
     const fit_in_units one = fit_with("bernoulli", seed, 1.0, 1.0, true);
-    CHECK(one.boundaries >= 1);
+    CHECK(one.states[1] == "to_plus_infinity");
+    CHECK(std::isnan(one.error[1]));
     for (const double unit : {1e-4, 1e2, 1e4}) {
       CAPTURE(unit);
       const fit_in_units other = fit_with("bernoulli", seed, 1.0, unit, true);
       CHECK(other.state == one.state);
       CHECK(other.boundaries == one.boundaries);
+      CHECK(other.states == one.states);
       CHECK(other.evaluations == one.evaluations);
     }
   }

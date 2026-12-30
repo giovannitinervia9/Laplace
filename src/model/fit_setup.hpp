@@ -129,6 +129,12 @@ struct closed_component {
 // have closed on one value of the response, or on rows that they fit exactly. None for a law without components.
 std::vector<closed_component> closed_components(const fit_setup& s, const numbers& x);
 
+// A coordinate that goes to infinity; `direction` is 1 or -1.
+struct infinite_estimate {
+  int coordinate = 0;
+  int direction = 0;
+};
+
 // Where a search over the criterion ended without converging, or not at a minimum, and the curvature H of the coefficients is almost singular:
 // the lowest eigenvalue of S^-1 H, S the second derivative of the penalties, and the part x_j (S x)_j of each coordinate
 // in its eigenvector x.
@@ -157,6 +163,7 @@ struct fit_outcome {
   numbers variance;                           // the diagonal of the inverse curvature; NaN where it says nothing
   std::vector<int> undetermined;              // coordinates that data and penalties leave free
   std::vector<closed_component> closed;       // of a law with components
+  std::vector<infinite_estimate> infinite;    // coordinates of the lowered model, in increasing order
   std::vector<centred_intercept> centred;     // of the setup, and those beside a smooth of a value at x
   numbers centred_variance;                   // of each centred constant, the hyperparameters fixed
   std::vector<numbers> centred_slope;         // its derivative in u

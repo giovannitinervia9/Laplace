@@ -259,6 +259,16 @@ bool has_criterion_uncertainty(const fitted_model_data& f) {
   return f.u.empty() || (!f.mode_derivative.empty() && !f.criterion_covariance.empty());
 }
 
+bool goes_to_infinity(const fitted_model_data& f, std::size_t j) {
+  const std::string& state = f.coefficients.text("state")[j];
+  return state == "to_plus_infinity" || state == "to_minus_infinity";
+}
+
+// Coefficients that go to infinity together can have a finite sum, as the constant and the effect of a level when the first
+// level has only zeros: their large variances cancel. The part left was at most 1.1e-7 in finite sums, and 1 in the others
+// (docs/numerics.md). Below 1e-13 it has no correct digits.
+constexpr double largest_part_of_finite_sum = 1e-4, smallest_part_with_digits = 1e-13;
+
 numbers standard_errors(const fitted_model_data& f, const std::vector<weights>& rows, covariance_kind kind) {
   numbers out(rows.size(), nan);
   if (f.certificate.state == certificate_state::not_converged) return out;
@@ -268,15 +278,27 @@ numbers standard_errors(const fitted_model_data& f, const std::vector<weights>& 
   std::optional<detail_fit::coefficient_curvature> curvature;
   bool no_curvature = false;
   const std::size_t outer = f.u.size();
+  const auto variance = [&](const weights& row, bool integrated, bool with_u) {
+    double v = integrated ? curvature->quadratic_form(row) : 0.0;
+    if (!with_u) return v;
+    numbers slope(outer, 0.0);
+    for (std::size_t a = 0; a < outer; ++a)
+      for (const auto& [j, w] : row) slope[a] += w * f.mode_derivative[a * f.x.size() + static_cast<std::size_t>(j)];
+    for (std::size_t a = 0; a < outer; ++a)
+      for (std::size_t b = 0; b < outer; ++b) v += slope[a] * f.criterion_covariance[b * outer + a] * slope[b];
+    return v;
+  };
+  std::map<int, double> variance_of_infinite;
   for (std::size_t i = 0; i < rows.size(); ++i) {
-    double v = 0.0;
+    std::vector<std::pair<int, double>> infinite;
     bool exists = true, with_u = joint, integrated = false;
     for (const auto& [j, a] : rows[i]) {
       const auto& role = f.roles[static_cast<std::size_t>(j)];
       const bool in_u = std::ranges::binary_search(f.on_criterion, j);
       if (in_u) with_u = true;  // where its weight is zero too: one kind for all the rows
       if (a == 0.0 || !role) continue;
-      exists = exists && !std::isnan(error[static_cast<std::size_t>(j)]);
+      if (goes_to_infinity(f, static_cast<std::size_t>(j))) infinite.emplace_back(j, a);
+      else exists = exists && !std::isnan(error[static_cast<std::size_t>(j)]);
       if (!in_u) integrated = true;
     }
     if (!exists || (with_u && f.mode_derivative.empty())) continue;
@@ -286,13 +308,16 @@ numbers standard_errors(const fitted_model_data& f, const std::vector<weights>& 
         no_curvature = true;
       }
     if (integrated && no_curvature) continue;
-    if (integrated) v = curvature->quadratic_form(rows[i]);
-    if (with_u) {
-      numbers slope(outer, 0.0);
-      for (std::size_t a = 0; a < outer; ++a)
-        for (const auto& [j, w] : rows[i]) slope[a] += w * f.mode_derivative[a * f.x.size() + static_cast<std::size_t>(j)];
-      for (std::size_t a = 0; a < outer; ++a)
-        for (std::size_t b = 0; b < outer; ++b) v += slope[a] * f.criterion_covariance[b * outer + a] * slope[b];
+    const double v = variance(rows[i], integrated, with_u);
+    if (!infinite.empty()) {
+      double apart = 0.0;
+      for (const auto& [j, a] : infinite) {
+        const auto [own, first] = variance_of_infinite.try_emplace(j);
+        if (first) own->second = variance({{j, 1.0}}, !std::ranges::binary_search(f.on_criterion, j), with_u);
+        if (!(own->second > 0.0)) exists = false;  // left out of the covariance
+        apart += a * a * own->second;
+      }
+      if (!exists || !(v < largest_part_of_finite_sum * apart) || !(v > smallest_part_with_digits * apart)) continue;
     }
     out[i] = std::sqrt(std::max(v, 0.0));  // below zero by rounding only
   }

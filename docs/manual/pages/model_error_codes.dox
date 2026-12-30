@@ -68,7 +68,8 @@ An error of code `capacity_exceeded` has in `place().capacity` what was counted,
 | `converged` | `converged` | the estimate is a maximum of what the fit maximizes |
 | `converged_with_kinks` | `converged` | the same, with a penalty whose kinks leave no standard errors |
 | `nothing_on_criterion` | `converged` | the search over the coefficients converged, and the criterion has nothing else to search |
-| `at_boundary` | `boundary` | the criterion no longer changes along a hyperparameter or a coefficient |
+| `estimate_at_infinity` | `converged` | the likelihood goes on growing as a coefficient goes to infinity: its row in `coefficient_table()` says so |
+| `at_boundary` | `boundary` | the criterion no longer changes along a hyperparameter |
 | `component_at_boundary` | `boundary` | a component is empty, or a move between two states never happens |
 | `place_at_limit` | `boundary` | the place of a common break-point is the last that the search may reach |
 | `value_not_finite` | `unknown` | the function minimized has no finite value at the estimate |

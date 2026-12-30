@@ -57,6 +57,11 @@ struct table_writer {
       error[j] = error_of_u(a);
       if (boundary.contains(static_cast<int>(a))) state[j] = "boundary";
     }
+    for (const infinite_estimate& e : o.infinite) {
+      const auto j = static_cast<std::size_t>(e.coordinate);
+      error[j] = nan;
+      state[j] = e.direction > 0 ? "to_plus_infinity" : "to_minus_infinity";
+    }
     if (s.common_places)
       for (const common_place_search::place& p : s.common_places->places) {
         if (p.coordinate < 0) continue;
@@ -218,7 +223,8 @@ struct table_writer {
     }
     if (low.law.components) {
       const int K = low.law.components->count;
-      const std::set<int> undetermined(o.undetermined.begin(), o.undetermined.end());
+      std::set<int> undetermined(o.undetermined.begin(), o.undetermined.end());
+      for (const infinite_estimate& e : o.infinite) undetermined.insert(e.coordinate);
       const auto cov_of = [&](int i, int j) -> double {
         if (!trusted) return nan;
         const auto ui = static_cast<std::size_t>(i), uj = static_cast<std::size_t>(j);

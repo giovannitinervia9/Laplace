@@ -217,6 +217,7 @@ named_covariance fitted_model::criterion_covariance() const {
   }
   for (std::size_t k = 0; k < f.on_criterion.size(); ++k) {
     const std::size_t a = first + k;
+    if (detail_fit::goes_to_infinity(f, static_cast<std::size_t>(f.on_criterion[k]))) exists[a] = 0;
     const auto shown = detail_fit::shown_weights(f, static_cast<std::size_t>(f.on_criterion[k]));
     if (shown.size() == 1) {
       in_u[a][a] = shown.front().second;
