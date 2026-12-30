@@ -25986,3 +25986,13 @@ The errors of the mean hold also near the break-point, where the curve bends and
 **Checks, gcc, 1 and 3 threads.** The derivatives against central differences with step 1e-5, for the Gaussian over eleven structures, the Gaussian by its precision, the Student t in both forms with \f$\nu = 6\f$, and the power exponential: largest absolute difference 9.8e-11, bound 1e-8. The standard errors of three standard deviations and three correlations against the delta method with differences: 3.9e-12, bound 1e-7. With two coefficients the estimates, the errors and the ends are those of the table of the hyperparameters and of its Wald intervals, at levels 0.95 and 0.8: largest difference 1.8e-16.
 
 **Limits.** With \f$\nu\f$ of 2 or less the standard deviations are infinite and have no error. CUDA was not run.
+
+## Correlations when a number of their matrix is at the end of its domain (2026-12-30)
+
+**What.** Each row of `correlation_table()` has its own state. Before, one number at its end left every correlation of the matrix without a standard error.
+
+**Method.** The inverse of the second derivative of the criterion is taken without the numbers at an end, whose rows and columns are zero. The delta method with that inverse is therefore the one in which those numbers are known, and a value that reads such a number and another estimated one has this error with the state `given_boundary`. A value reads a number when the absolute derivative is above 1e-10 at a fixed point inside the domain: at the end itself the derivative can round to zero. A correlation goes to -1 or 1 when 1 - |r| is below 1e-10 after every number at its end has moved 30 further on its free scale, on the side where the correlations move less; it then has the state `boundary` and no error.
+
+**Checks, gcc, 1 and 3 threads.** The standard errors against the delta method with central differences, step 1e-5, with the number at its end fixed. Three effects of which one is a combination of the other two (40 groups of 12, the third partial correlation at its end): largest difference 2.0e-12. A factor structure with one standard deviation of its own at zero: 2.8e-12. Bound 1e-7 for both. Two effects that are proportional: the correlation has no error, and the standard deviations have theirs.
+
+**Limits.** The error does not count that the number at its end was estimated. CUDA was not run.

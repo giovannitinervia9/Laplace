@@ -261,12 +261,14 @@ class fitted_model {
   ///
   /// Columns: `equation`, `term` and `part`, as in hyper_table(), of the coefficients that have the correlation, all three empty for
   /// the response; `first` and `second`, the names of the two, the columns of the response or the coordinates of the law of the
-  /// coefficients; `estimate`; `standard_error`, by the delta method; `state` (`estimated`, `held` or `boundary`).
+  /// coefficients; `estimate`; `standard_error`, by the delta method; `state` (`estimated`, `held`, `given_boundary` or `boundary`).
   ///
-  /// The pairs follow the rows of the lower triangle of the matrix. The state is that of the matrix: `held` when all the
-  /// numbers that its correlations read are held, `boundary` when one of them is at the end of its domain, and then no
-  /// correlation of the matrix has a standard error. A matrix without correlations has no rows, nor has a law across the levels of a
-  /// grouping, or the correlation of a response when one of its numbers has an equation that is not a constant:
+  /// The pairs follow the rows of the lower triangle of the matrix. The states are `estimated`; `held`, when every number
+  /// that the correlation reads is held; `given_boundary`, when a number that it reads is at the end of its domain and
+  /// others are estimated: the standard error takes that number as known, as those of the coefficients do; and `boundary`,
+  /// when the correlation itself goes to -1 or 1 there, or reads only numbers at their end: no standard error.
+  /// A matrix without correlations has no rows, nor has a law across the levels of a grouping, or the correlation
+  /// of a response when one of its numbers has an equation that is not a constant:
   /// predicted_correlations() gives that one for each row. For a Student t law they are the correlations of its scale matrix,
   /// and for a copula those of the scores.
   result_table correlation_table() const;
@@ -275,7 +277,10 @@ class fitted_model {
   /// Columns: `quantity` (`correlation` or `standard_deviation`), `equation`, `term`, `part`, `first`, `second` (empty for
   /// a standard deviation), `estimate`, `standard_error`, `lower`, `upper`, `state`, `covariance` (the kind, `conditional`
   /// or `with_criterion_uncertainty`), `note`. The rows of a law are its standard deviations, when asked, and then its
-  /// correlations.
+  /// correlations. The states are `estimated`; `held`, when every number that the value reads is held; `given_boundary`,
+  /// when a number that it reads is at the end of its domain and others are estimated, with `note` saying that the standard
+  /// error takes that number as known; `boundary`, when a correlation itself goes to -1 or 1 there, or the value reads only
+  /// numbers at their end, with no standard error; and `varies` below.
   ///
   /// With \f$r\f$, \f$s\f$ and \f$z\f$ the correlation, its standard error and the Gaussian quantile, the interval is
   /// \f$\tanh\{\operatorname{atanh} r \mp z s / (1 - r^2)\}\f$; for a standard deviation \f$d\f$ it is

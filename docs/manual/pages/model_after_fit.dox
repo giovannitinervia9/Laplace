@@ -101,7 +101,7 @@ The columns `lower_state` and `upper_state` say what each end is:
 
 `correlation_table()` gives the correlations estimated as constants, one row per pair of names. Its columns are `equation`, `term`, `part`, `first`, `second`, `estimate`, `standard_error` and `state`. For coefficients, the first three say which law, as in `hyper_table()`, and for the response they are empty. The standard error uses the delta method. With \f$\rho\f$ a correlation, \f$g\f$ its gradient in the free numbers of the matrix and \f$W\f$ their covariance matrix, it is \f$\sqrt{g^\top W g}\f$.
 
-The state is that of the whole matrix. It is `held` when all numbers that the correlations read are held, `boundary` with no standard error when one is at the end of its domain, and `estimated` otherwise.
+Each row has its own state. It is `held` when every number that the value reads is held, and `estimated` when none of them is at the end of its domain and at least one is estimated. When one of them is at the end of its domain, the state is `boundary`, with no standard error, if a correlation itself goes to -1 or 1 there or if the value reads no other estimated number; otherwise it is `given_boundary`, and the standard error takes the boundary number as known, as `note` says.
 
 The table leaves out a law across the levels of a grouping, and the correlation of a response when one of its numbers has an equation that is not a constant, which `predicted_correlations()` gives by row. For a Student t law the correlations are those of the scale matrix, and for a copula those of the scores.
 

@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -34,50 +35,93 @@ std::size_t parameter_index(const lowered_model& model, const std::string& name)
   throw std::logic_error("correlations: parameter " + name + " is not in the lowered model");
 }
 
-// The state of a matrix looks only at the hyperparameters that its correlations read: not scales, not the shape `beta`.
-std::string matrix_state(const block_law_table& table, const texts& states) {
-  const std::string& structure = table.laws.front().structure.name;
-  const std::size_t first = structure == "scaled" ? table.coordinates.size() : structure == "common_scale" ? 1 : 0;
-  bool all_held = true, any_boundary = false;
-  for (std::size_t k = first; k < table.hyperparameters.size(); ++k) {
-    if (table.hyperparameters[k].name == "beta" || table.hyperparameters[k].name == "nu") continue;  // not of the matrix
-    if (states[k] == "boundary") any_boundary = true;
-    if (states[k] != "held") all_held = false;
+// The numbers of the matrix that each value reads, and the state of the value.
+// A value reads a number when its derivative in it is above rounding at a point inside the domain; at the end itself it can
+// round to zero.
+constexpr double reads_above = 1e-10;
+struct value_reads {
+  std::vector<numbers> correlation, sd;  // [k][i * d + j] and [k][i]: the derivatives at the probe
+};
+
+value_reads reads_of(const block_law_table& table, bool need_sd, bool need_corr = true) {
+  const std::size_t nh = table.hyperparameters.size();
+  numbers free(nh);
+  for (std::size_t k = 0; k < nh; ++k) {
+    const block_hyperparameter& h = table.hyperparameters[k];
+    free[k] = h.name == "nu" ? hyperparameter_free_value(h, 6.0) : 0.3 + 0.07 * static_cast<double>(k);
   }
-  if (all_held) return "held";
-  if (any_boundary) return "boundary";
-  return "estimated";
+  value_reads out;
+  if (need_corr) {
+    out.correlation.resize(nh);
+    for (std::size_t k = 0; k < nh; ++k) out.correlation[k] = correlation_d1_of_block(table, free, static_cast<int>(k));
+  }
+  if (need_sd) {
+    out.sd.resize(nh);
+    for (std::size_t k = 0; k < nh; ++k) out.sd[k] = standard_deviation_d1_of_block(table, free, static_cast<int>(k));
+  }
+  return out;
 }
 
-// The state of the standard deviation of coordinate i looks at the hyperparameters that it reads, and a shape `nu` or `beta`.
-std::string sd_state(const block_law_table& table, const texts& states, std::size_t i) {
-  const block_law_entry& law = table.laws.front();
-  const std::string& structure = law.structure.name;
-  // scales of a precision: a standard deviation is a root of the diagonal of its inverse, which reads the correlations too
-  const bool whole = law.law.ends_with('2') && (structure == "scaled" || structure == "common_scale") &&
-                     !detail_block::scales_an_inverse(law.structure);
-  const std::size_t nh = table.hyperparameters.size();
-  const bool has_shape =
-      nh > 0 && (table.hyperparameters.back().name == "nu" || table.hyperparameters.back().name == "beta");
-  const std::size_t n_struct = has_shape ? nh - 1 : nh;
-  bool all_held = true, any_boundary = false;
-  const auto consider = [&](std::size_t k) {
+std::string state_of(const texts& states, const std::function<bool(std::size_t)>& reads, bool at_end) {
+  bool all_held = true, any_boundary = false, any_estimated = false;
+  for (std::size_t k = 0; k < states.size(); ++k) {
+    if (!reads(k) || states[k] == "held") continue;
+    all_held = false;
     if (states[k] == "boundary") any_boundary = true;
-    if (states[k] != "held") all_held = false;
-  };
-  if (whole) {
-    for (std::size_t k = 0; k < n_struct; ++k) consider(k);
-  } else if (structure == "scaled" || structure == "diagonal") {
-    consider(i);
-  } else if (structure == "common_scale" || structure == "scaled_identity") {
-    consider(0);
-  } else {
-    for (std::size_t k = 0; k < n_struct; ++k) consider(k);
+    else any_estimated = true;
   }
-  if (has_shape) consider(nh - 1);
   if (all_held) return "held";
-  if (any_boundary) return "boundary";
-  return "estimated";
+  if (!any_boundary) return "estimated";
+  if (any_estimated && !at_end) return "given_boundary";
+  return "boundary";
+}
+
+// The correlations when each number at its end goes on to it: 30 further on the free scale, on the side where they move less.
+numbers correlations_at_ends(const block_law_table& table, numbers free, const texts& states) {
+  numbers current = covariance_of_block(table, free).correlation;
+  const auto distance = [&](const numbers& other) {
+    double sum = 0.0;
+    for (std::size_t q = 0; q < current.size(); ++q) sum += std::fabs(other[q] - current[q]);
+    return sum;
+  };
+  for (std::size_t k = 0; k < free.size(); ++k) {
+    if (states[k] != "boundary") continue;
+    const double base = free[k];
+    free[k] = base - 30.0;
+    const numbers minus_corr = covariance_of_block(table, free).correlation;
+    const double minus_sum = distance(minus_corr);
+    free[k] = base + 30.0;
+    const numbers plus_corr = covariance_of_block(table, free).correlation;
+    const double plus_sum = distance(plus_corr);
+    if (std::isnan(minus_sum) && std::isnan(plus_sum)) {
+      free[k] = base;
+    } else if (std::isnan(plus_sum) || (!std::isnan(minus_sum) && minus_sum <= plus_sum)) {
+      free[k] = base - 30.0;
+      current = minus_corr;
+    } else {
+      free[k] = base + 30.0;
+      current = plus_corr;
+    }
+  }
+  return current;
+}
+
+bool has_error(const std::string& state) { return state == "estimated" || state == "given_boundary"; }
+
+// The state of each correlation, over the rows of the lower triangle.
+texts pair_states(const block_law_table& table, const numbers& free, const texts& states) {
+  const value_reads reads = reads_of(table, false);
+  const bool any_boundary = std::ranges::find(states, "boundary") != states.end();
+  const numbers end = any_boundary ? correlations_at_ends(table, free, states) : numbers{};
+  const std::size_t d = table.coordinates.size();
+  texts out;
+  for (std::size_t i = 1; i < d; ++i)
+    for (std::size_t j = 0; j < i; ++j) {
+      const std::size_t e = i * d + j;
+      out.push_back(state_of(states, [&](std::size_t k) { return std::fabs(reads.correlation[k][e]) > reads_above; },
+                             any_boundary && 1.0 - std::fabs(end[e]) < 1e-10));
+    }
+  return out;
 }
 
 struct spread_row {
@@ -94,14 +138,14 @@ std::vector<spread_row> spread_rows(const fitted_model_data& f, covariance_kind 
 
   const auto append_correlations = [&](const std::string& eq, const std::string& tm, const std::string& pt,
                                        const block_law_table& table, const numbers& corr, const numbers& se,
-                                       const std::string& mat_state) {
+                                       const texts& row_states) {
     const auto pairs = detail_fit::correlation_pairs(table);
     const std::size_t d = table.coordinates.size();
     std::size_t pair = 0;
     for (std::size_t i = 1; i < d; ++i)
       for (std::size_t j = 0; j < i; ++j, ++pair)
-        out.push_back({"correlation", eq, tm, pt, pairs[pair].first, pairs[pair].second, corr[i * d + j], se[pair], mat_state,
-                       ""});
+        out.push_back({"correlation", eq, tm, pt, pairs[pair].first, pairs[pair].second, corr[i * d + j], se[pair],
+                       row_states[pair], ""});
   };
 
   if (const auto matrix = detail_fit::response_matrix(*content.distrib, content.response->columns)) {
@@ -148,24 +192,28 @@ std::vector<spread_row> spread_rows(const fitted_model_data& f, covariance_kind 
       states[k] = f.coefficients.text("state")[static_cast<std::size_t>(j)];
     }
     if (constant) {
-      const std::string mat_state = matrix_state(m, states);
       const numbers corr = covariance_of_block(m, free).correlation;
       const std::size_t d = m.coordinates.size();
       const std::size_t n_pairs = d * (d - 1) / 2;
+      const texts row_states = pair_states(m, free, states);
       numbers se(n_pairs, nan);
-      if (mat_state == "estimated") {
+      if (std::ranges::any_of(row_states, has_error)) {
         std::vector<std::map<int, double>> rows(n_pairs);
         for (std::size_t k = 0; k < nh; ++k) {
-          if (coord[k] < 0) continue;
+          if (coord[k] < 0 || states[k] == "held" || states[k] == "boundary") continue;
           const numbers dr = correlation_d1_of_block(m, free, static_cast<int>(k));
           std::size_t pair = 0;
           for (std::size_t i = 1; i < d; ++i)
-            for (std::size_t j = 0; j < i; ++j, ++pair)
+            for (std::size_t j = 0; j < i; ++j, ++pair) {
+              if (!has_error(row_states[pair])) continue;
               if (const double v = dr[i * d + j]; v != 0.0) rows[pair][coord[k]] += v;
+            }
         }
         se = detail_fit::standard_errors(f, rows, kind);
+        for (std::size_t pair = 0; pair < n_pairs; ++pair)
+          if (!has_error(row_states[pair])) se[pair] = nan;
       }
-      append_correlations("", "", "", m, corr, se, mat_state);
+      append_correlations("", "", "", m, corr, se, row_states);
     } else if (varying) {
       for (const auto& [first_name, second_name] : detail_fit::correlation_pairs(m))
         out.push_back({"correlation", "", "", "", first_name, second_name, nan, nan, "varies",
@@ -176,8 +224,11 @@ std::vector<spread_row> spread_rows(const fitted_model_data& f, covariance_kind 
   const std::size_t n = f.u.size();
   const auto error_of = [&](const numbers& g) {
     double var = 0.0;
-    for (std::size_t col = 0; col < n; ++col)
-      for (std::size_t row = 0; row < n; ++row) var += g[row] * g[col] * f.criterion_covariance[col * n + row];
+    for (std::size_t col = 0; col < n; ++col) {
+      if (g[col] == 0.0) continue;
+      for (std::size_t row = 0; row < n; ++row)
+        if (g[row] != 0.0) var += g[row] * g[col] * f.criterion_covariance[col * n + row];
+    }
     return var >= 0.0 ? std::sqrt(var) : (std::isnan(var) ? nan : 0.0);
   };
   const bool can_error = !f.criterion_covariance.empty() && f.certificate.state != certificate_state::not_converged;
@@ -210,26 +261,28 @@ std::vector<spread_row> spread_rows(const fitted_model_data& f, covariance_kind 
     const std::size_t d = b.table.coordinates.size();
 
     if (want_sd) {
+      const value_reads reads = reads_of(b.table, true, false);
       texts sd_states(d);
       bool any_sd_error = false;
       for (std::size_t i = 0; i < d; ++i) {
-        sd_states[i] = sd_state(b.table, states, i);
-        if (sd_states[i] == "estimated" && std::isfinite(cov.sd[i])) any_sd_error = true;
+        sd_states[i] = state_of(states, [&](std::size_t k) { return std::fabs(reads.sd[k][i]) > reads_above; }, false);
+        any_sd_error = any_sd_error || (has_error(sd_states[i]) && std::isfinite(cov.sd[i]));
       }
       std::vector<numbers> sd_deriv(nh);
       if (can_error && any_sd_error)
         for (std::size_t k = 0; k < nh; ++k)
-          if (b.sources[k].coordinate >= 0)
+          if (b.sources[k].coordinate >= 0 && states[k] != "held" && states[k] != "boundary")
             sd_deriv[k] = standard_deviation_d1_of_block(b.table, free, static_cast<int>(k));
       for (std::size_t i = 0; i < d; ++i) {
         double se = nan;
         std::string note;
         if (!std::isfinite(cov.sd[i])) {
           note = "a Student t with `nu` of 2 or less has no finite standard deviation";
-        } else if (sd_states[i] == "estimated" && can_error) {
+        } else if (has_error(sd_states[i]) && can_error) {
           numbers g(n, 0.0);
           for (std::size_t k = 0; k < nh; ++k)
-            if (const int a = b.sources[k].coordinate; a >= 0) g[static_cast<std::size_t>(a)] += sd_deriv[k][i];
+            if (const int a = b.sources[k].coordinate; a >= 0 && states[k] != "held" && states[k] != "boundary")
+              g[static_cast<std::size_t>(a)] += sd_deriv[k][i];
           se = error_of(g);
         }
         out.push_back({"standard_deviation", b.equation, b.term, b.part, b.table.coordinates[i], "", cov.sd[i], se,
@@ -238,23 +291,26 @@ std::vector<spread_row> spread_rows(const fitted_model_data& f, covariance_kind 
     }
 
     if (want_corr) {
-      const std::string mat_state = matrix_state(b.table, states);
       const std::size_t n_pairs = d * (d - 1) / 2;
+      const texts corr_states = pair_states(b.table, free, states);
       numbers se(n_pairs, nan);
-      if (mat_state == "estimated" && can_error) {
+      if (can_error && std::ranges::any_of(corr_states, has_error)) {
         std::vector<numbers> deriv(nh);
         for (std::size_t k = 0; k < nh; ++k)
-          if (b.sources[k].coordinate >= 0) deriv[k] = correlation_d1_of_block(b.table, free, static_cast<int>(k));
+          if (b.sources[k].coordinate >= 0 && states[k] != "held" && states[k] != "boundary")
+            deriv[k] = correlation_d1_of_block(b.table, free, static_cast<int>(k));
         std::size_t pair = 0;
         for (std::size_t i = 1; i < d; ++i)
           for (std::size_t j = 0; j < i; ++j, ++pair) {
+            if (!has_error(corr_states[pair])) continue;
             numbers g(n, 0.0);
             for (std::size_t k = 0; k < nh; ++k)
-              if (const int a = b.sources[k].coordinate; a >= 0) g[static_cast<std::size_t>(a)] += deriv[k][i * d + j];
+              if (const int a = b.sources[k].coordinate; a >= 0 && states[k] != "held" && states[k] != "boundary")
+                g[static_cast<std::size_t>(a)] += deriv[k][i * d + j];
             se[pair] = error_of(g);
           }
       }
-      append_correlations(b.equation, b.term, b.part, b.table, cov.correlation, se, mat_state);
+      append_correlations(b.equation, b.term, b.part, b.table, cov.correlation, se, corr_states);
     }
   }
 
@@ -406,8 +462,13 @@ result_table fitted_model::correlation_table(const correlation_request& request)
       }
     }
     std::string row_note = r.note;
-    if (f.certificate.state == certificate_state::not_converged && r.state == "estimated" && row_note.empty())
-      row_note = "the fit did not converge";
+    if (row_note.empty()) {
+      if (f.certificate.state == certificate_state::not_converged &&
+          has_error(r.state))
+        row_note = "the fit did not converge";
+      else if (r.state == "given_boundary")
+        row_note = "a number of the matrix is at the end of its domain, and the standard error takes it as known";
+    }
 
     quantity.push_back(r.quantity);
     equation.push_back(r.equation);

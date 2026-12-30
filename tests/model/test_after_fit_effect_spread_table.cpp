@@ -14,6 +14,48 @@ constexpr double fd_step = 1e-5;
 constexpr double fd_se_bound = 1e-7;
 constexpr double held_bound = 1e-14;
 
+// Central-difference standard errors for the standard deviations and correlations of the first block, skipping held and
+// boundary hyperparameters.
+numbers fd_spread_errors(const lm::fitted_model& f) {
+  const lm::penalized_block& b = f.data().penalties.blocks.at(0);
+  const numbers& free = f.hyper_table().numbers("free_estimate");
+  REQUIRE(free.size() == b.table.hyperparameters.size());
+  const std::size_t d = b.table.coordinates.size();
+  const std::size_t n_pairs = d * (d - 1) / 2;
+  const lm::named_covariance w = f.criterion_covariance();
+  const std::size_t n = w.names.row_count();
+  std::vector<numbers> g(d + n_pairs, numbers(n, 0.0));
+  for (std::size_t k = 0; k < free.size(); ++k) {
+    const int a = b.sources[k].coordinate;
+    if (a < 0) continue;
+    const auto ua = static_cast<std::size_t>(a);
+    if (std::isnan(w.values[ua * n + ua])) continue;
+    numbers plus = free, minus = free;
+    plus[k] += fd_step;
+    minus[k] -= fd_step;
+    const lm::block_covariance cp = lm::covariance_of_block(b.table, plus);
+    const lm::block_covariance cm = lm::covariance_of_block(b.table, minus);
+    for (std::size_t i = 0; i < d; ++i) g[i][ua] += (cp.sd[i] - cm.sd[i]) / (2.0 * fd_step);
+    std::size_t pair = 0;
+    for (std::size_t i = 1; i < d; ++i)
+      for (std::size_t j = 0; j < i; ++j, ++pair)
+        g[d + pair][ua] += (cp.correlation[i * d + j] - cm.correlation[i * d + j]) / (2.0 * fd_step);
+  }
+  numbers se(d + n_pairs, 0.0);
+  for (std::size_t r = 0; r < d + n_pairs; ++r) {
+    double var = 0.0;
+    for (std::size_t a = 0; a < n; ++a) {
+      if (std::isnan(w.values[a * n + a])) continue;
+      for (std::size_t q = 0; q < n; ++q) {
+        if (std::isnan(w.values[q * n + q])) continue;
+        var += g[r][a] * g[r][q] * w.values[a * n + q];
+      }
+    }
+    se[r] = std::sqrt(var);
+  }
+  return se;
+}
+
 }  // namespace
 
 TEST_CASE("correlation_table(request): two columns match hyper_table and confidence_intervals") {
@@ -77,29 +119,11 @@ TEST_CASE("correlation_table(request): three columns against central differences
   for (std::size_t p = 0; p < 3; ++p)
     check_close("correlation estimate", t.numbers("estimate")[3 + p], cov.correlation[corr_idx[p]], exact_bound);
 
-  const lm::named_covariance w = f.criterion_covariance();
-  const std::size_t n = w.names.row_count();
-  std::vector<numbers> g(6, numbers(n, 0.0));
-  for (std::size_t k = 0; k < free.size(); ++k) {
-    const int a = b.sources[k].coordinate;
-    if (a < 0) continue;
-    numbers plus = free, minus = free;
-    plus[k] += fd_step;
-    minus[k] -= fd_step;
-    const lm::block_covariance cp = lm::covariance_of_block(b.table, plus);
-    const lm::block_covariance cm = lm::covariance_of_block(b.table, minus);
-    for (std::size_t i = 0; i < 3; ++i)
-      g[i][static_cast<std::size_t>(a)] += (cp.sd[i] - cm.sd[i]) / (2.0 * fd_step);
-    for (std::size_t p = 0; p < 3; ++p)
-      g[3 + p][static_cast<std::size_t>(a)] += (cp.correlation[corr_idx[p]] - cm.correlation[corr_idx[p]]) / (2.0 * fd_step);
-  }
+  const numbers fd = fd_spread_errors(f);
   const double z = laplace::math::Phi_inv(0.5 * (1.0 + 0.95));
   for (std::size_t r = 0; r < 6; ++r) {
-    double var = 0.0;
-    for (std::size_t a = 0; a < n; ++a)
-      for (std::size_t q = 0; q < n; ++q) var += g[r][a] * g[r][q] * w.values[a * n + q];
     const double se = t.numbers("standard_error")[r];
-    check_close("delta method se", se, std::sqrt(var), fd_se_bound);
+    check_close("delta method se", se, fd[r], fd_se_bound);
     const double est = t.numbers("estimate")[r];
     double lo = 0.0, hi = 0.0;
     if (r < 3) {
@@ -139,18 +163,168 @@ TEST_CASE("correlation_table(request): unstructured and factor structures on thr
       check_close("sd estimate", t.numbers("estimate")[i], cov.sd[i], exact_bound);
     for (std::size_t p = 0; p < 3; ++p)
       check_close("correlation estimate", t.numbers("estimate")[3 + p], cov.correlation[corr_idx[p]], exact_bound);
+    if (at_end) {
+      const lm::result_table& h = f.hyper_table();
+      std::string coord;
+      int boundary_count = 0;
+      for (std::size_t k = 0; k < h.row_count(); ++k)
+        if (h.text("state")[k] == "boundary") {
+          ++boundary_count;
+          const std::string& name = h.text("name")[k];
+          REQUIRE(name.starts_with("unique_sd["));
+          REQUIRE(name.ends_with("]"));
+          coord = name.substr(10, name.size() - 11);
+        }
+      REQUIRE(boundary_count == 1);
+      const numbers fd = fd_spread_errors(f);
+      for (std::size_t r = 0; r < 6; ++r) {
+        const bool touches = t.text("first")[r] == coord || t.text("second")[r] == coord;
+        CHECK(t.text("state")[r] == (touches ? "given_boundary" : "estimated"));
+        CHECK(t.text("note")[r] ==
+              (touches ? "a number of the matrix is at the end of its domain, and the standard error takes it as known" : ""));
+        const double se = t.numbers("standard_error")[r];
+        CHECK((std::isfinite(se) && se > 0.0));
+        check_close("factor boundary se", se, fd[r], fd_se_bound);
+        CHECK(t.numbers("lower")[r] < t.numbers("estimate")[r]);
+        CHECK(t.numbers("estimate")[r] < t.numbers("upper")[r]);
+      }
+      continue;
+    }
     for (std::size_t r = 0; r < 6; ++r) {
       const double se = t.numbers("standard_error")[r];
-      CHECK(t.text("state")[r] == (at_end ? "boundary" : "estimated"));
-      if (at_end) {
-        CHECK((std::isnan(se) && std::isnan(t.numbers("lower")[r]) && std::isnan(t.numbers("upper")[r])));
-        continue;
-      }
+      CHECK(t.text("state")[r] == "estimated");
       CHECK((std::isfinite(se) && se > 0.0));
       CHECK(t.numbers("lower")[r] < t.numbers("estimate")[r]);
       CHECK(t.numbers("estimate")[r] < t.numbers("upper")[r]);
     }
   }
+}
+
+TEST_CASE("correlation_table(request): a correlation at its end leaves the others their errors") {
+  numbers y, x1, x2;
+  std::vector<int> g;
+  labels names;
+  et::rng r(88);
+  for (int k = 0; k < 40; ++k) {
+    names.push_back("g" + std::to_string(k));
+    const double z0 = r.norm(), z1 = r.norm();
+    const double b0 = 0.9 * z0;
+    const double b1 = 0.7 * (0.4 * z0 + std::sqrt(0.84) * z1);
+    const double b2 = 0.5 * b0 + 0.6 * b1;
+    for (int m = 0; m < 12; ++m) {
+      const double a = r.norm(), b = r.norm();
+      g.push_back(k);
+      x1.push_back(a);
+      x2.push_back(b);
+      y.push_back(0.5 + 0.3 * a - 0.2 * b + b0 + b1 * a + b2 * b + 0.4 * r.norm());
+    }
+  }
+  lm::data_table table;
+  table.add_column("y", y);
+  table.add_column("x1", x1);
+  table.add_column("x2", x2);
+  table.add_factor("g", g, names);
+
+  lm::model_description m;
+  m.response("y", lm::named_distrib("gaussian1"));
+  m.parameter("mu") = lm::intercept_term() + lm::linear_term({"x1", "x2"}) + lm::random_term("g", {"1", "x1", "x2"});
+  const lm::fitted_model f = lm::fit(m, table);
+  REQUIRE(f.certificate().state == lm::certificate_state::boundary);
+
+  const lm::result_table& h = f.hyper_table();
+  int boundary_count = 0;
+  std::string boundary_name;
+  for (std::size_t k = 0; k < h.row_count(); ++k)
+    if (h.text("state")[k] == "boundary") {
+      ++boundary_count;
+      boundary_name = h.text("name")[k];
+    }
+  REQUIRE(boundary_count == 1);
+  REQUIRE(boundary_name.starts_with("correlation"));
+
+  const lm::result_table t = f.correlation_table({.standard_deviations = true});
+  if (std::getenv("LAPLACE_PRINT_ERRORS") != nullptr) {
+    for (std::size_t row = 0; row < t.row_count(); ++row)
+      std::printf("%-18s %-3s %-3s est=% .6f se=% .6f [% .6f, % .6f] %-14s %s\n", t.text("quantity")[row].c_str(),
+                  t.text("first")[row].c_str(), t.text("second")[row].c_str(), t.numbers("estimate")[row],
+                  t.numbers("standard_error")[row], t.numbers("lower")[row], t.numbers("upper")[row],
+                  t.text("state")[row].c_str(), t.text("note")[row].c_str());
+  }
+  REQUIRE(t.row_count() == 6);
+  CHECK(t.text("state")[3] == "estimated");
+  bool any_given = false;
+  for (std::size_t row = 3; row < 6; ++row)
+    if (t.text("state")[row] == "given_boundary") any_given = true;
+  CHECK(any_given);
+
+  const numbers fd = fd_spread_errors(f);
+  for (std::size_t row = 0; row < 6; ++row) {
+    const double se = t.numbers("standard_error")[row];
+    if (t.text("state")[row] == "boundary") {
+      CHECK((std::isnan(se) && std::isnan(t.numbers("lower")[row]) && std::isnan(t.numbers("upper")[row])));
+    } else {
+      CHECK((std::isfinite(se) && se > 0.0));
+      check_close("correlation boundary se", se, fd[row], fd_se_bound);
+      CHECK(t.numbers("lower")[row] < t.numbers("estimate")[row]);
+      CHECK(t.numbers("estimate")[row] < t.numbers("upper")[row]);
+    }
+  }
+  const std::string sd_names[3] = {"sd[1]", "sd[x1]", "sd[x2]"};
+  for (std::size_t i = 0; i < 3; ++i) {
+    CHECK(t.text("state")[i] == "estimated");
+    const std::size_t hr = row_of(h, {{"name", sd_names[i]}});
+    check_close(sd_names[i] + " standard_error", t.numbers("standard_error")[i], h.numbers("standard_error")[hr], exact_bound);
+  }
+
+  const lm::result_table plain = f.correlation_table();
+  REQUIRE(plain.row_count() == 3);
+  for (std::size_t p = 0; p < 3; ++p) CHECK(plain.text("state")[p] == t.text("state")[3 + p]);
+}
+
+TEST_CASE("correlation_table(request): two columns at their end") {
+  numbers y, x;
+  std::vector<int> g;
+  labels names;
+  et::rng r(84);
+  for (int k = 0; k < 30; ++k) {
+    names.push_back("g" + std::to_string(k));
+    const double b0 = 0.9 * r.norm();
+    const double b1 = 0.8 * b0;
+    for (int m = 0; m < 8; ++m) {
+      const double xi = r.norm();
+      g.push_back(k);
+      x.push_back(xi);
+      y.push_back(1.0 + 0.4 * xi + b0 + b1 * xi + 0.4 * r.norm());
+    }
+  }
+  lm::data_table table;
+  table.add_column("y", y);
+  table.add_column("x", x);
+  table.add_factor("g", g, names);
+
+  lm::model_description m;
+  m.response("y", lm::named_distrib("gaussian1"));
+  m.parameter("mu") = lm::intercept_term() + lm::linear_term("x") + lm::random_term("g", {"1", "x"});
+  const lm::fitted_model f = lm::fit(m, table);
+  REQUIRE(f.certificate().state == lm::certificate_state::boundary);
+
+  const lm::result_table t = f.correlation_table({.standard_deviations = true});
+  REQUIRE(t.row_count() == 3);
+  for (std::size_t i = 0; i < 2; ++i) {
+    CHECK(t.text("state")[i] == "estimated");
+    CHECK((std::isfinite(t.numbers("standard_error")[i]) && t.numbers("standard_error")[i] > 0.0));
+    CHECK(t.numbers("lower")[i] < t.numbers("estimate")[i]);
+    CHECK(t.numbers("estimate")[i] < t.numbers("upper")[i]);
+  }
+  CHECK(t.text("state")[2] == "boundary");
+  CHECK(std::isnan(t.numbers("standard_error")[2]));
+  CHECK(std::isnan(t.numbers("lower")[2]));
+  CHECK(std::isnan(t.numbers("upper")[2]));
+
+  const lm::result_table plain = f.correlation_table();
+  REQUIRE(plain.row_count() == 1);
+  CHECK(plain.text("state")[0] == "boundary");
+  CHECK(std::isnan(plain.numbers("standard_error")[0]));
 }
 
 TEST_CASE("correlation_table(request): Student t effects with nu held at 5 and at 2") {

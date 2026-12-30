@@ -97,3 +97,23 @@ TEST_CASE("correlation_table: held correlation, one column, and predicted_correl
   CHECK(error_of([&] { (void)fo.predict(d.table, {.quantities = {lm::predicted_correlations()}}); }).code() ==
         code::not_applicable);
 }
+
+TEST_CASE("correlation_table: three columns with one correlation held leaves only its pair held") {
+  const three_col_data d;
+  lm::model_description m;
+  m.response("y", lm::named_distrib("gaussian1"));
+  m.parameter("mu") =
+      lm::intercept_term() + lm::linear_term({"x1", "x2"}) +
+      lm::random_term("g", {"1", "x1", "x2"}, {.hyper = {{"correlation[2]", lm::hold_value(0.0)}}});
+  const lm::fitted_model f = lm::fit(m, d.table);
+  REQUIRE(f.certificate().state == lm::certificate_state::converged);
+  const lm::result_table c = f.correlation_table();
+  REQUIRE(c.row_count() == 3);
+  CHECK(c.text("first") == labels{"1", "1", "x1"});
+  CHECK(c.text("second") == labels{"x1", "x2", "x2"});
+  CHECK(c.text("state") == labels{"estimated", "held", "estimated"});
+  check_close("held pair (1, x2)", c.numbers("estimate")[1], 0.0, held_bound);
+  CHECK(std::isnan(c.numbers("standard_error")[1]));
+  CHECK((std::isfinite(c.numbers("standard_error")[0]) && c.numbers("standard_error")[0] > 0.0));
+  CHECK((std::isfinite(c.numbers("standard_error")[2]) && c.numbers("standard_error")[2] > 0.0));
+}
