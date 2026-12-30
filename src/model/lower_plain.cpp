@@ -1422,8 +1422,14 @@ class plain_lowering {
       if (r.levels[k].inside) number_inside(k, terms_of(*r.levels[k].inside, part_of(r.levels[k], "step")), read);
     find_first_rows(r.series, r.order);
     if (r.start == recursion_start_kind::free)
-      for (detail_lowering::step_level& l : r.levels)
-        keep(start_rows(l, terms_of(l.start->equation, part_of(l, "start"))), l.start_slot, l.predictor);
+      for (std::size_t k = 0; k < r.levels.size(); ++k) {
+        detail_lowering::step_level& l = r.levels[k];
+        const std::vector<placed_term> terms = terms_of(l.start->equation, part_of(l, "start"));
+        if (const term_rows* one = one_start_of_series(l, terms))
+          keep(*one, l.start_slot, l.predictor);
+        else
+          number_start(k, terms, read);
+      }
   }
 
   void number_inside(std::size_t level, const std::vector<placed_term>& terms,
@@ -1476,9 +1482,9 @@ class plain_lowering {
     }
   }
 
-  // The engine reads one coordinate where a series begins: a constant, an effect of the level of a factor, or a
-  // coordinate of a block.
-  const term_rows& start_rows(const detail_lowering::step_level& l, const std::vector<placed_term>& terms) {
+  // The start of a level that is one coordinate for each series: a constant, an effect of the level of a factor, or a
+  // coordinate of a block. Null for another equation, which number_start() takes.
+  const term_rows* one_start_of_series(const detail_lowering::step_level& l, const std::vector<placed_term>& terms) {
     const auto all_ones = [](const numbers& v) { return std::ranges::all_of(v, [](double x) { return x == 1.0; }); };
     const auto* linear = terms.size() == 1 ? std::get_if<linear_content>(&terms.front().term->content) : nullptr;
     if (linear && linear->columns.size() == 1 && is_factor(linear->columns.front()) &&
@@ -1499,33 +1505,116 @@ class plain_lowering {
         at->second.levels.push_back(
             on_level(factor, factor, new_places(factor, terms.front().equation, identifier(terms.front()), {""}, terms.front().term),
                      numbers(rows_.size(), 1.0)));
-      return at->second;
+      return &at->second;
     }
-    if (terms.size() == 1) {
+    if (terms.size() == 1 && detail_shared::is_term_of_start(*terms.front().term)) {
       const term_rows& rows = rows_of(terms.front());
       const bool global = rows.offset.empty() && rows.levels.empty() && rows.count == 1 && rows.design.size() == 1 &&
                           all_ones(rows.design.front().value);
       const bool grouped = rows.offset.empty() && rows.design.empty() && rows.levels.size() == 1 && all_ones(rows.levels.front().value);
-      if (global || grouped) return rows;
+      if (global || grouped) return &rows;
     }
-    detail_lowering::refuse_recursion(model_error_code::unsupported_combination, l.name, "start",
-                                      "its equation is not one coefficient for each series",
-                                      "Give it a constant for one start, a random effect of a grouping for starts with a law, "
-                                      "or a linear term of a factor with the coding `full` for free ones");
+    return nullptr;
+  }
+
+  // The start of a level with explanatory variables: the constant, if there is one, is the start slot of the level, and every
+  // other coordinate is multiplied by its value in the first row of the series.
+  void number_start(std::size_t level, const std::vector<placed_term>& terms, std::vector<std::pair<int, const term_rows*>>& read) {
+    using detail_lowering::refuse_recursion;
+    detail_lowering::step_level& l = recursion_->levels[level];
+    std::vector<numbers> free;  // the columns of the coefficients without a law, by series
+    for (const placed_term& t : terms) {
+      if (!detail_shared::is_term_of_start(*t.term))
+        refuse_recursion(model_error_code::unsupported_combination, l.name, "start",
+                         quoted(identifier(t)) + detail_shared::not_a_term_of_start);
+      const auto* linear = std::get_if<linear_content>(&t.term->content);
+      if (linear && linear->options.coding == factor_coding::full &&
+          std::ranges::any_of(linear->columns, [&](const auto& x) { return is_factor(x); }))
+        refuse_recursion(model_error_code::unsupported_combination, l.name, "start",
+                         quoted(identifier(t)) + detail_shared::full_coding_in_start, detail_shared::full_coding_remedy);
+      const term_rows& rows = rows_of(t);
+      read.emplace_back(l.predictor, &rows);
+      const bool estimated = t.term->held_values.empty() && t.term->held_coefficients.empty();
+      if (std::holds_alternative<intercept_content>(t.term->content) && l.start_slot < 0) {
+        l.start_slot = 0;  // taken; finish_recursion() writes its place
+        slots_.emplace_back(&rows, &l.start_slot);
+        if (estimated) free.emplace_back(first_rows_.size(), 1.0);
+        continue;
+      }
+      bool changes = false;
+      std::map<int, numbers> column_of_coordinate;
+      for (const engine::design_entries& d : rows.design) {
+        const std::size_t width = static_cast<std::size_t>(d.width);
+        for (const int c : d.coefficient)
+          if (c >= 0) column_of_coordinate.try_emplace(c, first_rows_.size(), 0.0);
+        for (std::size_t i = 0; i < series_.size(); ++i) {
+          const std::size_t k = static_cast<std::size_t>(series_[i]), first = first_rows_[k];
+          for (std::size_t e = 0; e < width; ++e) {
+            const std::size_t here = i * width + e, there = first * width + e;
+            if (i == first && d.coefficient[here] >= 0) column_of_coordinate.at(d.coefficient[here])[k] += d.value[here];
+            changes = changes || d.value[here] != d.value[there] || d.coefficient[here] != d.coefficient[there];
+          }
+        }
+      }
+      for (auto& [c, value] : column_of_coordinate) {
+        if (linear && estimated) free.push_back(value);
+        recursion_->start_columns.push_back({level, std::move(value), c});
+      }
+      for (const level_rows& g : rows.levels) {
+        numbers value;
+        for (const std::size_t first : first_rows_) value.push_back(g.value[first]);
+        const std::vector<int> code = codes(g.column);
+        for (std::size_t i = 0; i < series_.size(); ++i) {
+          const std::size_t first = first_rows_[static_cast<std::size_t>(series_[i])];
+          changes = changes || g.value[i] != g.value[first] || code[i] != code[first];
+        }
+        start_effects_.emplace_back(&g, recursion_->start_columns.size());
+        recursion_->start_columns.push_back({level, std::move(value), -1});
+      }
+      if (changes)
+        decide(l.name, {}, "The start of each series reads " + quoted(identifier(t)) +
+                               " in its first row; the term has other values in the rows that follow.");
+    }
+    if (!fitted_ && !independent(std::move(free)))
+      refuse_recursion(model_error_code::not_identified, l.name, "start",
+                       "it is read in the first rows of the series, which are " + std::to_string(first_rows_.size()) +
+                           ", and there its columns depend on each other, so that the data do not tell its coefficients apart",
+                       "Leave a term out, or give the starts a law, with a random effect");
+  }
+
+  // whether no column is a combination of the others, by orthogonalization, twice for the rounding of the first
+  static bool independent(std::vector<numbers> columns) {
+    const auto dot = [](const numbers& a, const numbers& b) { return std::inner_product(a.begin(), a.end(), b.begin(), 0.0); };
+    for (std::size_t j = 0; j < columns.size(); ++j) {
+      const double before = std::sqrt(dot(columns[j], columns[j]));
+      for (int pass = 0; pass < 2; ++pass)
+        for (std::size_t k = 0; k < j; ++k) {
+          const double b = dot(columns[k], columns[j]);
+          for (std::size_t i = 0; i < columns[j].size(); ++i) columns[j][i] -= b * columns[k][i];
+        }
+      const double after = std::sqrt(dot(columns[j], columns[j]));
+      if (!(after > 1e-10 * before)) return false;
+      for (double& v : columns[j]) v /= after;
+    }
+    return true;
+  }
+
+  // the local slot of an effect of a grouping
+  int slot_of(const level_rows& l) const {
+    int slot = out_.spec.n_global + l.place;
+    for (const lowered_grouping& g : out_.groupings) {
+      if (g.factor == l.factor && g.column == l.column) break;
+      slot += g.width;
+    }
+    return slot;
   }
 
   // the places of the coordinates in a block of the engine, once the groupings are known
   void finish_recursion() {
     for (const auto& [rows, slot] : slots_) {
-      *slot = rows->first;
-      if (rows->levels.empty()) continue;
-      const level_rows& l = rows->levels.front();
-      *slot = out_.spec.n_global + l.place;
-      for (const lowered_grouping& g : out_.groupings) {
-        if (g.factor == l.factor && g.column == l.column) break;
-        *slot += g.width;
-      }
+      *slot = rows->levels.empty() ? rows->first : slot_of(rows->levels.front());
     }
+    for (const auto& [effect, column] : start_effects_) recursion_->start_columns[column].slot = slot_of(*effect);
     numbers given;
     if (recursion_->start == recursion_start_kind::given) {
       for (const std::size_t first : first_rows_)
@@ -1802,6 +1891,7 @@ class plain_lowering {
   std::vector<std::pair<std::size_t, std::string>> grouped_terms_;  // index in out_.terms, factor
   std::optional<detail_lowering::recursion_plan> recursion_;
   std::vector<std::pair<const term_rows*, int*>> slots_;  // of the recursion: a coordinate, and where its place goes
+  std::vector<std::pair<const level_rows*, std::size_t>> start_effects_;  // the start columns that are effects of a grouping
   std::optional<detail_lowering::chain_plan> chain_;
   std::vector<std::pair<std::size_t, int>> chain_reads_;  // a parameter of the chain and its coordinate
   std::vector<int> series_;

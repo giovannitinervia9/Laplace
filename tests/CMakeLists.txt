@@ -739,6 +739,8 @@ set(LAPLACE_TEST_SOURCES
   engine/test_recursion_outer_route_student.cpp
   engine/test_recursion_outer_route_poisson.cpp
   engine/test_recursion_start_level.cpp
+  engine/test_recursion_start_terms.cpp
+  engine/test_recursion_start_terms_vector.cpp
   engine/test_recursion_gaspq.cpp
   engine/test_recursion_joint.cpp
   engine/test_recursion_joint_fit.cpp
@@ -961,7 +963,7 @@ laplace_kokkos_sources(model/test_plan_law.cpp model/test_plan_tables.cpp model/
   model/test_lower_models.cpp model/test_lower_terms.cpp model/test_lower_smooths.cpp model/test_lower_shared_constant.cpp
   model/test_lower_smooth_options.cpp model/test_lower_smooth_ends.cpp model/test_lower_smooth_free_part.cpp
   model/test_lower_groupings.cpp model/test_lower_formulas.cpp model/test_lower_curves.cpp
-  model/test_lower_value_smooths.cpp model/test_lower_recursion_models.cpp model/test_lower_recursion_terms.cpp
+  model/test_lower_value_smooths.cpp model/test_lower_recursion_models.cpp model/test_lower_recursion_terms.cpp model/test_recursion_start_equation.cpp
   model/test_lower_recursion_nodes.cpp
   model/test_lower_response.cpp model/test_lower_response_models.cpp
   model/test_lower_copula.cpp model/test_lower_mixtures.cpp model/test_lower_hidden_states.cpp
@@ -1004,7 +1006,7 @@ add_executable(laplace_tests_model main.cpp
   model/test_lower_groupings.cpp
   model/test_lower_formulas.cpp model/test_lower_curves.cpp
   model/test_lower_value_smooths.cpp model/test_link_value.cpp
-  model/test_lower_recursion_models.cpp model/test_lower_recursion_terms.cpp
+  model/test_lower_recursion_models.cpp model/test_lower_recursion_terms.cpp model/test_recursion_start_equation.cpp
   model/test_lower_recursion_nodes.cpp
   model/test_lower_response.cpp model/test_lower_response_models.cpp
   model/test_lower_copula.cpp model/test_lower_mixtures.cpp model/test_lower_hidden_states.cpp
@@ -1199,7 +1201,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     endif()
   endforeach()
   if("poisson-recursion" IN_LIST LAPLACE_LAW_UNIT_NAMES)
-    list(APPEND laplace_tests_fit_sources model/test_fit_stop.cpp)
+    list(APPEND laplace_tests_fit_sources model/test_fit_stop.cpp model/test_fit_recursion_start.cpp)
   endif()
   if("poisson-recursion" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "poisson-regime2" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_missing_in_series.cpp)

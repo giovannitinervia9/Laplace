@@ -431,10 +431,12 @@ double pq_path_pass(const row_model_view& M, const recursion_view& rv, const D& 
         leaf_value<E, 1> out;
         const int S = rv.n_states, n_theta = rv.n_step_slots;
         double z[SC], zn[SC], x_theta[TC], w[INC];
-        // z_1: 0 (stationary), (start slot coordinate, 0, .., 0) (free), or (start_given[s], 0, .., 0) (given)
+        // z_1: 0 (stationary), (sum over the start slots, 0, .., 0) (free), or (start_given[s], 0, .., 0) (given)
         for (int j = 0; j < S; ++j) z[j] = 0.0;
         if (rv.start == 1 && rv.series_begin(s) < rv.series_begin(s + 1))
-          z[0] = slot_coordinate(M, x, rv.start_slot, rv.block_of(rv.units(rv.series_begin(s))));
+          for_each_start_slot(rv, s, 0, rv.start_slot, [&](int l, double a) {
+            z[0] += a * slot_coordinate(M, x, l, rv.block_of(rv.units(rv.series_begin(s))));
+          });
         else if (rv.start == 2)
           z[0] = rv.start_given(s);
         for (int k = rv.series_begin(s); k < rv.series_begin(s + 1); ++k) {
@@ -582,12 +584,14 @@ double vector_path_pass(const row_model_view& M, const recursion_view& rv, const
         const int S = rv.n_states, n_theta = rv.n_terms;
         const joint_step_layout g = joint_layout(rv);
         double z[SC], zn[SC], u[UC], x_theta[TC], w[INC];
-        // z_1: 0 (stationary), start_slot_of[k] on each level offset o_k (free), or start_given(s*K + k) (given)
+        // z_1: 0 (stationary), the sum over the start slots of level k on its offset o_k (free), or start_given(s*K + k) (given)
         for (int j = 0; j < S; ++j) z[j] = 0.0;
         if (rv.start == 1 && rv.series_begin(s) < rv.series_begin(s + 1)) {
           const int b0 = rv.block_of(rv.units(rv.series_begin(s)));
           for (int lk = 0; lk < rv.n_levels; ++lk)
-            z[rv.level_offset[lk]] = slot_coordinate(M, x, rv.start_slot_of[lk], b0);
+            for_each_start_slot(rv, s, lk, rv.start_slot_of[lk], [&](int l, double a) {
+              z[rv.level_offset[lk]] += a * slot_coordinate(M, x, l, b0);
+            });
         } else if (rv.start == 2) {
           for (int lk = 0; lk < rv.n_levels; ++lk) z[rv.level_offset[lk]] = rv.start_given(s * rv.n_levels + lk);
         }
@@ -685,13 +689,15 @@ void vector_forward_backward_pass(const row_model_view& M, const recursion_view&
         if (forward) {
           const int L = M.n_local();
           const int k0 = rv.series_begin(s), k1 = rv.series_begin(s + 1);
-          if (k0 < k1) {  // Z_1: 0 (stationary, given) or row o_k = e_{start_slot_of[k]} (free)
+          if (k0 < k1) {  // Z_1: 0 (stationary, given) or, in row o_k, the weights of the start slots of level k (free)
             const int i0 = rv.units(k0);
             for (int j = 0; j < S; ++j)
               for (int l = 0; l < L; ++l) rv.store(i0, cols.Z + j * L + l) = 0.0;
             if (rv.start == 1) {
               for (int lk = 0; lk < rv.n_levels; ++lk)
-                rv.store(i0, cols.Z + rv.level_offset[lk] * L + rv.start_slot_of[lk]) = 1.0;
+                for_each_start_slot(rv, s, lk, rv.start_slot_of[lk], [&](int l, double a) {
+                  rv.store(i0, cols.Z + rv.level_offset[lk] * L + l) += a;
+                });
             }
           }
           // Z_{t+1}, written into the next unit's row from Z_t in this unit's row
@@ -937,8 +943,10 @@ LAPLACE_HD void vector_accumulate_series(const row_model_view& M, const recursio
   if (rv.start == 1 && rv.series_begin(s) < rv.series_begin(s + 1)) {
     const int i0 = rv.units(rv.series_begin(s));
     for (int lk = 0; lk < rv.n_levels; ++lk) {
-      const int p = rv.unit_slot(i0, rv.start_slot_of[lk]);
-      if (p >= 0) Z[rv.level_offset[lk] * m + p] = 1.0;  // free start: row o_k is e_{start_slot_of[k]} over S_s
+      for_each_start_slot(rv, s, lk, rv.start_slot_of[lk], [&](int l, double a) {  // free start: row o_k over S_s
+        const int p = rv.unit_slot(i0, l);
+        if (p >= 0) Z[rv.level_offset[lk] * m + p] += a;
+      });
     }
   }
   if constexpr (want_h) {

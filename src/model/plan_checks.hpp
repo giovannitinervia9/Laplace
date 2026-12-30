@@ -116,7 +116,7 @@ class plan_check : public detail_validate::model_check {
   std::int64_t shared_elsewhere(const placed& t);
   void count_in_level(const std::string& factor, const std::string& column, std::int64_t coefficients);
   std::vector<std::size_t> first_rows(const std::string& order, const std::string& series);  // of each series, in the table
-  bool is_one(const std::vector<std::string>& columns);  // whether their product is 1 in the rows kept
+  bool is_start_of_levels(const std::vector<placed>& terms, const linear_content& c);  // one free start for each level of a factor
   void check_level(const recursion_level& level, const std::string& parameter, bool declared, const std::string& order,
                    const std::string& series);
   void check_scores();

@@ -150,6 +150,15 @@ bool breaks_by_subject(const model_content& m);
 // Whether the search takes these places: increasing, with enough different values of the column before, between and after.
 bool places_are_admissible(std::vector<double> column, const std::vector<double>& places);
 
+// Whether the start of a recursion takes the term: it is linear in its coefficients, and none of its hyperparameters is that of a
+// curve. What the refusals of another term, and of a factor whose columns contain the constant, say after its name.
+bool is_term_of_start(const model_term& t);
+inline constexpr const char* not_a_term_of_start =
+    " is not a constant, a linear term or a random effect, the kinds that a start takes";
+inline constexpr const char* full_coding_in_start =
+    " contains the constant, and only the whole equation of a start can be a factor with the coding `full`";
+inline constexpr const char* full_coding_remedy = "Give the start a constant and the factor the coding `treatment` or `sum`";
+
 // Reports what a model with a break-point term cannot have in this version; nothing for a model without one.
 void check_break_points(const model_content& m, const data_table& data, const std::vector<std::int64_t>& rows,
                         const std::function<void(const model_error&)>& report);

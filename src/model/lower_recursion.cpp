@@ -347,6 +347,15 @@ void write_recursion(const recursion_plan& r, std::vector<int> series, std::vect
             : r.start == recursion_start_kind::free     ? engine::row_recursion_start::free
                                                         : engine::row_recursion_start::given;
   e.start_given = std::move(start_given);
+  std::vector<const std::vector<double>*> of_series;  // each once, whichever levels read it
+  for (const start_column& x : r.start_columns) {
+    const auto at = std::ranges::find_if(of_series, [&](const auto* c) { return *c == x.value; });
+    e.start_terms.push_back({static_cast<int>(x.level), static_cast<int>(at - of_series.begin()), x.slot});
+    if (at == of_series.end()) of_series.push_back(&x.value);
+  }
+  e.n_start_covariates = static_cast<int>(of_series.size());
+  for (std::size_t k = 0; !of_series.empty() && k < of_series.front()->size(); ++k)
+    for (const auto* c : of_series) e.start_covariates.push_back((*c)[k]);
   if (r.step != recursion_step_kind::gas_joint) {
     e.level_slot = r.levels.front().constant_slot;
     e.start_slot = r.levels.front().start_slot;

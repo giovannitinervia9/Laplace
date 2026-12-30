@@ -25671,3 +25671,27 @@ The routes by blocks, by the union and with scratch memory give the same errors.
 All six are at lambda = 0.001, y = -1e4. At y = 0 every order is exactly 0. The transform and the log-Jacobian agree with those of the bijector `yeo_johnson` within 6.4e-16, and each order with central differences of the one below within 7.3e-13.
 
 **In a model.** The gradient and the Hessian of the marginal criterion agree with central differences within 1.5e-10 and 3.5e-11, with the exponent among the inner or the outer coordinates. A positive response has the value, the gradient and the information of the Box-Cox model of 1 + y within 3.4e-16. Changing the signs of the response and of the mean, with 2 - lambda in place of lambda, leaves the value of the log-density exactly the same.
+
+
+## Explanatory variables in the free start of a recursion (2026-12-28)
+
+**What.** `row_recursion::start_terms` for `gas`, `gas_pq` and `gas_joint`: the start of level k in series s is the coordinate of its start slot plus the sum of a_sc times the coordinate of slot c, with a_sc the variable c of the series. The slots are read in the block of the first unit, so a slot of a grouping gives a random effect. In the model layer the equation of the start takes a constant, linear terms and random effects.
+
+**How.** The start is linear in the coordinates and reads no value of the model. So only the first state and its first derivatives change, in every pass; the second derivatives of the start are zero, and the step is the same.
+
+**Reference.** The same model with one free start for each series, whose coordinates are a linear map of those of the tested model: value, gradient, both information matrices, the outer passes of order 4 and the scores of each unit, carried through the map. For the fit, the log-likelihood of a Poisson recursion written in the test.
+
+**Accuracy** (gcc, 4 and 1 threads), largest relative difference.
+
+| check | error |
+|---|---|
+| `gas`, nested and crossed | 4.5e-16 |
+| `gas_pq(2, 1)` and `gas_joint` with two levels, nested and crossed | 1.8e-15 |
+| `gas_pq(2, 2)` and `gas_joint` with coefficients read from values, no outer pass | 2.3e-15 |
+| criterion of the fit against the log-likelihood written in the test | 8.6e-16 |
+| start of a level of a factor, free or against a reference | 2.0e-12 |
+| a random effect with standard deviation held at 1e-6, against no effect | 5.7e-14 |
+
+The derivatives of the log-likelihood written in the test are below 5.6e-6 at the estimates.
+
+**Limits.** The hidden Markov chains do not take explanatory variables in the start. Speed was not measured. CUDA was not run.

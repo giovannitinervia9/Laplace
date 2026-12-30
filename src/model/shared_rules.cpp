@@ -279,6 +279,12 @@ void for_each_break_point(const model_content& m, const std::function<void(const
 
 }  // namespace
 
+bool is_term_of_start(const model_term& t) {
+  return std::holds_alternative<intercept_content>(t.content) || std::holds_alternative<linear_content>(t.content) ||
+         std::holds_alternative<random_content>(t.content) || std::holds_alternative<penalized_content>(t.content) ||
+         std::holds_alternative<block_coordinate_content>(t.content);
+}
+
 bool is_common(const model_content& m, const break_point_content& c) {
   return std::ranges::none_of(break_point_parts(c), [&](const break_point_part& part) {
     return part.is_position && std::ranges::any_of(placed_terms(m, *part.equation, {}), [](const placed_term& t) { return is_effect(*t.term); });

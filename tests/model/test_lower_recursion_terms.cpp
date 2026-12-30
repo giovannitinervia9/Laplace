@@ -154,12 +154,10 @@ TEST_CASE("recursion lowering: free starts") {
                 code::not_identified,
                 "recursion of `mu`, start: no series begins in the level `c` of `four`, whose start has no data. Give the starts a "
                 "law, with a random effect of `four`", t);
-  for (const lm::term_sum& equation : {lm::intercept_term() + lm::random_term("g"), lm::term_sum(lm::linear_term("x")),
-                                       lm::term_sum(lm::linear_term("g"))})
-    check_refused(gaussian(with_state({.start = lm::free_start(equation)})), code::unsupported_combination,
-                  "recursion of `mu`, start: its equation is not one coefficient for each series. Give it a constant for one "
-                  "start, a random effect of a grouping for starts with a law, or a linear term of a factor with the coding "
-                  "`full` for free ones");
+  check_refused(gaussian(with_state({.start = lm::free_start(lm::intercept_term() + lm::smooth_term("x", {.dimension = 4}))})),
+                code::unsupported_combination,
+                "recursion of `mu`, start: `smooth(x)` is not a constant, a linear term or a random effect, the kinds that a "
+                "start takes");
 }
 
 TEST_CASE("recursion lowering: the scale that keeps it stationary") {

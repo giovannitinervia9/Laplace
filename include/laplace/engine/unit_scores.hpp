@@ -241,8 +241,10 @@ inline row_model_view::dview carried_scores(const row_model& m, std::vector<std:
         if (rv.start == 1 && rv.series_begin(s) < rv.series_begin(s + 1)) {
           const int i0 = rv.units(rv.series_begin(s));
           for (int lk = 0; lk < rv.n_levels; ++lk) {
-            const int p = rv.unit_slot(i0, rv.start_slot_of[lk]);
-            if (p >= 0) Z[rv.level_offset[lk] * ms + p] = 1.0;
+            detail_recursion::for_each_start_slot(rv, s, lk, rv.start_slot_of[lk], [&](int l, double a) {
+              const int p = rv.unit_slot(i0, l);
+              if (p >= 0) Z[rv.level_offset[lk] * ms + p] += a;
+            });
           }
         }
         for (int idx = rv.series_begin(s); idx < rv.series_begin(s + 1); ++idx) {

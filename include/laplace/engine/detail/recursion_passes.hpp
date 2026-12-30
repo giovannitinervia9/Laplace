@@ -292,10 +292,12 @@ double path_pass(const row_model_view& M, const recursion_view& rv, const D& ins
         double th[P], sw[scaled_score_ws_doubles(E, P)];
         leaf_value<E, 1> val[E + row_node_capacity];
         leaf_value<E, 1> out;
-        // z_1: 0 (stationary), the start slot's coordinate in the first unit's block (free), or data (given)
+        // z_1: 0 (stationary), the start slots' coordinates in the first unit's block (free), or data (given)
         double z = 0.0;
         if (rv.start == 1 && rv.series_begin(s) < rv.series_begin(s + 1))
-          z = slot_coordinate(M, x, rv.start_slot, rv.block_of(rv.units(rv.series_begin(s))));
+          for_each_start_slot(rv, s, 0, rv.start_slot, [&](int l, double a) {
+            z += a * slot_coordinate(M, x, l, rv.block_of(rv.units(rv.series_begin(s))));
+          });
         else if (rv.start == 2)
           z = rv.start_given(s);
         for (int k = rv.series_begin(s); k < rv.series_begin(s + 1); ++k) {
@@ -375,10 +377,11 @@ void forward_backward_pass(const row_model_view& M, const recursion_view& rv, bo
         if (forward) {
           const int L = M.n_local();
           const int k0 = rv.series_begin(s), k1 = rv.series_begin(s + 1);
-          if (k0 < k1) {  // Z_1: 0 (stationary, given) or e_{start_slot} (free)
+          if (k0 < k1) {  // Z_1: 0 (stationary, given) or the weights of the start's slots (free)
             const int i0 = rv.units(k0);
             for (int l = 0; l < L; ++l) rv.store(i0, E + 4 + l) = 0.0;
-            if (rv.start == 1) rv.store(i0, E + 4 + rv.start_slot) = 1.0;
+            if (rv.start == 1)
+              for_each_start_slot(rv, s, 0, rv.start_slot, [&](int l, double a) { rv.store(i0, E + 4 + l) += a; });
           }
           // Z_{t+1}, written into the next unit's row from Z_t in this unit's row
           for (int k = k0; k + 1 < k1; ++k) {
@@ -560,8 +563,11 @@ LAPLACE_HD void accumulate_series(const row_model_view& M, const recursion_view&
   double f = 0.0, g[NQ], Mt[NQP];
   for (int l = 0; l < m; ++l) gl[l] = 0.0, Z[l] = 0.0;  // the stationary and the given start depend on no coordinate
   if (rv.start == 1 && rv.series_begin(s) < rv.series_begin(s + 1)) {
-    const int p = rv.unit_slot(rv.units(rv.series_begin(s)), rv.start_slot);
-    if (p >= 0) Z[p] = 1.0;  // the free start: Z_1 = e_{start_slot} over S_s
+    const int i0 = rv.units(rv.series_begin(s));
+    for_each_start_slot(rv, s, 0, rv.start_slot, [&](int l, double a) {  // the free start: Z_1 over S_s
+      const int p = rv.unit_slot(i0, l);
+      if (p >= 0) Z[p] += a;
+    });
   }
   if constexpr (want_h) {
     for (int l = 0; l < m * (m + 1) / 2; ++l) Hl[l] = 0.0;

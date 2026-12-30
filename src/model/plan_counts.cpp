@@ -319,22 +319,20 @@ void plan_check::check_level(const recursion_level& level, const std::string& pa
     }
 
   if (!level.start || level.start->kind != recursion_start_kind::free) return;
-  // the engine reads one coordinate where a series begins
   const check_place start{of + ", start", parameter};
   const std::vector<placed> terms = placed_terms(level.start->equation, parameter + ".start");
-  const model_term* t = terms.size() == 1 ? terms.front().term : nullptr;
-  bool one = false;
-  if (t && is<intercept_content>(*t)) one = true;
-  if (const auto* c = t ? std::get_if<random_content>(&t->content) : nullptr) one = c->columns.size() == 1 && is_one(c->columns);
-  if (const auto* c = t ? std::get_if<penalized_content>(&t->content) : nullptr) one = is_one(c->columns);
-  if (const auto* c = t ? std::get_if<block_coordinate_content>(&t->content) : nullptr)
-    one = !c->subtracted && is_one(c->multipliers);
-  if (const auto* c = t ? std::get_if<linear_content>(&t->content) : nullptr; c && c->columns.size() == 1) {
-    const std::string& column = c->columns.front();
-    if (data_->kind(column) != column_kind::factor) {
-      one = is_one(c->columns);
-    } else if (c->options.coding == factor_coding::full) {
-      one = true;
+  for (const placed& t : terms) {
+    const std::string name = quoted(term_identifier(*t.term));
+    if (!detail_shared::is_term_of_start(*t.term)) {
+      refuse(code::unsupported_combination, start, name + detail_shared::not_a_term_of_start);
+      continue;
+    }
+    const auto* c = std::get_if<linear_content>(&t.term->content);
+    if (!c || c->options.coding != factor_coding::full ||
+        std::ranges::none_of(c->columns, [&](const std::string& x) { return data_->kind(x) == column_kind::factor; }))
+      continue;
+    if (is_start_of_levels(terms, *c)) {
+      const std::string& column = c->columns.front();
       std::set<double> begins;
       for (const std::size_t row : first_rows(order, series)) begins.insert(numbers(column)[row]);
       const std::vector<std::string>& labels = data_->labels(column);
@@ -343,21 +341,16 @@ void plan_check::check_level(const recursion_level& level, const std::string& pa
           return refuse(code::not_identified, start,
                         "no series begins in the level " + quoted(labels[k]) + " of " + quoted(column) + ", whose start has no data",
                         "Give the starts a law, with a random effect of `" + column + "`");
+    } else {
+      refuse(code::unsupported_combination, start, name + detail_shared::full_coding_in_start, detail_shared::full_coding_remedy);
     }
   }
-  if (!one)
-    refuse(code::unsupported_combination, start, "its equation is not one coefficient for each series",
-           "Give it a constant for one start, a random effect of a grouping for starts with a law, or a linear term of a "
-           "factor with the coding `full` for free ones");
 }
 
-bool plan_check::is_one(const std::vector<std::string>& columns) {
-  return std::ranges::all_of(columns, [&](const std::string& name) {
-    if (name == "1") return true;
-    if (data_->kind(name) == column_kind::factor || data_->width(name) != 1) return false;
-    const std::vector<double>& v = numbers(name);
-    return std::ranges::all_of(kept_, [&](std::int64_t row) { return v[static_cast<std::size_t>(row)] == 1.0; });
-  });
+// one free start for each level of a factor
+bool plan_check::is_start_of_levels(const std::vector<placed>& terms, const linear_content& c) {
+  return terms.size() == 1 && c.columns.size() == 1 && c.options.coding == factor_coding::full &&
+         data_->kind(c.columns.front()) == column_kind::factor;
 }
 
 std::vector<std::size_t> plan_check::first_rows(const std::string& order, const std::string& series) {
@@ -652,10 +645,9 @@ void plan_check::count() {
         count_ordinary("the coefficients of the recursion", number - static_cast<std::int64_t>(said.size()));
       }
       if (start && start->kind == recursion_start_kind::free)
-        for (const placed& t : placed_terms(start->equation, parameter + ".start")) {
+        for (const std::vector<placed> terms = placed_terms(start->equation, parameter + ".start"); const placed& t : terms) {
           const auto* c = std::get_if<linear_content>(&t.term->content);
-          if (c && data_->kind(c->columns.front()) != column_kind::factor) c = nullptr;
-          if (!c) count_coefficients(t);  // the free starts of the levels of a factor are in a grouping
+          if (!c || !is_start_of_levels(terms, *c)) count_coefficients(t);  // the free starts of the levels of a factor are in a grouping
           else if (counted_terms_.emplace(t.equation, t.term).second) count_in_level(c->columns.front(), c->columns.front(), 1);
         }
       if (inside)

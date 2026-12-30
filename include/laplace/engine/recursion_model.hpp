@@ -113,11 +113,27 @@ struct row_recursion_coefficient_term {
 
 /**
  * \ingroup engine_nodes_recursion
+ * \brief One explanatory-variable term of the free start of `gas`, `gas_pq` or `gas_joint`.
+ *
+ * Adds \f$a_{s,c} \cdot x_{\mathrm{slot}}\f$ to the start of level `level` in series \f$s\f$, \f$c =\f$ `covariate`, so that
+ * \f$z_{1,k} = x_{\mathrm{slot}(k)} + \sum_c a_{s,c} x_{\mathrm{slot}(k,c)}\f$ with \f$\mathrm{slot}(k)\f$ the start slot of the
+ * level. The slots are read in the block of the series' first unit, so a slot of a grouping gives the start a random effect.
+ * \see row_recursion, \ref engine_nodes_recursion
+ */
+struct row_recursion_start_term {
+  int level = 0;      ///< the level in [0, K); 0 for `gas` and `gas_pq`
+  int covariate = 0;  ///< the covariate in [0, n_start_covariates)
+  int slot = -1;      ///< the local slot of its coordinate
+};
+
+/**
+ * \ingroup engine_nodes_recursion
  * \brief A recursion on a chain: the series, the order within each series and the step.
  *
  * The state \f$z_t\f$ of a series is added to the linear predictor \f$G =\f$ `state_predictor` at unit \f$t\f$ and
  * moves by \f$z_{t+1} = \Phi(z_t, u_t, \kappa_t, \xi_t)\f$, with \f$u_t = \partial\ell_t/\partial\eta_G\f$ the score
  * of the unit's log-density in predictor \f$G\f$ and \f$(\kappa_t, \xi_t)\f$ the values named by `step_value`.
+ * A free start is linear in the coordinates: the start slot's coordinate plus the terms in `start_terms`.
  * With `level_slot` >= 0 the step adds the level \f$\omega_t\f$, the coordinate of that slot in the unit's block.
  * With `step` = 1 (`gas_pq`), `score_lags` is \f$p\f$ and `state_lags` is \f$q\f$ (each 1 to 4), the state is a vector
  * of \f$S = \max(p, q)\f$ numbers whose first enters \f$G\f$, and the step reads its \f$p + q\f$ coordinates
@@ -163,6 +179,9 @@ struct row_recursion {
   std::vector<row_recursion_term> terms;          ///< gas_joint: the coefficient terms
   std::vector<int> level_slots;                   ///< gas_joint: one per level (or empty); -1 holds that level at 0
   std::vector<int> start_slots;                   ///< gas_joint, free start: one per level, read in the series' first block
+  int n_start_covariates = 0;                     ///< free start of gas, gas_pq, gas_joint: explanatory variables of the start, per series
+  std::vector<double> start_covariates;           ///< n_series x n_start_covariates, row-major
+  std::vector<row_recursion_start_term> start_terms;  ///< the terms of the start; a level with a term may have the start slot -1
   int n_exog = 0;                                 ///< gas_joint: exogenous covariates per unit
   std::vector<double> exog;                       ///< gas_joint: n_units x n_exog, row-major, units in input order
   std::vector<row_recursion_exog_term> exog_terms;///< gas_joint: the covariates' terms
@@ -236,6 +255,10 @@ struct recursion_view {
   Kokkos::View<int* [2], Kokkos::LayoutRight, mem> coefficient_term;
   Kokkos::View<double**, Kokkos::LayoutRight, mem> coefficient_covariate;
   Kokkos::View<double*, mem> start_given;  // given start: z_1 per series (empty otherwise)
+  // free start: the terms of its explanatory variables, each a (level, covariate, slot) row, and the values, series x covariate
+  int n_start_terms = 0;
+  Kokkos::View<int* [3], Kokkos::LayoutRight, mem> start_term;
+  Kokkos::View<double**, Kokkos::LayoutRight, mem> start_covariate;
   int stride = 0;
   bool crossed = false;
   int max_slots = 0;
@@ -245,6 +268,15 @@ struct recursion_view {
   Kokkos::View<std::size_t*, mem> pair_begin;
   Kokkos::View<int**, Kokkos::LayoutRight, mem> unit_slot;
 };
+
+// Calls f(slot, weight) for every coordinate that the free start of level k reads in series s: z_1 of the level is the sum
+// of weight times coordinate, which is also its derivative. slot0 is the start slot of the level, or -1.
+template <class F>
+LAPLACE_HD void for_each_start_slot(const recursion_view& rv, int s, int k, int slot0, const F& f) {
+  if (slot0 >= 0) f(slot0, 1.0);
+  for (int t = 0; t < rv.n_start_terms; ++t)
+    if (rv.start_term(t, 0) == k) f(rv.start_term(t, 2), rv.start_covariate(s, rv.start_term(t, 1)));
+}
 
 // whether the unit at sorted position i was added before its series (with_start_units())
 LAPLACE_HD bool is_added_unit(const recursion_view& rv, int i) { return rv.has_marks && rv.mark(i) == 1; }
@@ -495,6 +527,27 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
         refuse_recursion("start_given is read only by the given start");
     }
   }
+  const auto has_start_term = [&](int k) {
+    for (const auto& st : c.start_terms)
+      if (st.level == k) return true;
+    return false;
+  };
+  if (c.start_terms.empty()) {
+    if (c.n_start_covariates != 0 || !c.start_covariates.empty())
+      refuse_recursion("start_covariates are read by start_terms, and there are none");
+  } else {
+    if (c.step > 2) refuse_recursion("start_terms are read by gas, gas_pq and gas_joint");
+    if (c.start != row_recursion_start::free) refuse_recursion("start_terms are read only by the free start");
+    const int n_start_levels = c.step == 2 ? static_cast<int>(c.filtered_predictors.size()) : 1;
+    for (const auto& st : c.start_terms) {
+      if (st.level < 0 || st.level >= n_start_levels) refuse_recursion("a start term must name a level");
+      if (st.covariate < 0 || st.covariate >= c.n_start_covariates)
+        refuse_recursion("a start term covariate must be in [0, n_start_covariates)");
+      if (st.slot < 0 || st.slot >= L) refuse_recursion("a start term slot must name a local slot");
+    }
+    for (double v : c.start_covariates)
+      if (!std::isfinite(v)) refuse_recursion("start_covariates values must be finite");
+  }
   if (c.step != 2 && c.step != 4) {
     if (c.start == row_recursion_start::stationary) {
       if (c.start_slot != -1) refuse_recursion("start_slot is read only by the free start");
@@ -503,7 +556,8 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
         refuse_recursion("with the stationary start the level is an intercept on the state's predictor "
                          "(omega = level x (1 - xi)): put the intercept in its design and leave level_slot at -1");
     } else if (c.start == row_recursion_start::free) {
-      if (c.start_slot < 0 || c.start_slot >= L) refuse_recursion("start_slot must name a local slot");
+      if ((c.start_slot < 0 && !(c.start_slot == -1 && has_start_term(0))) || c.start_slot >= L)
+        refuse_recursion("start_slot must name a local slot");
       if (!c.start_given.empty()) refuse_recursion("start_given is read only by the given start");
     } else {
       if (c.start_slot != -1) refuse_recursion("start_slot is read only by the free start");
@@ -610,8 +664,11 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
     if (c.start == row_recursion_start::free) {
       if (static_cast<int>(c.start_slots.size()) != K_lev)
         refuse_recursion("with the free start, start_slots must have one entry per level");
-      for (int sl : c.start_slots)
-        if (sl < 0 || sl >= L) refuse_recursion("a start_slots entry must name a local slot");
+      for (int k = 0; k < K_lev; ++k) {
+        const int sl = c.start_slots[static_cast<std::size_t>(k)];
+        if ((sl < 0 && !(sl == -1 && has_start_term(k))) || sl >= L)
+          refuse_recursion("a start_slots entry must name a local slot");
+      }
       if (!c.start_given.empty()) refuse_recursion("start_given is read only by the given start");
     } else {
       if (!c.start_slots.empty()) refuse_recursion("start_slots is read only by the free start");
@@ -672,6 +729,8 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
     if (k < 0) refuse_recursion("a series index below 0");
     S = std::max(S, k + 1);
   }
+  if (c.start_covariates.size() != static_cast<std::size_t>(S) * static_cast<std::size_t>(c.n_start_covariates))
+    refuse_recursion("start_covariates must have n_series * n_start_covariates entries");
   if (c.start == row_recursion_start::given) {
     const int K_lev = c.step == 2 || c.step == 4 ? static_cast<int>(c.filtered_predictors.size()) : 1;
     if (static_cast<int>(c.start_given.size()) != S * K_lev)
@@ -831,6 +890,20 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
   }
   rv.start = static_cast<int>(c.start);
   rv.start_slot = c.start_slot;
+  rv.n_start_terms = static_cast<int>(c.start_terms.size());
+  if (rv.n_start_terms > 0) {
+    Kokkos::View<int* [3], Kokkos::LayoutRight, Kokkos::HostSpace> ht("laplace::engine::recursion_start_term",
+                                                                      c.start_terms.size());
+    for (int t = 0; t < rv.n_start_terms; ++t)
+      ht(t, 0) = c.start_terms[t].level, ht(t, 1) = c.start_terms[t].covariate, ht(t, 2) = c.start_terms[t].slot;
+    Kokkos::View<double**, Kokkos::LayoutRight, Kokkos::HostSpace> hc("laplace::engine::recursion_start_covariate", S,
+                                                                      c.n_start_covariates);
+    for (int k = 0; k < S; ++k)
+      for (int col = 0; col < c.n_start_covariates; ++col)
+        hc(k, col) = c.start_covariates[static_cast<std::size_t>(k) * static_cast<std::size_t>(c.n_start_covariates) + col];
+    rv.start_term = Kokkos::create_mirror_view_and_copy(mem(), ht);
+    rv.start_covariate = Kokkos::create_mirror_view_and_copy(mem(), hc);
+  }
   rv.level_slot = c.level_slot;
   if (c.start == row_recursion_start::given) {
     Kokkos::View<double*, Kokkos::HostSpace> h("laplace::engine::recursion_start_given", c.start_given.size());

@@ -590,8 +590,10 @@ row_accumulator_route vector_outer_state_rows_pass(const vector_outer_slot_map& 
     if (rv.start == 1 && rv.series_begin(s) < rv.series_begin(s + 1)) {
       const int i0 = rv.units(rv.series_begin(s));
       for (int lk = 0; lk < rv.n_levels; ++lk) {
-        const int p = rv.unit_slot(i0, rv.start_slot_of[lk]);
-        if (p >= 0) Z[rv.level_offset[lk] * m + p] = 1.0;  // free start: row o_k is e_{start_slot_of[k]} over S_s
+        for_each_start_slot(rv, s, lk, rv.start_slot_of[lk], [&](int l, double a) {  // free start: row o_k over S_s
+          const int p = rv.unit_slot(i0, l);
+          if (p >= 0) Z[rv.level_offset[lk] * m + p] += a;
+        });
       }
     }
     for (int k = rv.series_begin(s); k < rv.series_begin(s + 1); ++k) {

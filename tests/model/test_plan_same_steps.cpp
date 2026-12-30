@@ -44,12 +44,29 @@ TEST_CASE("plan and lowering: the start of a recursion") {
 }
 
 TEST_CASE("plan and lowering: starts that the engine does not hold") {
-  const std::string text = "recursion of `mu`, start: its equation is not one coefficient for each series";
-  for (const term_sum& start : {one() + linear_term("g"), term_sum(offset_term("z")), one() + smooth_term("z", {.dimension = 4}),
-                                term_sum(random_term("g", {"z"}))})
-    check_both_refuse("start", starting(start), code::unsupported_combination, text);
+  const std::string kind = " is not a constant, a linear term or a random effect";
+  check_both_refuse("offset", starting(offset_term("z")), code::unsupported_combination,
+                    "recursion of `mu`, start: `offset(z)`" + kind);
+  check_both_refuse("smooth", starting(one() + smooth_term("z", {.dimension = 4})), code::unsupported_combination,
+                    "recursion of `mu`, start: `smooth(z)`" + kind);
+  check_both_refuse("full coding beside another term", starting(linear_term("h", {.coding = factor_coding::full}) + linear_term("z")),
+                    code::unsupported_combination, "recursion of `mu`, start: `linear(h)` contains the constant");
   check_both_refuse("a level where no series begins", starting(linear_term("h", {.coding = factor_coding::full})), code::not_identified,
                     "recursion of `mu`, start: no series begins in the level `v` of `h`, whose start has no data");
+}
+
+TEST_CASE("plan and lowering: explanatory variables of a start") {
+  check_same("constant and slope", starting(one() + linear_term("z")));
+  check_same("slope alone", starting(linear_term("z")));
+  check_same("random intercept and slope", starting(random_term("g", {"1", "z"})));
+  check_same("constant and random effect", starting(one() + random_term("g")));
+  model_description m = with_law("y", named_distrib("gaussian1"));
+  auto f = m.score_driven("f", {.order = "day", .series = "g"});
+  f.level("mu").start(free_start(one() + linear_term("z")));
+  f.level("sigma").start(free_start(linear_term("z") + random_term("g")));
+  m.parameter("mu") = one() + f["mu"];
+  m.parameter("sigma") = one() + f["sigma"];
+  check_same("two levels with different starts", m);
 }
 
 TEST_CASE("plan and lowering: the coefficients of a recursion") {

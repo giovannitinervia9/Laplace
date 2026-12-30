@@ -41,6 +41,14 @@ inline void check_same_recursion(const le::row_model_spec& a, const le::row_mode
   }
   CHECK(p.level_slots == q.level_slots);
   CHECK(p.start_slots == q.start_slots);
+  CHECK(p.n_start_covariates == q.n_start_covariates);
+  CHECK(p.start_covariates == q.start_covariates);
+  REQUIRE(p.start_terms.size() == q.start_terms.size());
+  for (std::size_t e = 0; e < p.start_terms.size(); ++e) {
+    CHECK(p.start_terms[e].level == q.start_terms[e].level);
+    CHECK(p.start_terms[e].covariate == q.start_terms[e].covariate);
+    CHECK(p.start_terms[e].slot == q.start_terms[e].slot);
+  }
   CHECK(p.n_exog == q.n_exog);
   CHECK(p.exog == q.exog);
   REQUIRE(p.exog_terms.size() == q.exog_terms.size());
@@ -100,6 +108,7 @@ inline void renumber(le::row_model_spec& s, const std::vector<int>& place) {
     for (int& c : *slots) move(c);
   for (auto& t : r.terms) move(t.slot);
   for (auto& t : r.exog_terms) move(t.slot);
+  for (auto& t : r.start_terms) move(t.slot);
 }
 
 }  // namespace lower_test

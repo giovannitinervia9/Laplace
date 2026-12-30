@@ -225,11 +225,13 @@ The value of the equation of `xi[1]`, also when it is held, is on that scale: \f
 
 With a stationary start, the default, the state is a deviation from the equation of its parameter, and it begins at zero. With a given or a free start, the state begins at the value that is given or estimated, and the constant of the equation is added inside the step at every row. Its coordinate stays where the equation has it, but it is in no design row; `constant` of \ref laplace::model::lowered_recursion_level "lowered_recursion_level" names it.
 
-A given start is the value of the column in the first row of each series. The equation of a free start is one coefficient for each series:
+A given start is the value of the column in the first row of each series. The equation of a free start is a sum of constants, linear terms, random effects, penalized terms and coordinates of blocks, and the start of a series is its value in the first row of that series. Three equations are one coefficient for each series:
 
 - `intercept_term()`: one start for all the series;
 - `random_term("g")`, or a coordinate of a block: a start with a law for each level of `g`;
 - `linear_term("g", {.coding = factor_coding::full})`: a start without a law for each level of `g`, in each of which a series must begin.
+
+Any other equation has explanatory variables. In `intercept_term() + linear_term("x")` the start of series \f$s\f$ is \f$a_0 + a_1 x_s\f$, where \f$x_s\f$ is the value of `x` in the first row of the series. The constant is the start slot of its level, and each other coordinate is an entry of `start_terms` in \ref laplace::engine::row_recursion "row_recursion", with its values by series in `start_covariates`. A column that changes within a series is accepted, and `decisions` says that only its first value counts. Columns that depend on each other over the first rows are refused as not identified, among them those of more coefficients without a law than there are series. A factor with the coding `full` is accepted only as the whole equation. A smooth, a formula or a curve is refused.
 
 The levels of one recursion have starts of the same kind.
 

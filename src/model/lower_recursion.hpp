@@ -42,6 +42,13 @@ struct inside_column {
   int slot;
 };
 
+// a number per series that multiplies one coordinate in the start of a level
+struct start_column {
+  std::size_t level;
+  std::vector<double> value;
+  int slot;
+};
+
 struct recursion_plan {
   engine::recursion_step_kind step = engine::recursion_step_kind::gas_joint;
   std::string order, series;
@@ -50,6 +57,7 @@ struct recursion_plan {
   std::vector<step_level> levels;              // in the order of the law's parameters
   std::vector<step_coefficient> coefficients;  // own ones by level, then the scores and the levels of others
   std::vector<inside_column> inside;
+  std::vector<start_column> start_columns;  // of a free start, beside the coordinate `start_slot` of each level
   std::vector<int> predictors;  // of the parameters, by index
   int state_value = -1;  // of `gas`: the value of the model that gives the coefficient of the past state
 };

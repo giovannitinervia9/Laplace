@@ -98,8 +98,11 @@ row_accumulator_route outer_state_rows_pass(const outer_slot_map& map) {
     double* const Z = ws;
     for (int l = 0; l < m; ++l) Z[l] = 0.0;
     if (map.rv.start == 1 && map.rv.series_begin(s) < map.rv.series_begin(s + 1)) {
-      const int p = map.rv.unit_slot(map.rv.units(map.rv.series_begin(s)), map.rv.start_slot);
-      if (p >= 0) Z[p] = 1.0;  // the free start: Z_1 = e_{start_slot} over S_s
+      const int i0 = map.rv.units(map.rv.series_begin(s));
+      for_each_start_slot(map.rv, s, 0, map.rv.start_slot, [&](int l, double a) {  // the free start: Z_1 over S_s
+        const int p = map.rv.unit_slot(i0, l);
+        if (p >= 0) Z[p] += a;
+      });
     }
     for (int k = map.rv.series_begin(s); k < map.rv.series_begin(s + 1); ++k) {
       const int i = map.rv.units(k);
