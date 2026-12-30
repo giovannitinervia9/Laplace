@@ -18,6 +18,7 @@
 #' | `hidden Markov chain of k` | with [hidden_markov_distrib()] (`k` states) |
 #' | `break-points by group` | with `seg()`, `jump()` or `jseg()` and a random effect in the equation of a break-point |
 #' | `correlation`, `covariance` | a distrib of several responses with an unstructured correlation or covariance matrix |
+#' | `ar1 correlation`, `factor covariance`, and so on | the same with [ar1_matrix()], [factor_matrix()], and so on |
 #'
 #' @return A data frame sorted by `distrib`, with one row for each distrib. The column `distrib` holds the base name
 #'   before `_distrib()`. The column `response` is `"continuous"` or `"discrete"`. The column `parameters` lists the
@@ -48,7 +49,12 @@ available_distribs <- function() {
   )
   out <- out[order(out$distrib, method = "radix"), ]
   rownames(out) <- NULL
-  forms <- tryCatch(library_catalogue()$forms, laplace_error_library_not_found = function(e) {
+  # the start of the library loads the distribs in files of their own
+  forms <- tryCatch({
+    need_library()
+    if (!isTRUE(library_state$started)) start_library(1L)
+    library_catalogue()$forms
+  }, laplace_error_library_not_found = function(e) {
     message("The column `compiled` is left out: ", e$sentence)
     NULL
   })
@@ -75,7 +81,7 @@ name_of_form <- function(law, form, unit) {
   kind <- substring(unit, nchar(law) + 2L)
   count <- sub("^[a-z]*", "", kind)
   switch(
-    sub("[0-9]+$", "", kind),
+    if (kind == "scaledar1") kind else sub("[0-9]+$", "", kind),
     smooth = "smooth of another parameter",
     response = "transformed response",
     recursion = "gas",
@@ -86,6 +92,13 @@ name_of_form <- function(law, form, unit) {
     regime = paste("hidden Markov chain of", count),
     scaled = "correlation",
     unstructured = "covariance",
+    scaledar1 = "ar1 correlation",
+    scaledcompound = "compound symmetry correlation",
+    scaledgraph = "graph correlation",
+    scaledtoeplitz = "toeplitz correlation",
+    diagonal = "diagonal covariance",
+    factor = "factor covariance",
+    scaledidentity = "scaled identity covariance",
     kind
   )
 }

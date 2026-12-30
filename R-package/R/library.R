@@ -65,6 +65,11 @@ from_library <- function(answer, where = NULL) {
 }
 
 stop_library <- function(errors, where = NULL) {
+  # a form that the library has in part, but does not take in place of the one asked for, can be compiled as any other
+  errors <- lapply(errors, function(e) {
+    if (e$code == "unsupported_combination" && nzchar(toString(e$unit))) e$code <- "not_compiled"
+    e
+  })
   # too many equations and too many parameters are one fault, told once
   counted <- vapply(errors, function(e) toString(error_facts(e)$counted), "")
   if ("linear_predictors" %in% counted) errors <- errors[counted != "law_parameters"]

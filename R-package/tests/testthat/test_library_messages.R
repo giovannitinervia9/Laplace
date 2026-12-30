@@ -45,6 +45,17 @@ test_that("the words change, and the names between backticks and the short numbe
   expect_match(message_of("internal_error", "the engine refused the model, which the checks should have done: abc"), "fault of the package.*: abc\\.$")
 })
 
+test_that("a form that another one does not replace is told as one that is not compiled", {
+  error <- list(
+    code = "unsupported_combination", unit = "gumbel-truncated",
+    sentence = "response: `gumbel` in the form `truncated` is not compiled, and its form `windowed` in its place: not verified in this version"
+  )
+  e <- error_of(laplace:::stop_library(list(error)))
+  expect_s3_class(e, "laplace_error_not_compiled")
+  expect_match(conditionMessage(e), "`gumbel_distrib()` cannot be used in `truncated_distrib()` in this version of the package.", fixed = TRUE)
+  expect_no_match(conditionMessage(e), "windowed|No distrib")
+})
+
 test_that("no sentence met in a fit has the inner words of the library", {
   inner <- "engine|kernel|\\bnodes?\\b|plain rows|compiled|predictor(?!_of)|coordinate|\\blaws?\\b|kink|candidate|orthant|cumulant|decrement|positive definite|`method`"
   met <- readLines(test_path("library_sentences.txt"), encoding = "UTF-8")

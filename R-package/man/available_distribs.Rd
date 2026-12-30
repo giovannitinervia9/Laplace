@@ -33,6 +33,7 @@ reports that the form is not compiled and \code{\link{laplace}} cannot fit it.
    \verb{hidden Markov chain of k} \tab with \code{\link[=hidden_markov_distrib]{hidden_markov_distrib()}} (\code{k} states) \cr
    \verb{break-points by group} \tab with \code{seg()}, \code{jump()} or \code{jseg()} and a random effect in the equation of a break-point \cr
    \code{correlation}, \code{covariance} \tab a distrib of several responses with an unstructured correlation or covariance matrix \cr
+   \verb{ar1 correlation}, \verb{factor covariance}, and so on \tab the same with \code{\link[=ar1_matrix]{ar1_matrix()}}, \code{\link[=factor_matrix]{factor_matrix()}}, and so on \cr
 }
 }
 \examples{

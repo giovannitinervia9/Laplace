@@ -171,6 +171,8 @@ test_that("forms are told in the words of the package", {
   expect_identical(said("poisson-regime2"), "hidden Markov chain of 2")
   expect_identical(said("student_t1-windowed"), "censored")
   expect_identical(said("mvgaussian-scaled"), "correlation")
+  expect_identical(said("mvgaussian-scaledar1"), "ar1 correlation")
+  expect_identical(said("mvgaussian-factor"), "factor covariance")
   expect_identical(laplace:::name_of_form("beta", "truncated, 2 components", ""), "truncated, 2 components")
 })
 

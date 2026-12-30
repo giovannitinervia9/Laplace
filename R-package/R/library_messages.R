@@ -83,8 +83,6 @@ not_available <- function(e) {
     },
     if (nzchar(use) && length(others) > 0L) {
       paste0("Here you can use ", paste(function_of_law(sort(others, method = "radix")), collapse = ", "), ". ")
-    } else if (nzchar(use) && !is.null(forms)) {
-      "No distrib can be used in this way yet. "
     },
     listed
   )
