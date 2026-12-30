@@ -1,7 +1,8 @@
 #pragma once
 
 // Order-3 and order-4 outer passes of a gas_pq, gas_joint or regime recursive model (vector state, selected by the
-// Joint template flag, which regime shares with gas_joint; its own terms are in recursion_regime_outer.hpp) on the
+// Joint template flag, which regime and a gas_pq with coefficients read from values share with gas_joint; the terms of
+// regime are in recursion_regime_outer.hpp, those of the coefficients in recursion_value_outer.hpp) on the
 // nested and crossed routes (row_reduction_kind::recursion, recursion_step_kind::gas_pq, gas_joint or regime). For F(x) = -sum_t l_t(q_t(x)), a symmetric matrix
 // W = Hi on the information layout, and directions v_0, ..., v_{A-1} (columns of V, A = 0 at order 3), computes
 // tau_c = sum_{r,s} Hi_rs T_rsc = d/dx_c tr(W H(x)) and, when A > 0, T[v_a]_rs = dH[v_a]_rs on the information
@@ -23,6 +24,7 @@
 #include <laplace/core/config.hpp>
 #include <laplace/engine/detail/recursion_outer.hpp>
 #include <laplace/engine/detail/recursion_regime_outer.hpp>
+#include <laplace/engine/detail/recursion_value_outer.hpp>
 #include <laplace/engine/detail/recursion_vector_passes.hpp>
 
 #include <Kokkos_Core.hpp>
@@ -770,7 +772,7 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
       }
 
       const int bi = rv.block_of(i);
-      for (int t = 0; t < n_theta; ++t) x_theta[t] = step_coefficient(M, rv, x, i, t, bi);
+      for (int t = 0; t < n_theta; ++t) x_theta[t] = joint_coefficient(M, rv, x, val, i, t, bi);
       joint_step_inputs<E>(rv, z, u, x_theta, w);
       const joint_step_layout g = joint_layout(rv);
       vector_step_d1(rv, g, w, f1);
@@ -945,6 +947,9 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
           regime_add_trace<E>(rv, rw, rw.vlam, alpha);
         }
       }
+      if constexpr (!chain_only_v<D>) {
+        if (rv.has_term_values) value_terms_d3_trace<E>(rv, joint_layout(rv), NQ, w, val, du, hu, u3, lam, Bh, alpha);
+      }
     } else {
       vector_leaf_d3_trace<E>(NQ, G, -1.0, out.d3, Lam, u3, hu, lk, Bh, alpha);
     }
@@ -1009,6 +1014,13 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
               regime_add_trace<E>(rv, rw, rw.vk[s], t3 + s * NQ);
             }
           }
+          if constexpr (!chain_only_v<D>) {
+            if (rv.has_term_values) {
+              double one[SC];
+              for (int j = 0; j < S; ++j) one[j] = j == s ? 1.0 : 0.0;
+              value_terms_d3_trace<E>(rv, joint_layout(rv), NQ, w, val, du, hu, u3, one, Bh, t3 + s * NQ);
+            }
+          }
         }
       } else {
         for (int k = 0; k < S; ++k) {
@@ -1038,6 +1050,10 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
             if (rv.step == 4) {
               regime_add_matrix<E>(rv, rw, hu, ad, ka + ad * NQ, Dp + ad * NQP);
             }
+          }
+          if constexpr (!chain_only_v<D>) {
+            if (rv.has_term_values)
+              value_terms_d3_matrix<E>(rv, joint_layout(rv), NQ, w, val, du, hu, u3, lam, ka + ad * NQ, Dp + ad * NQP);
           }
         } else {
           vector_leaf_d3_matrix<E>(NQ, G, -1.0, out.d3, Lam, u3, hu, lk, ka + ad * NQ, Dp + ad * NQP);
@@ -1077,6 +1093,11 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
                   regime_add_pair<E>(rv, rw, hu, ka, s, ad, bd, p3_buf);
                 }
               }
+              if constexpr (!chain_only_v<D>) {
+                if (rv.has_term_values)
+                  value_terms_d3_pair<E>(rv, joint_layout(rv), NQ, w, val, du, hu, u3, s, ka + ad * NQ, ka + bd * NQ,
+                                         p3_buf);
+              }
               for (int p = 0; p < NQ; ++p) os(i, cols.P3kk + (ab * S + s) * NQ + p) = p3_buf[p];
             }
             double c4 =
@@ -1085,6 +1106,11 @@ row_accumulator_route vector_outer_unit_pass(const vector_outer_slot_map& map, c
               if (rv.step == 4) {
                 c4 += regime_c4<E>(rv, rw, hu, Bh, ka, ad, bd);
               }
+            }
+            if constexpr (!chain_only_v<D>) {
+              if (rv.has_term_values)
+                c4 += value_terms_d4_trace<E>(rv, joint_layout(rv), NQ, w, val, du, hu, u3, lam, ka + ad * NQ, ka + bd * NQ,
+                                              Bh);
             }
             os(i, cols.c4 + ab) = c4;
           } else {
@@ -1531,9 +1557,6 @@ template <class D, int E>
 void vector_outer_recursive_at(const row_model& m, const D& instance, const xview& x,
                                const Kokkos::View<const double*, row_model_view::mem>& Hi, const outer_matrix_view& V,
                                int A, const row_model_view::dview& acc) {
-  if (m.rec.has_term_values)
-    throw std::invalid_argument(
-        "assemble_outer_row_model: a gas_pq or gas_joint coefficient read from a value has no outer pass in this version");
   const row_model_view& M = m.view;
   const recursion_view& rv = m.rec;
   const int S = rv.n_states;
@@ -1591,7 +1614,7 @@ void vector_outer_recursive_at(const row_model& m, const D& instance, const xvie
   vector_forward_backward_pass<E>(M, rv, !rv.crossed, true);
   if constexpr (chain_only_v<D>) {
     vector_outer_recursive_run<D, E, true>(M, rv, map, instance, x, Hi, V, A, cols, acc);
-  } else if (rv.step == 2 || rv.step == 4) {
+  } else if (rv.step == 2 || rv.step == 4 || rv.has_term_values) {
     vector_outer_recursive_run<D, E, true>(M, rv, map, instance, x, Hi, V, A, cols, acc);
   } else {
     vector_outer_recursive_run<D, E, false>(M, rv, map, instance, x, Hi, V, A, cols, acc);

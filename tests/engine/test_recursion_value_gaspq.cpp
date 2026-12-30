@@ -98,18 +98,4 @@ TEST_CASE("engine: refusals of coefficients read from values") {
   refused("has slot -1", [](S& m) { m.reduction.recursion.terms[1].slot = 6; }, j);
   refused("a step slot must name", [](S& m) { m.reduction.recursion.step_value.clear(); }, s);
   refused("on a coefficient read from a value", [](S& m) { m.reduction.recursion.coefficient_terms = {{1, -1, 8}}; }, j);
-  const le::row_model m = le::build_row_model(s, 2, 16);
-  const int N = m.n_coordinates();
-  const Kokkos::View<double*, Kokkos::DefaultExecutionSpace::memory_space> x("x", static_cast<std::size_t>(N)),
-      Hi("Hi", static_cast<std::size_t>(m.view.information_size));
-  const Kokkos::View<double**, Kokkos::LayoutLeft, Kokkos::DefaultExecutionSpace::memory_space> V("V", N, 1);
-  std::vector<double> out;
-  std::string message;
-  try {
-    le::assemble_outer_row_model<recursive_distribs>(m, 3, x, Hi, V, 0, out);
-  } catch (const std::invalid_argument& e) {
-    message = e.what();
-  }
-  INFO(message);
-  CHECK(message.find("has no outer pass") != std::string::npos);
 }

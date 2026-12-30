@@ -249,34 +249,32 @@ void check_start_twin_pair(const std::string& label, le::row_model_spec a, start
     for (std::size_t k = 0; k < Eb.size(); ++k) err_Hexp = std::max(err_Hexp, relative_to_one(Eb[k], ref_E[k]));
 
     double err_tau = 0.0, err_T = 0.0, err_TT = 0.0, err_q = 0.0;
-    if (!ma.rec.has_term_values) {  // a coefficient read from a value has no outer pass
-      const std::vector<double> out_a = outer4_test::run_outer_order4<List>(ma, x_a, W_a, dirs_a);
-      const std::vector<double> out_b = outer4_test::run_outer_order4<List>(mb, x_b, W_b, dirs_b);
-      const le::outer_pass_layout la{Na, 2, ma.view.information_size};
-      const le::outer_pass_layout lb{Nb, 2, mb.view.information_size};
-      REQUIRE(static_cast<int>(out_a.size()) == la.size(4));
-      REQUIRE(static_cast<int>(out_b.size()) == lb.size(4));
+    const std::vector<double> out_a = outer4_test::run_outer_order4<List>(ma, x_a, W_a, dirs_a);
+    const std::vector<double> out_b = outer4_test::run_outer_order4<List>(mb, x_b, W_b, dirs_b);
+    const le::outer_pass_layout la{Na, 2, ma.view.information_size};
+    const le::outer_pass_layout lb{Nb, 2, mb.view.information_size};
+    REQUIRE(static_cast<int>(out_a.size()) == la.size(4));
+    REQUIRE(static_cast<int>(out_b.size()) == lb.size(4));
 
-      const std::vector<double> ref_tau = mat_t_vec(tw.J, Na, Nb, out_a.data() + la.tau());
+    const std::vector<double> ref_tau = mat_t_vec(tw.J, Na, Nb, out_a.data() + la.tau());
+    for (int j = 0; j < Nb; ++j)
+      err_tau = std::max(err_tau, relative_to_one(out_b[static_cast<std::size_t>(lb.tau() + j)],
+                                                  ref_tau[static_cast<std::size_t>(j)]));
+
+    for (int d = 0; d < 2; ++d) {
+      const std::vector<double> Ta = dense_symmetric(ma, out_a.data() + la.third_direction(d));
+      const std::vector<double> Tb = dense_symmetric(mb, out_b.data() + lb.third_direction(d));
+      const std::vector<double> ref_T = jt_m_j(tw.J, Na, Nb, Ta);
+      for (std::size_t k = 0; k < Tb.size(); ++k) err_T = std::max(err_T, relative_to_one(Tb[k], ref_T[k]));
+    }
+
+    for (int ab = 0; ab < 3; ++ab) {
+      const std::vector<double> ref_tp = mat_t_vec(tw.J, Na, Nb, out_a.data() + la.third_pair(ab));
       for (int j = 0; j < Nb; ++j)
-        err_tau = std::max(err_tau, relative_to_one(out_b[static_cast<std::size_t>(lb.tau() + j)],
-                                                    ref_tau[static_cast<std::size_t>(j)]));
-
-      for (int d = 0; d < 2; ++d) {
-        const std::vector<double> Ta = dense_symmetric(ma, out_a.data() + la.third_direction(d));
-        const std::vector<double> Tb = dense_symmetric(mb, out_b.data() + lb.third_direction(d));
-        const std::vector<double> ref_T = jt_m_j(tw.J, Na, Nb, Ta);
-        for (std::size_t k = 0; k < Tb.size(); ++k) err_T = std::max(err_T, relative_to_one(Tb[k], ref_T[k]));
-      }
-
-      for (int ab = 0; ab < 3; ++ab) {
-        const std::vector<double> ref_tp = mat_t_vec(tw.J, Na, Nb, out_a.data() + la.third_pair(ab));
-        for (int j = 0; j < Nb; ++j)
-          err_TT = std::max(err_TT, relative_to_one(out_b[static_cast<std::size_t>(lb.third_pair(ab) + j)],
-                                                    ref_tp[static_cast<std::size_t>(j)]));
-        err_q = std::max(err_q, relative_to_one(out_b[static_cast<std::size_t>(lb.fourth_pair(ab))],
-                                                out_a[static_cast<std::size_t>(la.fourth_pair(ab))]));
-      }
+        err_TT = std::max(err_TT, relative_to_one(out_b[static_cast<std::size_t>(lb.third_pair(ab) + j)],
+                                                  ref_tp[static_cast<std::size_t>(j)]));
+      err_q = std::max(err_q, relative_to_one(out_b[static_cast<std::size_t>(lb.fourth_pair(ab))],
+                                              out_a[static_cast<std::size_t>(la.fourth_pair(ab))]));
     }
 
     const le::unit_score_rows sa = le::row_model_unit_scores<List>(ma, x_a);

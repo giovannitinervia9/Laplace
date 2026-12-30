@@ -25908,3 +25908,24 @@ A limit exactly at the corner of `laplace1` or `laplace2` is left out: the deriv
 **What is left out.** `powerexp`: the derivatives of its distribution function in `mu` are not available (the quadrature returns NaN for a parameter that moves a point where the density has a corner), so a truncated `powerexp` has no gradient in either form. `vonmises` has no window.
 
 **Not measured.** The card.
+## Outer passes of gas_pq and gas_joint with coefficients read from values (2026-12-30)
+
+**What.** `assemble_outer_row_model()` runs at orders 3 and 4 for a `gas_pq` or `gas_joint` some of whose coefficients are values of the model (`row_recursion::step_value`), and with it the marginal criterion, its gradient and its Hessian. A random effect on the predictor of kappa or of a persistence has its standard deviation among the hyperparameters.
+
+**How.** Such a coefficient w is a function of the linear predictors, and a term of the step is a product w s, where s is a state or a score. The passes for coefficients on slots already give w s''' and w s''''. The other terms of the product rule are added for each coefficient read from a value. They are formed over the linear predictors, which are fewer than the leaves of the step, and sent to the leaves afterwards. A `gas_pq` with such a coefficient runs the passes of `gas_joint`.
+
+**Reference.** `tools/reference/engine_recursive_value_outer.py` writes tau, T[v_a], T[v_a, v_b] and q_ab of the models of `engine_recursive_value.py` with mpmath; 40 and 60 digits agree to 2.8e-41. Largest relative errors on gcc, at 1 and at 4 threads:
+
+| model | tau | T[v_a] | T[v_a, v_b] | q_ab |
+|---|---|---|---|---|
+| `gas_pq(2, 2)`, d = 0 | 9.4e-16 | 2.5e-15 | 7.7e-15 | 5.9e-16 |
+| `gas_pq(2, 2)`, d = 1 | 1.3e-15 | 6.7e-15 | 4.0e-15 | 1.2e-15 |
+| `gas_joint`, two levels | 1.0e-15 | 6.8e-15 | 2.1e-15 | 5.5e-16 |
+
+The routes by blocks and by the union, on the stack and with scratch memory, give errors of this size. Bound 1e-13.
+
+**Against `gas`.** `gas_pq(1, 1)` whose two coefficients are values is `gas`. Its outer passes differ from those of `gas` by at most 4.0e-16. The marginal criterion of a model with a random effect on kappa, its gradient and its Hessian in two standard deviations and one coefficient differ by at most 2.3e-15, and from central differences by 1.1e-9 (gradient) and 6.5e-9 (Hessian). The inner fit without a starting point gives the same value and the same estimates.
+
+**With explanatory variables of the start.** The models with `start_terms` agree with the same models with one start for each series, the outer passes included, to 1.3e-14 (`gas_joint`) and 1.2e-14 (`gas_pq`).
+
+**Limits.** The outer pass of order 5 is refused, as for every recursion. Speed was not measured. CUDA was not run.
