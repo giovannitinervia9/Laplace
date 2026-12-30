@@ -566,6 +566,10 @@ Call: gaussian_copula(margins = list(gaussian1_distrib()))
 Class: invalid_value
 Words: `margins` @@ two
 
+Call: gaussian_copula(correlation = graph_matrix(edges = list(c('a', 'b'))))
+Class: not_available
+Words: `graph_matrix()` @@ copula
+
 Call: gaussian_copula(correlation = diagonal_matrix())
 Class: invalid_value
 Words: diagonal_matrix()

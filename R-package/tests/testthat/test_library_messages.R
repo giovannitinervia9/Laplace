@@ -107,3 +107,10 @@ test_that("a copula of effects that are not normal is refused in plain words", {
     "effects joined by `gaussian_copula()` must all be normal in this version"
   )
 })
+
+test_that("zeros in the inverse of a correlation are refused in plain words", {
+  expect_identical(
+    laplace:::plain_words("`correlation_inverse` is not a correlation; the correlations are `ar1_correlation`, `graph_correlation`"),
+    "`graph_matrix()` can be used only with `zeros_in_inverse = FALSE` in this version of the package"
+  )
+})

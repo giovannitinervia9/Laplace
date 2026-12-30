@@ -11,15 +11,15 @@ graph_matrix(edges, zeros_in_inverse = FALSE)
 \code{\link{laplace_model}} are refused.}
 
 \item{zeros_in_inverse}{If \code{TRUE}, zeros are placed in the inverse correlation matrix \eqn{R^{-1}}. If \code{FALSE},
-zeros are placed in \eqn{R}.}
+zeros are placed in \eqn{R}. In this version of the package a model can be fitted only with \code{FALSE}.}
 }
 \value{
-A graph correlation structure for a vector distrib or a copula.
+A graph correlation structure for a vector distrib.
 }
 \description{
 Builds a correlation structure for a response in which zeros are placed in the correlation matrix or in its inverse
 for every pair of responses that is not in \code{edges}.
-It is passed to \code{correlation} of a vector distrib or copula for a response, and is refused in random effects and
+It is passed to \code{correlation} of a vector distrib for a response, and is refused in copulas, random effects and
 penalties.
 }
 \details{
@@ -43,7 +43,7 @@ When \code{zeros_in_inverse} is \code{TRUE}, let
 \eqn{R = D^{-1} C^{-1} D^{-1}} has unit diagonal, and \eqn{R^{-1} = D C D} satisfies
 \deqn{(R^{-1})_{jk} = 0 \quad \text{for } j \ne k \text{ and } (j, k) \notin E,}
 so two responses outside \code{edges} have zero partial correlation given the other responses (which equals conditional
-independence only for a multivariate Gaussian law, or for the normal scores of a Gaussian copula) (Dempster, 1972),
+independence only for a multivariate Gaussian law) (Dempster, 1972),
 and the parameters are \code{precision_correlation[a, b]}.
 }
 \examples{
@@ -58,5 +58,5 @@ Chaudhuri, S., Drton, M. and Richardson, T. S. (2007). Estimation of a covarianc
 }
 \seealso{
 \code{\link{unstructured_matrix}}, \code{\link{common_scale_matrix}}, \code{\link{mvgaussian1_distrib}},
-\code{\link{gaussian_copula}}, \code{\link{laplace_model}}
+\code{\link{laplace_model}}
 }

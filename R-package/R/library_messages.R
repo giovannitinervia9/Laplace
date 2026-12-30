@@ -301,6 +301,8 @@ library_sentences <- c(
   "the model needs ([0-9]+) groupings and the engine holds ([0-9]+)" = "the model has \\1 groupings and can have at most \\2",
   "the margin of `(.*)`, `(.*)`, must be a continuous law of one number, without points of mass or components" =
     "`\\2_distrib()`, given for `\\1`, cannot be in a copula: it must be a continuous distrib for one response, without `inflated_distrib()`, `adjusted_distrib()` or `mixture_distrib()`",
+  "`correlation_inverse` is not a correlation; the correlations are .*" =
+    "`graph_matrix()` can be used only with `zeros_in_inverse = FALSE` in this version of the package",
   "`copula`: " = "",
   "cannot be the law of a block: it is not a law on the whole real line; the laws of a block are .*" =
     "cannot be the distrib of an effect: its values do not cover the whole real line",

@@ -20,8 +20,7 @@ categories, or one built by \code{\link{inflated_distrib}}, \code{\link{adjusted
 are not supported when fitting.}
 
 \item{correlation}{Correlation structure built by \code{\link{unstructured_matrix}}, \code{\link{ar1_matrix}},
-\code{\link{compound_symmetry_matrix}}, \code{\link{toeplitz_matrix}}, or \code{\link{graph_matrix}}.
-\code{\link{graph_matrix}} is refused inside \code{\link{joint_random}}.}
+\code{\link{compound_symmetry_matrix}}, or \code{\link{toeplitz_matrix}}.}
 
 \item{link_nu}{Link for the degrees of freedom \code{nu} in \eqn{(0, \infty)}. Inside \code{\link{joint_random}}, any link
 other than \code{\link{log_link}} is refused when fitting.}
@@ -50,7 +49,7 @@ matrix \eqn{R}, the Student t copula joins continuous margins into a joint law (
 Smaller \eqn{\nu} gives stronger symmetric dependence in both tails; as \eqn{\nu \to \infty} the copula converges
 to \code{\link{gaussian_copula}}, so \eqn{\log \nu} can drift upward without bound when the data do not show heavy
 tails (hold \code{nu} or use \code{gaussian_copula()}).
-The correlation parameters are named \code{cor[a, b]} for two responses \code{a} and \code{b}, \code{cor}, \verb{cor[lag k]}, or \code{precision_correlation[a, b]}, as determined
+The correlation parameters are named \code{cor[a, b]} for two responses \code{a} and \code{b}, \code{cor}, or \verb{cor[lag k]}, as determined
 by \code{correlation}.
 
 When the copula models several responses in \code{\link{laplace_model}}, the response \code{c(y1, y2)} is a matrix with

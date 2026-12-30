@@ -363,7 +363,7 @@ factor_matrix <- function(factors) {
 #'
 #' Builds a correlation structure for a response in which zeros are placed in the correlation matrix or in its inverse
 #' for every pair of responses that is not in `edges`.
-#' It is passed to `correlation` of a vector distrib or copula for a response, and is refused in random effects and
+#' It is passed to `correlation` of a vector distrib for a response, and is refused in copulas, random effects and
 #' penalties.
 #'
 #' Let \eqn{E} be the set of pairs in `edges`, and let \eqn{R} be the \eqn{d \times d} correlation matrix with diagonal
@@ -386,23 +386,23 @@ factor_matrix <- function(factors) {
 #' \eqn{R = D^{-1} C^{-1} D^{-1}} has unit diagonal, and \eqn{R^{-1} = D C D} satisfies
 #' \deqn{(R^{-1})_{jk} = 0 \quad \text{for } j \ne k \text{ and } (j, k) \notin E,}
 #' so two responses outside `edges` have zero partial correlation given the other responses (which equals conditional
-#' independence only for a multivariate Gaussian law, or for the normal scores of a Gaussian copula) (Dempster, 1972),
+#' independence only for a multivariate Gaussian law) (Dempster, 1972),
 #' and the parameters are `precision_correlation[a, b]`.
 #'
 #' @param edges List of character vectors of length `2`, each naming a distinct pair of responses, such as `list(c("a",
 #'   "b"), c("b", "c"))`. It has no default. Self-loops, duplicate pairs, and names not in the response of
 #'   \code{\link{laplace_model}} are refused.
 #' @param zeros_in_inverse If `TRUE`, zeros are placed in the inverse correlation matrix \eqn{R^{-1}}. If `FALSE`,
-#'   zeros are placed in \eqn{R}.
+#'   zeros are placed in \eqn{R}. In this version of the package a model can be fitted only with `FALSE`.
 #'
-#' @return A graph correlation structure for a vector distrib or a copula.
+#' @return A graph correlation structure for a vector distrib.
 #' @references
 #' Dempster, A. P. (1972). Covariance selection. *Biometrics*, 28(1), 157--175. \doi{10.2307/2528966}
 #'
 #' Chaudhuri, S., Drton, M. and Richardson, T. S. (2007). Estimation of a covariance matrix with zeros. *Biometrika*,
 #' 94(1), 199--216. \doi{10.1093/biomet/asm007}
 #' @seealso \code{\link{unstructured_matrix}}, \code{\link{common_scale_matrix}}, \code{\link{mvgaussian1_distrib}},
-#'   \code{\link{gaussian_copula}}, \code{\link{laplace_model}}
+#'   \code{\link{laplace_model}}
 #' @examples
 #' graph_matrix(edges = list(c("a", "b"), c("b", "c")))
 #' graph_matrix(edges = list(c("a", "b"), c("b", "c")), zeros_in_inverse = TRUE)

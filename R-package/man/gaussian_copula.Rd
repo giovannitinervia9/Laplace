@@ -11,16 +11,15 @@ gaussian_copula(
 )
 }
 \arguments{
-\item{margins}{List of univariate distribs, in the order of the responses, or \code{NULL}. Use \code{NULL} inside
+\item{margins}{List of continuous univariate distribs, in the order of the responses, or \code{NULL}. Use \code{NULL} inside
 \code{\link{joint_random}}, where the margins are the laws of the terms; in \code{\link{laplace_model}}, there must
 be one margin for each response, in the same order. A margin cannot be a copula, a distrib for several responses or
 categories, or one built by \code{\link{inflated_distrib}}, \code{\link{adjusted_distrib}},
-\code{\link{mixture_distrib}}, or \code{\link{hidden_markov_distrib}}, and distribs with \code{size} such as
-\code{\link{binomial_distrib}} are refused when fitting.}
+\code{\link{mixture_distrib}}, or \code{\link{hidden_markov_distrib}}, and discrete margins or distribs with \code{size}
+are not supported when fitting.}
 
 \item{correlation}{Correlation structure built by \code{\link{unstructured_matrix}}, \code{\link{ar1_matrix}},
-\code{\link{compound_symmetry_matrix}}, \code{\link{toeplitz_matrix}}, or \code{\link{graph_matrix}}.
-\code{\link{graph_matrix}} is refused inside \code{\link{joint_random}}.}
+\code{\link{compound_symmetry_matrix}}, or \code{\link{toeplitz_matrix}}.}
 
 \item{subformulas}{List of two-sided formulas for the correlation parameters of the copula, such as
 \code{list(cor ~ 1 + x)}, or \code{NULL}. With \code{NULL}, each correlation parameter has an intercept only. A formula
@@ -31,7 +30,7 @@ outside a list, or a left side that is not a correlation parameter of the copula
 A Gaussian copula for \code{\link{laplace_model}} or \code{\link{joint_random}}.
 }
 \description{
-Builds a Gaussian copula, which joins marginal distribs of one variable each into a joint law.
+Builds a Gaussian copula, which joins continuous marginal distribs of one variable each into a joint law.
 In \code{\link{laplace_model}}, it joins the distribs of several responses \code{c(y1, y2)}, and in
 \code{\link{joint_random}}, it joins the laws of random effects in a block.
 }
@@ -43,15 +42,7 @@ the margins into a joint law (Sklar, 1959; Song, 2000) with log-density
 \deqn{\ell(y; \theta_1, \dots, \theta_d, R) = \log \mathcal{N}_d(z; 0, R) +
   \sum_{k = 1}^d \biggl[\log f_k(y_k; \theta_k) + \frac{z_k^2}{2} + \frac{\log(2\pi)}{2}\biggr],}
 where \eqn{\mathcal{N}_d(z; 0, R)} is the zero-mean multivariate normal density with covariance \eqn{R}.
-For a discrete or censored component \eqn{k \in e} with event \eqn{a_k < Y_k \le b_k} (for a count \eqn{y_k},
-\eqn{a_k = y_k - 1} and \eqn{b_k = y_k}; for a Bernoulli margin with mean \eqn{p_k}, threshold
-\eqn{z_k = \Phi^{-1}(1 - p_k)} gives \eqn{X_k \le z_k} for \eqn{y_k = 0} and \eqn{X_k > z_k} for \eqn{y_k = 1}),
-the likelihood multiplies the density of the observed continuous components \eqn{o} by the multivariate normal
-rectangle probability \eqn{P\bigl(z_{a,k} < X_k \le z_{b,k} \text{ for } k \in e \mid X_o = z_o\bigr)} for
-\eqn{X \sim \mathcal{N}_d(0, R)}, where \eqn{z_{a,k} = \Phi^{-1}\bigl(F_k(a_k; \theta_k)\bigr)} and
-\eqn{z_{b,k} = \Phi^{-1}\bigl(F_k(b_k; \theta_k)\bigr)} (Song, Li and Yuan, 2009; Genz, 1992).
-At most three responses may be discrete or censored.
-The correlation parameters are named \code{cor[a, b]} for two responses \code{a} and \code{b}, \code{cor}, \verb{cor[lag k]}, or \code{precision_correlation[a, b]}, as determined
+The correlation parameters are named \code{cor[a, b]} for two responses \code{a} and \code{b}, \code{cor}, or \verb{cor[lag k]}, as determined
 by \code{correlation}.
 
 When the copula models several responses in \code{\link{laplace_model}}, the response \code{c(y1, y2)} is a matrix with
@@ -75,12 +66,6 @@ de l'Université de Paris}, 8, 229--231.
 
 Song, P. X.-K. (2000). Multivariate dispersion models generated from Gaussian copula. \emph{Scandinavian Journal of
 Statistics}, 27(2), 305--320. \doi{10.1111/1467-9469.00191}
-
-Song, P. X.-K., Li, M. and Yuan, Y. (2009). Joint regression analysis of correlated data using Gaussian copulas.
-\emph{Biometrics}, 65(1), 60--68. \doi{10.1111/j.1541-0420.2008.01058.x}
-
-Genz, A. (1992). Numerical computation of multivariate normal probabilities. \emph{Journal of Computational and
-Graphical Statistics}, 1(2), 141--149. \doi{10.1080/10618600.1992.10477010}
 }
 \seealso{
 \code{\link{student_t_copula}}, \code{\link{mvgaussian1_distrib}}, \code{\link{joint_random}},
