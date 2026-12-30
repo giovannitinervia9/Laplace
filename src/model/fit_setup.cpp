@@ -96,7 +96,7 @@ std::vector<centred_intercept> centred_intercepts(const fit_setup& s, const data
     if (is_intercept(term[c]) && s.roles[c] && term[c]->source->shared_coefficients.empty()) own.insert(static_cast<int>(c));
   std::vector<std::set<int>> of_readers;  // by smooth
   for (const lowered_smooth& m : low.smooths)
-    of_readers.push_back(m.free_columns >= 0 ? std::set<int>{} : constants_of_readers(low, term, m, own));
+    of_readers.push_back(m.free_columns >= 0 || !m.also_at.empty() ? std::set<int>{} : constants_of_readers(low, term, m, own));
   std::vector<centred_intercept> out;
   for (std::size_t c = 0; c < low.coordinates.size(); ++c) {
     if (!term[c] || !term[c]->source || !s.roles[c]) continue;
@@ -110,7 +110,7 @@ std::vector<centred_intercept> centred_intercepts(const fit_setup& s, const data
     centred_intercept one{static_cast<int>(c), {}};
     for (std::size_t k = 0; k < low.smooths.size(); ++k) {
       const lowered_smooth& m = low.smooths[k];
-      if (m.free_columns >= 0) continue;  // each of its functions has mean zero already
+      if (m.free_columns >= 0 || !m.also_at.empty()) continue;  // each of its functions has mean zero already
       if (m.equation != low.coordinates[c].equation && !of_readers[k].contains(one.coordinate)) continue;
       if (m.by != (number ? label : std::string{}) || !m.levels.empty()) continue;
       if (m.margins.front().column.empty()) continue;  // a smooth of a value moves with the coefficients
@@ -134,20 +134,41 @@ auto rows_of(const lowered_model& low, const lowered_smooth& s) {
   });
 }
 
+// The rows of a smooth over all the places of a shared curve, with the numbers of its coefficients; none: a smooth of a value.
+std::optional<engine::design_entries> all_rows_of(const lowered_model& low, const lowered_smooth& s, const data_table& data,
+                                                  const std::vector<std::int64_t>& used) {
+  if (s.also_at.empty()) {
+    const auto block = rows_of(low, s);
+    return block == low.spec.design.end() ? std::nullopt : std::optional(*block);
+  }
+  std::vector<std::string> names{s.margins.front().column};
+  for (const lowered_smooth_place& p : s.also_at) names.push_back(p.column);
+  std::vector<numbers> x(1);
+  numbers all(static_cast<std::size_t>(data.rows()));
+  for (const std::string& name : names) {
+    data.read_column(name, all);
+    for (const std::int64_t i : used) x.front().push_back(all[static_cast<std::size_t>(i)]);
+  }
+  engine::design_entries rows = detail_lowering::smooth_rows_at(s, x);
+  for (int& c : rows.coefficient)
+    if (c >= 0) c += s.first;
+  return rows;
+}
+
 // As fitted_criterion::free_part_constant. A smooth with a coefficient held may have its free part held, and adds nothing.
 double constant_of_free_parts(const fit_setup& s, const data_table& data, const std::vector<std::int64_t>& used) {
   double sum = 0.0;
   for (const lowered_smooth& m : s.lowered.smooths) {
-    const auto block = rows_of(s.lowered, m);
+    const auto block = m.free_columns >= 0 ? std::nullopt : all_rows_of(s.lowered, m, data, used);
     const auto first = s.roles.begin() + m.first;
-    if (m.free_columns >= 0 || block == s.lowered.spec.design.end() ||
+    if (!block ||
         !std::all_of(first, first + m.columns * m.curves, [](const auto& role) { return role.has_value(); }))
       continue;
     engine::design_entries rows = *block;
     for (int& c : rows.coefficient) c = c >= m.first && c < m.first + m.columns * m.curves ? c - m.first : -1;  // no other term's
     numbers lost;  // what the smooth gave up for another term
     if (m.dropped_column >= 0 || !m.transform.empty()) {
-      lost.assign(used.size(), 1.0);
+      lost.assign(rows.value.size() / static_cast<std::size_t>(rows.width), 1.0);
       if (!m.by.empty() && m.levels.empty()) {
         numbers all(static_cast<std::size_t>(data.rows()));
         data.read_column(m.by, all);
@@ -160,11 +181,12 @@ double constant_of_free_parts(const fit_setup& s, const data_table& data, const 
 }
 
 // as fitted_model_data::smooth_products
-numbers products_of_columns(const lowered_model& low, const lowered_smooth& s) {
+numbers products_of_columns(const lowered_model& low, const lowered_smooth& s, const data_table& data,
+                            const std::vector<std::int64_t>& used) {
   const auto k = static_cast<std::size_t>(s.columns), curves = static_cast<std::size_t>(s.curves);
   const auto place = [&](int coefficient) { return static_cast<std::size_t>(coefficient - s.first); };
-  const auto block = rows_of(low, s);
-  if (block == low.spec.design.end()) return {};
+  const auto block = all_rows_of(low, s, data, used);
+  if (!block) return {};
   const auto width = static_cast<std::size_t>(block->width);
   numbers out(curves * k * k, 0.0), sum(curves * k, 0.0), rows(curves, 0.0);
   for (std::size_t first = 0; first < block->value.size(); first += width) {
@@ -682,7 +704,7 @@ fit_setup prepare_fit(const model_description& model, const data_table& data, co
   if (something != (plan.route != fit_route::penalized_likelihood))
     throw std::logic_error("the plan and the fit disagree on what is on the criterion");
   s.centred = centred_intercepts(s, data, plan.rows);
-  for (const lowered_smooth& m : s.lowered.smooths) s.smooth_products.push_back(products_of_columns(s.lowered, m));
+  for (const lowered_smooth& m : s.lowered.smooths) s.smooth_products.push_back(products_of_columns(s.lowered, m, data, plan.rows));
   if (plan.route == fit_route::marginal_criterion) s.free_part_constant = constant_of_free_parts(s, data, plan.rows);
   find_starts(s, model, data, plan, coefficients, build);
   return s;

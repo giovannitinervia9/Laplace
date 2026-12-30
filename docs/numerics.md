@@ -25381,3 +25381,24 @@ The 4.0e-8 is the error of the difference, whose step is a hundredth of the dist
 The bound of the tests is 1e-12. With nothing missing, the fits with and without the option are equal bit for bit.
 
 **Limits.** The fit of a series with a censored or an interval response in which some rows have no response was not run: validation was tested. Speed was not measured. CUDA was not run.
+
+
+## One curve at two columns with one set of coefficients (2026-12-28)
+
+**What.** Smooths with the same `smooth_options::shared_curve`, each of its own column and in any equation, have one set of coefficients and one smoothing parameter. The knots run over the values of all the columns together, and the constant and the free part are taken out over those values, one for each row and column.
+
+**Reference.** Two responses a and b with the curve at x in the mean of a and at z in the mean of b, 150 rows, against the same numbers in one column of 300 rows with one plain smooth, an effect of the second response in the mean and one in the logarithm of the standard deviation. The two are one model: the correlation of a and b is held at 0. For a curve in the mean and in the logarithm of the standard deviation of one response, the gradient of the penalized log-likelihood written in the test is zero at the estimates, within 1e-6 of the sum of the absolute values of its terms.
+
+**Accuracy** (gcc, 4 and 1 threads), largest relative difference.
+
+| quantity | free part integrated | free part on the criterion |
+|---|---|---|
+| criterion | 9.5e-16 | 3.9e-16 |
+| logarithm of the smoothing parameter | 7.9e-10 | 8.1e-11 |
+| difference of the constants | 2.7e-13 | 3.5e-10 |
+| curve at ten points, minus its first value | 2.1e-11 | 4.6e-10 |
+| standard error of the curve | 1.8e-12 | 2.1e-11 |
+
+The mean of the curve over the values of both columns is zero within 1.5e-16.
+
+**Limits.** No `by`, no single coefficient that is held or has a role. Speed was not measured. CUDA was not run.

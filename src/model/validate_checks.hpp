@@ -126,6 +126,8 @@ class model_check {
   // what is said of the coefficients of a term that have a shared name, and what the uses of a name have in common
   void check_shared_statements(const model_term& term, const check_place& at);
   void check_shared_names();
+  bool stands_in_copies(const check_place& at) const;
+  void check_shared_curve(const smooth_content& c, const model_term& t, const check_place& at);
   // refuses a shared coefficient in an equation that is not of a parameter of the response
   void refuse_shared(const term_sum& sum, const check_place& at);
   void check_cycles();
@@ -224,6 +226,13 @@ class model_check {
     bool copied = false;
   };
   std::map<std::string, shared_coefficient> shared_names_;
+  struct shared_curve {
+    const model_term* first;
+    check_place place;
+    std::set<const model_term*> uses;
+    bool copied;  // one term in the equations of all the components, or of all the columns of the response
+  };
+  std::map<std::string, shared_curve> shared_curves_;
   std::vector<std::pair<std::string, std::string>> orders_;  // order and series of the recursions and chains
   bool with_smooth_of_ = false, with_break_point_ = false, with_recursion_ = false, with_kinks_ = false;
   // the coefficients without a penalty, each by its (equation, function) with the multiple; only when a block is flat

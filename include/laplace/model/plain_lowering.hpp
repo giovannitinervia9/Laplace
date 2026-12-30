@@ -99,6 +99,15 @@ struct lowered_margin {
 };
 
 /// \ingroup model_lowering
+/// \brief Another term that reads a shared curve.
+struct lowered_smooth_place {
+  std::string equation;  ///< as in lowered_coordinate
+  std::string term;      ///< as in lowered_coordinate
+  std::string column;    ///< the column that the curve is read at
+  bool operator==(const lowered_smooth_place&) const = default;
+};
+
+/// \ingroup model_lowering
 /// \brief A smooth: its basis, its constraint and the matrices of its penalty.
 ///
 /// The curve `c` of `curves`, counted from zero, has the coordinates `first + c * columns` to
@@ -121,6 +130,9 @@ struct lowered_smooth {
   std::vector<double> transform;
   /// One matrix `columns` by `columns` per direction, or their sum when they have one smoothing parameter.
   std::vector<std::vector<double>> penalty;
+  /// With smooth_options::shared_curve, the other terms that read the curve. It has mean zero over the values of all the columns
+  /// together, if it has no constant.
+  std::vector<lowered_smooth_place> also_at;
   bool operator==(const lowered_smooth&) const = default;
 };
 

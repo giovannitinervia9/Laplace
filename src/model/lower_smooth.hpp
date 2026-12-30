@@ -32,6 +32,12 @@ smooth_rows make_smooth_rows(const std::vector<smooth_margin>& margins, const st
 engine::design_entries smooth_rows_at(const lowered_smooth& smooth, const std::vector<std::vector<double>>& x,
                                       const std::vector<int>& curve = {});
 
+// The smooth that a term of the model reads, by its equation and its term, a shared curve at any of its places; null: none.
+const lowered_smooth* smooth_of(const lowered_model& low, const std::string& equation, const std::string& term);
+
+// The columns that a term reads the smooth at, one for each margin.
+std::vector<std::string> columns_of(const lowered_smooth& smooth, const std::string& equation, const std::string& term);
+
 // For each matrix S of `smooth.penalty`, a factor R by rows of `smooth.columns` numbers, R'R = S. It is made from the basis and the
 // constraint, not from S, so that R b is zero up to rounding where the curve of b has no penalty.
 std::vector<std::vector<double>> smooth_penalty_factors(const lowered_smooth& smooth);

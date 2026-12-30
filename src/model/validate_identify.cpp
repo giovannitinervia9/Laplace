@@ -96,7 +96,7 @@ bool holds_any(const model_term& t) { return !t.held_values.empty() || !t.held_c
 bool same_smooth(const model_term& a, const model_term& b) {
   const auto bare = [](const model_term& t) {
     auto content = t.content;
-    if (auto* s = std::get_if<smooth_content>(&content)) s->options.hyper.clear(), s->options.common_to_levels = false;
+    if (auto* s = std::get_if<smooth_content>(&content)) s->options.hyper.clear(), s->options.common_to_levels = false, s->options.shared_curve.clear();
     if (auto* s = std::get_if<tensor_smooth_content>(&content))
       s->options.hyper.clear(), s->options.common_to_levels = false, s->options.common_to_margins = false;
     return content;

@@ -48,6 +48,7 @@ struct placed_term {
   std::string equation;
   const model_term* term;
   bool operator<(const placed_term& o) const { return std::pair(equation, term) < std::pair(o.equation, o.term); }
+  bool operator==(const placed_term&) const = default;
 };
 
 // a number per row that multiplies one coordinate of the level that `column` gives
@@ -734,6 +735,13 @@ class plain_lowering {
   void find_constraints() {
     const detail_shared::constant_use use = detail_shared::find_constants(read_equations_, data_);
     for (const detail_shared::placed_term& t : use.without_constant) constrained_.insert({t.equation, t.term});
+    for (const detail_shared::read_equation& e : read_equations_)
+      for (const detail_shared::placed_term& t : e.terms)
+        if (const std::string& curve = detail_shared::shared_curve_of(*t.term); !curve.empty()) {
+          std::vector<placed_term>& places = places_of_curve_[curve];
+          const placed_term one{t.equation, t.term};
+          if (std::ranges::find(places, one) == places.end()) places.push_back(one);
+        }
     for (const detail_shared::placed_term& t : use.without_effect) {
       const auto* s = std::get_if<smooth_content>(&t.term->content);
       const std::string& by = s ? s->options.by : std::get<tensor_smooth_content>(t.term->content).options.by;
@@ -994,21 +1002,29 @@ class plain_lowering {
                    const std::string& by, const placed_term& t, bool common_to_margins = false) {
     std::vector<numbers> x;
     for (const std::string& name : names) x.push_back(column(name));
+    const std::string& shared = detail_shared::shared_curve_of(*t.term);
+    if (const auto at = curve_index_.find(shared); at != curve_index_.end()) return same_curve(out_.smooths[at->second], x, names.front(), t);
+    const auto is_apart = [&](const placed_term& one) { return free_parts_->contains({one.equation, term_identifier(*one.term)}); };
+    bool apart = !fitted_ && free_parts_ && is_apart(t);
+    if (!shared.empty() && !fitted_)  // the values of all the places, those of this one first
+      for (const placed_term& one : places_of_curve_.at(shared)) {
+        if (one == t) continue;
+        const numbers& others = column(std::get<smooth_content>(one.term->content).column);
+        x.front().insert(x.front().end(), others.begin(), others.end());
+        apart = apart || (free_parts_ && is_apart(one));
+      }
     const bool by_factor = !by.empty() && is_factor(by);
-    const bool apart = !fitted_ && free_parts_ && free_parts_->contains({t.equation, term_identifier(*t.term)});
     used_levels u;
     detail_lowering::smooth_rows r;
     if (fitted_) {
-      const auto at = std::ranges::find_if(fitted_->smooths, [&](const lowered_smooth& s) {
-        return s.equation == t.equation && s.term == identifier(t);
-      });
-      if (at == fitted_->smooths.end() || at->margins.size() != x.size()) another_model();
+      const lowered_smooth* at = detail_lowering::smooth_of(*fitted_, t.equation, identifier(t));
+      if (!at || at->margins.size() != x.size()) another_model();
       if (by_factor) u = levels_with_rows(by, t, &at->levels);
       r = {*at, detail_lowering::smooth_rows_at(*at, x, u.code)};
     } else {
       try {
         r = detail_lowering::make_smooth_rows(margins, x, constrained_.contains(t), common_to_margins,
-                                              by_factor || apart);
+                                              by_factor || apart || !shared.empty());
       } catch (const model_error& e) {
         refuse(e.code(), t.equation, identifier(t), e.sentence(), e.remedy(), e.place());
       } catch (const std::invalid_argument& e) {
@@ -1017,7 +1033,7 @@ class plain_lowering {
     }
     lowered_smooth& s = r.smooth;
     for (std::size_t m = 0; m < names.size(); ++m) s.margins[m].column = names[m];
-    s.equation = t.equation, s.term = identifier(t), s.by = by;
+    s.equation = t.equation, s.term = identifier(t), s.by = by, s.also_at.clear();
 
     std::vector<std::string> labels;
     const auto add_labels = [&](const std::string& level) {
@@ -1044,6 +1060,7 @@ class plain_lowering {
       r.rows = detail_lowering::smooth_rows_at(s, x, u.code);  // to the last bit those that new rows have
       multiply();
     }
+    if (!shared.empty()) r.rows.value.resize(rows_.size() * width()), r.rows.coefficient.resize(rows_.size() * width());
     if (by_factor) {
       for (const std::string& level : u.labels) add_labels(by + "[" + level + "], ");
       for (std::size_t e = 0; e < r.rows.coefficient.size(); ++e)
@@ -1052,7 +1069,11 @@ class plain_lowering {
       add_labels("");
     }
     report_margins(s);
-    report_constraint(s);
+    if (!shared.empty() && !s.transform.empty())
+      decide(s.equation, s.term, "The basis is transformed so that the curve has mean zero over the values of all the columns that it is "
+                                 "read at, because the constant belongs to other terms.");
+    else
+      report_constraint(s);
     if (apart && s.free_columns > 0) {
       const bool one = s.free_columns == 1;
       decide(s.equation, s.term, "Its penalty leaves " + (one ? "one function" : std::to_string(s.free_columns) + " functions") + " free: " +
@@ -1061,7 +1082,24 @@ class plain_lowering {
     }
     term_rows out = numbered({{std::move(r.rows)}, std::move(labels)}, t);
     s.first = out_.terms.back().first;
+    if (!shared.empty()) curve_index_[shared] = out_.smooths.size();
     out_.smooths.push_back(std::move(s));
+    return out;
+  }
+
+  // The rows of a shared curve at the column of another term, which has no coordinates of its own.
+  term_rows same_curve(lowered_smooth& s, const std::vector<numbers>& x, const std::string& name, const placed_term& t) {
+    s.also_at.push_back({t.equation, identifier(t), name});
+    term_rows out;
+    out.design.push_back(detail_lowering::smooth_rows_at(s, x));
+    for (int& k : out.design.front().coefficient)
+      if (k >= 0) k += s.first;
+    out.first = s.first;
+    for (int k = 0; k < s.columns; ++k) out.shared.push_back(s.first + k);
+    new_coordinates(t, {});
+    out_.terms.back().first = s.first, out_.terms.back().coordinates = out.shared;
+    decide(t.equation, identifier(t), "It is the curve " + quoted(s.term) + " of the equation of " + quoted(s.equation) +
+                                          ", which has its rows in the tables, at the values of " + quoted(name) + ".");
     return out;
   }
 
@@ -1755,6 +1793,8 @@ class plain_lowering {
   std::map<placed_term, term_rows> term_rows_;
   std::map<std::string, int> block_first_;  // the first coordinate, or place in a level
   std::map<std::string, int> shared_first_;  // by shared name, the coordinate
+  std::map<std::string, std::vector<placed_term>> places_of_curve_;  // by the name of a shared curve
+  std::map<std::string, std::size_t> curve_index_;  // by the same name, its place in out_.smooths
   std::vector<grouping_plan> groupings_;
   std::map<std::string, std::vector<std::string>> kept_levels_;
   std::vector<std::pair<std::size_t, std::string>> grouped_terms_;  // index in out_.terms, factor

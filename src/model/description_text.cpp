@@ -372,6 +372,7 @@ struct content_writer {
     optional_member(w, "by", c.options.by);
     if (c.options.common_to_levels) member(w, "common_to_levels", true);
     optional_member(w, "hyper", c.options.hyper);
+    optional_member(w, "shared_curve", c.options.shared_curve);
   }
   void operator()(const tensor_smooth_content& c) const {
     kind("tensor_smooth");

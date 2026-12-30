@@ -186,6 +186,8 @@ When the free part of a smooth is on the criterion, `lowered_smooth::free_column
 
 Their penalty is the penalty matrix \f$S\f$ without the rows and columns of as many functions as there are \f$u_a\f$. The curves are the same as before; only the coefficients that write them differ. All the functions have mean zero over the rows when one function of the basis is left out. With a factor in `by` each level has its own \f$u_a\f$, and `transform` has one matrix for each curve; the weights of the rows do not enter.
 
+Smooths with the same `shared_curve` have one entry in `smooths`, that of the first of them, and `lowered_smooth::also_at` lists the others. Their coordinates are those of the first, so the design rows of every equation read the same coefficients. The interval of the basis runs from the smallest to the largest value of all the columns together. The means \f$m_k\f$, the sums that \f$T\f$ sets to zero and the functions \f$u_a\f$ of the free part are taken over the values of all the columns together too, each row counting once for each column. A curve that loses its constant therefore has mean zero over the values of all the columns, not over those of each one.
+
 ## Recursions driven by scores
 
 A term `score_driven_term()`, or the levels of a recursion declared with `score_driven()`, become the \ref engine_nodes_recursion "recursion" of the engine's model. The step of the engine follows from the description:

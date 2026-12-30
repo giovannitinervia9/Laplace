@@ -516,6 +516,31 @@ void model_check::check_term_statements(const model_term& t, const check_place& 
                std::to_string(held) + " held values are given");
 }
 
+// one term in the equations of all the components, or of all the columns of the response, is a use for each
+bool model_check::stands_in_copies(const check_place& at) const {
+  const auto parameter = m_.parameters.find(at.parameter);
+  return (parameter != m_.parameters.end() && parameter->second.per_component) ||
+         std::ranges::count(free_, at.parameter, &described_parameter::bare_name) > 1;
+}
+
+void model_check::check_shared_curve(const smooth_content& c, const model_term& t, const check_place& at) {
+  const std::string& name = c.options.shared_curve;
+  if (!c.options.by.empty())
+    refuse(model_error_code::unsupported_combination, at,
+           "a curve that several terms share is not multiplied by a column, nor has one curve for each level, in this version", "Leave out `by`");
+  if (!t.held_values.empty() || !t.held_coefficients.empty() || !t.coefficient_roles.empty())
+    refuse(model_error_code::unsupported_combination, at,
+           "single coefficients of a curve that several terms share are not held and take no role in this version");
+  const auto [one, added] = shared_curves_.try_emplace(name, shared_curve{&t, at, {}, false});
+  one->second.uses.insert(&t);
+  one->second.copied = one->second.copied || (stands_in_copies(at) && !at.parameter.empty());
+  if (added) return;
+  const model_term& first = *one->second.first;
+  if (std::get<smooth_content>(first.content).options != c.options || first.assigned_role != t.assigned_role)
+    refuse(model_error_code::contradictory_statement, at,
+           "it is the curve " + quoted(name) + ", which has other options in " + one->second.place.where, "Say the same in both");
+}
+
 void model_check::check_shared_statements(const model_term& t, const check_place& at) {
   if (!is<intercept_content>(t) && !is<linear_content>(t))
     return refuse(model_error_code::not_applicable, at,
@@ -524,10 +549,7 @@ void model_check::check_shared_statements(const model_term& t, const check_place
   if (!t.held_values.empty())
     return refuse(model_error_code::contradictory_statement, at, "all its coefficients are held, and some have a shared name",
                   "Hold them by label");
-  // one term in the equations of all the components, or of all the columns of the response, is a use for each
-  const auto parameter = m_.parameters.find(at.parameter);
-  const bool copied = (parameter != m_.parameters.end() && parameter->second.per_component) ||
-                      std::ranges::count(free_, at.parameter, &described_parameter::bare_name) > 1;
+  const bool copied = stands_in_copies(at);
   for (const auto& [label, name] : t.shared_coefficients) {
     if (name.empty()) {
       refuse(model_error_code::empty_name, at, "the shared name of the coefficient " + quoted(label) + " is empty");
@@ -549,6 +571,10 @@ void model_check::check_shared_statements(const model_term& t, const check_place
 }
 
 void model_check::check_shared_names() {
+  for (const auto& [name, one] : shared_curves_)
+    if (one.uses.size() < 2 && !one.copied)
+      refuse(model_error_code::missing_statement, one.place,
+             "only one smooth is the curve " + quoted(name) + ", and a shared curve needs at least two");
   for (const auto& [name, one] : shared_names_) {
     if (one.uses.size() < 2 && !one.copied)
       refuse(model_error_code::missing_statement, one.first,
@@ -565,6 +591,10 @@ void model_check::refuse_shared(const term_sum& sum, const check_place& at) {
       refuse(model_error_code::unsupported_combination, at,
              quoted(term_identifier(*t)) + " has a coefficient with a shared name, which only the equations of the parameters "
                                            "of the response can have in this version");
+    if (!detail_shared::shared_curve_of(*t).empty())
+      refuse(model_error_code::unsupported_combination, at,
+             quoted(term_identifier(*t)) + " is a curve that several terms share, which only the equations of the parameters of the "
+                                           "response can have in this version");
     for_each_inner_sum(*t, [&](const term_sum& inner) { refuse_shared(inner, at); });
   }
 }
@@ -737,7 +767,8 @@ void model_check::check_ends(const value_range& r, const std::string& what, cons
     refuse(model_error_code::bounds_out_of_order, at, what + " goes from " + number_text(*r.from) + " to " + number_text(*r.to));
 }
 
-void model_check::check(const smooth_content& c, const model_term&, const check_place& at) {
+void model_check::check(const smooth_content& c, const model_term& t, const check_place& at) {
+  if (!c.options.shared_curve.empty()) check_shared_curve(c, t, at);
   if (use_numeric(c.column, at) && data_) {
     on_rows_.push_back([this, column = c.column, at] { check_varies(column, at, "it has no curve"); });
     if (c.options.range && holds_values(*c.options.range))

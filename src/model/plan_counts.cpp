@@ -582,7 +582,8 @@ void plan_check::count_coefficients(const placed& t) {
     for (const detail_shared::break_point_part& part : detail_shared::break_point_parts(*c))
       for (const placed& one : placed_terms(*part.equation, t.equation + "." + part.name)) count_coefficients(one);
   } else if (is<smooth_content>(*t.term) || is<tensor_smooth_content>(*t.term)) {
-    smooths_.push_back(t);
+    const std::string& curve = detail_shared::shared_curve_of(*t.term);
+    if (curve.empty() || counted_curves_.insert(curve).second) smooths_.push_back(t);
   } else {
     count_ordinary(term_identifier(*t.term), coefficients_of(t) - shared_elsewhere(t));
   }

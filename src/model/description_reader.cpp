@@ -394,6 +394,7 @@ void read(const json_node& at, model_term& out) {
     take(object, "by", c.options.by);
     take(object, "common_to_levels", c.options.common_to_levels);
     take(object, "hyper", c.options.hyper);
+    take(object, "shared_curve", c.options.shared_curve);
     out.content = std::move(c);
   } else if (kind == "tensor_smooth") {
     tensor_smooth_content c{};

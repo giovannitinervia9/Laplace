@@ -156,6 +156,12 @@ std::vector<placed_term> placed_terms(const model_content& m, const term_sum& su
   return list;
 }
 
+const std::string& shared_curve_of(const model_term& t) {
+  static const std::string none;
+  const auto* s = std::get_if<smooth_content>(&t.content);
+  return s ? s->options.shared_curve : none;
+}
+
 constant_use find_constants(const std::vector<read_equation>& equations, const data_table& data) {
   using equation_row = std::map<std::size_t, double>;  // 1 in the equations that contain a coefficient
   constant_use use;
@@ -164,7 +170,7 @@ constant_use find_constants(const std::vector<read_equation>& equations, const d
   std::map<std::string, std::map<std::string, equation_row>> of_terms;
   std::map<std::string, std::vector<equation_row>> kept;
   struct placed_smooth {
-    placed_term place;
+    std::vector<placed_term> places;  // more than one for a shared curve
     const std::string* by;
     equation_row row;
   };
@@ -199,8 +205,12 @@ constant_use find_constants(const std::vector<read_equation>& equations, const d
       if (const auto* s = std::get_if<smooth_of_content>(&t.term->content)) by = &s->options.by;
       if (!by || (of_value && (!t.term->held_values.empty() || !t.term->held_coefficients.empty()))) continue;
       std::vector<placed_smooth>& all = of_value ? of_values : smooths;
-      auto at = std::ranges::find(all, t, &placed_smooth::place);
-      if (at == all.end()) at = all.insert(all.end(), {t, by, {}});
+      const std::string& curve = shared_curve_of(*t.term);
+      auto at = std::ranges::find_if(all, [&](const placed_smooth& one) {
+        return one.places.front() == t || (!curve.empty() && shared_curve_of(*one.places.front().term) == curve);
+      });
+      if (at == all.end()) at = all.insert(all.end(), {{}, by, {}});
+      if (std::ranges::find(at->places, t) == at->places.end()) at->places.push_back(t);
       at->row[e] = 1.0;
       if (!by->empty() && data.kind(*by) == column_kind::factor && !with_effect.contains(*by)) use.without_effect.push_back(t);
     }
@@ -219,7 +229,7 @@ constant_use find_constants(const std::vector<read_equation>& equations, const d
       const int with = rank_of(rows);
       rows.pop_back();
       if ((!s.by->empty() && data.kind(*s.by) == column_kind::factor) || with == rank_of(rows))
-        use.without_constant.push_back(s.place);
+        std::ranges::copy(s.places, std::back_inserter(use.without_constant));
       else
         others.push_back(s.row);
     }

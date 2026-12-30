@@ -184,6 +184,7 @@ class plan_check : public detail_validate::model_check {
   std::set<std::string> feeds_location_;       // the named values that reach a location
   std::set<std::string> blocks_in_locations_;  // "block[coordinate]", of those that reach a location
   std::set<std::string> shared_in_locations_;  // the shared names of the coefficients that reach a location
+  std::set<std::string> curves_in_locations_, assigned_curves_, counted_curves_;  // the same for the shared curves, by name
   std::set<std::string> shared_assigned_, shared_counted_;  // the shared names that have their role, and those counted
   std::set<std::pair<std::string, const model_term*>> assigned_;  // the terms that have their role
   std::vector<placed> break_points_;           // the break-point terms, in the order met

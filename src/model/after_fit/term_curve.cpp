@@ -158,8 +158,9 @@ struct term_rows_builder {
   }
 
   std::vector<weights> smooth(const lowered_smooth& s) {
-    texts names;
-    for (const lowered_margin& m : s.margins) names.push_back(m.column.empty() ? argument_column : m.column);
+    texts names = detail_lowering::columns_of(s, term.equation, term.term);
+    for (std::string& name : names)
+      if (name.empty()) name = argument_column;
     const std::size_t margins = names.size();
     if (!s.by.empty()) names.push_back(s.by);
     check(names);
@@ -182,8 +183,7 @@ struct term_rows_builder {
     if (std::holds_alternative<intercept_content>(c)) return std::vector<weights>(count(), weights{{term.coordinates.empty() ? term.first : term.coordinates.front(), 1.0}});
     if (const auto* linear = std::get_if<linear_content>(&c)) return columns(linear->columns);
     if (const auto* penalized = std::get_if<penalized_content>(&c)) return columns(penalized->columns);
-    return smooth(*std::ranges::find_if(
-        low.smooths, [&](const lowered_smooth& s) { return s.equation == term.equation && s.term == term.term; }));
+    return smooth(*detail_lowering::smooth_of(low, term.equation, term.term));
   }
 };
 
@@ -221,13 +221,10 @@ bool stands_beside(const fitted_model_data& f, const lowered_term& other, const 
 // one. With the constant known, it depends on which function of the basis was left out for it. The terms of `added`, which the
 // sum has too, take nothing away.
 std::string curve_part_on_criterion(const fitted_model_data& f, const lowered_term& term, const texts& added) {
-  const auto s = std::ranges::find_if(f.lowered.smooths, [&](const lowered_smooth& one) {
-    return one.equation == term.equation && one.term == term.term;
-  });
-  if (s == f.lowered.smooths.end()) return {};
-  const auto read_by_smooth = [&](const std::string& column) {
-    return column == s->by || std::ranges::any_of(s->margins, [&](const lowered_margin& m) { return m.column == column; });
-  };
+  const lowered_smooth* s = detail_lowering::smooth_of(f.lowered, term.equation, term.term);
+  if (!s) return {};
+  const texts read = detail_lowering::columns_of(*s, term.equation, term.term);
+  const auto read_by_smooth = [&](const std::string& column) { return column == s->by || std::ranges::find(read, column) != read.end(); };
   for (const lowered_term& other : f.lowered.terms) {
     if (!other.source || other.grouping >= 0) continue;
     if (other.equation == term.equation && std::ranges::find(added, other.term) != added.end()) continue;

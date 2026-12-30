@@ -74,7 +74,7 @@ Terms are added with `+`. What an option leaves unset stays unset in the descrip
 | `intercept_term()` | the constant | |
 | `linear_term(columns)` | one coefficient per column | `coding` of the factors |
 | `offset_term(column)` | a column with coefficient one | |
-| `smooth_term(column)` | a penalized curve | `basis`, `dimension`, `degree`, `penalty`, `period`, `origin`, `range`, `by`, `common_to_levels`, `hyper` |
+| `smooth_term(column)` | a penalized curve | `basis`, `dimension`, `degree`, `penalty`, `period`, `origin`, `range`, `by`, `common_to_levels`, `shared_curve`, `hyper` |
 | `tensor_smooth_term(columns)` | a penalized surface | `margins`, `common_to_margins`, `by`, `common_to_levels`, `hyper` |
 | `random_term(grouping, columns)` | effects of the levels of a grouping | `structure`, `law`, `hyper` |
 | `penalized_term(columns, law)` | coefficients with a law that penalizes them | `groups`, `weights`, `difference_order`; `joined(name)` |
@@ -94,6 +94,15 @@ m.parameter("sigma") = lm::intercept_term() + lm::linear_term("sex").share("sex[
 \endcode
 
 A name needs at least two coefficients. They may be of one term, as two levels of a factor that have the same effect, and one term is enough in an equation of which every component of a mixture, or every column of the response, has a copy. The coefficients of a name have the same role and the same held value, and their row in the tables is in the first equation. They enter the equations of the parameters of the response, not those of the coefficients of a recursion, of a break-point, of a transition or of a hyperparameter, and a model with a break-point term has none.
+
+`shared_curve` makes smooths of different columns one curve, with one set of coefficients and one smoothing parameter. Here the same function is read at `before` in the mean and at `after` in the logarithm of the standard deviation:
+
+\code{.cpp}
+m.parameter("mu") = lm::intercept_term() + lm::smooth_term("before", {.shared_curve = "f"});
+m.parameter("sigma") = lm::intercept_term() + lm::smooth_term("after", {.shared_curve = "f"});
+\endcode
+
+The smooths of a name have the same options and the same role. They take no `by`, and no single coefficient of them is held or has a role. A name needs at least two smooths, unless the equation of its smooth has a copy for every component or column of the response.
 
 With `by`, `smooth_of_term()` is the curve times a numeric column.
 

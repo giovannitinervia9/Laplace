@@ -260,12 +260,18 @@ void fields(A& a, lowered_margin& v) {
 }
 
 template <class A>
+void fields(A& a, lowered_smooth_place& v) {
+  auto& [equation, term, column] = v;
+  a("equation", equation), a("term", term), a("column", column);
+}
+
+template <class A>
 void fields(A& a, lowered_smooth& v) {
-  auto& [equation, term, margins, by, levels, first, columns, curves, free_columns, dropped_column, transform, penalty] = v;
+  auto& [equation, term, margins, by, levels, first, columns, curves, free_columns, dropped_column, transform, penalty, also_at] = v;
   a("equation", equation), a("term", term), a("margins", margins), a("by", by), a("levels", levels);
   a("first", first), a("columns", columns), a("curves", curves), a("free_columns", free_columns);
   a("dropped_column", dropped_column);
-  a("transform", transform), a("penalty", penalty);
+  a("transform", transform), a("penalty", penalty), a("also_at", also_at);
 }
 
 template <class A>

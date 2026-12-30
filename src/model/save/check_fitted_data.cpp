@@ -3,6 +3,8 @@
 #include "file_archive.hpp"
 
 #include "../after_fit/row_laws.hpp"
+#include "../lower_smooth.hpp"
+#include "../shared_rules.hpp"
 #include "../validate_checks.hpp"
 
 #include <laplace/model/block_laws.hpp>
@@ -102,13 +104,16 @@ void check_terms(const lowered_model& low, std::size_t n) {
     need(fits(t.first, t.count, n), what);
     if (!t.source) continue;
     const term_content& c = t.source->content;
-    need(t.coordinates.empty() || std::holds_alternative<linear_content>(c) || (std::holds_alternative<intercept_content>(c) && t.coordinates.size() == 1), what);
+    need(t.coordinates.empty() || std::holds_alternative<linear_content>(c) || (std::holds_alternative<intercept_content>(c) && t.coordinates.size() == 1) ||
+             !detail_shared::shared_curve_of(*t.source).empty(), what);
     if (const auto* linear = std::get_if<linear_content>(&c)) check_term_columns(low, t, linear->columns);
     if (const auto* penalized = std::get_if<penalized_content>(&c)) check_term_columns(low, t, penalized->columns);
     if (std::holds_alternative<smooth_content>(c) || std::holds_alternative<tensor_smooth_content>(c) ||
         std::holds_alternative<smooth_of_content>(c)) {
-      const auto s = std::ranges::find_if(low.smooths, [&](const lowered_smooth& one) { return one.equation == t.equation && one.term == t.term; });
-      need(s != low.smooths.end() && s->first == t.first && std::int64_t{s->columns} * s->curves == t.count, what);
+      const lowered_smooth* s = detail_lowering::smooth_of(low, t.equation, t.term);
+      const auto count = s ? std::int64_t{s->columns} * s->curves : 0;
+      const bool own = t.coordinates.empty();  // the other places of a shared curve have its coefficients, and none of their own
+      need(s && s->first == t.first && (own ? t.count == count : t.count == 0 && std::ssize(t.coordinates) == count), what);
     }
   }
 }

@@ -439,6 +439,21 @@ engine::design_entries smooth_rows_at(const lowered_smooth& smooth, const std::v
   return rows;
 }
 
+const lowered_smooth* smooth_of(const lowered_model& low, const std::string& equation, const std::string& term) {
+  const auto is_place = [&](const auto& one) { return one.equation == equation && one.term == term; };
+  for (const lowered_smooth& s : low.smooths)
+    if (is_place(s) || std::ranges::any_of(s.also_at, is_place)) return &s;
+  return nullptr;
+}
+
+std::vector<std::string> columns_of(const lowered_smooth& s, const std::string& equation, const std::string& term) {
+  for (const lowered_smooth_place& p : s.also_at)
+    if (p.equation == equation && p.term == term) return {p.column};
+  std::vector<std::string> names;
+  for (const lowered_margin& m : s.margins) names.push_back(m.column);
+  return names;
+}
+
 int separate_free_part(lowered_smooth& s, const engine::design_entries& rows, const std::vector<int>& curve, int curves) {
   const free_coefficients free = free_coefficients_of(s);
   const std::size_t q = free.vector.size(), k = static_cast<std::size_t>(s.columns), K = functions_of(s);

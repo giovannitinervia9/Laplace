@@ -97,6 +97,7 @@ class penalty_lowering {
       if (!t.source) {
         lower_block(t, m_.blocks.at(t.term));
       } else if (const auto* s = std::get_if<smooth_content>(&t.source->content)) {
+        if (t.count == 0) continue;  // the curve of another term, which has the law
         lower_smooth(t, s->options.hyper, s->options.common_to_levels);
       } else if (const auto* s = std::get_if<tensor_smooth_content>(&t.source->content)) {
         lower_smooth(t, s->options.hyper, s->options.common_to_levels);

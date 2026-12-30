@@ -132,6 +132,9 @@ struct smooth_options {
   /// By a factor: one smoothing parameter for the curves of all the levels, not one per level.
   bool common_to_levels = false;
   hyper_settings hyper{};                   ///< the settings of its hyperparameters
+  /// A name: the smooths that have it, each of its own column, are one curve with one set of coefficients and one smoothing parameter.
+  /// They have the same options. Empty: the curve is of this term alone.
+  std::string shared_curve{};
   bool operator==(const smooth_options&) const = default;
 };
 /// \ingroup model_terms

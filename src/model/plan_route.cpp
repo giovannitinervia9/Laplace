@@ -57,6 +57,7 @@ void plan_check::find_locations(const term_sum& sum) {
     if (const auto* c = std::get_if<block_coordinate_content>(&t.content))
       blocks_in_locations_.insert(c->block + "[" + c->coordinate + "]");
     for (const auto& [label, name] : t.shared_coefficients) shared_in_locations_.insert(name);
+    curves_in_locations_.insert(detail_shared::shared_curve_of(t));
     for_each_inner_sum(t, [&](const term_sum& inner) { find_locations(inner); });
   }
 }
@@ -98,7 +99,10 @@ void plan_check::assign_term(const placed& t, bool location, const std::string& 
 
   const bool penalized = is<smooth_content>(term) || is<tensor_smooth_content>(term) || is<random_content>(term) ||
                          is<penalized_content>(term) || is<smooth_of_content>(term);
-  if (penalized) read_law_of(t);
+  const std::string& shared_curve = detail_shared::shared_curve_of(term);
+  const bool curve_counted = !shared_curve.empty() && !assigned_curves_.insert(shared_curve).second;  // at another place
+  if (!shared_curve.empty()) location = curves_in_locations_.contains(shared_curve);
+  if (penalized && !curve_counted) read_law_of(t);
   const bool likelihood = options_.method == fit_method::penalized_likelihood;
   if (likelihood && (term.assigned_role == on_criterion ||
                      std::ranges::any_of(term.coefficient_roles, [](const auto& r) { return r.second == on_criterion; })))
@@ -123,7 +127,7 @@ void plan_check::assign_term(const placed& t, bool location, const std::string& 
     const auto n = static_cast<std::int64_t>(labels.size());
     if (n) add_role(t.equation, name, role, reason, n, std::move(labels));
   };
-  const std::int64_t count = is<random_content>(term) ? 1 : coefficients_of(t);
+  const std::int64_t count = is<random_content>(term) ? 1 : curve_counted ? 0 : coefficients_of(t);
   std::int64_t others = count - static_cast<std::int64_t>(term.held_coefficients.size() + term.coefficient_roles.size());
   single(held, {}, "held");
   single(inside, integrated, by_user);
@@ -157,8 +161,9 @@ void plan_check::assign_term(const placed& t, bool location, const std::string& 
     const std::string& by = is<smooth_content>(term) ? std::get<smooth_content>(term.content).options.by
                                                      : std::get<tensor_smooth_content>(term.content).options.by;
     const std::int64_t free = of_curve * (!by.empty() && data_->kind(by) == column_kind::factor ? levels_used(by) : 1);
-    if (free > 0) add_role(t.equation, name, on_criterion, term.assigned_role ? by_user : why, free, std::move(labels));
-    add_role(t.equation, name, integrated, has_law, others - free);
+    const std::string also = shared_curve.empty() ? "" : "; shared as " + quoted(shared_curve);
+    if (free > 0) add_role(t.equation, name, on_criterion, (term.assigned_role ? by_user : why) + also, curve_counted ? 0 : free, std::move(labels));
+    add_role(t.equation, name, integrated, has_law + also, curve_counted ? 0 : others - free);
     plan_.terms.back().free_on_criterion = true;
     return;
   }

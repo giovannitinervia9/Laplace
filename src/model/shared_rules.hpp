@@ -59,6 +59,9 @@ chosen_basis choose_value_basis(const smooth_of_term_options& said);
 // curve lost its constant. With an oscillator whose waves do not sum to zero over the rows it is one more than there are.
 int free_function_count(const std::vector<chosen_basis>& margins, const std::vector<double>& period, bool without_constant);
 
+// The name of the curve that a smooth shares with others; empty: none.
+const std::string& shared_curve_of(const model_term& t);
+
 // The smooths whose free part is on the criterion, by equation and term.
 std::set<std::pair<std::string, std::string>> free_parts_of(const std::vector<planned_term>& terms);
 
