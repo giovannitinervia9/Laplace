@@ -19,7 +19,7 @@
 
 #define FUNCTIONS(X) \
   X(laplace_interface_version) X(laplace_library_version) X(laplace_device) X(laplace_last_error) X(laplace_error_count) \
-  X(laplace_error_at) X(laplace_error_name) X(laplace_error_unit) X(laplace_error_data) X(laplace_start) X(laplace_load_laws) X(laplace_read_law_library) X(laplace_law_unit_source) X(laplace_threads) X(laplace_tables_count) X(laplace_table_describe) \
+  X(laplace_error_at) X(laplace_error_name) X(laplace_error_unit) X(laplace_error_data) X(laplace_start) X(laplace_load_laws) X(laplace_read_law_library) X(laplace_law_unit_source) X(laplace_check_law_library) X(laplace_threads) X(laplace_tables_count) X(laplace_table_describe) \
   X(laplace_table_column) X(laplace_tables_free) X(laplace_catalogue) X(laplace_data_create) \
   X(laplace_data_add_column) X(laplace_data_add_factor) X(laplace_data_add_matrix) X(laplace_data_add_sparse_matrix) \
   X(laplace_data_add_auxiliary_matrix) X(laplace_data_free) X(laplace_check) X(laplace_simulate) X(laplace_fit) X(laplace_query) \
@@ -532,6 +532,27 @@ SEXP law_unit_source(SEXP unit) {
   return tables_from(lib.laplace_law_unit_source, unit);
 }
 
+/* The name of each check goes to a file before the check is made, so that it can be read after a law that stops the process. */
+static void write_step(const char* check, void* steps) {
+  fprintf((FILE*)steps, "%s\n", check);
+  fflush((FILE*)steps);
+}
+
+/* Compares the functions of each law of a file with one another, in a process that is made for it. */
+SEXP check_law_library(SEXP file, SEXP steps) {
+  need_library();
+  SEXP pointer = PROTECT(pointer_with(free_tables));
+  laplace_tables* tables = NULL;
+  const char* const path = Rf_translateCharUTF8(STRING_ELT(file, 0));
+  FILE* const names = fopen(CHAR(STRING_ELT(steps, 0)), "w");
+  const int code = lib.laplace_check_law_library(path, names ? write_step : NULL, names, &tables);
+  if (names) fclose(names);
+  R_SetExternalPtrAddr(pointer, tables);
+  SEXP out = code ? library_errors(code) : data_frames(pointer);
+  UNPROTECT(1);
+  return out;
+}
+
 /* ---------------------------------------------------------------- registration */
 
 static const R_CallMethodDef entries[] = {{"open_library", (DL_FUNC)&open_library, 1},
@@ -546,6 +567,7 @@ static const R_CallMethodDef entries[] = {{"open_library", (DL_FUNC)&open_librar
                                           {"load_laws", (DL_FUNC)&load_laws, 1},
                                           {"read_law_library", (DL_FUNC)&read_law_library, 1},
                                           {"law_unit_source", (DL_FUNC)&law_unit_source, 1},
+                                          {"check_law_library", (DL_FUNC)&check_law_library, 2},
                                           {NULL, NULL, 0}};
 
 void R_init_laplace(DllInfo* dll) {

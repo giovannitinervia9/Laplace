@@ -72,3 +72,51 @@ test_that("a distrib that was compiled for another version of the package is tol
     expect_error(check_model(model = m, data = d), "for another version of the package: `compile_distrib()` compiles it again", fixed = TRUE)
   })
 })
+
+test_that("a distrib of the user is checked in a process of its own, which can stop or never end", {
+  skip_without_library()
+  folder <- file.path(dirname(getOption("laplace.library")), "law_plugins")
+  skip_if(!dir.exists(folder), "no compiled distribs to check")
+  laplace:::need_library()
+  checked <- function(kind, minutes = 2) {
+    work <- tempfile("check")
+    dir.create(work)
+    made <- file.path(work, "law.dll")
+    file.copy(file.path(folder, paste0("test_written_", kind, ".dll")), made)
+    out <- laplace:::check_in_a_process(made, work, "`compile_distrib()`", minutes = minutes)
+    expect_true(file.remove(made))
+    out
+  }
+  right <- checked("right")$checks
+  expect_gt(nrow(right), 25)
+  expect_match(right$reason[right$passed == 0], "has no generator", fixed = TRUE)
+  expect_error(checked("wrong"), "`waiting_time` fails the check of the derivatives of order 3 .* at mu = 1, phi = 1", class = "laplace_error_law_check_failed")
+  expect_error(checked("ends"), "the distrib stopped the process at this check: the derivatives of order 3", class = "laplace_error_law_check_failed")
+  expect_error(checked("endless", minutes = 0.05), "the distrib did not end in 0.05 minutes at this check: the derivatives of order 3", fixed = TRUE)
+})
+
+test_that("compile_distrib(source = ) keeps a file only when the distrib passes its checks", {
+  expect_error(compile_distrib(source = "no such file.cpp"), "`source` must be the path of a file of C++ code", fixed = TRUE)
+  expect_error(compile_distrib(model = 1, source = any_file()), "`source` is given without `model` and `data`", fixed = TRUE)
+  code <- file.path(tempfile("code"), "waiting_time.cpp")
+  dir.create(dirname(code))
+  writeLines("mine", code)
+  with_kit(run = function(laws, compiler, arguments, folder) {
+    c("law.cpp: In function", "law.cpp:3:9: error: `x` was not declared")
+  }, code = function(folder) {
+    e <- error_of(suppressMessages(laplace:::compile_source(code, file.path(folder, "new", "a.dll"), any_file(), "x")))
+    expect_identical(conditionMessage(e), "x: the compiler failed: waiting_time.cpp:3:9: error: `x` was not declared")
+  })
+  seen <- NULL
+  with_kit(run = function(laws, compiler, arguments, folder) {
+    seen <<- list(arguments = arguments, code = readLines(file.path(folder, "law.cpp")))
+    file.copy(laws, file.path(folder, paste0("law", .Platform$dynlib.ext)))
+    character(0)
+  }, code = function(folder) {
+    local_mocked_bindings(check_in_a_process = function(...) stop("a check failed"), .package = "laplace")
+    expect_error(suppressMessages(laplace:::compile_source(code, file.path(folder, "new", "a.dll"), any_file(), "x")), "a check failed")
+    expect_length(list.files(file.path(folder, "new")), 0L)
+  })
+  expect_identical(seen$code, "mine")
+  expect_identical(seen$arguments[1L], "-DLAPLACE_CHECK_LAWS")
+})

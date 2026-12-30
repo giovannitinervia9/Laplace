@@ -4,12 +4,16 @@
 \alias{compile_distrib}
 \title{Compile missing distribs for a model}
 \usage{
-compile_distrib(model, data, file = NULL, compiler = NULL)
+compile_distrib(model, data, source = NULL, file = NULL, compiler = NULL)
 }
 \arguments{
-\item{model}{A model built by \code{\link{laplace_model}}.}
+\item{model}{A model built by \code{\link{laplace_model}}. Not given with \code{source}.}
 
-\item{data}{A data frame, or a named list of columns with the same number of rows, where a column may be a matrix.}
+\item{data}{A data frame, or a named list of columns with the same number of rows, where a column may be a matrix. Not
+given with \code{source}.}
+
+\item{source}{Path of a C++ file with a distrib that you wrote, or \code{NULL} (the default) to compile what \code{model} needs.
+The compiled file takes the name of the C++ file unless \code{file} is given.}
 
 \item{file}{File path where the compiled file is written, or \code{NULL}. If \code{NULL} (the default), each file is written in
 the package data folder and loaded automatically in later sessions. Passing a path is refused when the model needs
@@ -21,7 +25,9 @@ compiler whose major version differs from the one that built the library is refu
 }
 \value{
 A character vector of the normalized paths of the compiled files, invisibly; \code{character(0)} when no part was
-missing.
+missing. With \code{source}, a list with \code{file}, the path of the compiled file, and \code{checks}, a data frame with one row for
+each check and the columns \code{distrib}, \code{check}, \code{passed} (\code{NA} for a check that could not be made) and
+\code{not_checked_because}.
 }
 \description{
 Compiles and loads the distribs, or forms of a distrib, that \code{model} needs and that the compiled library of the package
@@ -52,6 +58,16 @@ After an update of the package, a file that was compiled for an earlier build ma
 skipped without loading, and \code{compile_distrib()} compiles it again.
 When \code{file} is given, the compiled file is written at that path so that it can be moved to another computer with the
 same version of the package; load it in later sessions with \code{\link{load_distribs}}.
+
+With \code{source}, the function compiles a distrib that you wrote in C++, without \code{model} and \code{data}.
+The file includes the headers of Laplace that it needs and registers the distrib with its name; the pages
+"Compiled forms of a law" and "Compiled laws from a library" of \url{https://giovannitinervia9.github.io/Laplace/} show how.
+After the compilation, the functions of the distrib are compared with one another at a few values of its parameters: the
+density must integrate to 1, each derivative must agree with differences of the function one order below, and the
+cumulative function, the quantiles, the moments and the random draws must agree with the density.
+The checks run in a separate R process, which is stopped after 10 minutes.
+When a check fails, the error names it and no file is kept.
+The checks use values away from the ends of each parameter's range, so an error that appears only there is not found.
 }
 \examples{
 \dontrun{
