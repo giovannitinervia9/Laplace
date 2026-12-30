@@ -334,7 +334,243 @@ LAPLACE_HD double break_point_positions_density(const break_point_positions_prio
   return value;
 }
 
-template <bool WithRows>
+// Lagrange basis values L_i(x) at the Gauss-Legendre points on [centre - half, centre + half].
+template <int Degree>
+LAPLACE_HD void break_point_lagrange_basis(double x, double centre, double half, const double* xi, const double* scale,
+                                           double* out) {
+  if constexpr (Degree == 0) {
+    (void)x;
+    (void)centre;
+    (void)half;
+    (void)xi;
+    (void)scale;
+    out[0] = 1.0;
+  } else {
+    constexpr int points = Degree + 1;
+    const double y = (x - centre) / half;
+    double prefix[points];
+    prefix[0] = 1.0;
+    for (int i = 1; i < points; ++i) prefix[i] = prefix[i - 1] * (y - xi[i - 1]);
+    double suffix = 1.0;
+    for (int i = points - 1; i >= 0; --i) {
+      out[i] = scale[i] * prefix[i] * suffix;
+      suffix *= y - xi[i];
+    }
+  }
+}
+
+// Visits one cell of nodes sharing the intervals `from`, summing the node weights onto the Lagrange basis and calling
+// `body` at each interpolation point of the cell.
+template <bool WithRows, int Degree, class Body>
+LAPLACE_HD void break_point_visit_cell(const break_point_subject& u, const break_point_positions_prior& p,
+                                       [[maybe_unused]] const break_point_row_sums& s, const break_point_nodes* part,
+                                       const int* from, int per_panel, const double* xi, const double* scale,
+                                       const Body& body) {
+  constexpr int points = Degree + 1;
+  const int K = p.K;
+  [[maybe_unused]] const int q = p.q;
+  const double x_first[2] = {part[0].x[0], K == 2 ? part[1].x[0] : 0.0};
+  const double zero[2] = {0.0, 0.0};
+  break_point_rows_term w;
+  [[maybe_unused]] double base = 0.0;
+  [[maybe_unused]] double mu0[6] = {}, v0[6] = {}, V[2][6] = {}, linear[2] = {}, bend[2][2] = {};
+  if constexpr (WithRows) {
+    base = break_point_rows_given_positions(u, p, s, x_first, from, zero, w);
+    for (int e = 0; e < q; ++e) {
+      mu0[e] = w.mu[e];
+      v0[e] = w.v[e];
+    }
+    if (base == base) {
+      for (int k = 0; k < K; ++k) {
+        for (int e = 0; e < q; ++e) {
+          double rhs = 0.0;
+          for (int f = 0; f < q; ++f) rhs -= w.lambda[e * q + f] * p.cross[f * K + k];
+          V[k][e] = rhs;
+        }
+        break_point_lu_solve(w.factor, q, w.pivot, V[k]);
+        double lin = 0.0;
+        for (int e = 0; e < q; ++e) lin += v0[e] * p.cross[e * K + k];
+        linear[k] = lin;
+      }
+      for (int k = 0; k < K; ++k)
+        for (int l = 0; l < K; ++l) {
+          double c_kl = 0.0, c_lk = 0.0;
+          for (int e = 0; e < q; ++e) {
+            c_kl += p.cross[e * K + k] * V[l][e];
+            c_lk += p.cross[e * K + l] * V[k][e];
+          }
+          bend[k][l] = 0.5 * (c_kl + c_lk);
+        }
+    }
+  }
+
+  double centre[2] = {}, half[2] = {};
+  for (int k = 0; k < K; ++k) {
+    double lo = part[k].x[0];
+    double hi = part[k].x[part[k].n_nodes - 1];
+    const double m = p.mean[k];
+    const double sd = Kokkos::sqrt(u.covariance[break_point_sym_index(p.position[k], p.position[k])]);
+    const double c = Kokkos::fmin(Kokkos::fmax(m, lo), hi);
+    lo = Kokkos::fmax(lo, c - 3.0 * sd);
+    hi = Kokkos::fmin(hi, c + 3.0 * sd);
+    centre[k] = 0.5 * (lo + hi);
+    half[k] = 0.5 * (hi - lo);
+    if (!(half[k] > 0.0)) half[k] = sd;
+  }
+
+  double top = break_point_neg_inf(), largest = top;
+  double weight[points * points] = {};
+  const int count = K == 1 ? points : points * points;
+  bool failed = false;
+  break_point_visit_positions(
+      u, p, part, per_panel, [&](const double* x, [[maybe_unused]] const int* node_from, double log_weight, double sign) {
+        double t[2];
+        double l = log_weight + break_point_positions_density(p, x, t);
+        if constexpr (WithRows) {
+          l += base;
+          for (int k = 0; k < K; ++k) {
+            l += t[k] * linear[k];
+            for (int h = 0; h < K; ++h) l += 0.5 * t[k] * t[h] * bend[k][h];
+          }
+        }
+        if (!(l == l)) {
+          failed = true;
+          return;
+        }
+        if (l > top + 300.0) {
+          const double f = Kokkos::exp(top - l);
+          for (int i = 0; i < count; ++i) weight[i] *= f;
+          top = l;
+        }
+        largest = Kokkos::fmax(largest, l);
+        const double term = sign * Kokkos::exp(l - top);
+        double l0[points];
+        break_point_lagrange_basis<Degree>(x[0], centre[0], half[0], xi, scale, l0);
+        if (K == 1) {
+          for (int i = 0; i < points; ++i) weight[i] += term * l0[i];
+        } else {
+          double l1[points];
+          break_point_lagrange_basis<Degree>(x[1], centre[1], half[1], xi, scale, l1);
+          for (int i = 0; i < points; ++i) {
+            const double t0 = term * l0[i];
+            for (int j = 0; j < points; ++j) weight[i * points + j] += t0 * l1[j];
+          }
+        }
+      });
+
+  if (failed) {
+    body(x_first, from, zero, w, break_point_quiet_nan(), 1.0);
+    return;
+  }
+  if (top == break_point_neg_inf()) return;
+  // The caller leaves out the choices far below the largest, so `l` is the largest logarithm of the cell.
+  const double f = Kokkos::exp(top - largest);
+  for (int i = 0; i < count; ++i) weight[i] *= f;
+
+  if (K == 1) {
+    for (int i = 0; i < points; ++i) {
+      double x[2] = {centre[0] + half[0] * xi[i], 0.0};
+      double t[2];
+      (void)break_point_positions_density(p, x, t);
+      if constexpr (WithRows) {
+        for (int e = 0; e < q; ++e) {
+          w.mu[e] = mu0[e] + t[0] * p.cross[e * K];
+          w.v[e] = v0[e] + t[0] * V[0][e];
+        }
+      }
+      body(x, from, t, w, largest, weight[i]);
+    }
+  } else {
+    for (int i = 0; i < points; ++i)
+      for (int j = 0; j < points; ++j) {
+        double x[2] = {centre[0] + half[0] * xi[i], centre[1] + half[1] * xi[j]};
+        double t[2];
+        (void)break_point_positions_density(p, x, t);
+        if constexpr (WithRows) {
+          for (int e = 0; e < q; ++e) {
+            w.mu[e] = mu0[e] + t[0] * p.cross[e * K] + t[1] * p.cross[e * K + 1];
+            w.v[e] = v0[e] + t[0] * V[0][e] + t[1] * V[1][e];
+          }
+        }
+        body(x, from, t, w, largest, weight[i * points + j]);
+      }
+  }
+}
+
+// The sum over the nodes, choice by choice: calls body(x, from, t, w, l, factor) so that the total is the sum of
+// factor exp(l) over the calls, and the same with what the body computes at each choice, when that is a polynomial of
+// degree at most Degree in each position. For a jump the rows depend on the positions only through their intervals, so
+// over a cell of nodes sharing an interval the term is summed onto Degree + 1 Gauss-Legendre points per position by
+// Lagrange interpolation, and the body is called only at those points. Without rows a node costs little up to the third
+// derivatives, and every node is visited.
+template <bool WithRows, int Degree, bool ByCells, class Body>
+LAPLACE_HD void break_point_visit_choices(const break_point_subject& u, const break_point_positions_prior& p,
+                                          [[maybe_unused]] const break_point_row_sums& s, const break_point_nodes* nodes,
+                                          int per_panel, const Body& body) {
+  constexpr bool cells = ByCells && (WithRows || Degree > 4);
+  if (!cells || u.kind != break_point_kind::jump || p.K == 0) {
+    break_point_visit_positions(u, p, nodes, per_panel, [&](const double* x, const int* from, double log_weight, double sign) {
+      double t[2];
+      break_point_rows_term w;
+      double l = log_weight + break_point_positions_density(p, x, t);
+      if constexpr (WithRows) {
+        l += break_point_rows_given_positions(u, p, s, x, from, t, w);
+      }
+      body(x, from, t, w, l, sign);
+    });
+    return;
+  }
+  if constexpr (cells) {
+    constexpr int points = Degree + 1;
+    double xi[points], scale[points];
+    if constexpr (Degree == 0) {
+      xi[0] = 0.0;
+      scale[0] = 1.0;
+    } else {
+      double unused[points];
+      break_point_gauss_legendre_rule(points, xi, unused);
+      for (int i = 0; i < points; ++i) {
+        double denom = 1.0;
+        for (int j = 0; j < points; ++j)
+          if (j != i) denom *= xi[i] - xi[j];
+        scale[i] = 1.0 / denom;
+      }
+    }
+    const auto run_end = [&](int k, [[maybe_unused]] int start) {
+      if constexpr (!WithRows) {
+        return nodes[k].n_nodes;
+      } else {
+        const int iv = nodes[k].interval[start];
+        int end = start + 1;
+        while (end < nodes[k].n_nodes && nodes[k].interval[end] == iv) ++end;
+        return end;
+      }
+    };
+    int from[2] = {0, 0};
+    break_point_nodes part[2];
+    for (int s0 = 0; s0 < nodes[0].n_nodes;) {
+      const int e0 = run_end(0, s0);
+      if constexpr (WithRows) from[0] = nodes[0].interval[s0];
+      part[0] = {e0 - s0, nodes[0].x + s0, nodes[0].log_weight + s0, nodes[0].interval + s0};
+      if (p.K == 1) {
+        break_point_visit_cell<WithRows, Degree>(u, p, s, part, from, per_panel, xi, scale, body);
+      } else {
+        for (int s1 = 0; s1 < nodes[1].n_nodes;) {
+          const int e1 = run_end(1, s1);
+          if constexpr (WithRows) from[1] = nodes[1].interval[s1];
+          if (!WithRows || from[0] <= from[1]) {
+            part[1] = {e1 - s1, nodes[1].x + s1, nodes[1].log_weight + s1, nodes[1].interval + s1};
+            break_point_visit_cell<WithRows, Degree>(u, p, s, part, from, per_panel, xi, scale, body);
+          }
+          s1 = e1;
+        }
+      }
+      s0 = e0;
+    }
+  }
+}
+
+template <bool WithRows, bool ByCells = true>
 LAPLACE_HD double break_point_positions_value(const break_point_subject& u, const break_point_nodes* nodes, int per_panel,
                                               double* work) {
   if (u.n_break_points < 0 || u.n_break_points > 2 || u.n_rows < 0 ||
@@ -348,13 +584,9 @@ LAPLACE_HD double break_point_positions_value(const break_point_subject& u, cons
   }
   double top = break_point_neg_inf(), total = 0.0;
   bool failed = false;
-  break_point_visit_positions(u, p, nodes, per_panel, [&](const double* x, const int* from, double log_weight, double sign) {
-    double t[2];
-    double l = log_weight + break_point_positions_density(p, x, t);
-    if constexpr (WithRows) {
-      break_point_rows_term w;
-      l += break_point_rows_given_positions(u, p, s, x, from, t, w);
-    }
+  break_point_visit_choices<WithRows, 0, ByCells>(u, p, s, nodes, per_panel,
+      [&]([[maybe_unused]] const double* x, [[maybe_unused]] const int* from, [[maybe_unused]] const double* t,
+          [[maybe_unused]] const break_point_rows_term& w, double l, double sign) {
     if (!(l == l)) failed = true;
     if (l > top + 300.0) {
       total *= Kokkos::exp(top - l);
@@ -451,7 +683,7 @@ LAPLACE_HD void break_point_positions_add(const break_point_subject& u, const br
 }
 
 // Leaves in `sum`, zero on entry, the means of the sums over the choices of the positions.
-template <bool WithRows>
+template <bool WithRows, bool ByCells = true>
 LAPLACE_HD double break_point_positions_gradient(const break_point_subject& u, const break_point_nodes* nodes, int per_panel,
                                                  double* work, const break_point_gradient& out,
                                                  break_point_positions_sums& sum) {
@@ -472,11 +704,9 @@ LAPLACE_HD double break_point_positions_gradient(const break_point_subject& u, c
 
   double top = break_point_neg_inf(), largest = top;
   bool failed = false;
-  break_point_visit_positions(u, p, nodes, per_panel, [&](const double* x, const int* from, double log_weight, double sign) {
-    double t[2];
-    break_point_rows_term w;
-    double l = log_weight + break_point_positions_density(p, x, t);
-    if constexpr (WithRows) l += break_point_rows_given_positions(u, p, s, x, from, t, w);
+  break_point_visit_choices<WithRows, 2, ByCells>(u, p, s, nodes, per_panel,
+      [&]([[maybe_unused]] const double* x, [[maybe_unused]] const int* from, const double* t,
+          [[maybe_unused]] const break_point_rows_term& w, double l, double sign) {
     if (!(l == l)) failed = true;
     if (l > top + 300.0) {
       const double f = Kokkos::exp(top - l);

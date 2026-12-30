@@ -74,7 +74,7 @@ LAPLACE_HD void break_point_visit_regions(const break_point_subject& u, const br
 // The means of W and of h_k are 0, and the terms that they multiply are left out. With numbers t_k the function has also
 // the sum of t_k times the derivative along k: W gets t_k h_k more, 2 h_k becomes 2 h_k + t_k, and the terms that the mean
 // of the latter multiplies, t_k, are added at the end.
-template <bool WithRows>
+template <bool WithRows, bool ByCells = true>
 LAPLACE_HD void break_point_positions_third(const break_point_subject& u, const break_point_nodes* nodes, int per_panel,
                                             const break_point_directions& along, double value, const double* first,
                                             const double* second, double* work, break_point_mean_direction* d,
@@ -141,11 +141,9 @@ LAPLACE_HD void break_point_positions_third(const break_point_subject& u, const 
   }
 
   break_point_positions_sums sum;
-  break_point_visit_positions(u, p, nodes, per_panel, [&](const double* x, const int* from, double log_weight, double sign) {
-    double t[2];
-    break_point_rows_term w;
-    double l = log_weight + break_point_positions_density(p, x, t);
-    if constexpr (WithRows) l += break_point_rows_given_positions(u, p, s, x, from, t, w);
+  break_point_visit_choices<WithRows, 4, ByCells>(u, p, s, nodes, per_panel,
+      [&]([[maybe_unused]] const double* x, [[maybe_unused]] const int* from, const double* t,
+          [[maybe_unused]] const break_point_rows_term& w, double l, double sign) {
     if (!(l > value - break_point_negligible)) return;
     const double weight = sign * Kokkos::exp(l - value);
     double W = every;

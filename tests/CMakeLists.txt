@@ -791,6 +791,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_break_point_restricted_points.cpp
   engine/test_break_point_standard_errors.cpp
   engine/test_break_point_positions.cpp
+  engine/test_break_point_positions_cells.cpp
   engine/test_break_point_positions_second.cpp
   engine/test_break_point_positions_third.cpp
   engine/test_break_point_positions_fourth.cpp

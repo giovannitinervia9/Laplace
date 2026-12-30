@@ -299,13 +299,13 @@ LAPLACE_HD double break_point_direction_curvature(const break_point_positions_pr
   return value;
 }
 
-template <bool WithRows>
+template <bool WithRows, bool ByCells = true>
 LAPLACE_HD double break_point_positions_second(const break_point_subject& u, const break_point_nodes* nodes, int per_panel,
                                                const break_point_directions& along, double* work,
                                                break_point_positions_direction* d, const break_point_gradient& out, double* second) {
   const int m = along.n_directions, pairs = m * (m + 1) / 2, n = u.n_rows, K = u.n_break_points;
   break_point_positions_sums sum;
-  const double value = break_point_positions_gradient<WithRows>(u, nodes, per_panel, work, out, sum);
+  const double value = break_point_positions_gradient<WithRows, ByCells>(u, nodes, per_panel, work, out, sum);
   const bool usable = value - value == 0.0;
   for (int i = 0; i < pairs; ++i) second[i] = usable ? 0.0 : value == value ? 0.0 : break_point_quiet_nan();
   if (!usable) return value;
@@ -353,11 +353,9 @@ LAPLACE_HD double break_point_positions_second(const break_point_subject& u, con
     }
   }
 
-  break_point_visit_positions(u, p, nodes, per_panel, [&](const double* x, const int* from, double log_weight, double sign) {
-    double t[2];
-    break_point_rows_term w;
-    double l = log_weight + break_point_positions_density(p, x, t);
-    if constexpr (WithRows) l += break_point_rows_given_positions(u, p, s, x, from, t, w);
+  break_point_visit_choices<WithRows, 4, ByCells>(u, p, s, nodes, per_panel,
+      [&]([[maybe_unused]] const double* x, [[maybe_unused]] const int* from, const double* t,
+          [[maybe_unused]] const break_point_rows_term& w, double l, double sign) {
     if (!(l > value - break_point_negligible)) return;
     const double weight = sign * Kokkos::exp(l - value);
     if constexpr (WithRows) {

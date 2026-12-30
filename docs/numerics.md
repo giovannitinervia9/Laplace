@@ -25767,3 +25767,43 @@ Gaussian response: effects of 40 groups with crossed effects in the model 5.2 (4
 **What it says.** The 18 sets of the tests of the model layer, 20 pieces, have the same ends to the 12 digits printed; they took 7.4 s before and 4.3 s now. 98 per cent of the time of such a set is in the fits of the coefficients; building the model again at every place takes 2 per cent.
 
 **Limits.** The number of fits is the same or a little larger, 16697 and 17708 over the 18 sets. The gain is in models with at least two break-points: with one, nothing is searched again while its place is held. CUDA was not run.
+### Two random jumps of a subject: one factorization for each pair of row intervals (2026-12-30)
+
+**What.** The density of the rows of a subject with Gaussian effects is a sum over the nodes of its positions (`break_point_positions*.hpp`), up to 180 of them for each position. At every pair of nodes a matrix of the other effects was factorized again. For a jump that matrix and the residuals depend on the positions only through the intervals between rows in which they fall, so the pairs of nodes are now taken by pair of intervals, with one factorization for each.
+
+**How.** Inside a pair of intervals the logarithm of a term is quadratic in the positions, and what a derivative averages is a polynomial of degree at most 2 in each position for the gradient, 4 for the second and third derivatives, 6 for the fourth. The weights of the nodes are therefore summed on 3, 5 and 7 Gauss-Legendre points for each position by Lagrange interpolation, which is exact for these polynomials, and the formulas run at those points only. No formula of a derivative is new. The points lie within 3 standard deviations of the mean, or of the end of the interval nearest to it. A change of slope, alone or with a jump, visits every pair of nodes as before, and so does the probability that two positions are in order, up to the third derivatives.
+
+**Against the sum over every pair of nodes.** Eight subjects of 12 rows: correlated effects, effects without variance, ties, positions beyond the data, standard deviations of 0.002 and 0.4 together, one jump, no rows. Largest difference, relative to the largest entry:
+
+| | Rows | Order probability |
+| --- | --- | --- |
+| value | 2.8e-13 | same sum |
+| gradient | 7.1e-10 | same sum |
+| second derivatives | 1.5e-11 | same sum |
+| third derivatives | 1.2e-9 | same sum |
+| fourth derivatives | 9.6e-12 | 3.1e-11 |
+
+**The order probability against its closed form**, log Phi(d/s) with d the difference of the two means and s its standard deviation, differentiated with mpmath. The sum over every pair of nodes and the one on fewer points have the same error, to the digits shown. Seven subjects with two positions, moves in proportion to the law (a mean by its standard deviation, a covariance by half the product of the two), largest error relative to the largest derivative of the same order:
+
+| Order | Largest error, either sum |
+| --- | --- |
+| 0 | 6.2e-7 |
+| 1 | 7.6e-7 |
+| 2 | 4.4e-7 |
+| 3 | 3.7e-7 |
+| 4 | 6.2e-7 |
+
+These come from positions beyond the data and from tied rows, where the probability is within 3e-4 of 1; the other subjects are within 2.1e-9. For the moves of the coordinates of a log-Cholesky factor the error is at most 8e-7, also with a standard deviation of 0.002 beside one of 0.4, in either order. With those deviations and moves up to 25000 times the smaller variance, which the fit does not make, both sums lose the derivatives to cancellation: 2e-4 at order 2, 0.3 at order 3, nothing left at order 4. Deviations below 0.002 were not tried.
+
+**Seconds of a fit**, two jumps of each subject, 12 rows, positions random, the default starts, 2 threads. The two sums ran in turns, twice, with the machine in use by other programs; CPU seconds of the process beside the seconds that passed:
+
+| Subjects | Fit | Every pair of nodes: CPU | passed | By pair of intervals: CPU | passed |
+| --- | --- | --- | --- | --- | --- |
+| 12 | maximum likelihood | 220 to 228 | 112 to 117 | 54 to 57 | 28 to 29 |
+| 12 | restricted likelihood | 354 to 374 | 181 to 191 | 90 to 92 | 46 to 47 |
+| 100 | maximum likelihood | 1247 to 1353 | 628 to 681 | 299 to 301 | 151 to 152 |
+| 100 | restricted likelihood | not run | not run | 378 to 379 | 191 |
+
+The new sum takes 4 to 4.5 times less. With it the intervals of the average positions are half of a fit by maximum likelihood with 12 subjects, 14 to 15 s of 28 to 29, and three fifths with 100.
+
+The criterion of the 12 subjects is the same within 1.7e-9 and the estimates within 1.9e-7; with 100 subjects both agree to the ten or more digits printed.

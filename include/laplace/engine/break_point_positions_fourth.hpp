@@ -153,7 +153,7 @@ struct break_point_fourth_work {
   break_point_mixed_direction* cr;
 };
 
-template <bool WithRows>
+template <bool WithRows, bool ByCells = true>
 LAPLACE_HD void break_point_positions_fourth(const break_point_subject& u, const break_point_nodes* nodes, int per_panel,
                                              const break_point_fourth_input& in, const break_point_fourth_work& at,
                                              const break_point_fourth_output& out) {
@@ -230,11 +230,9 @@ LAPLACE_HD void break_point_positions_fourth(const break_point_subject& u, const
       for (int i = 0; i < n; ++i) same -= in.repeated.y[k * n + i] * in.repeated.y[k * n + i] / u.variance[i];
   }
 
-  break_point_visit_positions(u, p, nodes, per_panel, [&](const double* x, const int* from, double log_weight, double sign) {
-    double t[2];
-    break_point_rows_term w;
-    double l = log_weight + break_point_positions_density(p, x, t);
-    if constexpr (WithRows) l += break_point_rows_given_positions(u, p, s, x, from, t, w);
+  break_point_visit_choices<WithRows, 6, ByCells>(u, p, s, nodes, per_panel,
+      [&]([[maybe_unused]] const double* x, [[maybe_unused]] const int* from, const double* t, const break_point_rows_term& w,
+          double l, double sign) {
     if (!(l > in.value - break_point_negligible)) return;
     const double weight = sign * Kokkos::exp(l - in.value);
     break_point_positions_solution solved;
