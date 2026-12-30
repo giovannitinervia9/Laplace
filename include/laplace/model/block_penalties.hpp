@@ -129,8 +129,8 @@ std::vector<double> correlation_d1_of_block(const block_law_table& table, const 
 /// \param table The law of the block, of the form block_law_form::elliptical.
 /// \param covariance The standard deviations, positive, and a positive definite correlation matrix.
 /// \param[in,out] free One free coordinate per hyperparameter.
-/// \throw laplace::model::model_error If the law has another form, a length is wrong or the matrix is not positive
-/// definite.
+/// \throw laplace::model::model_error If the law has another form, a length is wrong, the matrix is not positive
+/// definite, or it is a Student t with `nu` of 2 or less, which has no finite standard deviations.
 void set_block_covariance(const block_law_table& table, const block_covariance& covariance, std::vector<double>& free);
 
 }  // namespace laplace::model

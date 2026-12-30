@@ -38,7 +38,7 @@ penalty_pointer erased(const P& p, const shared_numbers& n) {
   return std::make_shared<engine::penalty_evaluator_of<owner>>(owner(p, n));
 }
 
-// mvgaussian1, mvgaussian2, mvpowerexp1 and mvpowerexp2 are the laws 0 to 3; Group is a structure_group.
+// mvgaussian1, mvgaussian2, mvpowerexp1, mvpowerexp2, mvstudent_t1 and mvstudent_t2 are the laws 0 to 5; Group is a structure_group.
 template <int Law, int Group>
 penalty_pointer elliptical_penalty(const structure_description& s, const shared_numbers& n);
 

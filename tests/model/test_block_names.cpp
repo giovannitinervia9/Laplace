@@ -46,10 +46,10 @@ using list = std::vector<std::string>;
 
 TEST_CASE("block names: the laws of a block") {
   CHECK(lm::block_law_names() ==
-        list{"cauchy",      "elastic_net", "enet",   "gaussian1", "gaussian2",   "gaussian3",  "group_lasso",
-             "gumbel",      "laplace1",    "laplace2", "lasso",   "logistic",    "mcp",        "mvgaussian",
-             "mvgaussian2", "mvpowerexp",  "mvpowerexp2", "powerexp", "pseudohuber", "quadratic", "ridge",
-             "scad",        "skewnormal",  "student_t1", "student_t2"});
+        list{"cauchy",      "elastic_net", "enet",       "gaussian1",  "gaussian2",   "gaussian3",  "group_lasso",
+             "gumbel",      "laplace1",    "laplace2",   "lasso",      "logistic",    "mcp",        "mvgaussian",
+             "mvgaussian2", "mvpowerexp",  "mvpowerexp2", "mvstudent", "mvstudent2",  "powerexp",   "pseudohuber",
+             "quadratic",   "ridge",       "scad",       "skewnormal", "student_t1",  "student_t2"});
 }
 
 TEST_CASE("block names: a law without a structure has standard deviations and an unrestricted correlation") {

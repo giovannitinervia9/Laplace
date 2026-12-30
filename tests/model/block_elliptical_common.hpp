@@ -1,4 +1,4 @@
-// The penalties of the four elliptical laws over every matrix structure, against the types built by hand. One unit per
+// The penalties of the elliptical laws over every matrix structure, against the types built by hand. One unit per
 // law includes this header and calls check_structures().
 #pragma once
 
@@ -34,7 +34,7 @@ inline lm::block_law_table table_of(const std::string& law, const std::string& s
     const lm::block_law_table names = describe(described, d);
     described.name = law;
     for (const lm::block_hyperparameter& h : names.hyperparameters) described.hold(h.name, 0.5);
-    described.hold("beta", 0.8);
+    described.hold(law.starts_with("mvstudent") ? "nu" : "beta", 0.8);
   }
   return describe(described, d);
 }

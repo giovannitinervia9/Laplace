@@ -60,18 +60,17 @@ TEST_CASE("block refusals: the block") {
 
 TEST_CASE("block refusals: the law") {
   refused(code::unknown_name, "there is no law `gamma7`; the laws of a block are `gumbel`, `cauchy`, `lasso`, `mcp`, `scad`, `enet`, `gaussian1`, "
-          "`gaussian2`, `gaussian3`, `laplace1` and 15 more",
+          "`gaussian2`, `gaussian3`, `laplace1` and 17 more",
           lm::named_distrib("gamma7"));
   refused(code::unsupported_combination,
           "`gamma1` cannot be the law of a block: it is not a law on the whole real line; the laws of a block are "
-          "`gumbel`, `cauchy`, `gaussian1`, `laplace1`, `lasso`, `mcp`, `scad`, `enet`, `gaussian2`, `gaussian3` and 15 "
+          "`gumbel`, `cauchy`, `gaussian1`, `laplace1`, `lasso`, `mcp`, `scad`, `enet`, `gaussian2`, `gaussian3` and 17 "
           "more",
           lm::named_distrib("gamma1"));
   for (const auto& [law, reason] : std::vector<std::pair<std::string, std::string>>{
            {"poisson", "it is discrete"},
            {"vonmises", "it is not a law on the whole real line"},
            {"skewt", "it has no compiled penalty"},
-           {"mvstudent", "it has no compiled penalty"},
            {"dirichlet", "it is not a law on the whole real line"},
            {"copula", "coefficients joined by a copula have no compiled penalty"}}) {
     CAPTURE(law);

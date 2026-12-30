@@ -84,12 +84,14 @@ void check_free(const block_law_table& t, const std::vector<double>& free) {
                           " hyperparameters");
 }
 
-// The standard deviation of a coordinate over the scale of the law: 1 but for a power exponential, whose shape is its
-// last hyperparameter or a constant.
+// The standard deviation of a coordinate over the scale of the law: 1 for a Gaussian. The shape of a power exponential and the
+// degrees of freedom nu of a Student t are the last hyperparameter, or a constant. With nu of 2 or less the variance is infinite.
 double deviation_factor(const block_law_table& t, const std::vector<double>& free) {
   const block_law_entry& e = t.laws.front();
-  if (!e.law.starts_with("mvpowerexp")) return 1.0;
+  const bool student = e.law.starts_with("mvstudent");
+  if (!student && !e.law.starts_with("mvpowerexp")) return 1.0;
   const double shape = e.constants.empty() ? hyperparameter_natural_value(t.hyperparameters.back(), free.back()) : e.constants.front();
+  if (student) return shape > 2.0 ? std::sqrt(shape / (shape - 2.0)) : std::numeric_limits<double>::infinity();
   return std::sqrt(distrib::detail_mvpowerexp::covariance_factor(static_cast<int>(t.coordinates.size()), shape));
 }
 
@@ -215,6 +217,10 @@ std::vector<double> block_start_values(const block_law_table& t, const std::vect
     while (first + count < free.size() && t.hyperparameters[first + count].law == static_cast<int>(l)) ++count;
     if (e.form == block_law_form::elliptical) {
       start_matrix(e, sd, common, free);
+      if (e.law.starts_with("mvstudent")) {  // the degrees of freedom of a law of one number, whose start is that of a Gaussian sample
+        const double nu = natural_start("student_t1", 1.0).back();
+        free.back() = hyperparameter_free_value(t.hyperparameters.back(), nu);
+      }
     } else if (e.form == block_law_form::independent) {
       const std::vector<double> natural = natural_start(e.law, t.laws.size() > 1 ? scaled[l] : common);
       for (std::size_t k = 0; k < natural.size(); ++k)
@@ -368,6 +374,9 @@ void set_block_covariance(const block_law_table& t, const block_covariance& c, s
                       "set_block_covariance: the standard deviations must be positive and the correlation matrix "
                       "positive definite");
   const double factor = deviation_factor(t, free);
+  if (!std::isfinite(factor))
+    throw model_error(code::not_applicable, {.parameter = "nu"},
+                      "set_block_covariance: with `nu` of 2 or less the law has no finite standard deviations");
   std::vector<double> packed(static_cast<std::size_t>(pdmat::packed_size(d)));
   for (int i = 0; i < d; ++i)
     for (int j = 0; j <= i; ++j) {

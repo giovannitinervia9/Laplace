@@ -1,6 +1,6 @@
 // The penalties of the elliptical laws over the matrix structures. The unit is compiled once per law and group of
-// structures: LAPLACE_BLOCK_LAW is 0 to 3 and LAPLACE_BLOCK_GROUP a structure_group, of which 4 is for the
-// laws 1 and 3 only (see CMakeLists.txt).
+// structures: LAPLACE_BLOCK_LAW is 0 to 5 and LAPLACE_BLOCK_GROUP a structure_group, of which 4 is for the
+// laws 1, 3 and 5 only (see CMakeLists.txt).
 #include "penalty_units.hpp"
 #include "structure_types.hpp"
 
@@ -17,6 +17,10 @@ using block_distrib = distrib::mvgaussian1_distrib<S>;
 using block_distrib = distrib::mvgaussian2_distrib<S>;
 #elif LAPLACE_BLOCK_LAW == 2
 using block_distrib = distrib::mvpowerexp1_distrib<S>;
+#elif LAPLACE_BLOCK_LAW == 4
+using block_distrib = distrib::mvstudent_t1_distrib<S>;
+#elif LAPLACE_BLOCK_LAW == 5
+using block_distrib = distrib::mvstudent_t2_distrib<S>;
 #else
 using block_distrib = distrib::mvpowerexp2_distrib<S>;
 #endif

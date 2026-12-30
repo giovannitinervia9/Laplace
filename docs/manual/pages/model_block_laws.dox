@@ -33,6 +33,7 @@ correlation
 |---|---|---|
 | `mvgaussian` | those of its structure | the Gaussian over a covariance matrix |
 | `mvgaussian2` | those of its structure | the Gaussian over a precision matrix |
+| `mvstudent`, `mvstudent2` | those of the structure, `nu` | the Student t over a scale matrix, or over its inverse |
 | `mvpowerexp`, `mvpowerexp2` | those of the structure, `beta` | the power exponential over a scale matrix, or over its inverse; kinks |
 | `group_lasso` | `sigma` | `mvpowerexp` with \f$\Sigma = \sigma^2 I\f$ and \f$\beta = 1/2\f$: the Euclidean norm of the block over \f$2\sigma\f$; kinks |
 | `quadratic` | `lambda`, or `lambda[1]`, `lambda[2]` and so on | the Gaussian with precision \f$\sum_k \lambda_k S_k\f$, \f$S_k\f$ given matrices |
@@ -61,17 +62,17 @@ For the laws of independent coefficients, `scad` and `mcp` the law can be that o
 | `scaled_structure(R)` | `sd[c]`, then those of the correlation R |
 | `common_scale_structure(R)` | `sd`, then those of R |
 | `correlation_inverse_structure(R)` | those of R |
-| `scaled_structure(correlation_inverse_structure(R))`, only on `mvgaussian2` and `mvpowerexp2` | `sd[c]`, then those of R |
-| `common_scale_structure(correlation_inverse_structure(R))`, only on `mvgaussian2` and `mvpowerexp2` | `sd`, then those of R |
+| `scaled_structure(correlation_inverse_structure(R))`, only on `mvgaussian2`, `mvstudent2` and `mvpowerexp2` | `sd[c]`, then those of R |
+| `common_scale_structure(correlation_inverse_structure(R))`, only on `mvgaussian2`, `mvstudent2` and `mvpowerexp2` | `sd`, then those of R |
 | `unstructured_structure()`, `matrix_log_structure()` | `covariance[k]`, free coordinates |
 | `factor_structure(m)` | `loading[c,f]`, `unique_sd[c]` |
 | `ar1_correlation()`, `compound_symmetry_correlation()` | `correlation` |
 | `toeplitz_correlation()`, `unstructured_correlation()`, `matrix_log_correlation()`, `graph_correlation(edges)` | `correlation[k]`, free coordinates |
 | `known_precision(K)`, on `mvgaussian` | `sd`: the precision is \f$K / \mathrm{sd}^2\f$ |
 
-Without a structure a joint law has `scaled_structure(unstructured_correlation())`. A correlation by itself fixes the variances at 1. `graph_correlation(edges)` is zero for every pair that is not in `edges`; in `mvgaussian2` and `mvpowerexp2` the zeros are in the precision. With two coordinates every correlation has the one parameter `correlation`, which is the correlation. With one coordinate a scaled structure has its standard deviation only.
+Without a structure a joint law has `scaled_structure(unstructured_correlation())`. A correlation by itself fixes the variances at 1. `graph_correlation(edges)` is zero for every pair that is not in `edges`; in `mvgaussian2`, `mvstudent2` and `mvpowerexp2` the zeros are in the precision. With two coordinates every correlation has the one parameter `correlation`, which is the correlation. With one coordinate a scaled structure has its standard deviation only.
 
-In `mvgaussian2` and `mvpowerexp2` the matrix is a precision, and the same parameters are other quantities: `sd` becomes `root_precision`, `correlation` `precision_correlation`, `covariance` `precision`, `loading` `precision_loading` and `unique_sd` `unique_root_precision`. The scales over `correlation_inverse_structure(R)` keep the name `sd`: they are the standard deviations of the coordinates if the law is Gaussian, the matrix keeps the zeros of R, and the parameters of R are `precision_correlation`.
+In `mvgaussian2`, `mvstudent2` and `mvpowerexp2` the matrix is a precision, and the same parameters are other quantities: `sd` becomes `root_precision`, `correlation` `precision_correlation`, `covariance` `precision`, `loading` `precision_loading` and `unique_sd` `unique_root_precision`. The scales over `correlation_inverse_structure(R)` keep the name `sd`: they are the standard deviations of the coordinates if the law is Gaussian, the matrix keeps the zeros of R, and the parameters of R are `precision_correlation`.
 
 ## Settings
 
@@ -120,9 +121,9 @@ The terms of make_block_penalty_terms() own the held location, the weights and t
 
 ## Standard deviations and correlations
 
-covariance_of_block() gives the standard deviations and the correlations of the coefficients under a joint law. For `mvpowerexp` they count the shape: with \f$d\f$ coordinates the variance is the diagonal of \f$\Sigma\f$ times \f$2^{1/\beta}\,\Gamma(\tfrac{d+2}{2\beta}) / (d\,\Gamma(\tfrac{d}{2\beta}))\f$. set_block_covariance() goes back. It reads the matrix with the `params_from_matrix()` of the structure, which keeps correlations within 0.99 of zero, raises a variance or an eigenvalue below \f$10^{-6}\f$ of the largest, and gives the factor structure an approximate fit.
+covariance_of_block() gives the standard deviations and the correlations of the coefficients under a joint law. For `mvstudent` they are \f$\sqrt{\nu/(\nu-2)}\f$ times the scales, and infinite when \f$\nu \le 2\f$. For `mvpowerexp` they count the shape: with \f$d\f$ coordinates the variance is the diagonal of \f$\Sigma\f$ times \f$2^{1/\beta}\,\Gamma(\tfrac{d+2}{2\beta}) / (d\,\Gamma(\tfrac{d}{2\beta}))\f$. set_block_covariance() goes back, and refuses a Student t with \f$\nu \le 2\f$. It reads the matrix with the `params_from_matrix()` of the structure, which keeps correlations within 0.99 of zero, raises a variance or an eigenvalue below \f$10^{-6}\f$ of the largest, and gives the factor structure an approximate fit.
 
 ## Accuracy
 
-The penalties are those of the types in \ref penalty "the penalty module", and their accuracy is given there. On gcc the value and the derivatives in the hyperparameters of the four joint laws over every structure, with 4 coordinates, of `quadratic` and of the laws of independent coefficients, with weights and with differences of the three orders, are equal to the last digit to those of the same types written out in a program. So are the derivatives in the coefficients of the smooth laws. A natural value that goes to the free scale and back changes by at most \f$3.8 \times 10^{-16}\f$, relative to the value. Standard deviations and correlations of 2, 3 and 4 coordinates that go to the hyperparameters and back change by at most \f$1.6 \times 10^{-15}\f$, relative for the first and absolute for the second, for every structure but the factors.
+The penalties are those of the types in \ref penalty "the penalty module", and their accuracy is given there. On gcc the value and the derivatives in the hyperparameters of the six joint laws over every structure, with 4 coordinates, of `quadratic` and of the laws of independent coefficients, with weights and with differences of the three orders, are equal to the last digit to those of the same types written out in a program. So are the derivatives in the coefficients of the smooth laws. A natural value that goes to the free scale and back changes by at most \f$3.8 \times 10^{-16}\f$, relative to the value. Standard deviations and correlations of 2, 3 and 4 coordinates that go to the hyperparameters and back change by at most \f$1.6 \times 10^{-15}\f$, relative for the first and absolute for the second, for every structure but the factors.
 */

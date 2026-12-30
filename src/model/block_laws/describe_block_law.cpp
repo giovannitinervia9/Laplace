@@ -39,6 +39,8 @@ const std::map<std::string, known_law>& known_laws() {
   static const std::map<std::string, known_law> laws = {
       {"mvgaussian", {elliptical, "mvgaussian1"}},
       {"mvgaussian2", {elliptical, "mvgaussian2"}},
+      {"mvstudent", {elliptical, "mvstudent_t1"}},
+      {"mvstudent2", {elliptical, "mvstudent_t2"}},
       {"mvpowerexp", {elliptical, "mvpowerexp1", true}},
       {"mvpowerexp2", {elliptical, "mvpowerexp2", true}},
       {"group_lasso", {elliptical, "mvpowerexp1", true, false}},
@@ -382,6 +384,8 @@ one_law describe_one(const distrib_description& law, const std::vector<std::stri
         h.outer_map = identity_map();  // the parameters of a matrix are free already
         table.push_back(std::move(h));
       }
+      if (known.type.starts_with("mvstudent"))
+        table.push_back(law_parameter({"nu", 0.0, infinity, false, log_map(), "degrees of freedom, common to the coordinates"}));
       if (known.kinks)
         table.push_back(law_parameter({"beta", 0.0, infinity, false, log_map(),
                                        "shape: 1 gives the Gaussian, 1/2 the exponential of minus half the norm"}));

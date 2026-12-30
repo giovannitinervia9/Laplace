@@ -25402,3 +25402,20 @@ The bound of the tests is 1e-12. With nothing missing, the fits with and without
 The mean of the curve over the values of both columns is zero within 1.5e-16.
 
 **Limits.** No `by`, no single coefficient that is held or has a role. Speed was not measured. CUDA was not run.
+
+## Multivariate Student t effects in the model layer (2026-12-28)
+
+**What.** `mvstudent` (scale matrix) and `mvstudent2` (inverse of the scale matrix) as laws of the effects of a level, over the structures of the other elliptical laws. The degrees of freedom nu are a hyperparameter on the log map, with start 5. The standard deviations shown are those of the scale matrix times sqrt(nu / (nu - 2)), infinite for nu at most 2.
+
+**Reference.** The Laplace criterion of 40 levels with an intercept and a slope, written in the test: density, gradient and second derivatives of the law, and a Newton search for each level. The univariate Student t for one effect. The Gaussian law for nu held at 1e9.
+
+**Accuracy** (gcc, 4 and 1 threads), largest relative difference.
+
+| check | criterion | hyperparameters |
+|---|---|---|
+| two effects, the criterion written in the test | 6.1e-16 | |
+| one effect, the univariate law | 0 | 6.3e-9 (nu) |
+| nu = 1e9, the Gaussian law | 1.4e-10 | 2.5e-9 |
+| `mvstudent2` against `mvstudent`, nu = 4 | 2.0e-16 | |
+
+**Limits.** The error of the Laplace approximation itself for these effects was not measured. Speed was not measured. CUDA was not run.

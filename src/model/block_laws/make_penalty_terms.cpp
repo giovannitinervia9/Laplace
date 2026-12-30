@@ -22,7 +22,7 @@ penalty_pointer elliptical_law(const structure_description& s, const shared_numb
     case structure_group::correlation: return elliptical_penalty<Law, 1>(s, n);
     case structure_group::scaled: return elliptical_penalty<Law, 2>(s, n);
     case structure_group::scaled_inverse:
-      if constexpr (Law == 1 || Law == 3) return elliptical_penalty<Law, 4>(s, n);
+      if constexpr (Law == 1 || Law == 3 || Law == 5) return elliptical_penalty<Law, 4>(s, n);
       else throw std::logic_error("block laws: scales over an inverse are compiled for the precision laws only");
     default: return elliptical_penalty<Law, 3>(s, n);
   }
@@ -33,6 +33,8 @@ penalty_pointer elliptical(const block_law_entry& e, const shared_numbers& n) {
   if (e.law == "mvgaussian2") return elliptical_law<1>(e.structure, n);
   if (e.law == "mvpowerexp1") return elliptical_law<2>(e.structure, n);
   if (e.law == "mvpowerexp2") return elliptical_law<3>(e.structure, n);
+  if (e.law == "mvstudent_t1") return elliptical_law<4>(e.structure, n);
+  if (e.law == "mvstudent_t2") return elliptical_law<5>(e.structure, n);
   return nullptr;
 }
 

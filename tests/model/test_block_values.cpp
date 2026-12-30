@@ -181,6 +181,42 @@ TEST_CASE("block values: the standard deviations of a power exponential count it
   CHECK(lm::covariance_of_block(t, free).sd[0] == doctest::Approx(3.0).epsilon(1e-13));
 }
 
+TEST_CASE("block values: the standard deviations of a Student t") {
+  const auto t = describe(over("mvstudent", lm::diagonal_structure()), 2);
+  REQUIRE(t.hyperparameters.size() == 3);
+  const auto free_of = [&](double s0, double s1, double nu) {
+    return std::vector<double>{lm::hyperparameter_free_value(t.hyperparameters[0], s0),
+                               lm::hyperparameter_free_value(t.hyperparameters[1], s1),
+                               lm::hyperparameter_free_value(t.hyperparameters[2], nu)};
+  };
+  const auto c = lm::covariance_of_block(t, free_of(0.5, 2.0, 5.0));
+  const double factor = std::sqrt(5.0 / 3.0);
+  CHECK(c.sd[0] == doctest::Approx(0.5 * factor).epsilon(1e-15));
+  CHECK(c.sd[1] == doctest::Approx(2.0 * factor).epsilon(1e-15));
+
+  const auto infinite = lm::covariance_of_block(t, free_of(0.5, 2.0, 2.0));
+  CHECK((std::isinf(infinite.sd[0]) && infinite.sd[0] > 0.0));
+  CHECK((std::isinf(infinite.sd[1]) && infinite.sd[1] > 0.0));
+
+  std::vector<double> back = free_of(1.0, 1.0, 5.0);
+  lm::set_block_covariance(t, c, back);
+  CHECK(lm::hyperparameter_natural_value(t.hyperparameters[0], back[0]) == doctest::Approx(0.5).epsilon(1e-14));
+  CHECK(lm::hyperparameter_natural_value(t.hyperparameters[1], back[1]) == doctest::Approx(2.0).epsilon(1e-14));
+  CHECK(lm::hyperparameter_natural_value(t.hyperparameters[2], back[2]) == doctest::Approx(5.0).epsilon(1e-14));
+  CHECK(largest(lm::covariance_of_block(t, back), c) <= 1e-14);
+
+  std::vector<double> low = free_of(0.5, 2.0, 1.5);
+  try {
+    lm::set_block_covariance(t, c, low);
+    FAIL("not refused");
+  } catch (const lm::model_error& e) {
+    CHECK(static_cast<int>(e.code()) == static_cast<int>(lm::model_error_code::not_applicable));
+  }
+
+  const auto start = lm::block_start_values(t, {0.5, 2.0});
+  CHECK(lm::hyperparameter_natural_value(t.hyperparameters[2], start[2]) == doctest::Approx(5.0).epsilon(1e-15));
+}
+
 TEST_CASE("block values: the starts give the standard deviation asked for and no correlation") {
   for (const int d : {1, 3, 4})
     for (const char* law : {"mvgaussian", "mvgaussian2"}) {

@@ -22,11 +22,11 @@ lm::model_description penalized(lm::distrib_description law, lm::penalized_term_
 
 TEST_CASE("lowered penalties: refused laws carry the place of the term") {
   try {
-    penalties_of(gaussian(lm::intercept_term() + lm::random_term("g", {.law = lm::mvstudent_distrib()})));
+    penalties_of(gaussian(lm::intercept_term() + lm::random_term("g", {.law = lm::dirichlet_distrib()})));
     FAIL_CHECK("nothing was refused");
   } catch (const lm::model_error& e) {
     CHECK(static_cast<int>(e.code()) == static_cast<int>(code::unsupported_combination));
-    CHECK(std::string(e.what()).starts_with("equation of `mu`, term `random(g)`: `mvstudent` cannot be the law of a block"));
+    CHECK(std::string(e.what()).starts_with("equation of `mu`, term `random(g)`: `dirichlet` cannot be the law of a block"));
     CHECK(e.place().parameter == "mu");
     CHECK(e.place().term == "random(g)");
   }
