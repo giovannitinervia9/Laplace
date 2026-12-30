@@ -521,3 +521,51 @@ test_that("the degrees of freedom of each column are those of the library, for e
   many$y <- stats::rnorm(3200)[many$g] + stats::rnorm(6400)
   check(of(list(mu ~ 1 + random(1 | g)), data = many))
 })
+
+test_that("the edf of each effect are below the term when its line is longer than the console", {
+  set.seed(5)
+  d <- data.frame(g = gl(40, 20), period = gl(5, 4, 800, labels = paste0("quarter", 1:5)))
+  d$y <- stats::rnorm(200)[interaction(d$g, d$period)] + stats::rnorm(800)
+  f <- laplace(
+    model = laplace_model(
+      response = y, distrib = gaussian1_distrib(),
+      formula = list(mu ~ 1 + random(0 + period | g, distrib = mvgaussian1_distrib(covariance = diagonal_matrix())))
+    ),
+    data = d
+  )
+  lines_at <- function(width) {
+    old <- options(width = width)
+    on.exit(options(old))
+    summary(f)@lines
+  }
+  short <- lines_at(80L)
+  at <- grep("random(0 + period | g)", short, fixed = TRUE)
+  expect_match(short[at], "edf [0-9.]+, 40 levels$")
+  expect_match(short[at + 1L], "^    \\(periodquarter1 [0-9.]+, ")
+  expect_match(short[at + 2L], "^     period.* [0-9.]+\\)$")
+  expect_true(all(nchar(short[at + 1:2]) <= 80L))
+  expect_match(short[at + 3L], "^    sd\\[periodquarter1\\]")
+  long <- lines_at(200L)
+  expect_match(long[at], "edf [0-9.]+ \\(periodquarter1 .*\\), 40 levels$")
+  # the numbers are the same, only the lines change
+  words <- function(x) sort(strsplit(gsub("[(),]", " ", paste(x, collapse = " ")), " +")[[1L]])
+  expect_identical(words(short[at + 0:2]), words(long[at]))
+})
+
+test_that("a fit without a covariance has NA for it, and its reason names the coefficients of the model", {
+  set.seed(3)
+  d <- data.frame(x = stats::rnorm(200), g = gl(2, 100, labels = c("a", "b")))
+  d$y <- 1 + d$x + (d$g == "b") + stats::rnorm(200)
+  # both levels of `g` and the intercept
+  f <- laplace(
+    model = laplace_model(
+      response = y, distrib = gaussian1_distrib(),
+      formula = list(mu ~ 1 + penalized(0 + x + g, distrib = laplace1_distrib(), hyper = c(sigma = 0.5)))
+    ),
+    data = d
+  )
+  expect_error(vcov(f), class = "laplace_error_not_applicable")
+  expect_identical(covariance_if_any(f, full_covariance(), "mu:(Intercept)"), matrix(NA_real_, 1L, 1L))
+  expect_match(convergence(f)@reason, "`mu:(Intercept)`; `mu:penalized(0 + x + g):ga`", fixed = TRUE)
+  expect_no_error(summary(f))
+})

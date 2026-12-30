@@ -341,6 +341,13 @@ events_of <- function(events, f, where) {
 
 # The sentence of the library with the names of the model: `mu:random(1 | id):sigma`.
 names_of_model <- function(sentence, f, where) {
+  # coefficients listed as `equation, term, label`
+  if (any(grepl("do not determine", sentence, fixed = TRUE))) {
+    known <- ask_fit(f, "coefficients", where = where)$coefficients
+    said <- paste0(ifelse(nzchar(known$equation), paste0(known$equation, ", "), ""), known$term, ", ", known$label)
+    path <- coefficient_paths(known, f@names)
+    for (i in order(-nchar(said))) sentence <- gsub(said[i], paste0("`", path[i], "`"), sentence, fixed = TRUE)
+  }
   sentence <- plain_words(sentence)
   if (!any(grepl("equation of `|, `|, [a-z]+`", sentence))) return(sentence)
   hyper <- ask_fit(f, "hyperparameters", where = where)$hyperparameters
@@ -579,15 +586,15 @@ equation_print_rows <- function(eq, path, values, indent) {
   do.call(rbind, out)
 }
 
-# The effective degrees of freedom of a term, and of each column of its random effects.
+# The effective degrees of freedom of a term, `all`, and of each column of its random effects, `each`.
 edf_text <- function(tm, path, edf) {
   if (tm@kind != "random" && !(path %in% names(edf))) return(NULL)
   own <- edf[tm@kind == "random" & startsWith(as.character(names(edf)), paste0(path, ":"))]
   all <- if (path %in% names(edf)) edf[[path]] else if (length(own) > 0L) sum(own)
   if (is.null(all)) return(NULL)
   short <- function(x) format(x, digits = 3L)
-  each <- paste(substring(names(own), nchar(path) + 2L), vapply(own, short, ""), collapse = ", ")
-  paste0("edf ", short(all), if (length(own) > 1L) paste0(" (", each, ")"))
+  each <- paste(substring(names(own), nchar(path) + 2L), vapply(own, short, ""), recycle0 = TRUE)
+  list(all = paste("edf", short(all)), each = each[length(each) > 1L])
 }
 
 # Whether the correlation matrix of three effects or more, whose hyperparameters are below `path`, is singular.
@@ -612,9 +619,10 @@ term_print_rows <- function(tm, path, values, indent) {
     root <- substring(path, 1L, nchar(path) - nchar(tm@label) - 1L)
     sizes_of_term(b, printed_hyper(b, b$block, values, names(b$subformulas)), root, v$columns)
   }
+  edf <- if (table) edf_text(tm, path, values$edf)
   said <- c(
     if (!is.null(v$block)) paste0("in block `", v$block, "`"),
-    if (table) edf_text(tm, path, values$edf),
+    edf = edf$all,
     if (own_law && !table) hyper_text(v, path, values),
     if (length(sizes) > 0L && !table) hyper_text(b, b$block, values, names(sizes), sizes),
     if (tm@kind == "random") {
@@ -622,7 +630,21 @@ term_print_rows <- function(tm, path, values, indent) {
     },
     if (own_law && has_singular_matrix(v, path, values)) "singular correlation matrix"
   )
-  out <- print_row(indent, tm@label, text = if (length(said) > 0L) paste(said, collapse = ", ") else NA_character_)
+  # the edf of each column go on lines of their own when the line would be longer than the console
+  below <- NULL
+  if (length(edf$each) > 0L) {
+    long <- said
+    long["edf"] <- paste0(edf$all, " (", paste(edf$each, collapse = ", "), ")")
+    if (indent + nchar(tm@label) + 2L + nchar(paste(long, collapse = ", ")) <= getOption("width")) {
+      said <- long
+    } else {
+      # a name stays on the line of its number
+      each <- paste0("(", paste(gsub(" ", "\u00a0", edf$each), collapse = ", "), ")")
+      lines <- strwrap(each, width = getOption("width") - indent - 1L, exdent = 1L)
+      below <- print_row(indent + 2L, gsub("\u00a0", " ", lines))
+    }
+  }
+  out <- rbind(print_row(indent, tm@label, text = if (length(said) > 0L) paste(said, collapse = ", ") else NA_character_), below)
   if (table && own_law) out <- rbind(out, hyper_print_rows(v, path, values, indent + 2L))
   if (table && length(sizes) > 0L) out <- rbind(out, hyper_print_rows(b, b$block, values, indent + 2L, names(sizes), sizes))
   if (tm@kind == "penalized") {

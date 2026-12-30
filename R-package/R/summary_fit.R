@@ -111,7 +111,7 @@ S7::method(summary, fit_class) <- function(object, ..., level = 0.95, covariance
   values$coefficients <- with_tests(values$coefficients, object, level)
   if (ended@state != "not_converged") values$coefficients <- with_jump_interval(values$coefficients, object, level)
   values$natural <- natural_numbers(object@data$model, values$coefficients, function(names) {
-    as.matrix(vcov(object, covariance = covariance))[names, names]
+    covariance_if_any(object, covariance, names)
   })
   values$hyper <- with_intervals(values$hyper, level)
   # a number that the library estimates on another scale, such as the degrees of freedom of a Student t
@@ -219,12 +219,20 @@ matrix_tables <- function(f, level, covariance) {
   })
 }
 
+# The covariance of the coefficients `names`: NA where the fit has none, since summary() still prints the estimates.
+covariance_if_any <- function(f, covariance, names) {
+  tryCatch(
+    as.matrix(vcov(f, covariance = covariance))[names, names, drop = FALSE],
+    laplace_error_not_applicable = function(e) matrix(NA_real_, length(names), length(names))
+  )
+}
+
 # The degrees of freedom or the shape of several responses, the same at every row: `parameter` is estimated on the scale of
 # `link`, and the interval is the one of that scale.
 shape_block <- function(f, parameter, label, link, level, covariance) {
   name <- paste0(parameter, ":(Intercept)")
   eta <- coef(f)[[name]]
-  se <- sqrt(as.matrix(vcov(f, covariance = covariance))[name, name])
+  se <- sqrt(as.numeric(covariance_if_any(f, covariance, name)))
   back <- function(x) link_inverse(link, x)
   step <- 1e-5 * max(1, abs(eta))
   ends <- back(eta + c(-1, 1) * stats::qnorm((1 + level) / 2) * se)
@@ -282,7 +290,7 @@ correlation_block <- function(f, struct, columns, level, covariance) {
 # logarithm and of the hyperbolic arctangent.
 precision_blocks <- function(f, parameters, full, columns, level, covariance, size) {
   names <- paste0(parameters, ":(Intercept)")
-  v <- as.matrix(vcov(f, covariance = covariance))[names, names]
+  v <- covariance_if_any(f, covariance, names)
   d <- length(columns)
   at <- if (full) cbind(rep(seq_len(d), seq_len(d)), sequence(seq_len(d))) else cbind(seq_len(d), seq_len(d))
   on <- at[, 1L] == at[, 2L]
