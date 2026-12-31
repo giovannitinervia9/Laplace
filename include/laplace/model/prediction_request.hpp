@@ -101,7 +101,7 @@ enum class residual_kind {
 /// \brief How a prediction reads the effects of the levels of the groupings.
 enum class effect_reading {
   conditional,  ///< at their estimates
-  at_zero,      ///< all at zero, the centre of their law
+  at_zero,      ///< all at the centre of their law: zero, or the logarithm of `mu` for a gamma effect
   averaged_over_law  ///< each quantity is its mean over the estimated law of the effects
 };
 

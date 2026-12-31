@@ -26901,3 +26901,23 @@ For this reason three bounds are wider: the difference between 41 and 51 points 
 **Time.** Median of a fit with 15 points over that of the Laplace fit of the same sample, on a busy machine at different hours, so rough: `exp(b)` 16 before and 6 now, `exp(m) * expm1(b)` 10 and 8, a normal effect in a linear predictor 13 and 5. The fit by the Laplace approximation is included.
 
 **Limits.** A higher mode narrower than the step of the grid is not seen. When the second search, from the Laplace estimates, is refused, the steps held for the check of the estimates that go to infinity are those of that search and not of the one kept, so this check can be left out or made in vain. No fit of these samples ended with the event `points_at_a_lower_mode`; the count behind it is tested on a group held at its lower mode. CUDA was not run.
+
+## The mean of gamma random effects is estimated (2026-12-31)
+
+A gamma effect is `gamma1` transformed by `log`: b = log(u), u with mean mu and dispersion phi. Until now mu was 1 unless held at another number, and a decision of the fit said so. Now every parameter of the law that is not held is estimated.
+
+**Where log(mu) is.** b = log(mu) + b0, so log(mu) could be a coefficient of the predictor. It is a hyperparameter of the penalty instead: tables, equations, covariances, comparisons and saved fits treat it as they treat phi, and `log_gamma1_distrib` has its derivatives already. When it is estimated on the column of the constant, or on any other that the equation has, the model is not identified and is refused: the column that each number of the mean moves is orthogonalized against those of the coefficients without a law, with the rule used for penalties on differences.
+
+**Checks.** 400 Poisson counts in 80 groups; a model with the mean estimated and no constant against the same model with a constant on the criterion and mu held at 1. Criterion within 1.3e-15 relative; estimates, standard errors, effects and predictions for a new level within 5e-6, which is what the search leaves (it ends within 1e-9 of the lowest criterion). The same with an equation of mu with one column for each of two kinds of groups. The derivative of the penalty in log(mu) equals minus the sum of those in b.
+
+**New levels.** With `at_zero` an effect was read at b = 0, which was log(mu) with mu = 1. It is read at log(mu) now, with the error of that estimate when the covariance has the uncertainty of the criterion.
+
+**Restricted likelihood beside a constant.** Two parameters can also be told apart when u itself is added to the predictor, but few rows say little about it. Medians of 50 simulated samples, 60 groups, Gaussian response with standard deviation 0.5, u gamma, eta = constant + u, phi = 0.5, Laplace approximation:
+
+| true mean, rows a group | maximum likelihood, constant on the criterion: mean, phi | restricted likelihood, constant integrated: mean, phi |
+|---|---|---|
+| 1, 5 | 1.43, 0.19 | 2.76, 0.05 |
+| 1, 20 | 1.12, 0.35 | 2.50, 0.07 |
+| 3, 5 | 3.17, 0.41 | 6.78, 0.08 |
+
+Without the constant, restricted likelihood gives 0.99 and 0.44 in the first case. This holds for a term that is not in the library yet, and is recorded here because it decided the rule: nothing is held in silence, and with restricted likelihood it is the user who holds the mean.

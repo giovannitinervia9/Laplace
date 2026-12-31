@@ -253,7 +253,8 @@ result_table fitted_model::simulate(const data_table& data, int draws, std::uint
   }
 
   try {
-    const lowered_model low = lower_new_rows(f.description, fitted, data, rows, request.new_levels);
+    lowered_model low = lower_new_rows(f.description, fitted, data, rows, request.new_levels);
+    if (effects.empty()) add_offsets(low.spec, effects_at_mean(f, low, data, rows, false).added);
     const std::vector<numbers> of_law = counts_categories(f.lowered.law) ? *trials : law_data(low);
     const std::size_t n = rows.size(), d = engine.size();
     std::vector<numbers> read;

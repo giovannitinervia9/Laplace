@@ -368,7 +368,7 @@ TEST_CASE("fit: a joined gamma effect goes to 0 under a correlation that all pai
   const student_data d;
   const lm::model_description m =
       three_joined(lm::named_distrib("student_t1"), lm::named_distrib("gaussian1"),
-                   lm::named_distrib("gamma1").transformed(lm::log_map()), lm::compound_symmetry_correlation());
+                   lm::named_distrib("gamma1").hold("mu", 1.0).transformed(lm::log_map()), lm::compound_symmetry_correlation());
   const lm::fitted_model f = lm::fit(m, d.table);
   REQUIRE(f.certificate().state == lm::certificate_state::boundary);
   CHECK(f.certificate().reason.find("`s.phi`") != std::string::npos);

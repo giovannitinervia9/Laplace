@@ -117,6 +117,7 @@ class penalty_lowering {
     }
     check_free_directions();
     read_hyperparameters();
+    check_free_means();
     return std::move(out_);
   }
 
@@ -160,10 +161,6 @@ class penalty_lowering {
     penalized_block b{at.owner, at.equation, at.term, std::move(part), {}, std::move(replicates), std::move(labels),
                       std::move(matrices), {}};
     b.table = at.placed([&] { return describe_block_law(description); });
-    for (std::size_t k = 0; k < description.laws.size(); ++k)
-      if (const distrib_description& law = description.laws[k]; law.name == "gamma1" && !law.parameters.contains("mu"))
-        decide(at, (description.laws.size() > 1 ? quoted(description.coordinates[k] + ".mu") : "`mu`") +
-                       " is not given and is held at 1: it is the mean of the gamma variable, the exponential of the coefficient.");
     return out_.blocks.emplace_back(std::move(b));
   }
 
@@ -733,7 +730,12 @@ class penalty_lowering {
     const auto on_differences = [](const penalized_block& b) {
       return b.owner == block_owner_kind::term && b.table.difference_order > 0 && b.replicates.size() == 1;
     };
-    if (flat_.empty() && flat_matrices_.empty() && std::ranges::none_of(out_.blocks, on_differences)) return;
+    const auto has_mean = [](const penalized_block& b) {
+      return std::ranges::any_of(b.table.hyperparameters, &block_hyperparameter::location);
+    };
+    if (flat_.empty() && flat_matrices_.empty() && std::ranges::none_of(out_.blocks, on_differences) &&
+        std::ranges::none_of(out_.blocks, has_mean))
+      return;
     const std::size_t size = low_.coordinates.size();
     std::vector<char> without_law(size, 1);
     for (const held_coordinate& h : low_.held) without_law[static_cast<std::size_t>(h.coordinate)] = 0;
@@ -746,7 +748,7 @@ class penalty_lowering {
       x[static_cast<std::size_t>(c)] = 1.0;
       return predictors(x);
     };
-    column_span given;  // by what no law penalizes
+    column_span& given = given_;
     for (int c = 0; c < low_.spec.n_global; ++c)
       if (without_law[static_cast<std::size_t>(c)]) given.add(column(c));
     for (const lowered_smooth& s : low_.smooths) {
@@ -817,6 +819,39 @@ class penalty_lowering {
     }
   }
 
+  // A mean of the effects that is estimated, or a coefficient of its equation, adds a column to the predictors: it is
+  // refused where the rest of the model gives that column already.
+  void check_free_means() {
+    std::map<int, std::pair<const penalized_block*, numbers>> of_coordinate;  // the effects when one number of a mean is 1
+    for (const penalized_block& b : out_.blocks)
+      for (std::size_t k = 0; k < b.sources.size(); ++k) {
+        const block_hyperparameter& h = b.table.hyperparameters[k];
+        if (!h.location) continue;
+        const auto add = [&](int coordinate, const numbers& weights) {
+          if (coordinate < 0) return;
+          auto& [first, x] = of_coordinate.try_emplace(coordinate, &b, numbers(low_.coordinates.size(), 0.0)).first->second;
+          for (std::size_t g = 0; g < b.replicates.size(); ++g)
+            for (std::size_t j = 0; j < b.replicates[g].size(); ++j)
+              if (b.table.laws.size() == 1 || static_cast<std::size_t>(h.law) == j)
+                x[static_cast<std::size_t>(b.replicates[g][j])] += weights.empty() ? 1.0 : weights[g];
+        };
+        add(b.sources[k].coordinate, {});
+        for (const equation_column& c : b.sources[k].equation) add(c.coordinate, c.weights);
+      }
+    for (auto& [coordinate, of] : of_coordinate) {
+      const numbers eta = predictors(of.second);
+      if (std::ranges::all_of(eta, [](double v) { return v == 0.0; }) || given_.add(eta)) continue;
+      const bool constant = std::ranges::all_of(eta, [&](double v) { return v == 0.0 || v == eta[0]; });
+      place_of(*of.first).refuse(
+          code::not_identified,
+          quoted(out_.coordinates[static_cast<std::size_t>(coordinate)].name) +
+              ", which gives the mean of the effects, is estimated, and the rest of the model gives the same column to the "
+              "predictor already: the two cannot be told apart",
+          std::string("Hold `mu`, for example at 1, or leave out ") +
+              (constant ? "the constant" : "the terms of the equation that give this column"));
+    }
+  }
+
   // ---- hyperparameters
 
   // The first row of each level. The levels without rows leave the block: an equation has no value there. validate() has
@@ -847,9 +882,20 @@ class penalty_lowering {
       }
       empty.push_back(all[g]);
       for (std::size_t j = 0; j < replicates[g].size(); ++j) {
-        const block_law_entry& law = block.table.laws[block.table.laws.size() > 1 ? j : 0];
-        const std::size_t place = block.table.laws.size() > 1 ? 0 : j;
-        out_.held.push_back({replicates[g][j], law.location.empty() ? 0.0 : law.location[place]});
+        const std::size_t own = block.table.laws.size() > 1 ? j : 0;
+        const block_law_entry& law = block.table.laws[own];
+        double centre = law.location.empty() ? 0.0 : law.location[j - own];
+        for (std::size_t k = 0; k < block.table.hyperparameters.size(); ++k) {
+          const block_hyperparameter& h = block.table.hyperparameters[k];
+          if (!h.location || static_cast<std::size_t>(h.law) != own) continue;
+          if (e.of[k] || h.setting.state != hyper_state::hold)
+            at.refuse(code::unsupported_combination,
+                      "the level " + quoted(all[g]) + " of " + quoted(e.by) + " has no rows, and the mean of its effect, which " +
+                          (e.of[k] ? "has an equation" : "is estimated") + ", has no value there",
+                      "Remove the level from the factor");
+          centre = std::log(h.setting.values.front());
+        }
+        out_.held.push_back({replicates[g][j], centre});
         held.push_back(replicates[g][j]);
       }
     }
@@ -937,6 +983,7 @@ class penalty_lowering {
   std::set<std::string> joined_;
   std::vector<flat_levels> flat_;
   std::vector<flat_matrix> flat_matrices_;
+  column_span given_;  // the predictors given by what no law penalizes; made only where a check reads it
   std::map<std::size_t, block_equations> equations_;  // by block
   std::map<std::tuple<std::string, std::string, std::string>, int> of_values_;  // value, term and label: its coordinate
 };

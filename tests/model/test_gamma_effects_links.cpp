@@ -17,7 +17,8 @@ using namespace coupled_effects_test;
 
 namespace {
 
-lm::distrib_description gamma_effect() { return lm::named_distrib("gamma1").transformed(lm::log_map()); }
+// The exponential of the effect is a gamma variable of mean 1.
+lm::distrib_description gamma_effect() { return lm::named_distrib("gamma1").hold("mu", 1.0).transformed(lm::log_map()); }
 
 double log_prior(double b, double phi) {
   const double s = 1.0 / phi;

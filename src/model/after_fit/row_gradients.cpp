@@ -71,7 +71,8 @@ void add_break_point_weights(const lowered_model& low, const numbers& x, const s
 
 row_gradients gradients_of_rows(const lowered_model& low, const engine::row_model& model, const numbers& x,
                                 const numbers& parameters, const std::vector<numbers>& link,
-                                const std::vector<int>& subjects, bool effects_at_zero) {
+                                const std::vector<int>& subjects, bool effects_at_zero,
+                                const std::vector<std::vector<coefficient_weights>>& beside) {
   const engine::row_model_spec& s = low.spec;
   const std::size_t count = link.size(), rows = parameters.size() / count;
   const std::vector<lowered_parameter> law = row_parameters(low);
@@ -85,6 +86,8 @@ row_gradients gradients_of_rows(const lowered_model& low, const engine::row_mode
         for (const lowered_grouping& g : low.groupings)
           w.erase(w.lower_bound(g.first_coordinate),
                   w.lower_bound(g.first_coordinate + static_cast<int>(g.levels.size()) * g.width));
+  for (std::size_t r = 0; r < beside.size(); ++r)
+    for (std::size_t i = 0; i < rows; ++i) add(of_predictor[r][i], beside[r][i], 1.0);
 
   std::optional<engine::unit_value_derivatives> d;  // of the nodes other than a link of a predictor
   for (std::size_t p = 0; p < count; ++p) {

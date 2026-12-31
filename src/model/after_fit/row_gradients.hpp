@@ -22,10 +22,12 @@ struct row_gradients {
 
 // `low` and `model` are those of new rows at `x`, `parameters` what their law reads, row after row, `link` their link values,
 // and `subjects` the level of the first grouping of each row before add_break_points(), -1 for one that the fit does not have.
-// With `effects_at_zero` the effects of the groupings are not estimates and have no weight.
+// With `effects_at_zero` the effects of the groupings are not estimates and have no weight. `beside`: more weights of the linear
+// predictors, by predictor and row; may be empty.
 row_gradients gradients_of_rows(const lowered_model& low, const engine::row_model& model, const numbers& x,
                                 const numbers& parameters, const std::vector<numbers>& link,
-                                const std::vector<int>& subjects, bool effects_at_zero);
+                                const std::vector<int>& subjects, bool effects_at_zero,
+                                const std::vector<std::vector<coefficient_weights>>& beside = {});
 
 // The derivatives of `count` functions of the parameters of a row: `jacobian(i)` has, for row i, `count` rows of one number per
 // parameter.

@@ -213,7 +213,7 @@ std::vector<vanished_scale> vanished_scales(const fit_setup& s, const numbers& u
     }
     const std::vector<block_hyperparameter>& all = block.table.hyperparameters;
     const int law = all[k].law;
-    if (law < 0 || (k > 0 && all[k - 1].law == law)) continue;  // the scale is the first of its law
+    if (law < 0 || all[k].location || (k > 0 && all[k - 1].law == law && !all[k - 1].location)) continue;  // the scale is the first after the mean
     const std::string& name = block.table.laws[static_cast<std::size_t>(law)].law;
     const auto at_level = [&](const numbers& from, std::size_t g) {
       double free = 0.0;

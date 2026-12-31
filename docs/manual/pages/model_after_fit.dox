@@ -268,8 +268,8 @@ New data need the columns of the explanatory variables, the groupings and the da
 | `prediction_request` | Effects of the levels |
 |---|---|
 | `effects = conditional`, `new_levels = refuse` | the estimates; a level that the fit does not have is an error |
-| `effects = conditional`, `new_levels = at_zero` | the estimates, and zero for a new level |
-| `effects = at_zero` | zero for every level |
+| `effects = conditional`, `new_levels = at_zero` | the estimates, and for a new level the centre of the law: zero, or for a `gamma1` effect the logarithm of its mean `mu` |
+| `effects = at_zero` | that centre for every level |
 | `effects = averaged_over_law` | each quantity is its mean over the law of the effects |
 
 With a link that is not linear, the parameter at effects equal to zero is not the mean of the parameter over the levels. The next section describes that mean. A smooth and a penalized matrix are not effects of levels and keep their coefficients. A new level of a factor in a linear term has no coefficient and is always refused.
@@ -326,7 +326,7 @@ The parameters of a row are estimated together, and the formula has their covari
 
 The member `covariance` of the request says what is taken as known, as for the tables of the coefficients, and asks for the standard errors by itself; when it is empty they contain the uncertainty of the numbers on the criterion, except after a fit with break-points of each subject, which has the kind `conditional` only. A quantity that reads a coefficient on the criterion has the same standard error under both kinds.
 
-With `effects = at_zero` or `averaged_over_law` the effects of the levels are numbers and not estimates, so the standard error is that of the centre of their law; the same holds for a new level under `new_levels = at_zero`. For a level of the fit the uncertainty of its effects is included.
+With `effects = at_zero` or `averaged_over_law` the effects of the levels are numbers and not estimates, so the standard error is that of the centre of their law; the same holds for a new level under `new_levels = at_zero`. That centre is known when it is zero or held; when it is the estimated mean of a `gamma1` effect, its uncertainty is part of `with_criterion_uncertainty` and not of `conditional`. For a level of the fit the uncertainty of its effects is included.
 
 A quantity has no standard error, and `no_error_because` says why, if the fit has not converged, if a coefficient that it reads has none, or if it reads the break-points of a subject whose deviations have a covariance matrix without an inverse. A quantile also has no standard error when it belongs to a law of counts (which jumps when a parameter moves), lies at a point of mass such as the zero of `adjusted_at(0)`, or sits at an infinite end of the range at probability 0 or 1. A mean or a variance has none when it is infinite or does not exist, or when its integral has not converged. The probability of a bound has a standard error for counts and points of mass too. `fitted_value_table()` has no standard errors, because the fit does not keep the explanatory variables: `predict()` on the data of the fit gives them. A model that refuses new rows has none.
 

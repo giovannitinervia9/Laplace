@@ -301,8 +301,9 @@ std::vector<spread_row> spread_rows(const fitted_model_data& f, covariance_kind 
       std::vector<char> gone(d, 0);
       if (joined)
         for (std::size_t k = 0; k < b.sources.size(); ++k) {
-          const int law = b.table.hyperparameters[k].law, a = b.sources[k].coordinate;
-          if (law < 0 || a < 0 || (k > 0 && b.table.hyperparameters[k - 1].law == law)) continue;  // the scale is the first
+          const std::vector<block_hyperparameter>& all = b.table.hyperparameters;
+          const int law = all[k].law, a = b.sources[k].coordinate;
+          if (law < 0 || a < 0 || all[k].location || (k > 0 && all[k - 1].law == law && !all[k - 1].location)) continue;  // the scale is the first after the mean
           if (f.criterion_covariance.empty() || f.criterion_covariance[static_cast<std::size_t>(a) * (n + 1)] != 0.0) continue;
           gone[static_cast<std::size_t>(law)] = 1;
           for (const int q : detail_fit::correlations_of_effect(b.table, law)) {

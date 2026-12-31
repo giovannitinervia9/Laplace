@@ -35,7 +35,7 @@ struct known_law {
   block_law_form form;
   std::string type;            // the name in laplace/distrib/ or laplace/penalty/
   bool kinks = false;          // the penalty has kinks: its hyperparameters are not estimated
-  bool takes_location = true;  // false for the ready penalty laws, which are centred at zero
+  bool takes_location = true;  // false for the ready penalty laws, which are centred at zero, and where the mean is a hyperparameter
 };
 
 const std::map<std::string, known_law>& known_laws() {
@@ -74,7 +74,7 @@ const std::map<std::string, known_law>& known_laws() {
 const known_law& find_law(const distrib_description& law) {
   if (law.name == "gamma1") {
     // the coefficient is b = log(u), with u the gamma variable; it is not in known_laws(), whose names are complete laws
-    static const known_law log_gamma{block_law_form::independent, "log_gamma1"};
+    static const known_law log_gamma{block_law_form::independent, "log_gamma1", false, false};
     if (law.transformation == log_map()) return log_gamma;
     throw model_error(code::unsupported_combination, {},
                       law.transformation ? "`gamma1` is the law of a block only when it is transformed by `log`, and here the map is " +
@@ -247,13 +247,7 @@ std::vector<double> location_of(const distrib_description& law, bool elliptical,
                         quoted(name) + " of " + quoted(law.name) +
                             " is the location of a block of coefficients, which can only be held",
                         "Put what is common to the coefficients in the equation");
-    double v = at->second.values.front();
-    if (law.name == "gamma1") {  // `mu` is the mean of the exponential of the coefficient
-      if (!(v > 0.0))
-        throw model_error(code::invalid_number, {.parameter = name},
-                          "`mu` of `gamma1` is a mean of positive values and cannot be " + number_text(v));
-      v = std::log(v);
-    }
+    const double v = at->second.values.front();
     if (!(v > -infinity && v < infinity))
       throw model_error(code::invalid_number, {.parameter = name},
                         quoted(name) + " of " + quoted(law.name) + " must be finite");
@@ -308,7 +302,8 @@ void apply_links(const distrib_description& law, bool takes_location, block_law_
     if (at == law.links.end()) continue;
     const map_description& link = at->second;
     const std::string of = quoted(h.name) + " of " + quoted(law.name);
-    if (form != block_law_form::independent && form != block_law_form::nonconvex)
+    if (h.location && link == h.default_link) continue;
+    if (h.location || (form != block_law_form::independent && form != block_law_form::nonconvex))
       throw model_error(code::unsupported_combination, {.parameter = h.name},
                         of + ": the law takes it on the scale of " + quoted(h.default_link.name) + ", and no other link",
                         "Leave the link out");
@@ -419,8 +414,11 @@ one_law describe_one(const distrib_description& law, const std::vector<std::stri
     else
       table.push_back(law_parameter({"gamma", 0.0, infinity, false, log_map(),
                                      "concavity: the penalty bends up to the distance gamma lambda"}));
+  } else if (law.name == "gamma1") {
+    for (const distrib_parameter& p : distrib_catalogue().entry(law.name).parameters) table.push_back(law_parameter(p));
+    table.front().outer_map = identity_map();  // the law of b = log(u) has the parameter m = log(mu)
   } else {
-    for (const distrib_parameter& p : distrib_catalogue().entry(law.name == "gamma1" ? law.name : known.type).parameters)
+    for (const distrib_parameter& p : distrib_catalogue().entry(known.type).parameters)
       if (!p.location) table.push_back(law_parameter(p));
   }
 

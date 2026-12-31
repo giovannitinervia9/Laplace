@@ -121,7 +121,7 @@ TEST_CASE("fit quadrature: other laws of the effect") {
       {"student_t1(nu=4)", lm::named_distrib("student_t1").hyper("nu", lm::hold_value(4.0))},
       {"logistic", lm::named_distrib("logistic")},
       {"gumbel", lm::named_distrib("gumbel")},
-      {"log gamma1", lm::named_distrib("gamma1").transformed(lm::log_map())},
+      {"log gamma1", lm::named_distrib("gamma1").hold("mu", 1.0).transformed(lm::log_map())},
   };
 
   for (const auto& [name, law] : laws) {
@@ -145,7 +145,7 @@ TEST_CASE("fit quadrature: counts with a gamma effect against the negative binom
   lm::model_description m_pois;
   m_pois.response("yp", lm::named_distrib("poisson"));
   m_pois.parameter("mu") = lm::intercept_term().role(lm::on_criterion) + lm::linear_term("x").role(lm::on_criterion) +
-                           lm::random_term("row", {.law = lm::named_distrib("gamma1").transformed(lm::log_map())});
+                           lm::random_term("row", {.law = lm::named_distrib("gamma1").hold("mu", 1.0).transformed(lm::log_map())});
   const lm::fitted_model f_pois = lm::fit(m_pois, d.table, quad_options(40));
 
   lm::model_description m_nb;

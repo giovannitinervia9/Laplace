@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -34,6 +35,18 @@ struct effect_spread {
 // `low` are new rows of the lowering of `f`, those `rows` of `data`. Refuses as check_effect_law().
 effect_spread spread_of_effects(const fitted_model_data& f, const lowered_model& low, const data_table& data,
                                 const std::vector<std::int64_t>& rows);
+
+// What the rows read of effects that are not those of the fit but at the mean of their law, where the mean is a hyperparameter.
+struct mean_effects {
+  std::vector<numbers> added;  // by linear predictor and row; empty: nothing
+  // by linear predictor and row: its derivatives in the numbers on the criterion, at their places in standard_errors()
+  std::vector<std::vector<std::map<int, double>>> weight;
+};
+// `low` are new rows of the lowering of `f`, those `rows` of `data`: the effects of the levels that the fit does not have, or
+// with `all` those of every level.
+mean_effects effects_at_mean(const fitted_model_data& f, const lowered_model& low, const data_table& data,
+                             const std::vector<std::int64_t>& rows, bool all);
+void add_offsets(engine::row_model_spec& s, const std::vector<numbers>& added);
 
 // Refuses effects that cannot be `asked` ("averaged over their law"), with a remedy: those whose law has no effect_quantile(),
 // and those whose law is not the same for every level but for its hyperparameters.

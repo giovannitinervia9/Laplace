@@ -5,7 +5,6 @@
 #include <laplace/distrib/log_gamma1.hpp>
 #include <laplace/math/normal.hpp>
 
-#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -20,7 +19,8 @@ using namespace coupled_effects_test;
 
 namespace {
 
-lm::distrib_description gamma_effect() { return lm::named_distrib("gamma1").transformed(lm::log_map()); }
+// The exponential of the effect is a gamma variable of mean 1.
+lm::distrib_description gamma_effect() { return lm::named_distrib("gamma1").hold("mu", 1.0).transformed(lm::log_map()); }
 
 // 60 groups of 5 Poisson counts with a gamma multiplicative effect of mean 1 and dispersion 0.5.
 struct count_data {
@@ -137,14 +137,6 @@ TEST_CASE("fit: the mean of the gamma variable moves to the constant") {
   check_close("slope with mu = 2", coefficient(f2, "mu", "x"), coefficient(f1, "mu", "x"), 1e-6);
   check_close("intercept with mu = 2", coefficient(f2, "mu", "intercept"),
               coefficient(f1, "mu", "intercept") - std::log(2.0), 1e-6);
-
-  const auto has_default_mu = [](const lm::fitted_model& f) {
-    return std::ranges::any_of(f.lowering_decisions(), [](const lm::lowering_decision& dec) {
-      return dec.text.find("`mu` is not given and is held at 1") != std::string::npos;
-    });
-  };
-  CHECK(has_default_mu(f1));
-  CHECK_FALSE(has_default_mu(f2));
 }
 
 TEST_CASE("fit: no variation between the groups") {

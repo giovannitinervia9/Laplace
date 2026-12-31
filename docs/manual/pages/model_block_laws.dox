@@ -43,25 +43,27 @@ correlation
 | `scad` | `lambda`, `a` | the penalty alone, which is not minus the logarithm of a density; kinks |
 | `mcp` | `lambda`, `gamma` | as for `scad`; kinks |
 | `gaussian1`, `gaussian2`, `gaussian3`, `logistic`, `cauchy`, `student_t1`, `student_t2`, `pseudohuber`, `gumbel`, `skewnormal` | those of the law | independent coefficients |
-| `gamma1` transformed by `log` | `phi` | \ref distrib_log_gamma1 "log_gamma1_distrib", independent coefficients |
+| `gamma1` transformed by `log` | `mu`, `phi` | \ref distrib_log_gamma1 "log_gamma1_distrib", independent coefficients |
 | `laplace1`, `laplace2`, `enet`, `powerexp` | those of the law | independent coefficients; kinks |
 
 A law of one number is that of every coefficient, with one set of hyperparameters. With one law per coordinate the coefficients are independent, each with its own hyperparameters, named `<coordinate>.<parameter>`.
 
-The location of the law, `mu`, is zero. It can be held at another value, in the joint laws also coordinate by coordinate as `<coordinate>.mu`, and it cannot be estimated. The laws with a name of their own (`ridge`, `lasso`, `elastic_net`, `scad`, `mcp`, `group_lasso`, `quadratic`) have no location.
+The location of these laws, `mu`, is zero, except for `gamma1`, whose mean is a hyperparameter like the others. It can be held at another value, in the joint laws also coordinate by coordinate as `<coordinate>.mu`, and it cannot be estimated. The laws with a name of their own (`ridge`, `lasso`, `elastic_net`, `scad`, `mcp`, `group_lasso`, `quadratic`) have no location.
 
 ## Gamma effects
 
-The law of a term is the law of the coefficient \f$b\f$ as it stands in the equation. When \f$u\f$ has the law `gamma1` with mean \f$\mu\f$ and dispersion \f$\phi\f$ (variance \f$\phi \mu^2\f$), the law of the coefficient \f$b\f$ is that of \f$\log u\f$. `gamma1` transformed by `log` is a law on the whole real line, so it can stand in the equation of a parameter with any link, of a shared value, or of a parameter of a curve. With a `log` link, \f$u = e^b\f$ multiplies the parameter; with another link, \f$b\f$ is added to the predictor like any effect, and \f$e^b\f$ multiplies nothing. In a description this is written `lm::named_distrib("gamma1").transformed(lm::log_map())`, in a random term, a penalized term, or a coordinate of a block, joined by a coupling or not.
+The law of a term is the law of the coefficient \f$b\f$ as it stands in the equation. When \f$u\f$ has the law `gamma1` with mean \f$\mu\f$ and dispersion \f$\phi\f$ (variance \f$\phi \mu^2\f$), the law of the coefficient \f$b\f$ is that of \f$\log u\f$. `gamma1` transformed by `log` is a law on the whole real line, so it can stand in the equation of a parameter with any link, of a shared value, or of a parameter of a curve. With a `log` link, \f$u = e^b\f$ multiplies the parameter; with another link, \f$b\f$ is added to the predictor like any effect, and \f$e^b\f$ multiplies nothing. In a description the law is `lm::named_distrib("gamma1").transformed(lm::log_map())`, in a random term, a penalized term, or a coordinate of a block, joined by a coupling or not.
 
 \code{.cpp}
 lm::model_description m;
 m.response("admissions", lm::named_distrib("poisson"));
 m.parameter("mu") = lm::intercept_term() + lm::linear_term("x") +
-                    lm::random_term("hospital", {.law = lm::named_distrib("gamma1").transformed(lm::log_map())});
+                    lm::random_term("hospital", {.law = lm::named_distrib("gamma1").hold("mu", 1.0).transformed(lm::log_map())});
 \endcode
 
-Here `mu` is the mean \f$\mu\f$ of \f$u\f$. It is held at \f$1\f$ unless another positive number is held, and it cannot be estimated: the constant of the equation has that part. With \f$\mu = 1\f$ the constant is the logarithm of the mean over the groups for \f$x = 0\f$; this holds for the link `log` only. The law of \f$b\f$ is skewed to the left, and its mean \f$\log \mu + \psi(1/\phi) + \log \phi\f$, with \f$\psi\f$ the digamma function, is below zero for \f$\mu = 1\f$. So with another link, the constant is not the mean of the predictor over the levels. The hyperparameter is `phi`, with the link `log`; it can be estimated, held, chosen among candidates, or have an equation, as for the other laws.
+Here `mu` is the mean \f$\mu\f$ of \f$u\f$. Like `phi`, it is estimated unless it is held, has the link `log`, and can have an equation. Since \f$b = \log \mu + b_0\f$, where \f$b_0\f$ is the coefficient for \f$\mu = 1\f$, the number \f$\log \mu\f$ is one more coefficient on the column that \f$b\f$ multiplies. In the example the constant has that column already, and without `.hold("mu", 1.0)` the model is refused as not identified: hold `mu`, or leave out the constant. The same holds for an effect that multiplies \f$x\f$ in an equation with the term \f$x\f$, and for a factor without the constant. Held at another positive number, `mu` moves the constant by the logarithm of that number and changes nothing else.
+
+With \f$\mu = 1\f$ and the link `log`, the constant is the logarithm of the mean over the groups for \f$x = 0\f$. The law of \f$b\f$ is skewed to the left, and its mean \f$\log \mu + \psi(1/\phi) + \log \phi\f$, with \f$\psi\f$ the digamma function, is below zero for \f$\mu = 1\f$. So with another link, the constant is not the mean of the predictor over the levels.
 
 The estimated effects are on the scale of \f$b\f$. The standard deviation of \f$u\f$ is \f$\mu \sqrt{\phi}\f$, and that of \f$b\f$ is \f$\sqrt{\psi'(1/\phi)}\f$, where \f$\psi'\f$ is the trigamma function. An effect may multiply an explanatory variable \f$x\f$; with a `log` link, \f$e^b\f$ is the ratio for one unit of \f$x\f$.
 

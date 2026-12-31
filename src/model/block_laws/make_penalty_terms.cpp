@@ -64,13 +64,17 @@ void check_count(std::size_t given, std::size_t needed, const std::string& what)
 
 std::vector<std::vector<int>> detail_block::places_in_terms(const block_law_table& t) {
   std::vector<std::vector<int>> all(t.score_correlation ? 1 : t.laws.size());
+  const auto has_location = [&](std::size_t l) {
+    return std::ranges::any_of(t.hyperparameters, [&](const auto& h) { return h.location && h.law == static_cast<int>(l); });
+  };
   const auto add = [&](std::vector<int>& places, int law) {
     for (std::size_t k = 0; k < t.hyperparameters.size(); ++k)
       if (t.hyperparameters[k].law == law) places.push_back(static_cast<int>(k));
   };
   for (std::size_t l = 0; l < t.laws.size(); ++l) {
     std::vector<int>& places = all[t.score_correlation ? 0 : l];
-    if (t.score_correlation) places.push_back(-1);  // the location
+    // the location, where the table does not count it and the penalty reads it as a number
+    if (!has_location(l) && (t.score_correlation || t.laws[l].law == "log_gamma1")) places.push_back(-1);
     add(places, static_cast<int>(l));
     if (!t.score_correlation) places.insert(places.end(), t.laws[l].constants.size(), -1);
   }
@@ -126,7 +130,8 @@ std::vector<engine::penalty_term> make_block_penalty_terms(const block_law_table
     std::vector<double> locations;
     for (const block_law_entry& e : table.laws) {
       names.push_back(e.law);
-      locations.push_back(e.location.empty() ? 0.0 : e.location.front());
+      if (std::ranges::none_of(table.hyperparameters, [&](const auto& h) { return h.location && h.law == static_cast<int>(names.size()) - 1; }))
+        locations.push_back(e.location.empty() ? 0.0 : e.location.front());
     }
     const auto coupled = has_student_coupling(table) ? student_coupled_penalty : coupled_penalty;
     add_term(coupled(names, *table.score_correlation, on_scores), replicates, locations);
@@ -142,7 +147,10 @@ std::vector<engine::penalty_term> make_block_penalty_terms(const block_law_table
     numbers->difference_order = table.difference_order;
     std::vector<std::vector<int>> copies;
     for (const std::vector<int>& r : replicates) copies.push_back(one_each ? std::vector<int>{r[l]} : r);
-    add_term(penalty_of(table.laws[l], numbers, matrices), std::move(copies), table.laws[l].constants);
+    std::vector<double> given = table.laws[l].constants;
+    if (!places[l].empty() && places[l].front() < 0 && table.laws[l].law == "log_gamma1")
+      given.insert(given.begin(), table.laws[l].location.empty() ? 0.0 : table.laws[l].location.front());
+    add_term(penalty_of(table.laws[l], numbers, matrices), std::move(copies), given);
   }
   return terms;
 }

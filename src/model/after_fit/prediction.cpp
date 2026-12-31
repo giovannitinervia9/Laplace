@@ -632,6 +632,10 @@ result_table fitted_model::predict(const data_table& data, const prediction_requ
     if (averages) spread = detail_fit::spread_of_effects(f, low, data, rows);
     const std::vector<int> subjects = low.spec.group;
     detail_fit::add_break_points(low, x, true);
+    detail_fit::mean_effects means;
+    if (!averages) means = detail_fit::effects_at_mean(f, low, data, rows, no_effects);
+    detail_fit::add_offsets(low.spec, means.added);
+    if (kind != covariance_kind::with_criterion_uncertainty) means.weight.clear();  // the law of the effects is taken as known
     const detail_fit::law_of_new_rows law = detail_fit::write_law_of_new_rows(f, low);
     const auto at = [&](bool gradients) {
       engine::row_model model = engine::build_row_model(low.spec, law.parameters);
@@ -641,7 +645,7 @@ result_table fitted_model::predict(const data_table& data, const prediction_requ
       for (std::size_t i = 0; i < v.parameters.size(); ++i) read[i % count].push_back(v.parameters[i]);
       link = detail_fit::link_values_of_rows(low, x, v.parameters);
       std::optional<detail_fit::row_gradients> of;
-      if (gradients) of = detail_fit::gradients_of_rows(low, model, x, v.parameters, link, subjects, no_effects);
+      if (gradients) of = detail_fit::gradients_of_rows(low, model, x, v.parameters, link, subjects, no_effects, means.weight);
       return quantities_of(f, request.quantities, read, link, of_law, of, request.link_covariances);
     };
     if (!averages) {

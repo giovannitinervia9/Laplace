@@ -2,6 +2,7 @@
 #include "effect_spread.hpp"
 
 #include "equation_values.hpp"
+#include "../lower_plain.hpp"
 #include "../name_list.hpp"
 
 #include <laplace/distrib/chisq.hpp>
@@ -17,6 +18,7 @@
 #include <cmath>
 #include <cstddef>
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -112,10 +114,12 @@ level_law law_of_level(const penalized_block& b, const numbers& free) {
   const std::size_t d = t.coordinates.size(), L = t.laws.size();
   if (!by_quantiles(t)) return {factor_of(covariance_of_level(b, free), d)};
   std::vector<numbers> natural_of_law(L);
+  std::vector<std::optional<double>> location(L);  // where it is a hyperparameter
   for (std::size_t k = 0; k < t.hyperparameters.size(); ++k) {
     const block_hyperparameter& h = t.hyperparameters[k];
-    if (h.law >= 0 && static_cast<std::size_t>(h.law) < L)  // the others are those of the correlations
-      natural_of_law[static_cast<std::size_t>(h.law)].push_back(hyperparameter_natural_value(h, free[k]));
+    if (h.law < 0 || static_cast<std::size_t>(h.law) >= L) continue;  // of the correlations
+    if (h.location) location[static_cast<std::size_t>(h.law)] = hyperparameter_engine_value(h, hyperparameter_natural_value(h, free[k]));
+    else natural_of_law[static_cast<std::size_t>(h.law)].push_back(hyperparameter_natural_value(h, free[k]));
   }
   level_law out{factor_of(score_correlation_of_block(t, free), d)};
   if (has_student_coupling(t)) out.nu = hyperparameter_natural_value(t.hyperparameters.back(), free.back());
@@ -123,7 +127,7 @@ level_law law_of_level(const penalized_block& b, const numbers& free) {
     const std::size_t l = L == 1 ? 0 : i;
     const block_law_entry& e = t.laws[l];
     out.laws.push_back(e.law);
-    out.location.push_back(e.location.empty() ? 0.0 : e.location[L == 1 ? i : 0]);
+    out.location.push_back(location[l] ? *location[l] : e.location.empty() ? 0.0 : e.location[L == 1 ? i : 0]);
     out.natural.push_back(natural_of_law[l]);
   }
   return out;
@@ -283,6 +287,71 @@ effect_spread spread_of_effects(const fitted_model_data& f, const lowered_model&
       }
   }
   return out;
+}
+
+mean_effects effects_at_mean(const fitted_model_data& f, const lowered_model& low, const data_table& data,
+                             const std::vector<std::int64_t>& rows, bool all) {
+  struct mean_of_block {
+    const penalized_block* block;
+    std::size_t hyperparameter;
+    rows_of_equations at;
+  };
+  std::vector<mean_of_block> means;
+  std::map<int, std::size_t> mean_of;  // by coordinate
+  for (const penalized_block& b : f.penalties.blocks) {
+    if (b.replicates.empty() || b.replicates.front().empty() || !is_effect_of_level(f.lowered, b.replicates.front().front())) continue;
+    for (std::size_t k = 0; k < b.table.hyperparameters.size(); ++k) {
+      const block_hyperparameter& h = b.table.hyperparameters[k];
+      if (!h.location) continue;
+      for (const std::vector<int>& copy : b.replicates)
+        for (std::size_t j = 0; j < copy.size(); ++j)
+          if (b.table.laws.size() == 1 || static_cast<std::size_t>(h.law) == j) mean_of[copy[j]] = means.size();
+      means.push_back({&b, k, {}});
+    }
+  }
+  const auto new_level = [&](const engine::design_entries& d, std::size_t e) { return d.coefficient[e] < 0 && d.value[e] != 0.0; };
+  if (means.empty()) return {};
+  if (!all && std::ranges::none_of(low.spec.design, [&](const engine::design_entries& d) {
+        for (std::size_t e = 0; e < d.value.size(); ++e)
+          if (new_level(d, e)) return true;
+        return false;
+      }))
+    return {};
+  for (mean_of_block& m : means)
+    if (has_equations(*m.block)) m.at = equations_at(f, *m.block, data, rows);
+
+  // the same rows with a level of the fit in the place of a new one: the entries of the design are the same
+  const lowered_model known = detail_lowering::lower_rows_at_any_level(f.description, f.lowered, data, rows);
+  const auto R = static_cast<std::size_t>(low.spec.n_predictors);
+  mean_effects out{std::vector<numbers>(R, numbers(rows.size(), 0.0)),
+                   std::vector<std::vector<std::map<int, double>>>(R, std::vector<std::map<int, double>>(rows.size()))};
+  const int first_outer = static_cast<int>(f.x.size());
+  for (std::size_t q = 0; q < known.spec.design.size(); ++q) {
+    const engine::design_entries& d = known.spec.design[q];
+    for (std::size_t e = 0; e < d.value.size(); ++e) {
+      const auto at = mean_of.find(d.coefficient[e]);
+      if (at == mean_of.end() || !(all || new_level(low.spec.design[q], e))) continue;
+      const mean_of_block& m = means[at->second];
+      const std::size_t row = e / static_cast<std::size_t>(d.width), p = static_cast<std::size_t>(d.predictor);
+      // the free value of the mean is the value of the effect there
+      out.added[p][row] += d.value[e] * free_values(f, *m.block, m.at, row)[m.hyperparameter];
+      const hyperparameter_source& s = m.block->sources[m.hyperparameter];
+      if (s.coordinate >= 0) out.weight[p][row][first_outer + s.coordinate] += d.value[e];
+      for (std::size_t c = 0; c < s.equation.size(); ++c)
+        if (s.equation[c].coordinate >= 0)
+          out.weight[p][row][first_outer + s.equation[c].coordinate] += d.value[e] * m.at.weights[m.hyperparameter][c][row];
+    }
+  }
+  return out;
+}
+
+void add_offsets(engine::row_model_spec& s, const std::vector<numbers>& added) {
+  if (added.empty()) return;
+  s.offset.resize(static_cast<std::size_t>(s.n_predictors));
+  for (std::size_t r = 0; r < added.size(); ++r) {
+    s.offset[r].resize(added[r].size(), 0.0);
+    for (std::size_t i = 0; i < added[r].size(); ++i) s.offset[r][i] += added[r][i];
+  }
 }
 
 std::vector<char> predictors_of_value(const engine::row_model_spec& s, int value) {

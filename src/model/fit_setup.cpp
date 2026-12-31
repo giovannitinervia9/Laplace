@@ -752,6 +752,31 @@ void start_equation(const hyperparameter_source& source, double free, std::vecto
   }
 }
 
+// The common value of these effects at which the log-likelihood is largest, with the other coefficients at x: by the secant,
+// and only a start. Zero when the search leaves the finite numbers.
+double common_value(const fit_setup& s, const std::vector<int>& effects, const numbers& information, numbers x) {
+  const auto slope = [&](double value) {
+    for (const int c : effects) x[static_cast<std::size_t>(c)] = value;
+    const numbers g = log_likelihood_gradient(s.model, x);
+    double sum = 0.0;
+    for (const int c : effects) sum += g[static_cast<std::size_t>(c)];
+    return sum;
+  };
+  double curvature = 0.0;
+  for (const int c : effects) curvature += information[static_cast<std::size_t>(c)];
+  double at = 0.0, here = slope(at);
+  for (int k = 0; k < 30 && curvature > 0.0; ++k) {
+    const double step = here / curvature, next = slope(at + step);
+    if (!std::isfinite(step) || !std::isfinite(next)) return 0.0;
+    at += step;
+    if (std::abs(step) <= 1e-6 * (1.0 + std::abs(at))) return at;
+    // the log-likelihood in one direction can be flat or convex far from its maximum: the curvature then stays as it was
+    if (const double secant = (here - next) / step; secant > 0.0) curvature = secant;
+    here = next;
+  }
+  return std::abs(here) < std::abs(slope(0.0)) ? at : 0.0;
+}
+
 void find_starts(fit_setup& s, const model_description& model, const data_table& data, const model_plan& plan,
                  const fit_options& options, const row_model_builder& build) {
   const lowered_model& low = s.lowered;
@@ -824,8 +849,17 @@ void find_starts(fit_setup& s, const model_description& model, const data_table&
     };
     const auto has_equation = [](const hyperparameter_source& h) { return !h.equation.empty(); };
     if (std::ranges::none_of(block.sources, first_reader) && std::ranges::none_of(block.sources, has_equation)) continue;
-    const numbers first = block_starts(block, information, rows, 1.0, fell_back);
-    const numbers second = block_starts(block, information, rows, 4.0, fell_back);
+    numbers first = block_starts(block, information, rows, 1.0, fell_back);
+    numbers second = block_starts(block, information, rows, 4.0, fell_back);
+    for (std::size_t k = 0; k < block.sources.size(); ++k) {
+      const block_hyperparameter& h = block.table.hyperparameters[k];
+      if (!h.location || block.sources[k].value) continue;
+      std::vector<int> effects;
+      for (const std::vector<int>& r : block.replicates)
+        for (std::size_t j = 0; j < r.size(); ++j)
+          if (block.table.laws.size() == 1 || static_cast<std::size_t>(h.law) == j) effects.push_back(r[j]);
+      first[k] = second[k] = common_value(s, effects, information, s.starts.front());
+    }
     for (std::size_t k = 0; k < block.sources.size(); ++k)
       if (first_reader(block.sources[k])) {
         const auto a = static_cast<std::size_t>(block.sources[k].coordinate);

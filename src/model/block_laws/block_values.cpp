@@ -309,7 +309,8 @@ score_form score_form_of(const std::vector<block_law_table>& tables) {
   const auto add = [&](int table, std::size_t row, int law) {
     block_hyperparameter h = tables[static_cast<std::size_t>(table)].hyperparameters[row];
     h.law = law;
-    if (law >= 0) h.outer_map = h.default_link;  // the penalty of the scores reads the natural values of the laws
+    // the penalty of the scores reads the natural values of the laws, and the logarithm of the mean of a positive effect
+    if (law >= 0 && !h.location) h.outer_map = h.default_link;
     out.table.hyperparameters.push_back(std::move(h));
     out.rows.emplace_back(table, static_cast<int>(row));
   };
@@ -390,7 +391,8 @@ std::vector<double> block_start_values(const block_law_table& t, const std::vect
         free.back() = hyperparameter_free_value(t.hyperparameters.back(), nu);
       }
     } else if (e.form == block_law_form::independent) {
-      const std::vector<double> natural = natural_start(e.law, t.laws.size() > 1 ? scaled[l] : common);
+      std::vector<double> natural = natural_start(e.law, t.laws.size() > 1 ? scaled[l] : common);
+      if (count > 0 && t.hyperparameters[first].location) natural.insert(natural.begin(), 1.0);  // the mean of a positive effect
       for (std::size_t k = 0; k < natural.size(); ++k)
         free[first + k] = hyperparameter_free_value(t.hyperparameters[first + k], natural[k]);
     } else if (e.form == block_law_form::quadratic && count == 1) {
