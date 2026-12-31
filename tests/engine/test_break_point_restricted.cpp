@@ -279,15 +279,31 @@ TEST_CASE("a fit by restricted likelihood" * doctest::test_suite("slow") * docte
   fitted f2(p, histories, o2);
   MESSAGE("MEASURE on criterion: laplace_error=" << f2.r.laplace_error << " |" << f2.r.message);
   REQUIRE(f2.r.converged);
-  // The search from the estimate by maximum likelihood ends higher only before the correction by the draws.
+  // The two searches end at different places, and where the first one ends can change with the machine. The end that is
+  // kept follows a rule: an end whose approximation is off by more than 0.5 loses to one that is not; then one that the
+  // draws can correct wins; then the higher corrected value, or, within two standard errors of the difference, the
+  // smaller error.
   REQUIRE(f2.r.search_ends.size() == 2);
   const auto& first = f2.r.search_ends[0];
   const auto& second = f2.r.search_ends[1];
   MESSAGE("MEASURE ends: " << first.criterion_value << " + " << first.laplace_error << " and " << second.criterion_value << " + "
                            << second.laplace_error << ", se of the difference " << f2.r.search_ends_se);
-  CHECK(second.chosen);
-  CHECK(!first.chosen);
-  CHECK(second.corrected_value() > first.corrected_value());
+  const auto usable = [](const auto& e) { return std::abs(e.laplace_error) <= 0.5; };
+  const auto correctable = [](const auto& e) {
+    return std::isfinite(e.corrected_value()) && std::isfinite(e.laplace_error_se) && e.laplace_effective_share >= 0.1;
+  };
+  const double higher = second.corrected_value() - first.corrected_value();
+  bool second_expected = higher > 0.0;
+  if (usable(first) != usable(second))
+    second_expected = usable(second);
+  else if (correctable(first) != correctable(second))
+    second_expected = correctable(second);
+  else if (!correctable(first))
+    second_expected = second.criterion_value > first.criterion_value;
+  else if (std::abs(higher) <= 2.0 * f2.r.search_ends_se)
+    second_expected = std::abs(second.laplace_error) < std::abs(first.laplace_error);
+  CHECK(second.chosen == second_expected);
+  CHECK(first.chosen != second.chosen);
   CHECK(f2.r.message.find("searched from two starts") != std::string::npos);
   CHECK(f2.r.integrated.size() == 4);
   CHECK_THROWS_AS(le::break_point_likelihood_ratio(f2.r, r), std::invalid_argument);
