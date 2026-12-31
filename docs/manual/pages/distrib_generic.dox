@@ -219,7 +219,7 @@ The weak-convexity constant \f$\rho = \max\bigl(0, \sup_y l''(y)\bigr)\f$ is the
 
 | Law | Weak-convexity constant \f$\rho\f$ |
 |---|---|
-| `gaussian1`, `gaussian2`, `gaussian3`, `laplace1`, `laplace2`, `enet`, `logistic`, `gumbel`, `skewnormal`, `pseudohuber`, `exponential` | \f$0\f$ |
+| `gaussian1`, `gaussian2`, `gaussian3`, `laplace1`, `laplace2`, `enet`, `logistic`, `gumbel`, `log_gamma1`, `skewnormal`, `pseudohuber`, `exponential` | \f$0\f$ |
 | `gamma1`, `gamma2`, `chisq`, `weibull`, `beta` | \f$0\f$ when every shape is at least \f$1\f$, \f$+\infty\f$ otherwise |
 | `powerexp` | \f$0\f$ for \f$p \ge 1\f$, \f$+\infty\f$ for \f$p < 1\f$ |
 | `student_t1` | \f$(\nu + 1) / (8\nu\sigma^2)\f$ |

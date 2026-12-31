@@ -57,6 +57,7 @@ struct gumbel_distrib;
 struct invgauss_distrib;
 struct laplace1_distrib;
 struct laplace2_distrib;
+struct log_gamma1_distrib;
 struct logistic_distrib;
 struct lognormal1_distrib;
 struct lognormal2_distrib;
@@ -107,6 +108,7 @@ LAPLACE_LOG_CONCAVE_READING(gumbel_distrib)
 LAPLACE_LOG_CONCAVE_READING(skewnormal_distrib)
 LAPLACE_LOG_CONCAVE_READING(pseudohuber_distrib)
 LAPLACE_LOG_CONCAVE_READING(exponential_distrib)
+LAPLACE_LOG_CONCAVE_READING(log_gamma1_distrib)
 #undef LAPLACE_LOG_CONCAVE_READING
 
 template <>

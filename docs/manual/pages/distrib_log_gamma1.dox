@@ -1,0 +1,78 @@
+/**
+\defgroup distrib_log_gamma1 Log-gamma (log-mean, dispersion)
+\brief Univariate log-gamma distribution in log-mean and dispersion, with cancellation-free log-density, Fisher information, and two-regime cumulative tails.
+
+Defined in `<laplace/distrib/log_gamma1.hpp>` as \ref laplace::distrib::log_gamma1_distrib "log_gamma1_distrib", this module evaluates the distribution of \f$b = \log u\f$ where \f$u\f$ is gamma-distributed with mean \f$e^m\f$ and dispersion \f$\phi > 0\f$ (variance \f$\phi e^{2m}\f$). It computes the log-density and mixed observation-parameter derivatives to order \f$6\f$, expected Fisher information and its derivatives to order \f$4\f$, cumulative and complementary probabilities with log-parameter derivatives to order \f$6\f$, quantiles, moments, regularity metadata, and host starting values. Functions are marked `LAPLACE_HD` for host and Kokkos device execution; see \ref distrib_core for the shared interface, packed `sym_tensor<2, K>` storage, and Kokkos usage. Against 600-bit and 700-bit mpmath references on the gcc build, the log-density and its derivatives stay within \f$68\f$ ulp, and cumulative derivatives stay within \f$633\f$ scaled ulp (`log_cdf`) and \f$1110\f$ scaled ulp (`log_ccdf`).
+
+## Classic form and regularity
+
+The classic gamma density of \f$u > 0\f$ with shape \f$s > 0\f$ and scale \f$\theta > 0\f$ is \f$f_u(u; s, \theta) = \frac{u^{s-1} e^{-u/\theta}}{\Gamma(s)\,\theta^s}\f$. Substituting \f$u = e^b\f$ (Jacobian \f$e^b\f$), \f$s = 1/\phi\f$, and \f$\theta = \phi e^m\f$, and setting \f$w = b - m\f$, produces the implemented density
+\f[
+f(b; m, \phi) = \frac{s^s}{\Gamma(s)} \exp\!\left(s(w - e^w)\right), \qquad b \in (-\infty, \infty), \qquad w = b - m, \qquad s = \frac{1}{\phi}.
+\f]
+Here `m` (\f$m \in (-\infty, \infty)\f$) is the mode of \f$b\f$ and the logarithm of the mean of \f$u\f$; it is not the mean of \f$b\f$, which is \f$m + \psi(s) - \log s = m - \frac{1}{2s} + \delta'(s)\f$, where \f$\psi\f$ is the digamma function and \f$\delta\f$ is Stirling's error (\ref stirling "stirling"). The variance of \f$b\f$ is \f$\psi'(s) = \frac{1}{s} + \frac{1}{2s^2} + \delta''(s)\f$. Member `center()` returns \f$m\f$ and `scale()` returns \f$\sqrt{\psi'(s)}\f$.
+
+The support is the whole real line \f$(-\infty, \infty)\f$, and the law is log-concave in \f$b\f$. Both `m` and `phi` (on \f$(0, \infty)\f$) have `circular = false`, `moves_support = false`, `regularity = infinitely_smooth`, and `cdf_regularity = infinitely_smooth`. Observation regularity is `y_regularity = infinitely_smooth`, and `param_kinks()` and `y_kinks()` report `count = 0`.
+
+## Log-density and Fisher information
+
+The log-density is written as
+\f[
+\ell(m, \phi; b) = s\,G(w) + H(\phi), \qquad G(w) = -(e^w - 1 - w), \qquad H(\phi) = \frac{1}{2}\log\!\left(\frac{s}{2\pi}\right) - \delta(s),
+\f]
+where \f$s = 1/\phi\f$ and \f$\delta\f$ is Stirling's error (\ref stirling "stirling"), so that neither term cancels for large \f$s\f$ (`logpdf()` returns \f$-\infty\f$ when \f$w = \pm\infty\f$). For \f$|w| \le 1\f$, \f$e^w - 1 - w\f$ is computed without cancellation as \f$w^2\bigl(\varphi_1(w) - \varphi_1'(w)\bigr)\f$ with \f$\varphi_1(w) = (e^w - 1)/w\f$ via \ref laplace::math::exprel "exprel()" and \ref laplace::math::exprel_d1 "exprel_d1()" (\ref exprel "exprel").
+
+With \f$J \ge 0\f$ derivatives in \f$b\f$, \f$A\f$ in \f$m\f$, and \f$q\f$ in \f$\phi\f$ (\f$K = A + q\f$, \f$J + K \le 6\f$, stored at index \f$q\f$ in `sym_tensor<2, K>`), mixed derivatives `logpdf_dy_dk<J, K>(b)` are
+\f[
+\frac{\partial^{J+K} \ell}{\partial b^J \partial m^A \partial \phi^q} = (-1)^A s^{(q)}(\phi)\, G^{(J+A)}(w) + \mathbf{1}_{J + A = 0}\, H^{(q)}(\phi),
+\f]
+where \f$G'(w) = -(e^w - 1)\f$, \f$G^{(k)}(w) = -e^w\f$ for \f$k \ge 2\f$, and \f$s^{(q)}(\phi) = (-1)^q q! / \phi^{q+1}\f$ (with \f$s^{(0)}(\phi) = s\f$). Terms \f$H(\phi)\f$ and \f$H^{(q)}(\phi)\f$ are read from \ref distrib_gamma1 "gamma1_distrib{1, phi}" at \f$y = 1\f$.
+
+The expected Fisher information has \f$I_{mm} = 1/\phi\f$, \f$I_{m\phi} = 0\f$, and \f$I_{\phi\phi}\f$ equal to that of \ref distrib_gamma1 "gamma1_distrib{1, phi}". For \f$K \in \{1, \dots, 4\}\f$, `expected_info_dk<K>()` sets the \f$\phi\f$-derivative of order \f$K\f$ of \f$I_{mm}\f$ to \f$s^{(K)}(\phi)\f$ in the \f$(m, m)\f$ pair and takes the \f$(\phi, \phi)\f$ pair from \ref distrib_gamma1 "gamma1_distrib{1, phi}", while all \f$m\f$-derivatives vanish.
+
+## Distribution function
+
+The cumulative distribution function is \f$F(b) = P(s, s e^w)\f$ and \f$1 - F(b) = Q(s, s e^w)\f$, the regularized lower and upper incomplete gamma functions (\ref incomplete_gamma "incomplete gamma", DLMF §8.2), with \f$s = 1/\phi\f$ and \f$w = b - m\f$. Above \f$w = -27\log 2\f$ (about \f$-18.71\f$), `log_cdf()` evaluates \f$\log P(s, s e^w)\f$, and `log_ccdf()` takes \f$\log(1 - F)\f$ from \f$\log F\f$ when \f$F < 1/2\f$ and evaluates \f$\log Q(s, s e^w)\f$ otherwise. In this regime, `log_cdf_dk<K>()` and `log_ccdf_dk<K>()` (\f$K \in \{1, \dots, 6\}\f$) compose the fixed-ratio partial derivatives of \f$\log P(a, a c)\f$ and \f$\log Q(a, a c)\f$ in \f$(a, c)\f$ with \f$a = 1/\phi\f$ and \f$c = e^w\f$ (\ref incomplete_gamma "incomplete gamma").
+
+For \f$w \le -27\log 2\f$, \f$c = e^w\f$ is below \f$2^{-27}\f$ and may underflow. There `log_cdf()` evaluates the limit form
+\f[
+\log F(b) = s(w + \log s) - \log\Gamma(s + 1) - \frac{c s^2}{s + 1},
+\f]
+whose next term is of order \f$c^2\f$ (written through Stirling's error for \f$s \ge 1\f$ to avoid cancellation), and `log_cdf_dk<K>()` differentiates this form in \f$(m, s)\f$ and composes with \f$s = 1/\phi\f$. In the same regime, `log_ccdf()` and `log_ccdf_dk<K>()` compute \f$\log(1 - F)\f$ and its derivatives from those of \f$\log F\f$ by Leibniz's rule on \f$1 - F\f$. The quantile `quantile(p)` inverts the same limit form with one correction term \f$c s / (s + 1)\f$ when the leading approximation lies at or below \f$-27\log 2\f$, and otherwise returns \f$m + \log\bigl(\phi\, P^{-1}(s, p)\bigr)\f$ via \ref laplace::math::own::gamma_p_inv "gamma_p_inv()" (\ref incomplete_gamma "incomplete gamma").
+
+## Accuracy
+
+Measured on the gcc build (`tests/distrib/test_log_gamma1.cpp`) against \f$14686\f$ reference values in `tests/data/reference/distrib_log_gamma1.csv`, generated by `tools/reference/distrib_log_gamma1.py` with `mpmath` (The mpmath development team, 2023) from the definitions at \f$600\f$ and \f$700\f$ bits for seven values of \f$\phi \in [10^{-4}, 1000]\f$ and \f$w \in [-800, 4.8]\f$ (see \ref accuracy "How accuracy is measured" and \ref distrib_core "distrib_core"). The CUDA build has not been measured for this law.
+
+For the log-density (\f$J + K \le 6\f$), errors are in ulp of the largest reference component of that order \f$(J, K)\f$. For \f$\log F\f$ and \f$\log(1 - F)\f$, values (\f$K = 0\f$) are in ulp of the value itself, while derivatives at order \f$K \ge 1\f$ use a \f$(m, \log\phi)\f$-like scale (multiplying each order-\f$q\f$ derivative in \f$\phi\f$ by \f$\phi^q\f$) and are measured in ulp of the largest scaled component across orders \f$1\f$ to \f$K\f$. For `quantile()` and `mean_and_variance()`, errors are in ulp of \f$\max(1, |\mathrm{value}|)\f$. The table reports measured maxima and test bounds (`measured (bound)`):
+
+| Quantity | \f$K = 0\f$ | \f$K = 1\f$ | \f$K = 2\f$ | \f$K = 3\f$ | \f$K = 4\f$ | \f$K = 5\f$ | \f$K = 6\f$ |
+|---|---|---|---|---|---|---|---|
+| Log-density (\f$J + K \le 6\f$) | 23 (60) | 22 (60) | 22 (60) | 22 (60) | 32 (80) | 20 (60) | 68 (170) |
+| \f$\log F\f$, \f$w > -27\log 2\f$ | 204 (500) | 103 (260) | 61 (160) | 107 (270) | 285 (700) | 435 (1100) | 633 (1600) |
+| \f$\log F\f$, \f$w \le -27\log 2\f$ | 18 (45) | 2.8 (8) | 2.9 (8) | 2.8 (8) | 4.4 (12) | 3.9 (12) | 3.8 (12) |
+| \f$\log(1 - F)\f$, \f$w > -27\log 2\f$ | 321 (800) | 73 (190) | 49 (130) | 68 (170) | 187 (470) | 623 (1600) | 1110 (2800) |
+| \f$\log(1 - F)\f$, \f$w \le -27\log 2\f$ | 216 (540) | 166 (420) | 188 (470) | 210 (530) | 231 (580) | 250 (630) | 176 (450) |
+
+For `quantile()`, the measured maximum is \f$4.7\f$ ulp (bound \f$12\f$); for `mean_and_variance()` (mean and variance), it is \f$1.1\f$ ulp (bound \f$4\f$). The largest errors of \f$\log F\f$ and \f$\log(1 - F)\f$ at \f$K = 0\f$ occur at \f$\phi = 10^{-4}\f$ with \f$|b| = 0.06\f$, six standard deviations from the mode. In addition, `expected_info()` matches score-variance quadrature within \f$10^{-9}\f$ relative, `expected_info_dk()` and `mean_and_variance_d1()` match central differences within \f$10^{-8}\f$ relative, and `logpdf()`, `log_cdf()`, and `log_ccdf()` agree with \ref distrib_gamma1 within \f$10^{-13}\f$ relative.
+
+## Example
+
+The following host function constructs `log_gamma1_distrib{0.0, 0.5}` and prints its log-density, score components, and median:
+
+\code{.cpp}
+#include <cstdio>
+#include <laplace/distrib/log_gamma1.hpp>
+
+void print_log_gamma1() {
+  const laplace::distrib::log_gamma1_distrib d{0.0, 0.5};
+  const auto g = d.logpdf_d1(0.3);
+  std::printf("%g %g %g %g\n", d.logpdf(0.3), g[0], g[1], d.quantile(0.5));
+}
+\endcode
+
+## References
+
+- The mpmath development team (2023), mpmath: a Python library for arbitrary-precision floating-point arithmetic, version 1.3.0, https://mpmath.org
+- NIST Digital Library of Mathematical Functions, §8.2 Definitions and Basic Properties (Incomplete Gamma), https://dlmf.nist.gov/8.2
+*/

@@ -26267,3 +26267,25 @@ So the approximation is on b, as for separate laws. There a comparison with norm
 **Break-points.** The integral over the effects of a subject with a random break-point takes these laws too. 24 subjects of 10 rows, a random constant and a random position: two `gaussian1` joined give the criterion of `mvgaussian` to 10 digits in the same 0.12 s; with a `student_t1` constant (6 degrees of freedom held) the fit took 65 s with separate laws and 132 s joined, and with the `student_t1` on the position 42 s and 83 s.
 
 **Limits.** On b the approximation has an error of its own also for a law alone: for `logistic` it takes 0.121 from the log-likelihood of each group when the scale goes to zero. The error falls as the correlations with that effect grow, so there the criterion is not flat in them. In a fit of 40 groups with `student_t1`, `gaussian1` and `logistic` effects, the last without a true effect, the scale went to 4e-7 and a correlation to 1; the search came within 0.01 of its limit in 0.3 s, stalled where rounding (some 1e-6) hid a slope that the tolerance asks for, and the attempts to begin again took 11 of the 12 s. The fit ends as not converged and its message names the scale. The five other sets of laws tried on the same data ended at a boundary. CUDA was not run.
+
+## The law of the logarithm of a gamma variable (2026-12-30)
+
+`log_gamma1_distrib`: b = log(u), u gamma with mean exp(m) and dispersion phi; s = 1/phi, w = b - m. The log-density is s G(w) + H(phi), with G(w) = -(e^w - 1 - w) and H(phi) = (1/2) log(s / (2 pi)) - delta(s), delta Stirling's error.
+
+**Why a law of its own.** The gamma law composed with a logarithm gives the same numbers in the centre, but it passes through u = e^b, which underflows below b = -745. With phi = 1000 the median of b is -687 and its lower quartile lies below -1300.
+
+**The lower tail.** The derivatives of log F in w combine those of log P(a, a c) in c = e^w. For a small c, d log F / dw tends to a and every further derivative is of order a c, the difference of terms of order a, so its own digits are lost as c decreases. Below c = 2^-27 the limit form log F = a (w + log a) - log Gamma(a + 1) - c a^2 / (a + 1) is used; its next term is of order c^2, below the rounding of the first derivative. At the switch both routes give the derivatives of order 2 and above with an error of about 1e-16 times a, about 1e-8 of their own size. log(1 - F) comes from log F where F < 1/2: from the upper function its error was 1460 ulp at phi = 2.5, b = -18.6.
+
+**Errors.** 14686 values of `tools/reference/distrib_log_gamma1.py` (mpmath, from the definitions, at 600 and 700 bits), phi from 1e-4 to 1000, w from -800 to 4.8; gcc, the same at 1 and 4 threads. For log F and log(1 - F) the derivatives of order q in phi are multiplied by phi^q, and order K is measured against the largest derivative of the orders 1 to K. Worst error in ulp:
+
+| quantity | K = 0 | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|---|
+| log-density, J in b with J + K <= 6 | 23 | 22 | 22 | 22 | 32 | 20 | 68 |
+| log F, c > 2^-27 | 204 | 103 | 61 | 107 | 285 | 435 | 633 |
+| log F, limit form | 18 | 2.8 | 2.9 | 2.8 | 4.4 | 3.9 | 3.8 |
+| log(1 - F), c > 2^-27 | 321 | 73 | 49 | 68 | 187 | 623 | 1110 |
+| log(1 - F), c <= 2^-27 | 216 | 166 | 188 | 210 | 231 | 250 | 176 |
+
+The quantile is within 4.7 ulp of max(1, |b|), the mean and the variance within 1.1.
+
+**Limits.** Relative to its own size, a derivative of log F of order 3 or more is poor for a small c and a large phi: 1.6e6 ulp at order 3, 2e13 at order 6, for phi = 1000. These derivatives are smaller than the first one by a factor of 1e8 or more. CUDA was not run.

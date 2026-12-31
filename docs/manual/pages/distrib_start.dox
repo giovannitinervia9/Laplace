@@ -65,7 +65,7 @@ double compute_binomial_data_start() {
 
 ## Starting values by distribution
 
-The table below lists the nineteen distributions with a `start_value` member, using the summary quantities above together with \f$s = \sqrt{s^2}\f$, the common `size` \f$N\f$ of `binomial_distrib`, and Euler's constant \f$\gamma \approx 0.5772\f$.
+The table below lists the twenty distributions with a `start_value` member, using the summary quantities above together with \f$s = \sqrt{s^2}\f$, the common `size` \f$N\f$ of `binomial_distrib`, and Euler's constant \f$\gamma \approx 0.5772\f$.
 
 | Distribution | Parameters | Formula | Exact MLE |
 |---|---|---|---|
@@ -81,6 +81,7 @@ The table below lists the nineteen distributions with a `start_value` member, us
 | \ref distrib_gaussian3 "gaussian3_distrib" | \f$(\mu, \tau)\f$ | \f$\mu = \bar{y}\f$, \f$\tau = 1 / s^2\f$ | Yes |
 | \ref distrib_geometric "geometric_distrib" | \f$\mu\f$ | \f$\mu = \bar{y}\f$ | Yes |
 | \ref distrib_gumbel "gumbel_distrib" | \f$(\mu, \sigma)\f$ | \f$\mu = \bar{y} - \gamma \sqrt{6 s^2}/\pi\f$, \f$\sigma = \sqrt{6 s^2}/\pi\f$ | No (moment) |
+| \ref distrib_log_gamma1 "log_gamma1_distrib" | \f$(m, \phi)\f$ | \f$\phi = \sqrt{1 + 2 s^2} - 1\f$, \f$m = \bar{y} + \phi/2 - \delta'(1/\phi)\f$ | No (moment) |
 | \ref distrib_invgauss "invgauss_distrib" | \f$(\mu, \phi)\f$ | \f$\mu = \bar{y}\f$, \f$\phi = \bar{r}_+ - 1/\bar{y}\f$ | Yes |
 | \ref distrib_laplace1 "laplace1_distrib" | \f$(\mu, \sigma)\f$ | \f$\mu = q_{0.5}\f$, \f$\sigma = \bar{d}\f$ | Yes |
 | \ref distrib_laplace2 "laplace2_distrib" | \f$(\mu, \lambda)\f$ | \f$\mu = q_{0.5}\f$, \f$\lambda = 1 / \bar{d}\f$ | Yes |
@@ -89,7 +90,7 @@ The table below lists the nineteen distributions with a `start_value` member, us
 | \ref distrib_lognormal2 "lognormal2_distrib" | \f$(m, v)\f$ | \f$m = \bar{y}\f$, \f$v = s^2\f$ | No (moment) |
 | \ref distrib_poisson "poisson_distrib" | \f$\mu\f$ | \f$\mu = \bar{y}\f$ | Yes |
 
-Because the Cauchy law has no moments, `cauchy_distrib` uses the median and half the interquartile range as a robust estimate. For `laplace1_distrib` and `laplace2_distrib` at even \f$n\f$, every value of \f$\mu\f$ between the two middle order statistics maximizes the likelihood, and the type-7 median (their midpoint) is one of them.
+For `log_gamma1_distrib`, \f$\delta\f$ is Stirling's error (\ref stirling "Stirling's error"), and \f$\phi\f$ inverts the first two terms \f$\phi + \phi^2/2\f$ of the variance. Because the Cauchy law has no moments, `cauchy_distrib` uses the median and half the interquartile range as a robust estimate. For `laplace1_distrib` and `laplace2_distrib` at even \f$n\f$, every value of \f$\mu\f$ between the two middle order statistics maximizes the likelihood, and the type-7 median (their midpoint) is one of them.
 
 ## Example
 

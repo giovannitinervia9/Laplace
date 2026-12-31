@@ -62,10 +62,9 @@ LAPLACE_HD_FORCEINLINE double bell0(int n, int k, const double* g) {
   return laplace::math::bell_partial(n, k, g);
 }
 
-// d^K log S(1/phi, y/(mu phi)) / dmu^(K-b) dphi^b, b = 0..K (b in phi at position b)
+// d^K log S(a, a c) / dloc^(K-b) dphi^b from ga[1..K] (a in phi) and gc[1..K] (c in loc)
 template <int K>
-LAPLACE_HD sym_tensor<2, K> gamma1_dk(bool lower, double y, double mu, double phi) {
-  const double a = 1.0 / phi, c = y / mu;
+LAPLACE_HD sym_tensor<2, K> compose_ratio_dk(bool lower, double a, double c, const double* ga, const double* gc) {
   double R[7][7] = {};  // R[i][j] = d^(i+j) log S(a, a c) / da^i dc^j, i + j <= K
   ratio_order<1>(lower, a, c, R);
   if constexpr (K >= 2) ratio_order<2>(lower, a, c, R);
@@ -73,17 +72,6 @@ LAPLACE_HD sym_tensor<2, K> gamma1_dk(bool lower, double y, double mu, double ph
   if constexpr (K >= 4) ratio_order<4>(lower, a, c, R);
   if constexpr (K >= 5) ratio_order<5>(lower, a, c, R);
   if constexpr (K >= 6) ratio_order<6>(lower, a, c, R);
-  // the derivatives of the inner maps, g[n] for n = 1..K
-  double ga[7], gc[7];
-  {
-    double tp = -a * a, tm = -c / mu;  // a' = -1/phi^2, c' = -y/mu^2
-    for (int n = 1; n <= K; ++n) {
-      ga[n] = tp;
-      gc[n] = tm;
-      tp *= -(n + 1) * a;
-      tm *= -(n + 1) / mu;
-    }
-  }
   sym_tensor<2, K> t;
   for (int b = 0; b <= K; ++b) {
     const int r = K - b;
@@ -101,6 +89,24 @@ LAPLACE_HD sym_tensor<2, K> gamma1_dk(bool lower, double y, double mu, double ph
     t[b] = acc;
   }
   return t;
+}
+
+// d^K log S(1/phi, y/(mu phi)) / dmu^(K-b) dphi^b, b = 0..K (b in phi at position b)
+template <int K>
+LAPLACE_HD sym_tensor<2, K> gamma1_dk(bool lower, double y, double mu, double phi) {
+  const double a = 1.0 / phi, c = y / mu;
+  // the derivatives of the inner maps, g[n] for n = 1..K
+  double ga[7], gc[7];
+  {
+    double tp = -a * a, tm = -c / mu;  // a' = -1/phi^2, c' = -y/mu^2
+    for (int n = 1; n <= K; ++n) {
+      ga[n] = tp;
+      gc[n] = tm;
+      tp *= -(n + 1) * a;
+      tm *= -(n + 1) / mu;
+    }
+  }
+  return compose_ratio_dk<K>(lower, a, c, ga, gc);
 }
 
 }  // namespace laplace::distrib::detail_gamma_cdf

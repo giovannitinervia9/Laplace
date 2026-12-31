@@ -68,6 +68,7 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_cauchy.cpp
   distrib/test_logistic.cpp
   distrib/test_gumbel.cpp
+  distrib/test_log_gamma1.cpp
   distrib/test_laplace2.cpp
   distrib/test_conditioning.cpp
   distrib/test_exponential.cpp
