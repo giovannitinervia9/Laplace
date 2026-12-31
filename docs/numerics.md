@@ -26644,3 +26644,19 @@ The count: 2400 fits of 10 or 20 subjects of 6 rows in two groups, a standard de
 1200 fits with one standard deviation, or with two correlated effects, had none of these before. A small standard deviation where the criterion has a minimum stays an estimate: in the sample of the test it is e^-4.2 with a standard error of 53 on the logarithm, and the criterion at 0 is higher by 4.5e-5. The fit that does not converge, with `student_t1`, ends as `stalled` after 198 steps, and is not explained here.
 
 **Limits.** With a start of the user less than 10 units from where the search ends the rule does not apply. CUDA was not run.
+
+## A joined effect that goes to 0, with an equation on its own scale (2026-12-31)
+
+When the scale of a joined effect goes to 0 nothing determines its correlations, and they are held at 0. This was not done for a scale with an equation. It now is when the scale is below a hundredth of its start at every level.
+
+| data without the second effect, equation by group on its scale | correlation before, free scale | after | criterion before, less the right value | after |
+|---|---|---|---|---|
+| `gaussian1` | -1.79 or 1.94 | 0 | 8e-7 | 6e-7 |
+| `logistic` | -9.44 or 9.40 | 0 | -6.6 | 6e-7 |
+| `student_t1` | 2.11 or 2.17 | 0 | 7e-7 | 6e-7 |
+
+The right value is the criterion of the model without the effect, plus for `logistic` 60 times log(2 / sqrt(pi)), the error of the Laplace approximation of a logistic density alone, for 60 subjects. The two numbers of a row before the change are two forms of the same equation. For `logistic` the criterion was too low, since the error of the approximation changes with the correlation, and the scale of the first effect was biased with it: -0.4243 on the log, and -0.4322 without the second effect.
+
+In the 600 fits of the table of the section on equations of a hyperparameter only one result changes: `logistic` with the equation on the scale of the second effect does not converge in 13 fits of 50, and not in 14. In those 13 the scale goes to 0 in one group only, and in the other it is about e^-3.5, while the correlation goes to 1 or -1; the correlation is still read there, and holding it would not be right.
+
+**Limits.** The 13 fits above. CUDA was not run.

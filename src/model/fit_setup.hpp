@@ -196,11 +196,12 @@ struct criterion_covariance {
 };
 criterion_covariance invert_criterion_hessian(const fit_outcome& o);
 
-// The scale of a joined effect that has gone to 0 at u.
+// The scale of a joined effect that has gone to 0 at u, at every level when it has an equation.
 struct vanished_scale {
-  std::size_t coordinate = 0;    // in u
+  std::size_t coordinate = 0;    // in u; with an equation, that of its first coefficient
+  std::vector<int> coordinates;  // that one, or those of all its coefficients
   int block = 0, law = 0;        // its block, and its number in it
-  double value = nan;            // on the natural scale
+  double value = nan;            // on the natural scale; with an equation, that of the level nearest to its start
   std::vector<int> correlations; // in u: those of this effect alone, when the structure has them
 };
 std::vector<vanished_scale> vanished_scales(const fit_setup& s, const numbers& u);

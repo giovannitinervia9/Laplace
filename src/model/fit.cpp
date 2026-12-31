@@ -389,10 +389,12 @@ struct held_criterion : engine::law_criterion {
 // has a minimum is an estimate like another, before and after.
 void search_without_vanished(const fit_setup& s, held_criterion& c, const optimizers::newton_optimizer<>& outer, numbers& start,
                              fit_outcome& o, engine::marginal_fit_report& r, const progress_caller& progress) {
-  const auto determined = [&](const engine::marginal_fit_report& f, std::size_t a) {
+  const auto determined = [&](const engine::marginal_fit_report& f, const vanished_scale& v) {
     const std::size_t n = f.optimizer.point.extent(0);
     return optimizers::optimizer_succeeded(f.optimizer.status) && f.outer_hessian_available &&
-           f.outer_hessian[a * (n + 1)] >= flat_curvature_multiple * outer.stop_rule.tolerance;
+           std::ranges::any_of(v.coordinates, [&](int a) {
+             return f.outer_hessian[static_cast<std::size_t>(a) * (n + 1)] >= flat_curvature_multiple * outer.stop_rule.tolerance;
+           });
   };
   // a correlation of 0; the degrees of freedom of a Student t copula of two effects stay at their start
   const auto resting = [&](int a) {
@@ -404,12 +406,12 @@ void search_without_vanished(const fit_setup& s, held_criterion& c, const optimi
     numbers u = to_numbers(r.optimizer.point);
     std::vector<int> held = c.held;
     for (const vanished_scale& v : vanished_scales(s, u)) {
-      if (v.correlations.empty() || determined(r, v.coordinate)) continue;
+      if (v.correlations.empty() || determined(r, v)) continue;
       if (std::ranges::find(held, v.correlations.front()) != held.end()) continue;
       held.insert(held.end(), v.correlations.begin(), v.correlations.end());
       for (std::size_t a = 0; a < s.penalties.coordinates.size(); ++a) {  // the parameters of its law, again from their start
         const penalty_coordinate& h = s.penalties.coordinates[a];
-        if (h.block == v.block && !h.coefficient &&
+        if (h.block == v.block &&
             s.penalties.blocks[static_cast<std::size_t>(h.block)].table.hyperparameters[static_cast<std::size_t>(h.hyperparameter)].law == v.law)
           u[a] = s.hyper_start[a];
       }
@@ -422,7 +424,7 @@ void search_without_vanished(const fit_setup& s, held_criterion& c, const optimi
     engine::marginal_fit_report again = engine::fit_marginal(c, host_copy(u), outer);
     std::vector<int> still;
     for (const vanished_scale& v : vanished_scales(s, to_numbers(again.optimizer.point)))
-      if (!determined(again, v.coordinate)) still.insert(still.end(), v.correlations.begin(), v.correlations.end());
+      if (!determined(again, v)) still.insert(still.end(), v.correlations.begin(), v.correlations.end());
     if (std::ranges::any_of(held, [&](int a) { return std::ranges::find(still, a) == still.end(); })) {
       c.held = before;
       r.criterion_at_optimum = false;

@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
+#include <numbers>
 #include <string>
 #include <utility>
 #include <vector>
@@ -53,13 +54,14 @@ struct no_slope_data {
 };
 
 // An effect "a" on the mean and, with `both`, an effect "s" on the slope of x joined with it.
-lm::model_description joined(bool both, const std::string& name, const lm::term_sum& equation) {
+lm::model_description joined(bool both, const std::string& name, const lm::term_sum& equation,
+                             const std::string& law = "gaussian1") {
   lm::model_description m;
   m.response("y", lm::named_distrib("gaussian1"));
   auto u = m.effects("u", {.by = "g"});
   u.coordinate("a", lm::named_distrib("gaussian1"));
   if (both) {
-    u.coordinate("s", lm::named_distrib("gaussian1"));
+    u.coordinate("s", lm::named_distrib(law));
     u.joined_by(lm::gaussian_coupling(lm::unstructured_correlation()));
   }
   if (!name.empty()) u.hyper(name) = equation;
@@ -140,4 +142,34 @@ TEST_CASE("equation of a hyperparameter: an end of the equation beside an effect
               value_of(without, "free_estimate", "sigma", "in_B"), 1e-4);
   check_close("its error", value_of(f, "free_standard_error", "a.sigma", "in_B"),
               value_of(without, "free_standard_error", "sigma", "in_B"), 1e-3);
+}
+
+TEST_CASE("equation of a hyperparameter: a joined effect that goes to 0, with an equation on its own scale") {
+  const no_slope_data d({0.6, 0.9});
+  const lm::fitted_model without = lm::fit(joined(false, "", {}), d.table);
+  REQUIRE(without.certificate().state == lm::certificate_state::converged);
+  for (const char* law : {"gaussian1", "logistic", "student_t1"})
+    for (const bool constant : {false, true}) {
+      CAPTURE(law);
+      CAPTURE(constant);
+      const lm::fitted_model f =
+          lm::fit(joined(true, "s.sigma", constant ? lm::intercept_term() + lm::linear_term("in_B") : by_group(), law), d.table);
+      print_fit(law, f);
+      REQUIRE(f.certificate().state == lm::certificate_state::boundary);
+      CHECK(f.certificate().reason.find("left at 0") != std::string::npos);
+      // The Laplace approximation of the integral of a logistic density alone is sqrt(pi) / 2, for each of the 60 subjects.
+      const double own_error = std::string(law) == "logistic" ? 60.0 * std::log(2.0 / std::sqrt(std::numbers::pi)) : 0.0;
+      check_close("criterion", f.criterion().value, without.criterion().value + own_error, 1e-6);
+      const lm::result_table& h = f.hyper_table();
+      for (std::size_t i = 0; i < h.row_count(); ++i) {
+        if (h.text("name")[i] == "s.sigma") CHECK(h.text("state")[i] == "infinite");
+        if (h.text("name")[i] == "correlation") {
+          CHECK(h.numbers("estimate")[i] == 0.0);
+          CHECK(h.text("state")[i] == "boundary");
+        }
+        if (h.text("name")[i] == "a.sigma")
+          check_close("the scale of the other effect", h.numbers("free_estimate")[i],
+                      value_of(without, "free_estimate", "sigma", ""), 1e-4);
+      }
+    }
 }

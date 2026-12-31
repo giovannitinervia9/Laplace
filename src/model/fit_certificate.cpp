@@ -201,18 +201,39 @@ std::vector<vanished_scale> vanished_scales(const fit_setup& s, const numbers& u
   for (std::size_t a = 0; a < s.penalties.coordinates.size() && a < s.hyper_start.size() && a < u.size(); ++a) {
     const penalty_coordinate& c = s.penalties.coordinates[a];
     const penalized_block& block = s.penalties.blocks[static_cast<std::size_t>(c.block)];
-    if (c.coefficient || !block.table.score_correlation) continue;
+    if (!block.table.score_correlation) continue;
     const auto k = static_cast<std::size_t>(c.hyperparameter);
+    const std::vector<equation_column>& equation = block.sources[k].equation;
+    std::vector<int> coordinates{static_cast<int>(a)};
+    if (c.coefficient) {
+      coordinates.clear();
+      for (const equation_column& col : equation)
+        if (col.coordinate >= 0) coordinates.push_back(col.coordinate);
+      if (*std::ranges::min_element(coordinates) != static_cast<int>(a)) continue;  // once for each equation
+    }
     const std::vector<block_hyperparameter>& all = block.table.hyperparameters;
     const int law = all[k].law;
     if (law < 0 || (k > 0 && all[k - 1].law == law)) continue;  // the scale is the first of its law
-    const double value = hyperparameter_natural_value(all[k], u[a]);
-    double ratio = value / hyperparameter_natural_value(all[k], s.hyper_start[a]);
     const std::string& name = block.table.laws[static_cast<std::size_t>(law)].law;
-    if (name == "gaussian2" || name == "log_gamma1") ratio = std::sqrt(ratio);  // a variance, or near 0 about one
-    if (name == "gaussian3") ratio = 1.0 / std::sqrt(ratio);                    // a precision
-    if (!(ratio < gone)) continue;
-    vanished_scale v{.coordinate = a, .block = c.block, .law = law, .value = value};
+    const auto at_level = [&](const numbers& from, std::size_t g) {
+      double free = 0.0;
+      for (const equation_column& col : equation)
+        free += col.weights[g] * (col.coordinate < 0 ? col.value : from[static_cast<std::size_t>(col.coordinate)]);
+      return hyperparameter_natural_value(all[k], c.coefficient ? free : from[a]);
+    };
+    const std::size_t levels = c.coefficient ? equation.front().weights.size() : 1;
+    double value = nan, largest = 0.0;
+    bool all_gone = levels > 0;
+    for (std::size_t g = 0; g < levels && all_gone; ++g) {
+      const double here = at_level(u, g);
+      double ratio = here / at_level(s.hyper_start, g);
+      if (name == "gaussian2" || name == "log_gamma1") ratio = std::sqrt(ratio);  // a variance, or near 0 about one
+      if (name == "gaussian3") ratio = 1.0 / std::sqrt(ratio);                    // a precision
+      all_gone = ratio < gone;
+      if (g == 0 || ratio > largest) largest = ratio, value = here;
+    }
+    if (!all_gone) continue;
+    vanished_scale v{.coordinate = a, .coordinates = std::move(coordinates), .block = c.block, .law = law, .value = value};
     for (const int q : correlations_of_effect(block.table, law)) {
       const hyperparameter_source& h = block.sources[static_cast<std::size_t>(q)];
       std::vector<int> own{h.coordinate};
