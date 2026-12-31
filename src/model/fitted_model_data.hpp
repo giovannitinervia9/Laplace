@@ -82,6 +82,9 @@ struct fitted_model_data {
   std::vector<double> criterion_covariance;      // the inverse of `criterion_hessian`, zero at a boundary; empty without a factor
   std::vector<std::vector<double>> link_values;  // on the rows used, by parameter; empty: the column of `rows`
   observed_rows observed;
+  // directions of `u` along which the coefficients of equations of hyperparameters go to infinity;
+  // `criterion_covariance` is right for the sums that they do not move
+  std::vector<std::vector<double>> equation_ends;
 };
 
 // `conditional` or `with_criterion_uncertainty`, as a column `covariance` says it

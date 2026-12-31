@@ -397,8 +397,8 @@ void fields(A& a, block_matrix& v) {
 
 template <class A>
 void fields(A& a, equation_column& v) {
-  auto& [coordinate, value, weights] = v;
-  a("coordinate", coordinate), a("value", value), a("weights", weights);
+  auto& [coordinate, value, weights, term, label] = v;
+  a("coordinate", coordinate), a("value", value), a("weights", weights), a("term", term), a("label", label);
 }
 
 template <class A>
@@ -409,10 +409,10 @@ void fields(A& a, hyperparameter_source& v) {
 
 template <class A>
 void fields(A& a, penalized_block& v) {
-  auto& [owner, equation, term, part, table, replicates, replicate_labels, matrices, sources] = v;
+  auto& [owner, equation, term, part, table, replicates, replicate_labels, matrices, sources, equation_models] = v;
   a("owner", owner), a("equation", equation), a("term", term), a("part", part);
   a("table", table), a("replicates", replicates), a("replicate_labels", replicate_labels);
-  a("matrices", matrices), a("sources", sources);
+  a("matrices", matrices), a("sources", sources), a("equation_models", equation_models);
 }
 
 template <class A>
@@ -455,7 +455,7 @@ void fields(A& a, fitted_model_data& v) {
          probabilities, decisions, selection, candidates, candidate_coefficients, certificate, criterion, conditional_log_likelihood, lowered, penalties, form_request, response_dimension, data_rows, observation_count, response_mark,
          x, u, roles, on_criterion, at_kink, closed, criterion_hessian, mode_derivative, information, penalty_curvature,
          centred, smooth_products, conditional_errors, constant_conditional_errors, criterion_covariance, link_values,
-         observed] = v;
+         observed, equation_ends] = v;
   a("description", description), a("plan", plan);
   a("coefficients", coefficients), a("hyperparameters", hyperparameters);
   a("constants", constants), a("rows", rows);
@@ -474,7 +474,7 @@ void fields(A& a, fitted_model_data& v) {
   a("centred", centred), a("smooth_products", smooth_products);
   a("conditional_errors", conditional_errors), a("constant_conditional_errors", constant_conditional_errors);
   a("criterion_covariance", criterion_covariance), a("link_values", link_values);
-  a("observed", observed);
+  a("observed", observed), a("equation_ends", equation_ends);
 }
 
 }  // namespace laplace::model

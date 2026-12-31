@@ -234,15 +234,24 @@ named_covariance fitted_model::criterion_covariance() const {
   if (f.u.empty()) refuse("the fit has nothing on the criterion", "Ask for the covariance of the coefficients");
   if (f.criterion_covariance.empty())
     refuse("the second derivative of the criterion has no inverse at the estimate", "The certificate of the fit says why");
-  texts equation, term, name;
-  for (const penalty_coordinate& c : f.penalties.coordinates) {
+  texts equation, term, name, of_term, label;
+  for (std::size_t a = 0; a < f.penalties.coordinates.size(); ++a) {
+    const penalty_coordinate& c = f.penalties.coordinates[a];
     const penalized_block& b = f.penalties.blocks[static_cast<std::size_t>(c.block)];
     equation.push_back(b.equation), term.push_back(b.term);
-    name.push_back(detail_fit::hyperparameter_label(b, static_cast<std::size_t>(c.hyperparameter)));
+    name.push_back(detail_fit::outer_label(f.penalties, a));
+    if (c.coefficient) {
+      const auto& eq = b.sources[static_cast<std::size_t>(c.hyperparameter)].equation;
+      const auto col = std::ranges::find(eq, static_cast<int>(a), &equation_column::coordinate);
+      of_term.push_back(col->term), label.push_back(col->label);
+    } else {
+      of_term.emplace_back(), label.emplace_back();
+    }
   }
   for (const int j : f.on_criterion) {
     const lowered_coordinate& c = f.lowered.coordinates[static_cast<std::size_t>(j)];
     equation.push_back(c.equation), term.push_back(c.term), name.push_back(c.label);
+    of_term.emplace_back(), label.emplace_back();
   }
   const std::size_t n = f.u.size(), N = f.x.size(), first = n - f.on_criterion.size();
   // A coefficient as coefficient_table() shows it: a constant beside smooths is a sum of coordinates, w'x, that moves with
@@ -251,7 +260,7 @@ named_covariance fitted_model::criterion_covariance() const {
   std::vector<numbers> in_u(n, numbers(n, 0.0));
   std::vector<std::pair<std::size_t, numbers>> sums;  // the place of such a constant, and w
   for (std::size_t a = 0; a < n; ++a) {
-    exists[a] = f.criterion_covariance[a * (n + 1)] != 0.0;  // zero: at the end of its domain
+    exists[a] = f.criterion_covariance[a * (n + 1)] != 0.0 && !detail_fit::reaches_end(f.equation_ends, a);
     in_u[a][a] = 1.0;
   }
   for (std::size_t k = 0; k < f.on_criterion.size(); ++k) {
@@ -272,7 +281,8 @@ named_covariance fitted_model::criterion_covariance() const {
     }
     sums.emplace_back(a, std::move(w));
   }
-  named_covariance out{result_table({{"equation", equation}, {"term", term}, {"name", name}}), numbers(n * n, 0.0)};
+  named_covariance out{result_table({{"equation", equation}, {"term", term}, {"name", name}, {"of_term", of_term}, {"label", label}}),
+                       numbers(n * n, 0.0)};
   for (std::size_t a = 0; a < n; ++a) {
     numbers row(n, 0.0);
     for (std::size_t c = 0; c < n; ++c)

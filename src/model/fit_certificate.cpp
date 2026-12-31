@@ -191,10 +191,16 @@ std::vector<vanished_scale> vanished_scales(const fit_setup& s, const numbers& u
     vanished_scale v{.coordinate = a, .block = c.block, .law = law, .value = value};
     for (const int q : correlations_of_effect(block.table, law)) {
       const hyperparameter_source& h = block.sources[static_cast<std::size_t>(q)];
-      const auto readers = std::ranges::count_if(s.penalties.blocks, [&](const penalized_block& b) {
-        return std::ranges::any_of(b.sources, [&](const hyperparameter_source& o) { return o.coordinate == h.coordinate; });
-      });
-      if (h.coordinate >= 0 && readers == 1) v.correlations.push_back(h.coordinate);
+      std::vector<int> own{h.coordinate};
+      for (const equation_column& col : h.equation) own.push_back(col.coordinate);  // all its coefficients: a sum of zeros
+      for (const int coordinate : own) {
+        const auto readers = std::ranges::count_if(s.penalties.blocks, [&](const penalized_block& b) {
+          return std::ranges::any_of(b.sources, [&](const hyperparameter_source& o) {
+            return o.coordinate == coordinate || std::ranges::find(o.equation, coordinate, &equation_column::coordinate) != o.equation.end();
+          });
+        });
+        if (coordinate >= 0 && readers == 1) v.correlations.push_back(coordinate);
+      }
     }
     out.push_back(std::move(v));
   }
@@ -239,6 +245,58 @@ void describe_boundary(const fit_setup& s, fit_outcome& o) {
     const auto a = static_cast<std::size_t>(o.boundary_index[k]);
     if (a < hypers) {
       const penalty_coordinate& h = s.penalties.coordinates[a];
+      if (h.coefficient) {
+        const auto found = std::ranges::find(o.equation_ends, static_cast<int>(a), &equation_end::left_out);
+        if (found == o.equation_ends.end()) {  // of a correlation held at 0
+          const penalized_block& of = s.penalties.blocks[static_cast<std::size_t>(h.block)];
+          b.owner = owner_text(of.equation, of.term);
+          b.name = outer_label(s.penalties, a);
+          b.value = o.u[a];
+          continue;
+        }
+        const equation_end& e = *found;
+        const penalized_block& block = s.penalties.blocks[static_cast<std::size_t>(e.block)];
+        const auto hk = static_cast<std::size_t>(e.hyperparameter);
+        b.owner = owner_text(block.equation, block.term);
+        const std::vector<equation_column>& eq = block.sources[hk].equation;
+        const std::size_t levels = eq.empty() ? 0 : eq.front().weights.size();
+        std::vector<std::size_t> moved;
+        for (std::size_t g = 0; g < levels; ++g) {
+          bool moves = false;
+          for (const equation_end& other : o.equation_ends) {
+            if (other.block != e.block || other.hyperparameter != e.hyperparameter) continue;
+            double wd = 0.0;
+            for (const equation_column& col : eq)
+              if (col.coordinate >= 0) wd += col.weights[g] * other.direction[static_cast<std::size_t>(col.coordinate)];
+            if (std::abs(wd) > 1e-6) {
+              moves = true;
+              break;
+            }
+          }
+          if (moves) moved.push_back(g);
+        }
+        b.name = hyperparameter_label(block, hk);
+        if (moved.size() == levels && levels > 0) {
+          b.name += " for every level";
+        } else if (moved.size() == 1) {
+          b.name += " for the level " + quoted(block.replicate_labels[moved.front()]);
+        } else if (!moved.empty()) {
+          b.name += " for the levels ";
+          const std::size_t shown = std::min<std::size_t>(moved.size(), 3);
+          for (std::size_t i = 0; i < shown; ++i)
+            b.name += (i ? ", " : "") + quoted(block.replicate_labels[moved[i]]);
+          if (moved.size() > 3) b.name += " and " + std::to_string(moved.size() - 3) + " others";
+        }
+        if (!moved.empty()) {
+          const std::size_t g = moved.front();
+          double eta = 0.0;
+          for (const equation_column& col : eq)
+            eta += (col.coordinate >= 0 ? o.u[static_cast<std::size_t>(col.coordinate)] : col.value) * col.weights[g];
+          b.value = hyperparameter_natural_value(block.table.hyperparameters[hk], eta);
+        }
+        b.direction = e.sign;
+        continue;
+      }
       const penalized_block& block = s.penalties.blocks[static_cast<std::size_t>(h.block)];
       b.owner = owner_text(block.equation, block.term);
       b.name = hyperparameter_label(block, static_cast<std::size_t>(h.hyperparameter));
@@ -289,7 +347,7 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
     const penalty_coordinate& h = s.penalties.coordinates[static_cast<std::size_t>(a)];
     const penalized_block& block = s.penalties.blocks[static_cast<std::size_t>(h.block)];
     c.events.push_back({certificate_event_kind::flat_start, "flat_start", 1,
-                        "The start given to " + quoted(hyperparameter_label(block, static_cast<std::size_t>(h.hyperparameter))) + " of the " +
+                        "The start given to " + quoted(outer_label(s.penalties, static_cast<std::size_t>(a))) + " of the " +
                             owner_text(block.equation, block.term) + " is where the criterion is flat, and the search may have missed a "
                             "lower point elsewhere. Leave this start out and compare the values of the criterion."});
   }
@@ -298,9 +356,19 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
   // A coefficient that goes to infinity is not at the end of its domain: the state is that of the other numbers, and the
   // tables name it. Keep `o.boundary` parallel to `o.boundary_index` in case `make_certificate` is called again on `o`.
   std::vector<boundary_coordinate> hyper_boundary;
+  std::vector<std::string> ends;  // without the correlations of effects that have gone
   for (std::size_t k = 0; k < o.boundary.size(); ++k)
-    if (static_cast<std::size_t>(o.boundary_index[k]) < s.penalties.coordinates.size())
-      hyper_boundary.push_back(o.boundary[k]);
+    if (static_cast<std::size_t>(o.boundary_index[k]) < s.penalties.coordinates.size()) {
+      const boundary_coordinate& entry = o.boundary[k];
+      if (std::ranges::none_of(hyper_boundary, [&](const boundary_coordinate& other) {
+            return other.owner == entry.owner && other.name == entry.name;
+          }))
+        hyper_boundary.push_back(entry);
+      else
+        continue;
+      if (std::ranges::find(o.without_effect, o.boundary_index[k]) == o.without_effect.end())
+        ends.push_back(entry.owner + ", " + quoted(entry.name));
+    }
   c.boundary = hyper_boundary;
   const component_kind kind = s.lowered.law.components ? s.lowered.law.components->kind : component_kind::mixture;
   for (const closed_component& e : o.closed) c.boundary.push_back(table_entry(e, kind));
@@ -354,11 +422,8 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
                                     : "The second derivative of the criterion is not positive definite at the estimate" +
                                           (o.vanishing ? vanishing_text(s, *o.vanishing) : ""));
   } else if (!hyper_boundary.empty()) {
-    std::vector<std::string> names;
-    for (const boundary_coordinate& b : hyper_boundary)
-      if (b.direction != 0 || o.without_effect.empty()) names.push_back(b.owner + ", " + quoted(b.name));
     say(boundary, "at_boundary",
-        "The criterion no longer changes along: " + listed(names) +
+        "The criterion no longer changes along: " + listed(ends) +
             (o.without_effect.empty() ? "" : ". Some joined effects are 0: nothing determines their correlations, which are left at 0"));
   } else if (!o.curvature_has_factor_by_design) {
     say(converged, "converged_with_kinks",

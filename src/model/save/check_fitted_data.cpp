@@ -154,10 +154,20 @@ void check_penalties(const lowered_penalties& p, std::size_t n) {
            what);
     }
     for (const std::vector<int>& copy : b.replicates) need(copy.size() == t.coordinates.size() && all_within(copy, n), what);
+    std::size_t equation_index = 0;
     for (const hyperparameter_source& s : b.sources) {
       need(coordinate(s.coordinate) && (s.coordinate >= 0 || s.value || !s.equation.empty()), what);
-      for (const equation_column& e : s.equation) need(coordinate(e.coordinate), what);
+      for (const equation_column& e : s.equation) {
+        need(coordinate(e.coordinate), what);
+        need(e.weights.size() == b.replicates.size(), what);
+      }
+      if (!s.equation.empty()) {
+        need(equation_index < b.equation_models.size(), what);
+        need(b.equation_models[equation_index].coordinates.size() <= s.equation.size(), what);
+        ++equation_index;
+      }
     }
+    need(equation_index == b.equation_models.size(), what);
     for (const block_matrix& m : b.matrices)
       need(m.size >= 0 && m.entries.size() == static_cast<std::size_t>(m.size) * static_cast<std::size_t>(m.size) &&
                (m.factor.empty() || (m.size > 0 && m.factor.size() % static_cast<std::size_t>(m.size) == 0)),
@@ -219,6 +229,7 @@ void check_fitted_data(const fitted_model_data& d) {
   for (const lowered_coordinate& c : low.coordinates) need(all_within(c.parameters, low.parameters.size()), "the coefficient " + c.label);
 
   need(outer == d.penalties.coordinates.size() + d.on_criterion.size() && all_within(d.on_criterion, n), "the numbers on the criterion");
+  for (const std::vector<double>& end : d.equation_ends) need(end.size() == outer, "the ends of equations");
   for (const std::vector<double>* matrix : {&d.criterion_hessian, &d.criterion_covariance})
     need(matrix->empty() || matrix->size() == outer * outer, "the matrices of the criterion");
   need(d.mode_derivative.empty() || d.mode_derivative.size() == n * outer, "the derivative of the coefficients");

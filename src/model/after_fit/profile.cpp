@@ -97,10 +97,21 @@ moved_number find_number(const fitted_model_data& d, const fitted_quantity& p, b
   for (const penalized_block& b : d.penalties.blocks) {
     if (b.equation != p.equation || b.term != p.term) continue;
     for (std::size_t k = 0; k < b.sources.size(); ++k) {
+      const hyperparameter_source& src = b.sources[k];
+      if (!src.equation.empty()) {
+        for (const equation_column& col : src.equation) {
+          if (col.label.empty()) continue;
+          names.push_back(equation_label(b, k, col));
+          if (names.back() != p.name) continue;
+          if (col.coordinate < 0) refuse(quoted(p.name) + " is held at a value");
+          return {static_cast<std::size_t>(col.coordinate), [](double free) { return free; }};
+        }
+        continue;
+      }
       names.push_back(hyperparameter_label(b, k));
       if (names.back() != p.name) continue;
-      if (b.sources[k].coordinate < 0) refuse(quoted(p.name) + " is held at a value");
-      return {static_cast<std::size_t>(b.sources[k].coordinate),
+      if (src.coordinate < 0) refuse(quoted(p.name) + " is held at a value");
+      return {static_cast<std::size_t>(src.coordinate),
               [h = b.table.hyperparameters[k]](double free) { return hyperparameter_natural_value(h, free); }};
     }
   }

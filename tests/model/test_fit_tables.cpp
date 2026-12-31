@@ -62,7 +62,7 @@ TEST_CASE("fit: the columns of the tables, and the standard errors on the natura
                         "held_because"});
   names.clear();
   for (const auto& c : f.hyper_table().columns()) names.push_back(c.name);
-  CHECK(names == labels{"equation", "term", "part", "name", "estimate", "standard_error", "free_estimate",
+  CHECK(names == labels{"equation", "term", "part", "name", "of_term", "label", "estimate", "standard_error", "free_estimate",
                         "free_standard_error", "state", "shared_name"});
   const auto& hyper = f.hyper_table();
   REQUIRE(hyper.row_count() == 2);

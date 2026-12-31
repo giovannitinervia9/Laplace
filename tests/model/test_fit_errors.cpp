@@ -22,27 +22,6 @@ TEST_CASE("fit: the number of threads is that of the program, and what check() r
   CHECK_THROWS_AS(lm::fit(wrong, d.table), lm::model_validation_error);
 }
 
-TEST_CASE("fit: an equation of a hyperparameter is refused by name") {
-  numbers y, z, x;
-  std::vector<int> g;
-  for (int i = 0; i < 24; ++i) y.push_back(std::sin(1.0 * i)), g.push_back(i / 4), z.push_back(i / 4), x.push_back(std::cos(1.0 * i));
-  lm::data_table t;
-  t.add_column("y", y);
-  t.add_column("z", z);
-  t.add_column("x", x);
-  t.add_factor("g", g, labels{"a", "b", "c", "d", "e", "f"});
-  lm::model_description m;
-  auto u = m.effects("u", {.by = "g"});
-  u.coordinate("level", lm::named_distrib("gaussian1"));
-  u.coordinate("slope", lm::named_distrib("gaussian1"));
-  u.hyper("level.sigma") = lm::intercept_term() + lm::linear_term("z");
-  m.response("y", lm::named_distrib("gaussian1"));
-  m.parameter("mu") = lm::intercept_term() + u["level"] + u["slope"] * lm::column("x");
-  const auto e = error_of([&] { lm::fit(m, t); });
-  CHECK(e.code() == code::unsupported_combination);
-  CHECK(std::string(e.what()).find("has an equation, which the fit does not take") != std::string::npos);
-}
-
 TEST_CASE("fit: a refusal of the engine names the coefficient and the row of the user") {
   lm::lowered_model low;
   low.coordinates = {{"mu", "intercept", "intercept"}, {"mu", "linear(x)", "x"}};

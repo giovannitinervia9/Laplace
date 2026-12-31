@@ -34,12 +34,18 @@ struct table_writer {
   bool trusted;  // false: the search did not end well, and there are no standard errors
   covariance_kind kind;  // of `error`; a fit with break-points has the conditional ones only
   std::set<int> boundary{o.boundary_index.begin(), o.boundary_index.end()};
+  std::vector<numbers> equation_directions = [&] {
+    std::vector<numbers> out;
+    out.reserve(o.equation_ends.size());
+    for (const equation_end& e : o.equation_ends) out.push_back(e.direction);
+    return out;
+  }();
   numbers estimate = o.x, error = numbers(o.x.size(), nan), conditional_error;
   texts state = texts(o.x.size(), "estimated");
   std::map<int, std::string> place_reason;  // by coordinate: why the place of a break-point has no step in the last fit
 
   double error_of_u(std::size_t a) const {
-    if (!trusted || w.entries.empty() || boundary.contains(static_cast<int>(a))) return nan;
+    if (!trusted || w.entries.empty() || boundary.contains(static_cast<int>(a)) || reaches_end(equation_directions, a)) return nan;
     return std::sqrt(w.entries[a * (o.u.size() + 1)]);
   }
 
@@ -151,16 +157,36 @@ struct table_writer {
   }
 
   result_table hyperparameters() const {
-    texts equation, term, part, name, states, shared;
+    texts equation, term, part, name, of_term, label, states, shared;
     numbers value, natural_error, free, free_error;
     for (const penalized_block& b : s.penalties.blocks)
       for (std::size_t k = 0; k < b.sources.size(); ++k) {
         const block_hyperparameter& h = b.table.hyperparameters[k];
+        const hyperparameter_source& src = b.sources[k];
+        if (!src.equation.empty()) {
+          for (const equation_column& col : src.equation) {
+            if (col.label.empty()) continue;
+            equation.push_back(b.equation), term.push_back(b.term), part.push_back(b.part), name.push_back(h.name);
+            of_term.push_back(col.term), label.push_back(col.label), shared.emplace_back();
+            if (col.coordinate < 0) {
+              value.push_back(col.value), free.push_back(col.value);
+              natural_error.push_back(nan), free_error.push_back(nan);
+              states.push_back("held");
+              continue;
+            }
+            const auto a = static_cast<std::size_t>(col.coordinate);
+            const double est = o.u[a], err = error_of_u(a);
+            value.push_back(est), free.push_back(est);
+            natural_error.push_back(err), free_error.push_back(err);
+            states.push_back(reaches_end(equation_directions, a) ? "infinite" : boundary.contains(col.coordinate) ? "boundary" : "estimated");
+          }
+          continue;
+        }
         equation.push_back(b.equation), term.push_back(b.term), part.push_back(b.part), name.push_back(h.name);
-        shared.push_back(h.setting.shared_name);
-        const int a = b.sources[k].coordinate;
+        of_term.emplace_back(), label.emplace_back(), shared.push_back(h.setting.shared_name);
+        const int a = src.coordinate;
         if (a < 0) {
-          value.push_back(b.sources[k].value.value_or(nan));
+          value.push_back(src.value.value_or(nan));
           free.push_back(hyperparameter_free_value(h, value.back()));
           natural_error.push_back(nan), free_error.push_back(nan);
           states.push_back(h.setting.state == hyper_state::candidates ? "chosen" : "held");
@@ -172,9 +198,9 @@ struct table_writer {
         natural_error.push_back(free_error.back() * std::abs(hyperparameter_natural_derivative(h, free.back())));
         states.push_back(boundary.contains(a) ? "boundary" : "estimated");
       }
-    return result_table({{"equation", equation}, {"term", term}, {"part", part}, {"name", name}, {"estimate", value},
-                         {"standard_error", natural_error}, {"free_estimate", free}, {"free_standard_error", free_error},
-                         {"state", states}, {"shared_name", shared}});
+    return result_table({{"equation", equation}, {"term", term}, {"part", part}, {"name", name}, {"of_term", of_term},
+                         {"label", label}, {"estimate", value}, {"standard_error", natural_error}, {"free_estimate", free},
+                         {"free_standard_error", free_error}, {"state", states}, {"shared_name", shared}});
   }
 
   // A parameter is one number when its equation is a constant alone: no offset, no named value, no formula, no recursion.
@@ -498,15 +524,17 @@ fitted_likelihood fitted_model::log_likelihood() const {
 
 std::vector<start_value> start_from(const fitted_model& fit) {
   std::vector<start_value> out;
-  const auto add = [&](const result_table& t, const char* label, const std::vector<std::string>* part) {
+  const auto add = [&](const result_table& t, const char* label, const std::vector<std::string>* part,
+                       const std::vector<std::string>* suffix) {
     for (std::size_t i = 0; i < t.row_count(); ++i) {
       if (t.text("state")[i] == "held" || t.text("state")[i] == "chosen") continue;
       const std::string prefix = part && !(*part)[i].empty() ? (*part)[i] + ", " : "";
-      out.push_back({t.text("equation")[i], t.text("term")[i], prefix + t.text(label)[i], t.numbers("estimate")[i]});
+      const std::string tail = suffix && !(*suffix)[i].empty() ? ": " + (*suffix)[i] : "";
+      out.push_back({t.text("equation")[i], t.text("term")[i], prefix + t.text(label)[i] + tail, t.numbers("estimate")[i]});
     }
   };
-  add(fit.coefficient_table(), "label", nullptr);
-  add(fit.hyper_table(), "name", &fit.hyper_table().text("part"));
+  add(fit.coefficient_table(), "label", nullptr, nullptr);
+  add(fit.hyper_table(), "name", &fit.hyper_table().text("part"), &fit.hyper_table().text("label"));
   return out;
 }
 

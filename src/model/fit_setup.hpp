@@ -2,6 +2,7 @@
 // from that.
 #pragma once
 
+#include "equation_ends.hpp"
 #include "fitted_model_data.hpp"
 
 #include <laplace/engine/break_point_fit.hpp>
@@ -163,6 +164,7 @@ struct fit_outcome {
   numbers criterion_hessian, criterion_gradient;
   std::vector<boundary_coordinate> boundary;  // `value` is not filled in
   std::vector<int> boundary_index;            // in u
+  std::vector<equation_end> equation_ends;    // those of `boundary_index` that are directions of the coefficients of an equation
   std::vector<int> without_effect;            // in u: the correlations held at 0 because a scale went to 0
   numbers variance;                           // the diagonal of the inverse curvature; NaN where it says nothing
   std::vector<int> undetermined;              // coordinates that data and penalties leave free
@@ -261,6 +263,10 @@ std::string coordinate_text(const lowered_coordinate& c);
 std::string owner_text(const std::string& equation, const std::string& term);
 // `sigma`, or `group[a], lambda` for a part of a term
 std::string hyperparameter_label(const penalized_block& b, std::size_t k);
+// `sd: treated`: a coefficient of the equation of a hyperparameter
+std::string equation_label(const penalized_block& b, std::size_t k, const equation_column& c);
+// the hyperparameter `a` of the criterion, or the coefficient of an equation, by the first equation that reads it
+std::string outer_label(const lowered_penalties& p, std::size_t a);
 
 // Rethrows an exception of the engine as a model_error in the terms of the user.
 [[noreturn]] void throw_engine_refusal(const std::string& text, const lowered_model* lowered,

@@ -39,8 +39,8 @@ TEST_CASE("hyperparameter equations: an offset and a held coefficient") {
   });
   const lm::lowered_penalties p = penalties_of(model, table_with_levels());
   CHECK(coordinate_names(p) == labels{"sd[1]: intercept"});
-  CHECK(p.blocks[0].sources[0] == lm::hyperparameter_source{-1, {}, {{0, 1.0, {1, 1, 1}},
-                                                                     {-1, 0.1, {7, 8, 9}},
+  CHECK(p.blocks[0].sources[0] == lm::hyperparameter_source{-1, {}, {{0, 1.0, {1, 1, 1}, "intercept", "intercept"},
+                                                                     {-1, 0.1, {7, 8, 9}, "linear(of_g)", "of_g"},
                                                                      {-1, 1.0, {0.5, -0.25, 0.0}}}});
   const auto by_hand = [](const numbers& x, const numbers& u) {
     const double half[3] = {0.5, -0.25, 0.0};

@@ -21,6 +21,7 @@ struct hyper_column {
 struct hyper_columns {
   std::vector<hyper_column> columns;
   std::vector<std::string> decisions;
+  lowered_model model;
 };
 
 // The columns of an equation at these rows, one row per level. Throws model_error, whose sentence calls it `name`.

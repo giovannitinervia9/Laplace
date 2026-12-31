@@ -82,7 +82,8 @@ covariance_kind covariance_of(const fitted_model_data& d, const wald_statistic& 
 }
 
 bool at_criterion_boundary(const fitted_model_data& d, std::size_t a) {
-  return !d.criterion_covariance.empty() && d.criterion_covariance[a * (d.u.size() + 1)] == 0.0;
+  return (!d.criterion_covariance.empty() && d.criterion_covariance[a * (d.u.size() + 1)] == 0.0) ||
+         reaches_end(d.equation_ends, a);
 }
 
 // On the scale of the free number, then mapped; an integrated coefficient as coefficient_table() shows it.
@@ -96,7 +97,8 @@ void push_wald(interval_rows& out, const fitted_model_data& d, const fitted_quan
       throw model_error(code::not_applicable, {.parameter = q.equation, .term = q.term},
                         "a Wald interval is not defined at a boundary estimate");
     free = d.u[number.index];
-    if (!d.criterion_covariance.empty()) error = std::sqrt(d.criterion_covariance[number.index * (d.u.size() + 1)]);
+    if (!d.criterion_covariance.empty() && !at_criterion_boundary(d, number.index))
+      error = std::sqrt(d.criterion_covariance[number.index * (d.u.size() + 1)]);
   } else {
     const auto j = static_cast<std::size_t>(number.coordinate);
     free = constant ? d.x[j] : d.coefficients.numbers("estimate")[j];
@@ -331,10 +333,22 @@ result_table confidence_intervals(const fitted_model& fit, const interval_reques
   }
   std::size_t row = 0;
   for (const penalized_block& b : d.penalties.blocks)
-    for (std::size_t k = 0; k < b.sources.size(); ++k, ++row) {
+    for (std::size_t k = 0; k < b.sources.size(); ++k) {
+      const hyperparameter_source& src = b.sources[k];
+      if (!src.equation.empty()) {
+        for (const equation_column& col : src.equation) {
+          if (col.label.empty()) continue;
+          const fitted_quantity q{b.equation, b.term, equation_label(b, k, col)};
+          if (col.coordinate < 0) none(q.equation, q.term, q.name, d.hyperparameters.numbers("estimate")[row]);
+          else push_wald(out, d, q, find_number(d, q), errors, z, false);
+          ++row;
+        }
+        continue;
+      }
       const fitted_quantity q{b.equation, b.term, hyperparameter_label(b, k)};
-      if (b.sources[k].coordinate < 0) none(q.equation, q.term, q.name, d.hyperparameters.numbers("estimate")[row]);
+      if (src.coordinate < 0) none(q.equation, q.term, q.name, d.hyperparameters.numbers("estimate")[row]);
       else push_wald(out, d, q, find_number(d, q), errors, z, false);
+      ++row;
     }
   const texts& parameter = constants.text("parameter");
   for (std::size_t i = 0; i < parameter.size(); ++i) {

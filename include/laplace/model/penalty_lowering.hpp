@@ -28,6 +28,9 @@ struct equation_column {
   int coordinate = -1;          ///< its coefficient in lowered_penalties::coordinates; -1: an offset or a held coefficient
   double value = 1.0;           ///< the coefficient, when `coordinate` is -1
   std::vector<double> weights;  ///< the numbers that multiply it, one per copy of penalized_block::replicates
+  /// the term of the equation and the label of the coefficient in it; `v: x` for the coefficient `x` of the declared
+  /// value `v`; both empty for an offset
+  std::string term, label;
   bool operator==(const equation_column&) const = default;
 };
 
@@ -53,6 +56,9 @@ struct penalized_block {
   std::vector<std::string> replicate_labels;  ///< the name of each copy, such as the label of its level; may be empty
   std::vector<block_matrix> matrices;         ///< the matrices that the law reads
   std::vector<hyperparameter_source> sources;  ///< one per hyperparameter of `table`
+  /// for each hyperparameter with an equation, in the order of `sources`, the model whose predictor is its equation,
+  /// without its rows: what the equation at other rows reads
+  std::vector<lowered_model> equation_models;
 };
 
 /// \ingroup model_penalties

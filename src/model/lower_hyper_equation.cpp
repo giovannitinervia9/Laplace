@@ -54,7 +54,7 @@ lowered_model lower_small_model(const model_content& model, const data_table& da
 
 hyper_columns lower_hyper_equation(const model_content& model, const data_table& data, const term_sum& equation,
                                    const std::string& name, const std::vector<std::int64_t>& rows) {
-  const lowered_model low = lower_small_model(model, data, equation, name, rows);
+  lowered_model low = lower_small_model(model, data, equation, name, rows);
   for (const lowered_term& t : low.terms)
     if (t.source && (t.source->assigned_role == integrated ||
                      std::ranges::any_of(t.source->coefficient_roles, [](const auto& r) { return r.second == integrated; })))
@@ -76,6 +76,12 @@ hyper_columns lower_hyper_equation(const model_content& model, const data_table&
     out.columns.push_back({{}, {}, {}, 1.0, low.spec.offset[p]});
   for (const lowering_decision& d : low.decisions)
     if (!d.equation.empty()) out.decisions.push_back("In the equation of " + quoted(name) + ": " + d.text);
+  engine::row_model_spec empty;
+  empty.response_dimension = 1;
+  empty.y = {0.0};
+  low.spec = std::move(empty);
+  low.value_bases.clear();
+  out.model = std::move(low);
   return out;
 }
 

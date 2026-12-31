@@ -32,7 +32,7 @@ TEST_CASE("hyperparameter equations: a standard deviation and the correlation of
   for (const auto& h : outer) CHECK_FALSE(h.max_outer_step.has_value());
   REQUIRE(p.blocks.size() == 1);
   CHECK(p.blocks[0].sources[0] ==
-        lm::hyperparameter_source{-1, {}, {{0, 1.0, {1, 1, 1}}, {1, 1.0, {7, 8, 9}}}});
+        lm::hyperparameter_source{-1, {}, {{0, 1.0, {1, 1, 1}, "intercept", "intercept"}, {1, 1.0, {7, 8, 9}, "linear(of_g)", "of_g"}}});
   CHECK(p.held.empty());
 
   const std::vector<std::vector<int>> replicates = {{2, 3}, {4, 5}, {6, 7}};

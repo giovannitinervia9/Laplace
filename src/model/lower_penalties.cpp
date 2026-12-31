@@ -754,7 +754,7 @@ class penalty_lowering {
   hyperparameter_source lower_equation(std::size_t b, std::size_t k, const block_equations& e) {
     const block_place at = place_of(out_.blocks[b]);
     const block_hyperparameter& h = out_.blocks[b].table.hyperparameters[k];
-    const detail_lowering::hyper_columns read =
+    detail_lowering::hyper_columns read =
         at.placed([&] { return detail_lowering::lower_hyper_equation(m_, data_, *e.of[k], h.name, e.rows); });
     for (const std::string& text : read.decisions) decide(at, text);
     if (h.meaning.starts_with("free coordinate"))
@@ -769,8 +769,9 @@ class penalty_lowering {
                                                      ", which an equation of the model reads too: its coefficients would be "
                                                      "on the criterion and in the predictors at once",
                   "Declare another value with the same terms");
+      const std::string label = c.value.empty() ? c.label : c.value + ": " + c.label;
       if (c.held) {
-        source.equation.push_back({-1, *c.held, c.weights});
+        source.equation.push_back({-1, *c.held, c.weights, c.term, label});
         continue;
       }
       const std::string& owner = c.value.empty() ? h.name : c.value;
@@ -778,8 +779,9 @@ class penalty_lowering {
       if (!c.value.empty()) coordinate = of_values_.try_emplace({c.value, c.term, c.label}, coordinate).first->second;
       if (coordinate == static_cast<int>(out_.coordinates.size()))
         out_.coordinates.push_back({owner + ": " + c.label, static_cast<int>(b), static_cast<int>(k), true});
-      source.equation.push_back({coordinate, 1.0, c.weights});
+      source.equation.push_back({coordinate, 1.0, c.weights, c.term, label});
     }
+    out_.blocks[b].equation_models.push_back(std::move(read.model));
     return source;
   }
 

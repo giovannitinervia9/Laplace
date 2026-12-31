@@ -9,6 +9,7 @@
 #include "selection.hpp"
 #include "ordinal_response.hpp"
 
+#include <laplace/dense/dense.hpp>
 #include <laplace/model/distrib_catalogue.hpp>
 #include <laplace/model/start_values.hpp>
 
@@ -600,10 +601,22 @@ named_numbers read_named_numbers(const fit_setup& s, const std::vector<start_val
   std::map<coordinate_key, int> coefficient;
   for (std::size_t c = 0; c < low.coordinates.size(); ++c)
     coefficient[{low.coordinates[c].equation, low.coordinates[c].term, low.coordinates[c].label}] = static_cast<int>(c);
-  std::map<coordinate_key, std::pair<std::size_t, std::size_t>> hyper;  // block, number in it
-  for (std::size_t b = 0; b < s.penalties.blocks.size(); ++b)
-    for (std::size_t k = 0; k < s.penalties.blocks[b].table.hyperparameters.size(); ++k)
-      hyper[{s.penalties.blocks[b].equation, s.penalties.blocks[b].term, hyperparameter_label(s.penalties.blocks[b], k)}] = {b, k};
+  struct hyper_entry {
+    int coordinate = -1;
+    const block_hyperparameter* parameter = nullptr;
+  };
+  std::map<coordinate_key, hyper_entry> hyper;
+  for (const penalized_block& block : s.penalties.blocks)
+    for (std::size_t k = 0; k < block.table.hyperparameters.size(); ++k) {
+      const hyperparameter_source& src = block.sources[k];
+      if (src.equation.empty()) {
+        hyper[{block.equation, block.term, hyperparameter_label(block, k)}] = {src.coordinate, &block.table.hyperparameters[k]};
+      } else {
+        for (const equation_column& col : src.equation)
+          if (!col.label.empty())
+            hyper[{block.equation, block.term, equation_label(block, k, col)}] = {col.coordinate, nullptr};
+      }
+    }
   named_numbers out;
   for (const start_value& v : numbers_given) {
     const coordinate_key key{v.parameter, v.term, v.label};
@@ -619,14 +632,19 @@ named_numbers read_named_numbers(const fit_setup& s, const std::vector<start_val
         throw model_error(code::contradictory_statement, place, where + ": it is held at a value, and takes no " + what);
       out.coefficient[c->second] = low.coordinates[static_cast<std::size_t>(c->second)].negated ? -v.value : v.value;
     } else if (h != hyper.end()) {
-      const auto [b, k] = h->second;
-      const penalized_block& block = s.penalties.blocks[b];
-      if (block.sources[k].coordinate < 0)
+      const hyper_entry& entry = h->second;
+      if (entry.coordinate < 0)
         throw model_error(code::contradictory_statement, place, where + ": it is held at a value, and takes no " + what);
-      const double free = hyperparameter_free_value(block.table.hyperparameters[k], v.value);
-      if (!std::isfinite(free))
-        throw model_error(code::invalid_number, place, where + ": " + detail_names::number_text(v.value) + " is outside its domain");
-      out.hyperparameter[block.sources[k].coordinate] = free;
+      if (!entry.parameter) {
+        if (!std::isfinite(v.value))
+          throw model_error(code::invalid_number, place, where + ": " + detail_names::number_text(v.value) + " is not a finite number");
+        out.hyperparameter[entry.coordinate] = v.value;
+      } else {
+        const double free = hyperparameter_free_value(*entry.parameter, v.value);
+        if (!std::isfinite(free))
+          throw model_error(code::invalid_number, place, where + ": " + detail_names::number_text(v.value) + " is outside its domain");
+        out.hyperparameter[entry.coordinate] = free;
+      }
     } else {
       std::vector<std::string> names;
       for (const auto& [other, at] : coefficient)
@@ -662,6 +680,75 @@ void place_named_numbers(const fit_setup& s, const std::map<int, double>& given,
       shift += mean[static_cast<std::size_t>(j)] * x[static_cast<std::size_t>(curve.smooth->first + j)];
     for (const int c : curve.coordinates)
       if (given.contains(c)) x[static_cast<std::size_t>(c)] -= shift;
+  }
+}
+
+// The coefficients of an equation that start from one value of the hyperparameter for all the levels: least squares.
+void start_equation(const hyperparameter_source& source, double free, std::vector<char>& known, numbers& start) {
+  if (source.equation.empty() || source.equation.front().weights.empty()) return;
+  const std::size_t n = source.equation.front().weights.size();
+  numbers target(n, free);
+  std::vector<std::size_t> unknown_coords;
+  std::vector<numbers> columns;
+  for (const equation_column& col : source.equation) {
+    if (col.coordinate < 0) {
+      for (std::size_t g = 0; g < n; ++g) target[g] -= col.value * col.weights[g];
+      continue;
+    }
+    const auto a = static_cast<std::size_t>(col.coordinate);
+    if (known[a]) {
+      for (std::size_t g = 0; g < n; ++g) target[g] -= start[a] * col.weights[g];
+      continue;
+    }
+    const auto found = std::ranges::find(unknown_coords, a);
+    if (found == unknown_coords.end()) {
+      unknown_coords.push_back(a);
+      columns.push_back(col.weights);
+    } else {
+      numbers& sum = columns[static_cast<std::size_t>(found - unknown_coords.begin())];
+      for (std::size_t g = 0; g < n; ++g) sum[g] += col.weights[g];
+    }
+  }
+  for (const std::size_t a : unknown_coords) {
+    start[a] = 0.0;
+    known[a] = 1;
+  }
+  std::vector<std::size_t> active;
+  numbers scales;
+  std::vector<numbers> Z;
+  for (std::size_t c = 0; c < unknown_coords.size(); ++c) {
+    double sq = 0.0;
+    for (const double w : columns[c]) sq += w * w;
+    const double s_c = std::sqrt(sq);
+    if (!(s_c > 0.0)) continue;
+    active.push_back(unknown_coords[c]);
+    scales.push_back(s_c);
+    numbers z(n);
+    for (std::size_t g = 0; g < n; ++g) z[g] = columns[c][g] / s_c;
+    Z.push_back(std::move(z));
+  }
+  const std::size_t m = active.size();
+  if (m == 0) return;
+
+  using matrix = Kokkos::View<double**, Kokkos::LayoutLeft, Kokkos::HostSpace>;
+  matrix N("laplace::model::start_equation_n", m, m), L("laplace::model::start_equation_l", m, m);
+  matrix rhs("laplace::model::start_equation_rhs", m, 1);
+  for (std::size_t i = 0; i < m; ++i) {
+    double r = 0.0;
+    for (std::size_t g = 0; g < n; ++g) r += Z[i][g] * target[g];
+    rhs(i, 0) = r;
+    for (std::size_t j = 0; j <= i; ++j) {
+      double dot = 0.0;
+      for (std::size_t g = 0; g < n; ++g) dot += Z[i][g] * Z[j][g];
+      N(i, j) = N(j, i) = dot + (i == j ? 1e-12 : 0.0);
+    }
+  }
+  if (!dense::cholesky_decomposition(N, L).success || !dense::cholesky_solve(L, rhs).success) return;
+  const double sqrt_n = std::sqrt(static_cast<double>(n));
+  for (std::size_t i = 0; i < m; ++i) {
+    double value = rhs(i, 0) / scales[i];
+    if (std::abs(value) < 1e-10 * (1.0 + std::abs(free)) / (scales[i] / sqrt_n)) value = 0.0;
+    start[active[i]] = value;
   }
 }
 
@@ -723,13 +810,20 @@ void find_starts(fit_setup& s, const model_description& model, const data_table&
   bool fell_back = false;
   const std::size_t size = s.penalties.coordinates.size();
   s.hyper_start.assign(size, 0.0), s.second_hyper_start.assign(size, 0.0);
+  std::vector<char> known_first(size, 0), known_second(size, 0);
+  for (const auto& [a, value] : given_hyper) {
+    const auto idx = static_cast<std::size_t>(a);
+    s.hyper_start[idx] = s.second_hyper_start[idx] = value;
+    known_first[idx] = known_second[idx] = 1;
+  }
   numbers engine_values(size, 0.0);
   for (std::size_t b = 0; b < s.penalties.blocks.size(); ++b) {
     const penalized_block& block = s.penalties.blocks[b];
     const auto first_reader = [&](const hyperparameter_source& h) {
       return h.coordinate >= 0 && s.penalties.coordinates[static_cast<std::size_t>(h.coordinate)].block == static_cast<int>(b);
     };
-    if (std::ranges::none_of(block.sources, first_reader)) continue;
+    const auto has_equation = [](const hyperparameter_source& h) { return !h.equation.empty(); };
+    if (std::ranges::none_of(block.sources, first_reader) && std::ranges::none_of(block.sources, has_equation)) continue;
     const numbers first = block_starts(block, information, rows, 1.0, fell_back);
     const numbers second = block_starts(block, information, rows, 4.0, fell_back);
     for (std::size_t k = 0; k < block.sources.size(); ++k)
@@ -741,7 +835,14 @@ void find_starts(fit_setup& s, const model_description& model, const data_table&
         const block_hyperparameter& h = block.table.hyperparameters[k];
         engine_values[a] = hyperparameter_engine_value(h, hyperparameter_natural_value(h, s.hyper_start[a]));
       }
+    for (std::size_t k = 0; k < block.sources.size(); ++k)
+      if (has_equation(block.sources[k])) {
+        start_equation(block.sources[k], first[k], known_first, s.hyper_start);
+        start_equation(block.sources[k], second[k], known_second, s.second_hyper_start);
+      }
   }
+  for (std::size_t a = 0; a < size; ++a)
+    if (s.penalties.coordinates[a].coefficient) engine_values[a] = s.hyper_start[a];
   if (fell_back)
     s.events.push_back({certificate_event_kind::fallback, "start_without_information", 1,
                         "The response says nothing of some coefficients at the start, and a hyperparameter of their law "
@@ -763,6 +864,20 @@ std::string coordinate_text(const lowered_coordinate& c) {
 
 std::string hyperparameter_label(const penalized_block& b, std::size_t k) {
   return (b.part.empty() ? "" : b.part + ", ") + b.table.hyperparameters[k].name;
+}
+
+std::string equation_label(const penalized_block& b, std::size_t k, const equation_column& c) {
+  return hyperparameter_label(b, k) + ": " + c.label;
+}
+
+std::string outer_label(const lowered_penalties& p, std::size_t a) {
+  const penalty_coordinate& h = p.coordinates[a];
+  const penalized_block& block = p.blocks[static_cast<std::size_t>(h.block)];
+  const auto k = static_cast<std::size_t>(h.hyperparameter);
+  if (!h.coefficient) return hyperparameter_label(block, k);
+  const auto& eq = block.sources[k].equation;
+  const auto col = std::ranges::find(eq, static_cast<int>(a), &equation_column::coordinate);
+  return equation_label(block, k, *col);
 }
 
 std::vector<std::optional<coordinate_role>> coordinate_roles(const model_description& model, const lowered_model& low,
@@ -862,13 +977,6 @@ fit_setup prepare_fit(const model_description& model, const data_table& data, co
   };
   s.lowered = lower_model_with_ranges(model, data, plan.rows, build, detail_shared::free_parts_of(plan.terms));
   s.penalties = lower_penalties(model, data, s.lowered);
-  for (const penalized_block& b : s.penalties.blocks)
-    for (std::size_t k = 0; k < b.sources.size(); ++k)
-      if (!b.sources[k].equation.empty())
-        throw model_error(code::unsupported_combination, {.parameter = b.equation, .term = b.term},
-                          "the hyperparameter " + quoted(hyperparameter_label(b, k)) + " of " + quoted(b.term) +
-                              " has an equation, which the fit does not take in this version",
-                          "Give it one value for all the levels");
   place_first_candidates(s.penalties);
   fit_options coefficients = options;  // without the starts of places common to all the rows, which are no coefficients
   const bool common = has_common_break_points(s.lowered);

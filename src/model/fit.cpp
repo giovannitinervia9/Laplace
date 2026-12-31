@@ -16,6 +16,7 @@
 #include <exception>
 #include <initializer_list>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <new>
 #include <numeric>
@@ -201,26 +202,47 @@ double criterion_rounding(engine::law_criterion& c, const numbers& u, double val
   return rounding;
 }
 
-// The side on which the criterion flattens along the coordinate `a`, 1 or -1. Neither the slope at u, which can be rounding,
-// nor the way of the search, which can have begun beyond the point where it ended, tells it. Away from the boundary V changes
-// more than towards it, up or down, so its changes on the two sides are compared, further and further away until one is well
-// above the rounding. If none is, the boundary is on the side where the rounding is larger.
-// `unit` is the length of one unit of the coordinate.
-int flat_side(engine::law_criterion& c, const numbers& u, double value, std::size_t a, double unit) {
-  const double here = criterion_rounding(c, u, value, {a}, {unit});
+// The side on which the criterion flattens along the coordinates `moved`, 1 or -1. Neither the slope at u, which can be
+// rounding, nor the way of the search, which can have begun beyond the point where it ended, tells it. Away from the boundary
+// V changes more than towards it, up or down, so its changes on the two sides are compared, further and further away until
+// one is well above the rounding. If none is, the boundary is on the side where the rounding is larger.
+// `unit` is the length of one unit of each coordinate moved.
+int flat_side(engine::law_criterion& c, const numbers& u, double value, const std::vector<std::size_t>& moved,
+              const numbers& unit) {
+  const double here = criterion_rounding(c, u, value, moved, unit);
   numbers other = u;
-  const auto away = [&](double h) { other[a] = u[a] + unit * h; return c.value(host_copy(other)); };
+  const auto away = [&](double h) {
+    for (std::size_t k = 0; k < moved.size(); ++k) other[moved[k]] = u[moved[k]] + unit[k] * h;
+    return c.value(host_copy(other));
+  };
   for (const double h : {4.0, 8.0, 16.0}) {
     double change[2] = {};
     for (const int k : {0, 1}) {
       const double v = away(k == 0 ? -h : h);
       const double size = std::abs(v - value);
-      if (size > different_values_multiple * here && size > different_values_multiple * criterion_rounding(c, other, v, {a}, {unit})) change[k] = size;
+      if (size > different_values_multiple * here && size > different_values_multiple * criterion_rounding(c, other, v, moved, unit))
+        change[k] = size;
     }
     if (change[0] != change[1]) return change[0] > change[1] ? 1 : -1;
   }
-  const auto rounding = [&](double h) { const double v = away(h); return criterion_rounding(c, other, v, {a}, {unit}); };
+  const auto rounding = [&](double h) { const double v = away(h); return criterion_rounding(c, other, v, moved, unit); };
   return rounding(16.0) > rounding(-16.0) ? 1 : -1;
+}
+
+numbers units_of_hyperparameters(const lowered_penalties& p) {
+  const std::size_t hypers = p.coordinates.size();
+  numbers max_weight(hypers, 0.0);
+  for (const penalized_block& b : p.blocks)
+    for (const hyperparameter_source& src : b.sources)
+      for (const equation_column& col : src.equation)
+        if (col.coordinate >= 0) {
+          double& w = max_weight[static_cast<std::size_t>(col.coordinate)];
+          for (const double x : col.weights) w = std::max(w, std::abs(x));
+        }
+  numbers unit(hypers, 1.0);
+  for (std::size_t a = 0; a < hypers; ++a)
+    if (p.coordinates[a].coefficient && max_weight[a] > 0.0) unit[a] = 1.0 / max_weight[a];
+  return unit;
 }
 
 // Where the criterion flattens towards a boundary its slope falls and its rounding grows, and a search that lands far out
@@ -232,7 +254,7 @@ int flat_side(engine::law_criterion& c, const numbers& u, double value, std::siz
 // tolerance with which it ended; empty: `r` is as it was.
 template <class Criterion>
 std::optional<double> move_back_from_plateau(Criterion& c, optimizers::newton_optimizer<> outer, const numbers& start,
-                                             engine::marginal_fit_report& r) {
+                                             const numbers& hyper_unit, engine::marginal_fit_report& r) {
   using enum optimizers::optimizer_status;
   c.limit_component_steps(1.0);
   const std::size_t hypers = static_cast<std::size_t>(c.n_hyperparameters());
@@ -251,6 +273,7 @@ std::optional<double> move_back_from_plateau(Criterion& c, optimizers::newton_op
     r.criterion_at_optimum = false;  // the evaluations below move the criterion
     // a coefficient is in the units of the data: ten of its units take it back to its start
     numbers unit(u.size(), 1.0);
+    for (std::size_t a = 0; a < hypers; ++a) unit[a] = hyper_unit[a];
     for (std::size_t a = hypers; a < u.size(); ++a) unit[a] = std::abs(u[a] - start[a]) / 10.0;
     const auto units_of = [&](const std::vector<std::size_t>& which) {
       numbers v;
@@ -262,13 +285,19 @@ std::optional<double> move_back_from_plateau(Criterion& c, optimizers::newton_op
     const double flat_curvature = std::max(flat_curvature_multiple * tolerance, 10.0 * here);  // the curvature has the rounding of V
     const auto is_flat = [&](std::size_t a) {
       const double curvature = last.outer_hessian[a * (u.size() + 1)];
-      if (a < hypers) return !(curvature >= flat_curvature);
+      if (a < hypers) return !(curvature * unit[a] * unit[a] >= flat_curvature);
       const double size = std::max(std::abs(u[a]), std::abs(u[a] - start[a]));
       return !(curvature * size * size >= std::max(small_beside_error, 1000.0 * here));
     };
     std::ranges::copy_if(away, std::back_inserter(flat), is_flat);
     if (flat.empty()) return {};
     const auto distance = [&](std::size_t a) { return unit[a] > 0.0 ? std::abs(u[a] - start[a]) / unit[a] : 0.0; };
+    // Where even the second derivative of V is below the rounding of V, a step along the coordinate is of any size, and the
+    // limit on the steps then leaves nothing of the moves of the others: back to ten units from the start at once.
+    const double no_curvature = std::numeric_limits<double>::epsilon() * (1.0 + std::abs(last.optimizer.value));
+    for (const std::size_t a : flat)
+      if (a < hypers && std::abs(last.outer_hessian[a * (u.size() + 1)]) * unit[a] * unit[a] < no_curvature)
+        u[a] = std::clamp(u[a], start[a] - 10.0 * unit[a], start[a] + 10.0 * unit[a]);
     for (;;) {
       const std::size_t a = *std::ranges::max_element(flat, {}, distance);
       if (distance(a) == 0.0) break;
@@ -538,7 +567,8 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
     o.second_start = true;
   }
   search_without_vanished(s, c, outer, u0, o, r, progress);
-  o.moved_search_tolerance = move_back_from_plateau(c, outer, u0, r);
+  const numbers hyper_unit = units_of_hyperparameters(s.penalties);
+  o.moved_search_tolerance = move_back_from_plateau(c, outer, u0, hyper_unit, r);
   if (!r.criterion_at_optimum && !progress.stopped()) (void)c.value(r.optimizer.point);
 
   o.criterion_search = r.optimizer;
@@ -599,7 +629,21 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
   // V two units further on is no larger; a point that is only badly determined has a minimum, and V rises.
   if (optimizers::optimizer_succeeded(r.optimizer.status) && !o.criterion_hessian.empty()) {
     const double tolerance = o.outer_tolerance;
+    // `known`: the side, when it is known without flat_side()
+    const auto end_along = [&](const std::vector<std::size_t>& moved, const numbers& unit, int known = 0) -> int {
+      const int direction = known != 0 ? known : flat_side(c, o.u, o.value, moved, unit);
+      numbers further = o.u;
+      for (std::size_t k = 0; k < moved.size(); ++k) further[moved[k]] += 2.0 * unit[k] * direction;
+      const double v = c.value(host_copy(further));
+      const auto no_larger = [&](double error) { return v <= o.value + error; };
+      if (!no_larger(10.0 * tolerance) &&
+          !no_larger(different_values_multiple * criterion_rounding(c, further, v, moved, unit)) &&
+          !no_larger(different_values_multiple * criterion_rounding(c, o.u, o.value, moved, unit)))
+        return 0;
+      return direction;
+    };
     for (std::size_t a = 0; a < o.u.size(); ++a) {
+      if (a < s.penalties.coordinates.size() && s.penalties.coordinates[a].coefficient) continue;
       const double g = o.criterion_gradient[a], curvature = o.criterion_hessian[a * (o.u.size() + 1)];
       // A coefficient is in the units of the data, so that the size of the second derivative does not say whether V is flat
       // along it. One that goes to infinity is small beside its standard error, in any unit: this too makes it a candidate, and
@@ -612,17 +656,119 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
         const double allowed = std::max(10.0 * tolerance, different_values_multiple * criterion_rounding(c, o.u, o.value, {a}, {1.0 / std::sqrt(curvature)}));
         if (std::isfinite(allowed)) unit = 0.5 * std::sqrt(10.0 * allowed / curvature);
       }
-      const int direction = flat_side(c, o.u, o.value, a, unit);
-      numbers further = o.u;
-      further[a] += 2.0 * unit * direction;
-      const double v = c.value(host_copy(further));
-      const auto no_larger = [&](double error) { return v <= o.value + error; };
-      if (!no_larger(10.0 * tolerance) && !no_larger(different_values_multiple * criterion_rounding(c, further, v, {a}, {unit})) &&
-          !no_larger(different_values_multiple * criterion_rounding(c, o.u, o.value, {a}, {unit})))
-        continue;
+      const int direction = end_along({a}, {unit});
+      if (direction == 0) continue;
       o.boundary.push_back({.direction = direction});
       o.boundary_index.push_back(static_cast<int>(a));
     }
+    const auto find_equation_ends = [&] {
+      const std::size_t n = o.u.size();
+      std::vector<std::pair<int, numbers>> reduced;
+      for (std::size_t b = 0; b < s.penalties.blocks.size(); ++b) {
+        const penalized_block& block = s.penalties.blocks[b];
+        for (std::size_t k = 0; k < block.sources.size(); ++k) {
+          const std::vector<equation_column>& eq = block.sources[k].equation;
+          if (eq.empty() || eq.front().weights.empty()) continue;
+          const std::size_t levels = eq.front().weights.size();
+          std::vector<std::size_t> at;
+          for (const equation_column& col : eq)
+            if (col.coordinate >= 0 && std::ranges::find(at, static_cast<std::size_t>(col.coordinate)) == at.end())
+              at.push_back(static_cast<std::size_t>(col.coordinate));
+          const std::size_t p = at.size();
+          // of a correlation that is held at 0 because an effect has gone
+          if (std::ranges::all_of(at, [&](std::size_t a) { return std::ranges::find(o.without_effect, static_cast<int>(a)) != o.without_effect.end(); }))
+            continue;
+          numbers rows(levels * p, 0.0);
+          for (const equation_column& col : eq) {
+            if (col.coordinate < 0) continue;
+            const auto pos = static_cast<std::size_t>(std::ranges::find(at, static_cast<std::size_t>(col.coordinate)) - at.begin());
+            for (std::size_t g = 0; g < levels; ++g) rows[g * p + pos] += col.weights[g];
+          }
+          numbers h(p * p, 0.0);
+          for (std::size_t i = 0; i < p; ++i)
+            for (std::size_t j = 0; j < p; ++j) h[i * p + j] = o.criterion_hessian[at[j] * n + at[i]];
+          std::vector<numbers> D = flat_directions_of_equation(rows, p, h, flat_curvature_multiple * tolerance);
+          // The side to which the search went along d, when it went more than ten units and V fell on the way; else 0. So far
+          // out V and its derivatives are constant to rounding, and only the way tells an end from a direction without effect.
+          const auto way_of_search = [&](const numbers& d) -> int {
+            double both = 0.0, own = 0.0;
+            for (std::size_t g = 0; g < levels; ++g) {
+              double wd = 0.0, moved = 0.0;
+              for (std::size_t i = 0; i < p; ++i) wd += rows[g * p + i] * d[i], moved += rows[g * p + i] * (o.u[at[i]] - u0[at[i]]);
+              both += wd * moved, own += wd * wd;
+            }
+            const double way = both / own;
+            if (!(std::abs(way) > 10.0)) return 0;
+            numbers back = o.u;
+            for (std::size_t i = 0; i < p; ++i) back[at[i]] -= way * d[i];
+            return c.value(host_copy(back)) > o.value + 10.0 * tolerance ? (way > 0.0 ? 1 : -1) : 0;
+          };
+          std::erase_if(D, [&](const numbers& d) {
+            double slope = 0.0;
+            for (std::size_t i = 0; i < p; ++i) slope += d[i] * o.criterion_gradient[at[i]];
+            return slope == 0.0 && way_of_search(d) == 0;
+          });
+          if (D.empty()) continue;
+
+          numbers max_weight(p, 0.0);
+          for (std::size_t g = 0; g < levels; ++g)
+            for (std::size_t i = 0; i < p; ++i) max_weight[i] = std::max(max_weight[i], std::abs(rows[g * p + i]));
+
+          const auto add_end = [&](const numbers& d, int sign) {
+            numbers direction(n, 0.0);
+            for (std::size_t i = 0; i < p; ++i) direction[at[i]] = d[i];
+            numbers e = direction;
+            for (const auto& [q, r_dir] : reduced) {
+              const double factor = e[static_cast<std::size_t>(q)] / r_dir[static_cast<std::size_t>(q)];
+              if (factor != 0.0)
+                for (std::size_t a = 0; a < n; ++a) e[a] -= r_dir[a] * factor;
+            }
+            int left_out = -1;
+            double best = 0.0;
+            for (std::size_t i = 0; i < p; ++i) {
+              const int coord = static_cast<int>(at[i]);
+              if (std::ranges::find(o.boundary_index, coord) != o.boundary_index.end()) continue;
+              const double score = std::abs(e[at[i]]) * max_weight[i];
+              if (score > best) best = score, left_out = coord;
+            }
+            if (left_out < 0 || best < 1e-6) return;
+            reduced.emplace_back(left_out, std::move(e));
+            o.equation_ends.push_back({.block = static_cast<int>(b), .hyperparameter = static_cast<int>(k),
+                                       .left_out = left_out, .sign = sign, .direction = std::move(direction)});
+            o.boundary.push_back({.direction = sign});
+            o.boundary_index.push_back(left_out);
+          };
+
+          bool all_together = false;
+          int common_sign = 0;
+          if (D.size() >= 2) {
+            if (const auto common = common_direction(rows, p, D)) {
+              if (const int side = end_along(at, *common, way_of_search(*common)); side != 0) {
+                all_together = true;
+                common_sign = -side;
+              }
+            }
+          }
+          if (all_together) {
+            for (const numbers& d : D) add_end(d, common_sign);
+          } else {
+            for (const numbers& d : D) {
+              const int side = end_along(at, d, way_of_search(d));
+              if (side == 0) continue;
+              bool nonneg = true, nonpos = true;
+              for (std::size_t g = 0; g < levels; ++g) {
+                double wd = 0.0;
+                for (std::size_t i = 0; i < p; ++i) wd += rows[g * p + i] * d[i];
+                if (wd < -1e-6) nonneg = false;
+                if (wd > 1e-6) nonpos = false;
+              }
+              add_end(d, side * (nonneg ? 1 : nonpos ? -1 : 0));
+            }
+          }
+        }
+      }
+    };
+    find_equation_ends();
     for (const int a : o.without_effect) o.boundary.push_back({.direction = 0}), o.boundary_index.push_back(a);
   }
   std::vector<infinite_estimate> found;
@@ -674,9 +820,10 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
     if (progress.stopped()) break;
     if (std::ranges::find(o.without_effect, a) != o.without_effect.end()) continue;
     const auto k = static_cast<std::size_t>(a);
+    const double unit = hyper_unit[k];
     const double v = c.value(host_copy(u0));
-    const double same = std::max(o.outer_tolerance, different_values_multiple * criterion_rounding(c, u0, v, {k}));
-    const auto change = [&](double h) { numbers near = u0; near[k] += h; return std::abs(c.value(host_copy(near)) - v); };
+    const double same = std::max(o.outer_tolerance, different_values_multiple * criterion_rounding(c, u0, v, {k}, {unit}));
+    const auto change = [&](double h) { numbers near = u0; near[k] += h * unit; return std::abs(c.value(host_copy(near)) - v); };
     if (std::isfinite(v) && change(1.0) <= same && change(-1.0) <= same) o.flat_start.push_back(a);
   }
   // whether the criterion can have the expected information: the engine refuses it for some laws and terms, a vector always
@@ -927,6 +1074,8 @@ void keep_estimates(fitted_model_data& d, const fit_setup& s, fit_outcome& o, co
   if (o.mode_derivative.size() <= 10'000'000) d.mode_derivative = std::move(o.mode_derivative);
   d.information = std::move(o.information), d.penalty_curvature = std::move(o.penalty_curvature);
   d.criterion_covariance = w.entries;
+  d.equation_ends.clear();
+  for (const equation_end& e : o.equation_ends) d.equation_ends.push_back(e.direction);
   d.roles = s.roles;
   const numbers& weight = s.lowered.spec.weight;
   const std::vector<int>& no_response = s.lowered.spec.reduction.recursion.no_response;
