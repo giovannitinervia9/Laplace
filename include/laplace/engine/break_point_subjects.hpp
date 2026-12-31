@@ -106,10 +106,12 @@ struct break_point_memory {
  */
 struct break_point_subject_report {
   double log_density = 0.0;      ///< log-density of its rows, the positions restricted to their order
-  /// Effective share of its points, the smaller of the rows' and the order's. For merged histories 1, or 0 where their
-  /// nodes no longer serve the law of a position.
+  /// Effective share of its points, the smaller of the rows' and the order's. For merged histories 1, or 0 where the
+  /// panels of their nodes are too wide for its density or do not reach far enough.
   double effective_share = 0.0;
-  double placed_share = 0.0;     ///< the same at the parameters where the points were chosen
+  /// The same at the parameters where the points were chosen. For merged histories 1, or 0 where the panels could not be
+  /// made narrow enough.
+  double placed_share = 0.0;
 };
 
 /**
@@ -399,6 +401,123 @@ struct any_rows {
   void fourth(int j, const double* eta, double* d, double* d3, double* d4) const { fourth_of(rows, j, eta, d, d3, d4); }
 };
 
+// The quadrature nodes of one position and their range.
+struct position_nodes {
+  std::vector<double> x, log_weight;
+  std::vector<int> interval;
+  double lo = 0.0, hi = 0.0;
+};
+
+// What the choice of the panels needs of one thread.
+struct panel_scratch {
+  std::vector<double> work, bound;
+  std::vector<unsigned char> kept;  // the pairs that the sum over the positions takes, then those of their order
+};
+
+// Largest half width of a panel, in standard deviations of the peak that it crosses, when the nodes are placed; how many
+// times wider it may become while they are held; and the number of pairs of panels
+// beyond which they are not halved any more, or four times the pairs that the rows alone make when these are more.
+inline constexpr double panel_limit = 1.0, held_factor = 3.0;
+inline constexpr std::size_t max_panel_pairs = 1000000;
+
+// The pairs of the panels of nodes[0..1] that the sum over the positions takes and, in nodes[2..3], those that the
+// probability of their order takes. Returns whether the panels are narrow enough. The arguments are those of
+// break_point_choose_panels(). The nodes point into the scratch.
+inline bool choose_panels(const break_point_subject& b, break_point_nodes* nodes, bool ordered, int per_panel, double limit, double within,
+                          double cut, panel_scratch& s, unsigned char* const* wide) {
+  using namespace laplace::engine::detail;
+  std::size_t pairs = 1;
+  for (int k = 0; k < b.n_break_points; ++k) pairs *= static_cast<std::size_t>(nodes[k].n_nodes / per_panel);
+  s.work.resize(std::max(s.work.size(), break_point_positions_work_size(b.n_rows)));
+  s.bound.resize(std::max(s.bound.size(), pairs));
+  s.kept.resize(std::max(s.kept.size(), 2 * pairs));
+  nodes[2] = nodes[0];
+  nodes[3] = nodes[1];
+  nodes[0].kept = s.kept.data();
+  nodes[2].kept = s.kept.data() + pairs;
+  bool narrow = break_point_choose_panels<true>(b, nodes, per_panel, limit, within, cut, s.work.data(), s.bound.data(), s.kept.data(), wide);
+  if (ordered)
+    narrow &= break_point_choose_panels<false>(b, nodes + 2, per_panel, limit, within, cut, nullptr, s.bound.data(), s.kept.data() + pairs, wide);
+  return narrow;
+}
+
+// The nodes of each position of b in panels cut at the rows, then halved while half a panel is wider than `limit` in a
+// pair that counts, with `per_panel` nodes each. `set` has the ranges. Returns whether the panels became narrow enough.
+inline bool divide_panels(const break_point_subject& b, std::vector<position_nodes>& set, bool ordered, int per_panel, double limit,
+                          panel_scratch& s) {
+  // While dividing, one node in the middle of each panel.
+  const auto add = [](position_nodes& c, double lo, double hi, int from) {
+    c.x.push_back(0.5 * (lo + hi));
+    c.log_weight.push_back(std::log(hi - lo));
+    c.interval.push_back(from);
+  };
+  for (auto& c : set) {
+    double at = c.lo;
+    for (int i = 0; i <= b.n_rows; ++i) {
+      const double to = i < b.n_rows ? std::min(b.z[i], c.hi) : c.hi;
+      if (!(to > at)) continue;
+      add(c, at, to, i);
+      at = to;
+    }
+  }
+  bool narrow = false;
+  std::size_t most = max_panel_pairs;
+  for (int round = 0; round < 60; ++round) {
+    std::size_t pairs = 1;
+    std::vector<unsigned char> wide[2];
+    unsigned char* marks[2] = {nullptr, nullptr};
+    break_point_nodes nodes[4];
+    for (std::size_t k = 0; k < set.size(); ++k) {
+      const auto& c = set[k];
+      pairs *= c.x.size();
+      wide[k].assign(c.x.size(), 0);
+      marks[k] = wide[k].data();
+      nodes[k] = {static_cast<int>(c.x.size()), c.x.data(), c.log_weight.data(), c.interval.data()};
+    }
+    if (round == 0) most = std::max(most, 4 * pairs);
+    if (pairs > most) break;
+    narrow = choose_panels(b, nodes, ordered, 1, limit, 60.0, 60.0, s, marks);
+    if (narrow) break;
+    bool halved = false;
+    for (std::size_t k = 0; k < set.size(); ++k) {
+      const position_nodes old = std::move(set[k]);
+      position_nodes& c = set[k] = {};
+      c.lo = old.lo;
+      c.hi = old.hi;
+      for (std::size_t i = 0; i < old.x.size(); ++i) {
+        const double x = old.x[i], half = 0.5 * std::exp(old.log_weight[i]);
+        if (wide[k][i] && x - 0.5 * half < x && x < x + 0.5 * half) {
+          add(c, x - half, x, old.interval[i]);
+          add(c, x, x + half, old.interval[i]);
+          halved = true;
+        } else {  // as it is: made again from its middle, a panel as narrow as the spacing of the numbers could get no width
+          c.x.push_back(x);
+          c.log_weight.push_back(old.log_weight[i]);
+          c.interval.push_back(old.interval[i]);
+        }
+      }
+    }
+    if (!halved) break;
+  }
+  double xi[16], weight[16];
+  laplace::engine::detail::break_point_gauss_legendre_rule(per_panel, xi, weight);
+  for (auto& c : set) {
+    position_nodes all;
+    all.lo = c.lo;
+    all.hi = c.hi;
+    for (std::size_t i = 0; i < c.x.size(); ++i) {
+      const double half = 0.5 * std::exp(c.log_weight[i]);
+      for (int e = 0; e < per_panel; ++e) {
+        all.x.push_back(c.x[i] + half * xi[e]);
+        all.log_weight.push_back(std::log(half * weight[e]));
+        all.interval.push_back(c.interval[i]);
+      }
+    }
+    c = std::move(all);
+  }
+  return narrow;
+}
+
 }  // namespace detail_break_point_subjects
 
 /**
@@ -613,7 +732,8 @@ class break_point_subjects {
     placed_ = true;
     if (options_.route == break_point_route::weighted_points) choose_carried(u);
     (void)value(u);
-    for (auto& r : reports_) r.placed_share = r.effective_share;
+    for (std::size_t g = 0; g < reports_.size(); ++g)
+      reports_[g].placed_share = options_.route != break_point_route::merged_histories ? reports_[g].effective_share : subjects_[g].narrow ? 1.0 : 0.0;
   }
   /// \brief Whether the points of the carried effects stay where they are: the gradient then has the second
   ///        derivatives of the likelihood as its own differences, but is not that of value().
@@ -832,12 +952,8 @@ class break_point_subjects {
     // Merged histories: the rows by increasing z, and the quadrature nodes of the positions.
     std::vector<int> by_z;
     vec z;
-    struct node_set {
-      vec x, log_weight;
-      std::vector<int> interval;
-      double lo = 0.0, hi = 0.0, width = 0.0;  // range of the nodes and widest panel
-    };
-    std::vector<node_set> nodes;  // one for each position; empty where they could not be placed
+    std::vector<detail_break_point_subjects::position_nodes> nodes;  // one for each position; empty where they could not be placed
+    bool narrow = false;          // whether their panels were narrow enough when they were placed
   };
   // What one thread owns.
   struct worker {
@@ -845,7 +961,8 @@ class break_point_subjects {
     std::vector<law_type::piece> pieces;
     vec offset, shift, carry, d_offset, d_shift, d_theta, work;
     // Merged histories: the Gaussian law of the effects, packed by rows, the rows, and the derivatives in both.
-    vec mean, covariance, y, variance, d_mean, d_covariance, d_y, d_variance, S, b, m1, m2, histories;
+    vec mean, covariance, y, variance, d_mean, d_covariance, d_y, d_variance, S, b, m1, m2;
+    detail_break_point_subjects::panel_scratch panels;
   };
 
   // Second derivatives of the log-density of one subject in the outer entries that it reads, in increasing order.
@@ -1528,16 +1645,6 @@ class break_point_subjects {
       w.variance[k] = sd * sd;
     }
   }
-  // Widest panel that still follows the density of the rows as a function of position k, whose rows bend it by at
-  // most the square of the change times the sum of their inverse variances. A jump bends nothing between two rows.
-  double widest_panel(const worker& w, int k) const {
-    if (terms_[0].kind == break_point_kind::jump) return distrib::distrib_infinity;
-    double precision = 0.0;
-    for (const double v : w.variance) precision += 1.0 / v;
-    const std::size_t i = static_cast<std::size_t>(2 + k * (break_point_effect_count(terms_[0].kind) + 1));
-    // Errors in the log-density up to 3e-8 with 8 and 1e-4 with 16.
-    return 8.0 / std::sqrt(precision * (w.mean[i] * w.mean[i] + w.covariance[i * (i + 1) / 2 + i]));
-  }
   double position_sd(const worker& w, int k, double& mean) const {
     const std::size_t i = static_cast<std::size_t>(2 + (k + 1) * (break_point_effect_count(terms_[0].kind) + 1) - 1);
     mean = w.mean[i];
@@ -1550,10 +1657,11 @@ class break_point_subjects {
     const int K = terms_[0].n_break_points;
     set_laws(u);
     worker& w = workers_[0];
-    std::size_t nodes = 0, work = 0;
+    std::size_t nodes = 0, work = 0, panels = 0;
     for (int g = 0; g < n_subjects(); ++g) {
       subject& s = subjects_[static_cast<std::size_t>(g)];
       s.nodes.clear();
+      s.narrow = false;
       if (s.by_z.empty()) {
         const double* z = s.sets[0].z;
         for (int j = 0; j < s.n_rows; ++j) s.by_z.push_back(j);
@@ -1563,30 +1671,34 @@ class break_point_subjects {
       set_subject(w, g, u.data() + n_hyperparameters());
       if (!gaussian_law(w, law_of(s, w))) continue;
       with_rows(s, [&](const auto& rows) { histories_rows(s, rows, w); });
+      s.nodes.resize(static_cast<std::size_t>(K));
+      bool usable = true;
       for (int k = 0; k < K; ++k) {
-        typename subject::node_set c;
+        auto& c = s.nodes[static_cast<std::size_t>(k)];
         double mean = 0.0;
         const double sd = position_sd(w, k, mean);
         c.lo = mean - 10.0 * sd;
         c.hi = mean + 10.0 * sd;
-        // Not finer than this, to bound the cost: evaluate_histories() then says that the nodes do not serve.
-        c.width = std::min(sd, std::max(widest_panel(w, k), sd / (K == 1 ? 32.0 : 8.0)));
-        if (!(c.lo < c.hi) || !std::isfinite(c.hi - c.lo)) break;
-        const std::size_t m = static_cast<std::size_t>(break_point_node_count(s.z.data(), s.n_rows, c.lo, c.hi, c.width, points_per_panel));
-        c.x.resize(m);
-        c.log_weight.resize(m);
-        c.interval.resize(m);
-        break_point_make_nodes(s.z.data(), s.n_rows, c.lo, c.hi, c.width, points_per_panel, c.x.data(), c.log_weight.data(), c.interval.data());
-        nodes += m;
-        s.nodes.push_back(std::move(c));
+        usable = usable && c.lo < c.hi && std::isfinite(c.hi - c.lo);
       }
-      if (static_cast<int>(s.nodes.size()) != K) s.nodes.clear();
+      if (!usable) {
+        s.nodes.clear();
+        continue;
+      }
+      break_point_nodes none[2];
+      s.narrow = detail_break_point_subjects::divide_panels(positions_subject(s, w, none), s.nodes, ordered_, points_per_panel,
+                                                            detail_break_point_subjects::panel_limit, w.panels);
+      std::size_t pairs = 1;
+      for (const auto& c : s.nodes) {
+        nodes += c.x.size();
+        pairs *= c.x.size() / points_per_panel;
+      }
+      panels = std::max(panels, pairs);
       work = std::max(work, break_point_positions_work_size(s.n_rows));
     }
     memory_.points = nodes * (2 * sizeof(double) + sizeof(int)) + 8 * subject_gradient_.size();
-    memory_.per_thread = 8 * work;
+    memory_.per_thread = 8 * work + (sizeof(double) + 2) * panels;
     check_memory();
-    for (auto& v : workers_) v.histories.resize(work);
   }
 
   // Subject s with the law and the rows in w, and its nodes.
@@ -1603,6 +1715,13 @@ class break_point_subjects {
     for (std::size_t k = 0; k < s.nodes.size(); ++k)
       nodes[k] = {static_cast<int>(s.nodes[k].x.size()), s.nodes[k].x.data(), s.nodes[k].log_weight.data(), s.nodes[k].interval.data()};
     return b;
+  }
+
+  // The pairs of panels that the sums take, with the nodes held since they were placed: whether they still serve.
+  bool held_panels(const break_point_subject& b, break_point_nodes* nodes, worker& w) const {
+    using namespace detail_break_point_subjects;
+    return choose_panels(b, nodes, ordered_, points_per_panel, held_factor * panel_limit, 30.0, laplace::engine::detail::break_point_negligible,
+                         w.panels, nullptr);
   }
 
   // From the derivatives in the responses and the variances of the rows to those in their linear predictors.
@@ -1633,24 +1752,25 @@ class break_point_subjects {
     with_rows(s, [&]<class Rows>(const Rows& rows) {
       if constexpr (Rows::gaussian) {
         histories_rows(s, rows, w);
-        break_point_nodes nodes[2];
+        break_point_nodes nodes[4];
         const break_point_subject b = positions_subject(s, w, nodes);
+        const bool narrow = held_panels(b, nodes, w);
         const break_point_gradient d{w.d_mean.data(), w.d_covariance.data(), w.d_y.data(), w.d_variance.data()};
         const auto law_derivatives = [&](double sign, int n_rows) {
           histories_law_gradient(w, law, s.n_theta);
           add(sign, n_rows);
         };
         report.log_density =
-            gradient ? break_point_positions_log_density_gradient(b, nodes, points_per_panel, w.histories.data(), d)
-                     : break_point_positions_log_density(b, nodes, points_per_panel, w.histories.data());
-        // The nodes are good for the laws they were chosen for: not for a much narrower one, nor for much more precise
-        // rows, nor outside their range.
-        report.effective_share = 1.0;
+            gradient ? break_point_positions_log_density_gradient(b, nodes, points_per_panel, w.panels.work.data(), d)
+                     : break_point_positions_log_density(b, nodes, points_per_panel, w.panels.work.data());
+        // The nodes are good for the laws they were chosen for: not where the density has become much narrower, nor
+        // outside their range.
+        report.effective_share = s.narrow && narrow ? 1.0 : 0.0;
         for (int k = 0; k < b.n_break_points; ++k) {
           const auto& c = s.nodes[static_cast<std::size_t>(k)];
           double mean = 0.0;
           const double sd = position_sd(w, k, mean);
-          if (std::min(sd, widest_panel(w, k)) < 0.4 * c.width || mean - 7.0 * sd < c.lo || mean + 7.0 * sd > c.hi) report.effective_share = 0.0;
+          if (mean - 7.0 * sd < c.lo || mean + 7.0 * sd > c.hi) report.effective_share = 0.0;
         }
         if (gradient) {
           offset_derivatives(s, rows, w);
@@ -1658,8 +1778,8 @@ class break_point_subjects {
         }
         if (!ordered_) return;
         report.log_density -=
-            gradient ? break_point_positions_log_order_probability_gradient(b, nodes, points_per_panel, d)
-                     : break_point_positions_log_order_probability(b, nodes, points_per_panel);
+            gradient ? break_point_positions_log_order_probability_gradient(b, nodes + 2, points_per_panel, d)
+                     : break_point_positions_log_order_probability(b, nodes + 2, points_per_panel);
         if (gradient) law_derivatives(-1.0, 0);
       }
     });
@@ -1907,8 +2027,9 @@ class break_point_subjects {
         histories_rows(s, rows, w);
         directions_of_rows(w, s, rows, a);
         vec second(m * (m + 1) / 2);
-        break_point_nodes nodes[2];
+        break_point_nodes nodes[4];
         const break_point_subject b = positions_subject(s, w, nodes);
+        (void)held_panels(b, nodes, w);
         const break_point_directions along{static_cast<int>(m), a.mean.data(), a.covariance.data(), a.y.data(), a.variance.data()};
         const break_point_gradient d{w.d_mean.data(), w.d_covariance.data(), w.d_y.data(), w.d_variance.data()};
         vec work(break_point_positions_second_work_size(s.n_rows, static_cast<int>(m)));
@@ -1933,7 +2054,7 @@ class break_point_subjects {
         for (std::size_t q = 0; q < second.size(); ++q)
           for (std::size_t k = 0; k < n; ++k) out.value[q] += w.d_variance[k] * a.bend[q * n + k];
         if (ordered_) {
-          const double order = break_point_positions_log_order_probability_second(b, nodes, points_per_panel, along, work.data(), d, second.data());
+          const double order = break_point_positions_log_order_probability_second(b, nodes + 2, points_per_panel, along, work.data(), d, second.data());
           v -= order;
           add(-1.0, order);
         }
@@ -2196,8 +2317,9 @@ class break_point_subjects {
     with_rows(s, [&]<class Rows>(const Rows& rows) {
       if constexpr (Rows::gaussian) {
         histories_rows(s, rows, w);
-        break_point_nodes nodes[2];
+        break_point_nodes nodes[4];
         const break_point_subject b = positions_subject(s, w, nodes);
+        (void)held_panels(b, nodes, w);
         const break_point_directions along{directions, mean.data(), nullptr, y.data(), nullptr};
         const break_point_gradient d{w.d_mean.data(), w.d_covariance.data(), w.d_y.data(), w.d_variance.data()};
         vec work(break_point_positions_third_work_size(s.n_rows, directions)), first, second;
@@ -2208,7 +2330,7 @@ class break_point_subjects {
         add_derivatives(w, g, map_d1, 1.0, s.n_rows, out);
         if (!ordered_) return;
         along_directions(known.parts[1], first, second);
-        break_point_positions_log_order_probability_third(b, nodes, points_per_panel, along, known.parts[1].value, first.data(), second.data(), work.data(), d);
+        break_point_positions_log_order_probability_third(b, nodes + 2, points_per_panel, along, known.parts[1].value, first.data(), second.data(), work.data(), d);
         histories_law_gradient(w, law, s.n_theta);
         add_derivatives(w, g, map_d1, -1.0, 0, out);
       }
@@ -2243,8 +2365,9 @@ class break_point_subjects {
       if constexpr (Rows::gaussian) {
         histories_rows(s, rows, w);
         directions_of_rows(w, s, rows, a);
-        break_point_nodes nodes[2];
+        break_point_nodes nodes[4];
         const break_point_subject b = positions_subject(s, w, nodes);
+        (void)held_panels(b, nodes, w);
         const break_point_gradient d{w.d_mean.data(), w.d_covariance.data(), w.d_y.data(), w.d_variance.data()};
         const int free = static_cast<int>(e), repeated = static_cast<int>(m);
         vec work(std::max(break_point_positions_fourth_work_size(s.n_rows, free, repeated), break_point_positions_third_work_size(s.n_rows, repeated)));
@@ -2270,8 +2393,8 @@ class break_point_subjects {
             break_point_positions_log_density_fourth(b, nodes, points_per_panel, in, work.data(), to);
             break_point_positions_log_density_third(b, nodes, points_per_panel, in.repeated, part.value, first.data(), twice.data(), work.data(), d, linear.data());
           } else {
-            break_point_positions_log_order_probability_fourth(b, nodes, points_per_panel, in, work.data(), to);
-            break_point_positions_log_order_probability_third(b, nodes, points_per_panel, in.repeated, part.value, first.data(), twice.data(), work.data(), d, linear.data());
+            break_point_positions_log_order_probability_fourth(b, nodes + 2, points_per_panel, in, work.data(), to);
+            break_point_positions_log_order_probability_third(b, nodes + 2, points_per_panel, in.repeated, part.value, first.data(), twice.data(), work.data(), d, linear.data());
           }
           for (std::size_t q = 0; q < third.size(); ++q) third[q] += sign * three[q];
           for (std::size_t q = 0; q < pairs; ++q) pair[q] += sign * (four[q] - star3[q]);
@@ -2386,8 +2509,9 @@ class break_point_subjects {
           ++i;
         }
         vec second(total * (total + 1) / 2);
-        break_point_nodes nodes[2];
+        break_point_nodes nodes[4];
         const break_point_subject b = positions_subject(s, w, nodes);
+        (void)held_panels(b, nodes, w);
         const break_point_directions along{static_cast<int>(total), a.mean.data(), a.covariance.data(), a.y.data(), a.variance.data()};
         const break_point_gradient d{w.d_mean.data(), w.d_covariance.data(), w.d_y.data(), w.d_variance.data()};
         vec work(break_point_positions_second_work_size(s.n_rows, static_cast<int>(total)));

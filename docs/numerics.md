@@ -23080,7 +23080,7 @@ Largest error of a mean, in standard deviations given the response, and of an en
 | 0.01 | 3 | 2e-8 |
 | 0.003 | 50 | share 0 |
 
-A panel is now at most 8 / sqrt(p d^2) wide, with p the sum of the inverse variances of the rows and d^2 the mean square of the largest change under its law; with 16 in place of 8 the errors reach 1e-4. With two or more break-points it is 24 / sqrt(p d^2), because the merging sets the error there: on one subject with 12 rows of standard deviation 0.1 to 0.5 the same rule with 28 is within 7e-4 in the log-density of the one with 6, and 8 made a fit with two changes of slope and its intervals five times slower (59 to 313 s) with the same estimates. A panel is not made narrower than 1/32 of the standard deviation of the position (1/4 with two or more break-points, where the cost grows with the square of the nodes). Beyond that, and when the rows become much more precise after the nodes were chosen, the effective share of the subject is 0. A jump needs none of this: between two rows the density does not depend on its position but through the law.
+This rule, a width of at most 8 / sqrt(p d^2) with a floor at a fraction of the standard deviation of the position, was replaced on 2026-12-31: see "Panels of the positions of a break-point".
 
 **What it says.** With one break-point the histories give the moments to about 1e-9 and a positive definite matrix in every case tried. With two or more the default is the points: 4096 give a mean within 0.02 standard deviations. **Not covered:** more than two break-points, effects that are not Gaussian (the averages over the points take any law, but no reference checks them here), CUDA.
 
@@ -25053,6 +25053,59 @@ Of the six that did not converge, three did not settle and three had an error of
 **Two break-points of each subject (2026-12-28).** The model layer no longer refuses them. The check has 12 subjects of 12 rows with two jumps, at positions 3 and 7.5 on average with standard deviations of 0.5. The likelihood of a subject is a sum over the pairs of intervals between its rows; the positions in the other order, which the engine leaves out, have a probability below 1e-9 at the true values. The Laplace approximation and the standard errors are computed from it as above, with five integrated coefficients and three numbers on the criterion. gcc, 4 threads and 1: restricted log-likelihood within 2.7e-9 relative, coefficients within 4.1e-9, standard errors within 1.8e-5 for the integrated coefficients and 1.3e-4 for the three on the criterion, the estimate within 0.003 standard errors of the maximum. The error of the approximation by random draws is 0.004, with a standard error of 0.022. With 8 subjects of 8 rows, a sample tried once, that error is -0.146 and the certificate reports it; the log-likelihood is within 2.6e-7 and the coefficients within 2.1e-7. The fit is slow: with the check, 65 s at 4 threads and 240 s at one, without the intervals of the positions; 19 s and 63 s when starting values of the two positions are given; 121 s at 4 threads with 20 subjects and the intervals by likelihood ratio. The times were taken once, with programs running beside.
 
 **Open.** The effects integrated by weighted points are refused, as in the engine. The intervals by likelihood ratio stay those of maximum likelihood.
+## Panels of the positions of a break-point (2026-12-31)
+
+**What.** The density of a subject's rows is a sum over quadrature nodes of the positions, 6 Gauss-Legendre points a panel. The width of the panels followed the sum of the inverse variances of the rows, with a floor at 1/32 of the standard deviation of the position (1/8 with two positions). With precise rows the floor was reached and the value was wrong; the check compared the share of the nodes with itself, so nothing said it. In what follows r is the standard deviation of the rows over the change of slope for one unit of z.
+
+**The rule.** Panels are cut at the rows, over ten standard deviations on each side of the mean of each position. At the middle of every pair of panels (of every panel with one position) half a panel is measured in standard deviations of the peak that it crosses,
+
+  c_k = h_k sqrt(P_kk + g_k (b_k^2 + M_kk)),
+
+with h_k half the width, P the inverse covariance of the positions, b_k and M_kk the mean and the variance of the change of slope given the rows and the positions, and g_k the information of the rows on the position that the other effects do not take up (0 for a jump, whose density does not bend between two rows). With two positions the sum over the inner one, the position that varies more under the law, ends at the outer one where the order cuts a pair. The integral over the inner position, as a function of the outer one, then bends also as the term does along psi_1 = psi_2, whose information is P_11 + P_22 + 2 P_12 + (sqrt(R_1) + sqrt(R_2))^2 with R_k = g_k (b_k^2 + M_kk): in such a pair the outer panel is measured with the larger of the two. A panel is halved while c_k > 1 in a pair that counts, and has then 6 points. In the panel that the other position cuts, the 6 points lie on the part on the right side of the order; before, the polynomial through the values at the points of the whole panel was integrated over that part, with errors up to 2e-2 where the positions were close.
+
+**Which pairs count.** A pair is left out only where an upper bound of its term is below exp(-45) of the largest term at a middle; 60 in place of 45 when the panels are chosen. The bound is an inequality, proved here. Let x_0 be the middle of the pair, x = x_0 + d with |d_k| <= h_k. No row lies inside a panel, so over the pair the same rows follow each position. Write the effects as their mean given x plus Omega^(1/2) u, with u standard normal, D for the variances of the rows, and collect the standardized residuals of the positions, of the effects and of the rows in one vector v(x, u). Then
+
+  log term(x) = C - (1/2) log det A(x) - (1/2) rho(x)^2,  rho(x) = min over u of |v(x, u)|,  A(x) = I + G(x)' G(x),
+
+with G(x) = D^(-1/2) X(x) Omega^(1/2), X(x) the design of the rows, and C the logarithm of the constants of the two normal densities.
+
+1. *The length.* Let u_0 be the minimizer at x_0 and M the covariance matrix of the effects given the rows at x_0. For every u, |v(x_0, u)|^2 = rho_0^2 + e with e = (u - u_0)' A(x_0) (u - u_0). From x to x_0 the residual of the positions moves by P^(1/2) d. The residuals of the rows after position k move by d_k times two terms: the column X(x_0) kappa_k, from the change of the mean of the effects with the position, and the change of slope of that effect, at most |b_k| + sum_o |kappa_ko| h_o + sqrt(M_kk e) in size. With s_k the sum of the inverse variances of the rows after position k, and m_k = sqrt(kappa_k' Lambda kappa_k) + sqrt(s_k) (|b_k| + sum_o |kappa_ko| h_o),
+
+   sqrt(rho_0^2 + e) <= rho(x) + S + q sqrt(e),  S = sum_k h_k sqrt(P_kk + m_k^2),  q = sum_k h_k sqrt(s_k M_kk).
+
+   For q < 1 the smallest value of sqrt(rho_0^2 + e) - q sqrt(e) over e >= 0 is rho_0 sqrt(1 - q^2), so rho(x) >= max(0, rho_0 sqrt(1 - q^2) - S).
+2. *The determinant.* Put I above G(x) in one matrix B(x), so that A = B' B. B(x) A(x_0)^(-1/2) is a matrix with orthonormal columns less one of rank at most K and norm at most q. By Weyl's inequalities all its singular values but K are at least 1, and those K are at least 1 - q. So log det A(x) >= log det A(x_0) + 2 K log(1 - q).
+
+Together, log term(x) <= C - (1/2) log det A(x_0) - K log(1 - q) - (1/2) max(0, rho_0 sqrt(1 - q^2) - S)^2 over the whole pair. With q >= 1 there is no bound, the pair is kept, and it is halved when the panels are chosen. A first bound needs no matrix: the prior density of the positions in the same way, times the largest value that the density of the rows can have. The largest term is taken over the middles that are finite and on the right side of the order; when there is none every pair is kept.
+
+Over 360 settings the pairs left out hold at most 4e-21 of the sum, so the value does not jump, beyond rounding, when a pair enters or leaves while the parameters move.
+
+**What the user is told.** The panels are chosen with the nodes and held during one round of a search. A trial where a pair above exp(-30) of the peak has c_k > 3 times the limit is refused, and the nodes are chosen again. A subject whose panels are still too wide after 60 halvings, or beyond 1e6 pairs (or four times the pairs that its rows alone make), has share 0 when it is placed: its value is used, it is listed among the doubtful subjects and the fit says that it did not converge. This happens where the position is known better than the spacing of the numbers around it: with explanatory variables near 2^30 (spacing 1.2e-7) and r = 2e-7 the fit starts, lists every subject and does not converge. A panel that is not halved keeps its middle and width as they are; made again from them at every round, the narrowest ones got a width of 0, and with a weight of zero among the nodes the sum of the subject was zero, so that the same fit said that it could not start (in all 8 of the 20 settings tried whose panels could not be divided, and in no other).
+
+**The tables.** Error of the logarithm of the integral of a normal density of two positions with equal standard deviations over psi_1 < psi_2, with every panel exactly at the limit; the largest over shifts of the panels:
+
+| correlation of the positions | each position alone | with the direction of the order |
+|---|---|---|
+| 0 | 2e-7 | 1e-8 |
+| -0.5 | 1e-6 | 5e-9 |
+| -0.9 | 2e-6 | 2e-9 |
+
+With one position the same error is 8.6e-9. In the engine, four rows and positions of correlation -0.9 to 0.5, the direction of the order takes the error of the value from 3.6e-6 to 2.4e-9 and that of the gradient from 2.5e-4 to 8.1e-8. In the tests, against 14 points on panels of 0.7 standard deviations (r from 0.01 to 0.2): value 1.2e-9, gradient 1.1e-8, second derivatives 2.4e-7, third 1.3e-7, fourth 1.9e-6; with r = 0.001: 2.6e-9, 9.2e-8, 2.8e-6, 1.2e-6, 2.8e-5. A limit of 1.2 gave up to 2e-7 on the value and 7e-5 on the fourth derivatives, and one of 0.8 took longer.
+
+Whole fits by maximum likelihood, 12 subjects of 12 units with two changes of slope, 2 threads, the machine in use, seconds:
+
+| r | the rule before | this rule | ratio |
+|---|---|---|---|
+| 0.2 | 43.3, 43.0, 39.6 | 47.0, 46.6, 43.5 | 1.09, 1.08, 1.10 |
+| 0.04 | 39.3, 38.3, 38.0 | 57.6, 59.0, 54.6 | 1.46, 1.54, 1.44 |
+| 0.01 | 226 | 99.5 | 0.44 |
+
+At r = 0.04 the fits take the same number of evaluations and each one costs more: the panels that the order cuts are measured along it too, and are narrower. Without that measure the ratio there was 1.25.
+
+With r = 0.01 the rule before gave a log-likelihood wrong by 1.8e-4 at the same parameters, and its fit said "Converged.". On the data of the tests, 12 subjects with one change of slope and r = 0.01, it is wrong by 2.1e-4 at the true parameters and by 4.2e-3 at the end of its fit, which also said "Converged."; this rule is within 5.6e-10 there.
+
+**What it does not cover.** The width alone is measured, not how steep the term is at the end of a panel. Where the rows of a jump put the position in an interval far from where the law expects it, the panel holds only a tail: with the near end 3 standard deviations from the peak and a panel at the limit the error is 7e-8, at 4 it is 5e-7 and at 5 it is 3e-6. Under the law such subjects are rare, and the mean of the error over it is 6e-9. The same holds with two positions that the law puts in the wrong order: with correlation 0.9 the error reaches 3e-5 where the order is about 6.7 standard deviations away.
+
 ## Fourth derivatives of the log-density of a subject with one or two random break-points, and the covariance matrix of the restricted estimates without differences (2026-12-28)
 
 **What.** The covariance matrix of the estimates by restricted likelihood needs the second derivatives of the criterion V in the entries that are searched. With M minus the marginal log-likelihood, H its second derivatives in the integrated coefficients b, r_k the columns of a root of the inverse of H, m_a the direction of entry a with the movement of b that follows it, and T(r) the sum over l of M[r, r_l, r_l], they are

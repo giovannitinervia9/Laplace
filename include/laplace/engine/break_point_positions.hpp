@@ -89,6 +89,7 @@ LAPLACE_HD bool break_point_positions_set(const break_point_subject& u, break_po
 struct break_point_row_sums {
   double *s0, *s1, *s2, *y0, *y1, *residual;
   double all0 = 0.0, all1 = 0.0, all2 = 0.0, ally0 = 0.0, ally1 = 0.0, constant = 0.0;
+  double log_peak = 0.0;  // the largest that the log-density of the rows can be
 };
 
 // False when a variance is not positive.
@@ -117,6 +118,7 @@ LAPLACE_HD bool break_point_row_sums_set(const break_point_subject& u, double* w
     s.all2 += w * zeta * zeta;
     s.ally0 += w * r;
     s.ally1 += w * r * zeta;
+    s.log_peak -= 0.5 * (log_2pi + Kokkos::log(u.variance[i]));
     s.constant -= 0.5 * (log_2pi + Kokkos::log(u.variance[i]) + w * r * r);
   }
   return true;
@@ -247,70 +249,241 @@ LAPLACE_HD double break_point_rows_given_positions(const break_point_subject& u,
   return value;
 }
 
-// Calls visit(x, from, log_weight, sign) at every choice of the nodes with a weight. With two positions the outer sum
-// is over the narrower one. In the panel of the other that contains the outer node, the weights are those of the
-// integral, over the part on the right side of the order, of the polynomial through the values at the nodes of the
-// panel: a change of side inside a panel then costs no accuracy, and some weights are negative.
+LAPLACE_HD double break_point_positions_density(const break_point_positions_prior& p, const double* x, double* t);
+
+// A panel of each position: its middle, half its width and the rows before it.
+struct break_point_panel_pair {
+  double x[2] = {0.0, 0.0}, half[2] = {0.0, 0.0};
+  int from[2] = {0, 0};
+};
+
+// The panel of the m nodes from `first` on, as entry k of the pair.
+LAPLACE_HD void break_point_panel_set(const break_point_nodes& n, int first, int m, int k, break_point_panel_pair& q) {
+  double width = 0.0;
+  for (int b = 0; b < m; ++b) width += Kokkos::exp(n.log_weight[first + b]);
+  q.x[k] = 0.5 * (n.x[first] + n.x[first + m - 1]);
+  q.half[k] = 0.5 * width;
+  q.from[k] = n.interval[first];
+}
+
+// With two positions the outer sum is over the one that varies less under the law.
+LAPLACE_HD int break_point_outer_position(const break_point_subject& u, const break_point_positions_prior& p) {
+  return u.covariance[break_point_sym_index(p.position[0], p.position[0])] <
+                 u.covariance[break_point_sym_index(p.position[1], p.position[1])]
+             ? 0
+             : 1;
+}
+
+// Whether no choice of the pair is on the right side of the order.
+LAPLACE_HD bool break_point_panels_crossed(const break_point_positions_prior& p, const break_point_panel_pair& q) {
+  return p.K == 2 && q.x[0] - q.half[0] >= q.x[1] + q.half[1];
+}
+
+// The logarithm of the term at the middle of a pair of panels, an upper bound of it over the pair, and how many
+// standard deviations of its peak half a panel is, for each position. Where the order cuts the pair, the integral over the
+// inner position ends at the outer one, so that as a function of the outer position it also bends as the term does along
+// psi_1 = psi_2: the panel of the outer position is measured there too.
+struct break_point_panel_look {
+  double value, bound, half[2] = {0.0, 0.0};
+};
+
+// At the middle the logarithm of the term is `top` less half the square of `length`, that of the standardized residuals
+// of the positions, the effects and the rows. Away from it the length loses at most `shift`, and `part` bounds how much
+// the metric of the residuals and the determinant change. With the bound below `least` the rest is not computed, and
+// value is the bound.
+template <bool WithRows>
+LAPLACE_HD break_point_panel_look break_point_look_at_panels(const break_point_subject& u, const break_point_positions_prior& p,
+                                                             const break_point_row_sums& s, const break_point_panel_pair& q, double least) {
+  const int K = p.K, Q = p.q;
+  double t[2];
+  break_point_panel_look r;
+  r.value = break_point_positions_density(p, q.x, t);
+  // The prior alone, with the rows at the largest that they can be.
+  double shift = 0.0;
+  for (int k = 0; k < K; ++k) shift += r.half[k] = q.half[k] * Kokkos::sqrt(p.precision[break_point_sym_index(k, k)]);
+  double rest = Kokkos::fmax(0.0, Kokkos::sqrt(Kokkos::fmax(0.0, 2.0 * (p.log_constant - r.value))) - shift);
+  r.bound = p.log_constant - 0.5 * rest * rest;
+  const auto along_order = [&](double rows_0, double rows_1) {
+    if (K < 2 || q.x[0] + q.half[0] <= q.x[1] - q.half[1]) return;
+    const int k = break_point_outer_position(u, p);
+    const double rows = Kokkos::sqrt(rows_0) + Kokkos::sqrt(rows_1);
+    const double bend = p.precision[0] + 2.0 * p.precision[1] + p.precision[2] + rows * rows;
+    r.half[k] = Kokkos::fmax(r.half[k], q.half[k] * Kokkos::sqrt(Kokkos::fmax(0.0, bend)));
+  };
+  if constexpr (WithRows) {
+    r.bound += s.log_peak;
+    if (r.bound < least) {
+      r.value = r.bound;
+      return r;
+    }
+    break_point_rows_term w;
+    r.value += break_point_rows_given_positions(u, p, s, q.x, q.from, t, w);
+    double top = p.log_constant + s.log_peak;
+    for (int i = 0; i < Q; ++i) top -= 0.5 * Kokkos::log(Kokkos::fabs(w.factor[i * Q + i]));
+    const bool jump = u.kind == break_point_kind::jump;
+    double part = 0.0, change[2] = {0.0, 0.0};
+    shift = 0.0;
+    for (int k = 0; k < K; ++k) {
+      const int g = 2 + k * p.nd;  // the change of slope
+      const double rows = jump ? 0.0 : s.s0[q.from[k]], prior = p.precision[break_point_sym_index(k, k)];
+      double along = 0.0, e[6] = {}, variance = 0.0, mean = w.mu[g], extra = 0.0;
+      for (int i = 0; i < Q; ++i)
+        for (int o = 0; o < Q; ++o) along += p.kappa[i * K + k] * w.lambda[i * Q + o] * p.kappa[o * K + k];
+      e[g] = 1.0;
+      break_point_lu_solve(w.factor, Q, w.pivot, e);
+      for (int o = 0; o < Q; ++o) {
+        variance += p.omega[g * Q + o] * e[o];
+        mean += p.omega[g * Q + o] * w.v[o];
+      }
+      variance = Kokkos::fmax(variance, 0.0);
+      for (int o = 0; o < K; ++o) extra += Kokkos::fabs(p.kappa[g * K + o]) * q.half[o];
+      const double move = Kokkos::sqrt(Kokkos::fmax(along, 0.0)) + Kokkos::sqrt(rows) * (Kokkos::fabs(mean) + extra);
+      shift += q.half[k] * Kokkos::sqrt(prior + move * move);
+      part += q.half[k] * Kokkos::sqrt(rows * variance);
+      change[k] = mean * mean + variance;
+    }
+    const double length = Kokkos::sqrt(Kokkos::fmax(0.0, 2.0 * (top - r.value)));
+    rest = part < 1.0 ? Kokkos::fmax(0.0, length * Kokkos::sqrt(1.0 - part * part) - shift) : 0.0;
+    r.bound = part < 1.0 ? top - K * Kokkos::log(1.0 - part) - 0.5 * rest * rest : Kokkos::Experimental::infinity_v<double>;
+    if (r.bound < least) return r;
+    if (jump) {
+      along_order(0.0, 0.0);
+      return r;
+    }
+    double rows[2] = {0.0, 0.0};
+    // The information of the rows on each position that the other effects do not take up.
+    const auto after = [&](int i, double& a0, double& a1) {
+      a0 = s.s0[i];
+      a1 = i < u.n_rows ? s.s1[i] + (u.z[i] - u.z0) * s.s0[i] : 0.0;
+    };
+    for (int k = 0; k < K; ++k) {
+      double c[6], f[6], left = s.s0[q.from[k]];
+      after(q.from[k], c[0], c[1]);
+      for (int l = 0; l < K; ++l) {
+        double b0, b1;
+        after(q.from[k] > q.from[l] ? q.from[k] : q.from[l], b0, b1);
+        for (int d = 0; d < p.nd; ++d) c[2 + l * p.nd + d] = d == 0 ? b1 - (q.x[l] - u.z0) * b0 : b0;
+      }
+      for (int i = 0; i < Q; ++i) f[i] = c[i];
+      break_point_lu_solve(w.factor, Q, w.pivot, f);
+      for (int i = 0; i < Q; ++i)
+        for (int o = 0; o < Q; ++o) left -= c[i] * p.omega[i * Q + o] * f[o];
+      rows[k] = Kokkos::fmax(left, 0.0) * change[k];
+      r.half[k] = q.half[k] * Kokkos::sqrt(p.precision[break_point_sym_index(k, k)] + rows[k]);
+    }
+    along_order(rows[0], rows[1]);
+  } else {
+    along_order(0.0, 0.0);
+  }
+  return r;
+}
+
+// Looks once at every pair of panels. Writes in kept (an entry for each pair, as break_point_nodes::kept) whether its
+// bound is at most `cut` below the largest term at the middle of a pair, and returns whether half a panel is at most
+// `limit` standard deviations of the peak in every pair at most `within` below it. wide: for each position, null or an
+// entry for each panel, 1 where that fails; a pair without a bound is then too wide in its wider panel. bound: scratch, an entry
+// for each pair. False, with every pair kept, where the subject has no density.
+template <bool WithRows>
+LAPLACE_HD bool break_point_choose_panels(const break_point_subject& u, const break_point_nodes* nodes, int per_panel, double limit,
+                                          double within, double cut, double* work, double* bound, unsigned char* kept, unsigned char* const* wide) {
+  const int m = per_panel, na = nodes[0].n_nodes / m, nb = u.n_break_points == 2 ? nodes[1].n_nodes / m : 1;
+  for (int i = 0; i < na * nb; ++i) kept[i] = 1;
+  break_point_positions_prior p;
+  break_point_row_sums s{};
+  if (!break_point_positions_set(u, p)) return false;
+  if constexpr (WithRows) {
+    if (!break_point_row_sums_set(u, work, s)) return false;
+  }
+  break_point_panel_pair q;
+  const auto set = [&](int a, int b) {
+    break_point_panel_set(nodes[0], a * m, m, 0, q);
+    if (p.K == 2) break_point_panel_set(nodes[1], b * m, m, 1, q);
+  };
+  // The term at the prior mean gives a first peak, so that most looks stop early.
+  int start[2] = {0, 0};
+  for (int k = 0; k < p.K; ++k)
+    for (int a = 1; a < nodes[k].n_nodes / m; ++a)
+      if (Kokkos::fabs(nodes[k].x[a * m] - p.mean[k]) < Kokkos::fabs(nodes[k].x[start[k] * m] - p.mean[k])) start[k] = a;
+  const double none = break_point_neg_inf();
+  double peak = none;
+  const auto higher = [&](double v) {
+    if ((p.K == 1 || q.x[0] <= q.x[1]) && v > peak && Kokkos::isfinite(v)) peak = v;
+  };
+  set(start[0], start[1]);
+  higher(break_point_look_at_panels<WithRows>(u, p, s, q, none).value);
+  for (int a = 0, i = 0; a < na; ++a)
+    for (int b = 0; b < nb; ++b, ++i) {
+      set(a, b);
+      bound[i] = none;
+      kept[i] = 0;
+      if (break_point_panels_crossed(p, q)) continue;
+      const auto r = break_point_look_at_panels<WithRows>(u, p, s, q, peak - (within > cut ? within : cut));
+      bound[i] = r.bound;
+      higher(r.value);
+      const bool first = wide && r.bound > 1e300 && (p.K == 1 || r.half[0] >= r.half[1]), second = wide && r.bound > 1e300 && !first;
+      kept[i] = static_cast<unsigned char>(1 + (!(r.half[0] <= limit) || first ? 2 : 0) + (!(r.half[1] <= limit) || second ? 4 : 0));
+    }
+  bool narrow = true;
+  for (int a = 0, i = 0; a < na; ++a)
+    for (int b = 0; b < nb; ++b, ++i) {
+      if (kept[i] > 1 && !(bound[i] < peak - within)) {
+        narrow = false;
+        if (wide && (kept[i] & 2)) wide[0][a] = 1;
+        if (wide && (kept[i] & 4)) wide[1][b] = 1;
+      }
+      kept[i] = kept[i] != 0 && !(bound[i] < peak - cut);
+    }
+  return narrow;
+}
+
+// Calls visit(x, from, log_weight, sign) at every choice of the nodes in a pair of panels that is kept. With two
+// positions the outer sum is over the narrower one. In the panel of the other that contains the outer node, the nodes
+// are those of the rule on the part on the right side of the order: a change of side inside a panel then costs no
+// accuracy.
 template <class Visit>
 LAPLACE_HD void break_point_visit_positions(const break_point_subject& u, const break_point_positions_prior& p,
                                             const break_point_nodes* nodes, int per_panel, const Visit& visit) {
   double x[2] = {0.0, 0.0};
   int from[2] = {0, 0};
+  const int m = per_panel;
+  const unsigned char* kept = nodes[0].kept;
   if (p.K == 0) {
     visit(x, from, 0.0, 1.0);
     return;
   }
   if (p.K == 1) {
     for (int a = 0; a < nodes[0].n_nodes; ++a) {
+      if (kept && !kept[a / m]) continue;
       x[0] = nodes[0].x[a];
       from[0] = nodes[0].interval[a];
       visit(x, from, nodes[0].log_weight[a], 1.0);
     }
     return;
   }
-  const int m = per_panel;
-  const int outer = u.covariance[break_point_sym_index(p.position[0], p.position[0])] <
-                            u.covariance[break_point_sym_index(p.position[1], p.position[1])]
-                        ? 0
-                        : 1;
+  const int outer = break_point_outer_position(u, p);
   const int inner = 1 - outer;
   const break_point_nodes& O = nodes[outer];
   const break_point_nodes& I = nodes[inner];
-  double w[16], part[16];
+  double xi[16], w[16];
+  break_point_gauss_legendre_rule(m, xi, w);
+  break_point_panel_pair q;
   for (int first = 0; first < I.n_nodes; first += m) {
-    double half = 0.0;
-    for (int b = 0; b < m; ++b) half += 0.5 * (w[b] = Kokkos::exp(I.log_weight[first + b]));
-    const double centre = 0.5 * (I.x[first] + I.x[first + m - 1]);
+    break_point_panel_set(I, first, m, inner, q);
+    const double lo = q.x[inner] - q.half[inner], hi = q.x[inner] + q.half[inner];
+    from[inner] = q.from[inner];
     for (int a = 0; a < O.n_nodes; ++a) {
-      const double t = (O.x[a] - centre) / half;
+      const int i = first / m, o = a / m;
+      if (kept && !kept[outer == 0 ? o * (I.n_nodes / m) + i : i * (O.n_nodes / m) + o]) continue;
       // The part below the outer node when the inner position is the first, above it when it is the second.
-      if (inner == 0 ? t <= -1.0 : t >= 1.0) continue;
-      const bool whole = inner == 0 ? t >= 1.0 : t <= -1.0;
-      if (!whole) {
-        for (int b = 0; b < m; ++b) {
-          const double xi = (I.x[first + b] - centre) / half;
-          double at0 = 1.0, at1 = xi, to0 = 1.0, to1 = t, sum = t + 1.0;
-          for (int k = 1; k < m; ++k) {
-            const double next = ((2 * k + 1) * t * to1 - k * to0) / (k + 1);
-            sum += at1 * (next - to0);
-            to0 = to1;
-            to1 = next;
-            const double after = ((2 * k + 1) * xi * at1 - k * at0) / (k + 1);
-            at0 = at1;
-            at1 = after;
-          }
-          part[b] = 0.5 * w[b] * sum;
-          if (inner == 1) part[b] = w[b] - part[b];
-        }
-      }
-      x[outer] = O.x[a];
+      const double at = O.x[a], low = inner == 0 || at <= lo ? lo : at, high = inner == 1 || at >= hi ? hi : at;
+      if (!(low < high)) continue;
+      const bool whole = low == lo && high == hi;
+      const double half = 0.5 * (high - low);
+      x[outer] = at;
       from[outer] = O.interval[a];
       for (int b = 0; b < m; ++b) {
-        if (!whole && part[b] == 0.0) continue;
-        x[inner] = I.x[first + b];
-        from[inner] = I.interval[first + b];
-        visit(x, from, O.log_weight[a] + (whole ? I.log_weight[first + b] : Kokkos::log(Kokkos::fabs(part[b]))),
-              whole || part[b] > 0.0 ? 1.0 : -1.0);
+        x[inner] = whole ? I.x[first + b] : low + half * (1.0 + xi[b]);
+        visit(x, from, O.log_weight[a] + (whole ? I.log_weight[first + b] : Kokkos::log(half * w[b])), 1.0);
       }
     }
   }

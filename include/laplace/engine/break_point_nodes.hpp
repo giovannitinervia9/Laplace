@@ -30,6 +30,10 @@ struct break_point_nodes {
   const double* log_weight = nullptr;
   /// Number of values of the explanatory variable strictly less than each node (length `n_nodes`).
   const int* interval = nullptr;
+  /// Which pairs of panels of the two positions the sum takes, read from the nodes of the first one: an entry for each
+  /// pair, 0 to leave it out, the panels of the second position moving fastest (one entry a panel with one position).
+  /// Null for all of them.
+  const unsigned char* kept = nullptr;
 };
 
 namespace detail {

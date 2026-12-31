@@ -4,8 +4,8 @@ over given nodes, its order probability and their gradients, with mpmath at 50 d
 Usage (from the repository root):  python -I tools/reference/engine_break_point_positions.py
 
 Every term of the sum comes from the definition: the rows are multivariate normal given the positions, with the matrix
-of the columns written row by row, and the weight of a node in a panel that the other position cuts is the integral of
-the Lagrange polynomial of that node. The derivatives are central differences with a step of 1e-12.
+of the columns written row by row, and in a panel that the other position cuts the nodes are those of the rule on the
+part on the right side of the order. The derivatives are central differences with a step of 1e-12.
 
 Writes tests/data/reference/engine_break_point_positions.csv (LF, hexadecimal doubles): name,field,values...
 """
@@ -56,6 +56,7 @@ def pairs(sets, K, var):
     outer = 0 if var[0] < var[1] else 1
     inner = 1 - outer
     out, m = [], POINTS
+    gx, gw = gauss_legendre(m)
     for xo, wo in zip(X[outer], W[outer]):
         for f in range(0, len(X[inner]), m):
             px, pw = X[inner][f:f + m], W[inner][f:f + m]
@@ -64,17 +65,10 @@ def pairs(sets, K, var):
             a, b = (lo, min(hi, xo)) if inner == 0 else (max(lo, xo), hi)
             if not a < b:
                 continue
-            for i in range(m):
-                if a == lo and b == hi:
-                    w = pw[i]
-                else:  # integral of the polynomial that is 1 at node i and 0 at the others
-                    others = [px[j] for j in range(m) if j != i]
-                    scale = mp.fprod(px[i] - o for o in others)
-                    c = [1 / scale, -(others[0] + others[1]) / scale, others[0] * others[1] / scale]
-                    F = [c[0] / 3, c[1] / 2, c[2], mp.mpf(0)]
-                    w = mp.polyval(F, b) - mp.polyval(F, a)
-                x = (px[i], xo) if inner == 0 else (xo, px[i])
-                out.append((x, wo * w))
+            if not (a == lo and b == hi):
+                px, pw = [(a + b) / 2 + (b - a) / 2 * s for s in gx], [(b - a) / 2 * w for w in gw]
+            for xi, w in zip(px, pw):
+                out.append(((xi, xo) if inner == 0 else (xo, xi), wo * w))
     return out
 
 
@@ -112,7 +106,6 @@ def log_sum(case, choices, mean, cov, y, variance, rows):
             for j in range(n):
                 X[j, 0], X[j, 1] = 1, z[j] - z0
                 for k in range(K):
-                    # Past a break-point where its panel is: a node beyond the order lies between the same values of z.
                     past = z[j] > x[k]
                     if kind != JUMP:
                         X[j, 2 + k * nd] = z[j] - x[k] if past else 0

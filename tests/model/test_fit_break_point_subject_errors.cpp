@@ -362,6 +362,9 @@ TEST_CASE("break-points of each subject: a variance that ends at zero") {
     const double se_own = own.numbers("mu.standard_error")[i];
     const double se_avg = avg.numbers("mu.standard_error")[i];
     CHECK(std::isfinite(se_own));
-    check_close("boundary subject error", se_own / se_avg, 1.0, 0.01);
+    // The standard deviation stays where the search left it, small but not zero, and at z = 8 the deviation of the
+    // position adds the square of the change of slope times it.
+    const double left = i == 0 ? 0.0 : coefficient(f, "mu.change[1]", "intercept") * f.hyper_table().numbers("estimate")[0];
+    check_close("boundary subject error", se_own / std::hypot(se_avg, left), 1.0, 5e-3);
   }
 }

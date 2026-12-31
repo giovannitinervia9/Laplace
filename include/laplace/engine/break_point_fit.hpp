@@ -183,7 +183,8 @@ struct break_point_fit_result {
   std::vector<int> at_limit;               ///< entries whose likelihood levels off on one side, for example the logarithm of a variance that goes to zero
   std::vector<int> undetermined;           ///< entries in which the likelihood has no curvature
   std::vector<int> held;                   ///< entries left at a value by the settings; without a standard error, and in neither of the two lists above
-  std::vector<int> doubtful;               ///< subjects with too few effective points
+  /// Subjects with too few effective points; by merged histories, those whose panels could not be made narrow enough.
+  std::vector<int> doubtful;
   std::vector<break_point_subject_report> subjects;  ///< one for each subject, at `estimate`
   /// \f$M\f$, by rows, with \f$MM^\top\f$ the covariance matrix of `estimate`, from the second derivatives that gave
   /// `standard_error`: zero in the rows of `at_limit`.
@@ -668,7 +669,7 @@ inline void append_numerical_error(std::string& message, bool exact, bool measur
 }
 
 inline void append_fit_notes(std::string& message, const break_point_fit_result& out, double limit_loss,
-                             double least_share, int points) {
+                             double least_share, int points, bool histories) {
   if (!out.undetermined.empty())
     message += " The data do not determine the entries " + list_of(out.undetermined) + ": the likelihood has no curvature in them.";
   if (!out.held.empty()) message += " The entries " + list_of(out.held) + " were held at the values given.";
@@ -677,7 +678,10 @@ inline void append_fit_notes(std::string& message, const break_point_fit_result&
                " are at a limit, without a standard error: the likelihood levels off on one side, and going further changes it by less than " +
                number(limit_loss) + ". For the logarithm of a standard "
                "deviation it means an effect that does not vary among the subjects.";
-  if (!out.doubtful.empty())
+  if (!out.doubtful.empty() && histories)
+    message += " The integral over the positions of the subjects " + list_of(out.doubtful) +
+               " does not reach its accuracy: their density is too narrow for the largest number of quadrature nodes, and their log-likelihood, and so the estimates, may be wrong.";
+  else if (!out.doubtful.empty())
     message += " Doubtful subjects: " + list_of(out.doubtful) + ". Few of their points carry the value (the least effective share is " +
                number(least_share) + " of " + std::to_string(points) +
                " points): their units are far from what the model expects, and their log-likelihood, and so the estimates, may be wrong.";
@@ -832,6 +836,7 @@ break_point_fit_result maximize(break_point_subjects<List>& c, std::vector<std::
   out.estimate = best.u;
   out.standard_error = s.standard_errors();
   out.covariance_root = s.root();
+  if (histories) c.place_points(search::view(best.u), true, seed);
   out.log_likelihood = -c.value(search::view(best.u));
   out.n_points = histories ? normals : points;
   out.rounds = s.rounds();
@@ -839,15 +844,15 @@ break_point_fit_result maximize(break_point_subjects<List>& c, std::vector<std::
   for (int g = c.n_subjects(); g-- > 0;)
     if (!std::isfinite(out.subjects[static_cast<std::size_t>(g)].log_density)) out.not_finite = g;
   double least = 1.0;
-  for (int g = 0; g < c.n_subjects() && !histories; ++g) {
+  for (int g = 0; g < c.n_subjects(); ++g) {
     const double share = out.subjects[static_cast<std::size_t>(g)].effective_share;
     least = std::min(least, share);
-    if (share * points < o.min_effective_points) out.doubtful.push_back(g);
+    if (histories ? share < 1.0 : share * points < o.min_effective_points) out.doubtful.push_back(g);
   }
   out.log_likelihood_error = detail_break_point_fit::numerical_error(c);
   for (std::size_t a = 0; a < out.standard_error.size() && s.measured(); ++a)
     if (!std::isfinite(out.standard_error[a]) && !s.fixed(a)) (s.held(a) ? out.at_limit : out.undetermined).push_back(static_cast<int>(a));
-  out.converged = best.settled && out.numerical_error <= o.tolerance && s.measured() && out.undetermined.empty() &&
+  out.converged = best.settled && out.numerical_error <= o.tolerance && s.measured() && out.undetermined.empty() && !(histories && !out.doubtful.empty()) &&
                   std::isfinite(out.log_likelihood);
 
   using detail_break_point_fit::list_of;
@@ -857,7 +862,7 @@ break_point_fit_result maximize(break_point_subjects<List>& c, std::vector<std::
   if (!std::isfinite(out.log_likelihood)) out.message += " The likelihood is zero or not a number at the last estimate.";
   append_numerical_error(out.message, exact, s.measured(), histories, out.numerical_error, o.tolerance);
   if (!s.measured()) out.message += " The second derivatives at the estimate are not those of a maximum, so there are no standard errors.";
-  append_fit_notes(out.message, out, 2.0 * level_off, least, points);
+  append_fit_notes(out.message, out, 2.0 * level_off, least, points, histories);
   return out;
 }
 
@@ -2186,10 +2191,10 @@ void restrict_fit(break_point_subjects<List>& c, break_point_fit_result& out, co
     if (!std::isfinite(out.subjects[static_cast<std::size_t>(g)].log_density)) out.not_finite = g;
   out.doubtful.clear();
   double least = 1.0;
-  for (int g = 0; g < c.n_subjects() && by_points; ++g) {
+  for (int g = 0; g < c.n_subjects(); ++g) {
     const double share = out.subjects[static_cast<std::size_t>(g)].effective_share;
     least = std::min(least, share);
-    if (share * points < o.min_effective_points) out.doubtful.push_back(g);
+    if (by_points ? share * points < o.min_effective_points : share < 1.0) out.doubtful.push_back(g);
   }
   out.n_points = points;
   out.rounds += reporter.rounds();
@@ -2224,7 +2229,7 @@ void restrict_fit(break_point_subjects<List>& c, break_point_fit_result& out, co
   }
   const bool flagged = std::abs(chk.error) > 0.1 || chk.effective_share < 0.1;
   const bool finite = std::isfinite(out.criterion_value) && std::isfinite(out.log_likelihood);
-  out.converged = out.settled && G_ok && out.undetermined.empty() && finite && out.numerical_error <= o.tolerance;
+  out.converged = out.settled && G_ok && out.undetermined.empty() && finite && (by_points || out.doubtful.empty()) && out.numerical_error <= o.tolerance;
 
   // Message.
   out.message = out.converged ? "Converged." : "NOT converged.";
@@ -2233,7 +2238,7 @@ void restrict_fit(break_point_subjects<List>& c, break_point_fit_result& out, co
   if (!out.settled)
     out.message += " The search did not settle: its last steps were refused, or the estimates still moved when the points were chosen again.";
   append_numerical_error(out.message, !by_points, G_ok, false, out.numerical_error, o.tolerance);
-  append_fit_notes(out.message, out, 0.01, least, points);
+  append_fit_notes(out.message, out, 0.01, least, points, !by_points);
   if (flagged) {
     if (std::abs(chk.error) <= 0.1)
       out.message += " The check of the restricted likelihood is not reliable: only " + number(chk.effective_share) +

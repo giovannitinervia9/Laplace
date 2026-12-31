@@ -321,8 +321,11 @@ fit_certificate break_point_certificate(const fit_setup& s, const break_point_so
   if (!r.fit.doubtful.empty())
     c.events.push_back({certificate_event_kind::inexact_integral, "few_effective_points",
                         static_cast<long>(r.fit.doubtful.size()),
-                        "Few points carry the likelihood of " + names(r.fit.doubtful) +
-                            ": their rows are far from what the model expects, and the estimates may be wrong."});
+                        c.break_points->merged_histories
+                            ? "The integral over the positions of the break-points of " + names(r.fit.doubtful) +
+                                  " does not reach its accuracy, because their density is too narrow: the estimates may be wrong."
+                            : "Few points carry the likelihood of " + names(r.fit.doubtful) +
+                                  ": their rows are far from what the model expects, and the estimates may be wrong."});
   if (r.fit.standard_error_change > 0.1)
     c.events.push_back({certificate_event_kind::inexact_integral, "standard_errors_depend_on_points", 1,
                         (std::isinf(r.fit.standard_error_change)
@@ -383,6 +386,11 @@ fit_certificate break_point_certificate(const fit_setup& s, const break_point_so
         "The likelihood is zero or not a number" + who +
             ": a row that the law makes impossible, or break-points that cannot be in order. Give other starts, or look "
             "at its rows.");
+  } else if (c.break_points->merged_histories && !r.fit.doubtful.empty() && !r.fit.converged) {
+    say(not_converged, "integral_inexact",
+        "The integral over the positions of the break-points of " + names(r.fit.doubtful) +
+            " does not reach its accuracy, because their density is too narrow for the quadrature. Use fewer effects by "
+            "subject, or a residual standard deviation that is not so small.");
   } else if (given_up && !std::isnan(r.fit.narrow_position)) {
     say(not_converged, "restricted_likelihood_not_computed",
         "The position of a break-point varies too little among the subjects for the restricted likelihood by weighted points: "

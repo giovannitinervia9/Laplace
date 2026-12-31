@@ -323,7 +323,8 @@ void check_value_and_gradient(const case_data& c) {
   const double v_cells = le::detail::break_point_positions_value<WithRows, true>(u, nodes, per_panel, work.data());
   CHECK(std::isfinite(v_nodes));
   CHECK(std::isfinite(v_cells));
-  const double dv = scalar_relative_difference(v_cells, v_nodes);
+  // Without rows the value is the logarithm of a probability close to 1, so the difference is relative to 1 at least.
+  const double dv = scalar_relative_difference(v_cells, v_nodes) * std::min(1.0, std::abs(v_nodes));
   MESSAGE(c.name << " " << tag << " value " << dv);
   CHECK(dv <= bound_value);
 
