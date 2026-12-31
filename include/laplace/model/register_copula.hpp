@@ -22,8 +22,6 @@ template <class E, class... D>
 struct copula_type<distrib::elliptical_copula_distrib<E, D...>> {
   using law = distrib::elliptical_copula_distrib<E, D...>;
   using structure = typename law::structure_type;
-  static_assert(!(law::precision && law::student),
-                "a Student t copula in its precision form is not described: take mvgaussian2_distrib");
   static constexpr std::size_t n_margins = sizeof...(D);
 
   static coupling_description coupling() {
@@ -46,7 +44,7 @@ struct copula_type<distrib::elliptical_copula_distrib<E, D...>> {
 /// `margins`, in any order and each as many times as needed.
 /// \tparam T The type: `elliptical_copula_distrib<E, D...>`, with `E` `mvgaussian1_distrib<S>` or
 /// `mvstudent_t1_distrib<S>` over the structure `S` of a correlation, or
-/// `mvgaussian2_distrib<unit_diagonal_inverse_pdmat<graph_pdmat>>` for
+/// `mvgaussian2_distrib<S>` or `mvstudent_t2_distrib<S>` over `unit_diagonal_inverse_pdmat<graph_pdmat>` for
 /// `correlation_inverse_structure(graph_correlation(pairs))`.
 /// \tparam Lists The kinds of list to compile it for: `laplace::engine::distrib_list`.
 /// \param margins The names of the laws `D...`, in their order.
