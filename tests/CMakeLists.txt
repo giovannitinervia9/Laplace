@@ -274,6 +274,9 @@ set(LAPLACE_TEST_SOURCES
   penalty/test_coded_normal_score_laws_location.cpp
   penalty/test_coded_normal_score_laws_positive.cpp
   penalty/test_coded_normal_score_laws_shape.cpp
+  penalty/test_student_score_penalty.cpp
+  penalty/test_student_score_twins.cpp
+  penalty/test_student_score_kernel.cpp
   distrib/test_mvstudent_t.cpp
   distrib/test_mvstudent_t_s0.cpp
   distrib/test_mvstudent_t_s1.cpp
@@ -410,6 +413,8 @@ set(LAPLACE_TEST_SOURCES
   engine/test_normal_score_criterion_gamma.cpp
   engine/test_normal_score_criterion_student.cpp
   engine/test_coded_normal_score_criterion.cpp
+  engine/test_student_score_criterion.cpp
+  engine/test_student_score_limit.cpp
   engine/test_mixture_poisson.cpp
   engine/test_mixture_gaussian.cpp
   engine/test_mixture_criterion.cpp

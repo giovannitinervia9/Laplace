@@ -63,6 +63,14 @@ concept has_point_cache = requires(const P q, typename P::state_type& s, double*
   { q.point_cache_size() } -> std::same_as<int>;
   s.cache = c;
 };
+template <class P>
+concept has_max_total_order = requires { P::max_total_order; };
+// the largest total order J + K that the penalty writes
+template <class P>
+constexpr int max_total_order() {
+  if constexpr (has_max_total_order<P>) return P::max_total_order;
+  else return 6;
+}
 // one coordinate per block: a diagonal map, or a separable penalty without one (a function template,
 // so that the branch not taken is not instantiated: MSVC instantiates both in a non-template lambda)
 template <class P>
@@ -465,6 +473,9 @@ class penalty_evaluator_of final : public penalty_evaluator {
   bool derivative(int J, int K, const int* idx, const double* beta, double* out) override {
     if (K > penalty_max_theta_order || J > penalty_max_beta_order || J + K > 6 || K > P::theta_regularity)
       throw std::invalid_argument("penalty_evaluator: a derivative order the engine does not ask for");
+    if (J + K > detail_penalty_term::max_total_order<P>())
+      throw std::invalid_argument("penalty_evaluator: this penalty has derivatives up to total order " +
+                                  std::to_string(detail_penalty_term::max_total_order<P>()));
     if (J > P::beta_regularity)
       throw std::invalid_argument("penalty_evaluator: an order in beta above the penalty's beta_regularity (" +
                                   std::to_string(J) + " > " + std::to_string(P::beta_regularity) + ")");
@@ -576,8 +587,8 @@ class penalty_evaluator_of final : public penalty_evaluator {
 
   template <int J, int K>
   bool call(const int* idx, const double* beta, double* out) {
-    // refused in derivative(); never reached (the laws give total orders J + K up to 6)
-    if constexpr (K > P::theta_regularity || J + K > 6) return false;
+    // refused in derivative(); never reached (the penalties give total orders J + K up to max_total_order())
+    if constexpr (K > P::theta_regularity || J + K > detail_penalty_term::max_total_order<P>()) return false;
     else return p_.template value_dbeta_dk<J, K>(st_, beta, idx, out, scratch());
   }
   template <int J, int... Ks>

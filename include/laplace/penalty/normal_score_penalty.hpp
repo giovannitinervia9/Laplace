@@ -3,11 +3,14 @@
 //
 // Coordinate k has the univariate law F_k(.; theta_k) with density f_k, and
 //   z_k(b_k; theta_k) = Phi^-1(F_k(b_k; theta_k))
-// is its normal score (distrib/generic_normal_score.hpp). The score vector z has the
-// proper multivariate Gaussian law M = N(0, S(eta)) with precision A = S^-1. The penalty is
+// is its normal score (distrib/generic_normal_score.hpp). The score vector z has a proper
+// Gaussian or Student t coupling M. With a Gaussian coupling M = N(0, S(eta)) (precision
+// A = S^-1), the penalty is
 //   P(b; theta_1..theta_d, eta) = -log N(z(b); 0, S(eta))
 //                               = z' A z / 2 + log det S / 2 + d log(2 pi) / 2,
-// and the criterion term is
+// and with a Student t coupling (student_score_coupling<E>, hyperparameters eta followed
+// by nu), the penalty is minus the copula-induced log-density l(z(b); eta, nu). The
+// criterion term is
 //   C(b; theta) = -sum_k w_k,  w_k = log(dz_k / db_k) = log f_k(b_k) + z_k^2 / 2 + log(2 pi) / 2.
 // Then P + C is minus the log density of b. The Laplace approximation of the integral
 // over z, written with b as the unknown, minimizes minus the log-likelihood plus P alone
@@ -36,6 +39,7 @@
 #include <laplace/distrib/mvgaussian2.hpp>
 #include <laplace/pdmat/core.hpp>
 #include <laplace/penalty/core.hpp>
+#include <laplace/penalty/student_score_coupling.hpp>
 
 #include <cstddef>
 #include <initializer_list>
@@ -48,11 +52,14 @@ namespace laplace::penalty {
 
 /**
  * \ingroup penalty_normal_score
- * \brief Trait indicating whether a multivariate distribution `M` is an admissible Gaussian coupling for `normal_score_penalty`.
+ * \brief Trait indicating whether `M` is an admissible Gaussian or Student t coupling for `normal_score_penalty`.
  *
- * True for `distrib::mvgaussian1_distrib<S>` and `distrib::mvgaussian2_distrib<S>`, false otherwise.
+ * True for `distrib::mvgaussian1_distrib<S>`, `distrib::mvgaussian2_distrib<S>`, and
+ * `student_score_coupling<E>`, false otherwise. Admitted specializations also define
+ * `static constexpr bool quadratic`: true when minus the log-density of the scores is a
+ * quadratic form in them.
  *
- * \tparam M Candidate coupling distribution type.
+ * \tparam M Candidate coupling type.
  */
 template <class M>
 struct normal_score_coupling : std::false_type {};
@@ -63,7 +70,10 @@ struct normal_score_coupling : std::false_type {};
  * \tparam S Matrix structure.
  */
 template <class S>
-struct normal_score_coupling<distrib::mvgaussian1_distrib<S>> : std::true_type {};
+struct normal_score_coupling<distrib::mvgaussian1_distrib<S>> : std::true_type {
+  /// Minus the log-density of the scores is a quadratic form in them.
+  static constexpr bool quadratic = true;
+};
 
 /**
  * \ingroup penalty_normal_score
@@ -71,7 +81,21 @@ struct normal_score_coupling<distrib::mvgaussian1_distrib<S>> : std::true_type {
  * \tparam S Matrix structure.
  */
 template <class S>
-struct normal_score_coupling<distrib::mvgaussian2_distrib<S>> : std::true_type {};
+struct normal_score_coupling<distrib::mvgaussian2_distrib<S>> : std::true_type {
+  /// Minus the log-density of the scores is a quadratic form in them.
+  static constexpr bool quadratic = true;
+};
+
+/**
+ * \ingroup penalty_normal_score
+ * \brief Specialization admitting `student_score_coupling<E>` as a normal-score coupling.
+ * \tparam E Multivariate Student t law.
+ */
+template <class E>
+struct normal_score_coupling<student_score_coupling<E>> : std::true_type {
+  /// Minus the log-density of the scores is not a quadratic form in them.
+  static constexpr bool quadratic = false;
+};
 
 namespace detail_normal_score_penalty {
 
@@ -273,32 +297,39 @@ constexpr void check_margin() {
  * \brief What the penalties on normal scores have in common: values, derivatives and state, whatever says which law a coordinate has.
  *
  * Each coordinate \f$b_k\f$ has a univariate continuous law \f$F_k(\cdot; \theta_k)\f$ with normal score
- * \f$z_k(b_k; \theta_k) = \Phi^{-1}(F_k(b_k; \theta_k))\f$, coupled through a proper multivariate Gaussian
- * law `M` \f$= \mathcal{N}(0, S(\eta))\f$. The penalty is
+ * \f$z_k(b_k; \theta_k) = \Phi^{-1}(F_k(b_k; \theta_k))\f$, coupled through a proper Gaussian or Student t
+ * coupling `M`. With a Gaussian coupling \f$\mathcal{N}(0, S(\eta))\f$, the penalty is
  * \f[
- *   P(b; \theta_1, \dots, \theta_d, \eta) = -\log \mathcal{N}(z(b); 0, S(\eta)),
+ *   P(b; \theta_1, \dots, \theta_d, \eta) = -\log \mathcal{N}(z(b); 0, S(\eta));
  * \f]
- * and the companion marginal criterion term is
+ * with a Student t coupling (`student_score_coupling<E>`), it is minus the copula-induced log-density
+ * \f$\ell(z(b); \eta, \nu)\f$. The companion marginal criterion term is
  * \f[
  *   C(b; \theta) = -\sum_{k=0}^{d-1} \log\frac{\partial z_k}{\partial b_k}.
  * \f]
  * Together \f$P + C\f$ is minus the log-density of \f$b\f$. Hyperparameters \f$\theta\f$ are ordered as the
  * natural parameters of margin 0, margin 1, ..., margin \f$d - 1\f$ (in each law's field order), followed by
- * the coupling parameters \f$\eta\f$.
+ * the coupling parameters: \f$\eta\f$ for a Gaussian coupling, or \f$\eta\f$ followed by \f$\nu\f$ (the last
+ * hyperparameter) for a Student t coupling.
  *
  * Not built directly: \ref normal_score_penalty and \ref coded_normal_score_penalty derive from it.
  *
- * \tparam M Coupling multivariate Gaussian (`mvgaussian1_distrib<S>` or `mvgaussian2_distrib<S>`, proper).
+ * \tparam M Proper Gaussian or Student t coupling (`mvgaussian1_distrib<S>`, `mvgaussian2_distrib<S>`, or `student_score_coupling<E>`).
  * \tparam Margins The laws of the coordinates.
  */
 template <class M, class Margins>
 struct normal_score_penalty_body {
-  static_assert(normal_score_coupling<M>::value,
-                "normal_score_penalty: coupling M must be mvgaussian1_distrib<S> or mvgaussian2_distrib<S>");
+  static_assert(
+      normal_score_coupling<M>::value,
+      "normal_score_penalty: coupling M must be mvgaussian1_distrib<S>, mvgaussian2_distrib<S>, or student_score_coupling<E>");
   static_assert(M::normalization == distrib::distrib_normalization::proper,
                 "normal_score_penalty: coupling M must be proper");
 
-  /// The multivariate Gaussian coupling on the normal scores.
+ private:
+  static constexpr bool quadratic = normal_score_coupling<M>::quadratic;
+
+ public:
+  /// The Gaussian or Student t coupling on the normal scores.
   M coupling{};
   /// The laws of the coordinates.
   Margins margins{};
@@ -315,22 +346,24 @@ struct normal_score_penalty_body {
   static constexpr penalty_kink_slope_kind kink_slope_kind = penalty_kink_slope_kind::none;
   /// Proximal operator: none.
   static constexpr penalty_prox_kind prox = penalty_prox_kind::none;
-  /// Coupling structure: coupled through the Gaussian precision matrix.
+  /// Coupling structure: coupled through the Gaussian or Student t coupling.
   static constexpr penalty_structure structure = penalty_structure::coupled;
   /// Precision is not a weighted sum in \f$\theta\f$.
   static constexpr bool q_linear_in_theta = false;
   /// Scale-mixture representation: none.
   static constexpr penalty_scale_mixture scale_mixture = penalty_scale_mixture::none;
+  /// Largest total order J + K of value_dbeta_dk(): 6, or 4 with a coupling that is not quadratic.
+  static constexpr int max_total_order = quadratic ? 6 : 4;
 
   /**
    * \brief Precomputed state at fixed \f$\theta\f$, pointing into caller workspace `w` for the coupling state and per-point score cache.
    */
   struct state_type {
-    /// Hyperparameter vector \f$\theta = (\theta_0, \dots, \theta_{d-1}, \eta)\f$.
+    /// Hyperparameter vector \f$\theta\f$ (margin parameters followed by coupling parameters).
     const double* theta;
-    /// Precomputed state of the Gaussian coupling at \f$\eta\f$.
+    /// Precomputed state of the coupling at its hyperparameters.
     typename M::state_type coupling;
-    /// Pointer to the cache region in `w` storing `level_b`, `level_full`, last `b`, and per-margin `normal_score_orders`.
+    /// Pointer to the cache region in `w` storing `level_b`, `level_full`, last `b`, per-margin `normal_score_orders`, and (when not quadratic) the coupling score cache.
     double* cache;
   };
 
@@ -338,7 +371,7 @@ struct normal_score_penalty_body {
   normal_score_penalty_body() = default;
   /**
    * \brief Joins a coupling and the laws of the coordinates, without checking that they have the same dimension.
-   * \param m Gaussian coupling.
+   * \param m Gaussian or Student t coupling.
    * \param laws The laws of the coordinates.
    */
   normal_score_penalty_body(const M& m, const Margins& laws) : coupling(m), margins(laws) {}
@@ -352,15 +385,25 @@ struct normal_score_penalty_body {
   /// \return Doubles of the state written by `theta_state()`: coupling state plus the score cache.
   LAPLACE_HD int state_size() const { return coupling.state_size() + point_cache_size(); }
   /// \return Doubles of the score cache that `state_type::cache` points to. A cache whose first two doubles are -1 is empty.
-  LAPLACE_HD int point_cache_size() const { return 2 + dim() + margins.orders_size(); }
+  LAPLACE_HD int point_cache_size() const {
+    int n = 2 + dim() + margins.orders_size();
+    if constexpr (!quadratic) {
+      n += 1 + coupling.score_size();
+    }
+    return n;
+  }
   /// \return Doubles of scratch `w` required after the state.
   LAPLACE_HD int scratch_size() const {
     const int d = dim();
-    return coupling.scratch_size() + 3 * d + 2 * pdmat::packed_size(d) + d * d + 24 * d;
+    if constexpr (quadratic) {
+      return coupling.scratch_size() + 3 * d + 2 * pdmat::packed_size(d) + d * d + 24 * d;
+    } else {
+      return coupling.scratch_size() + d + 5 * 4 * d + detail_student_score_coupling::tensors_size(d);
+    }
   }
 
   /**
-   * \brief Compute the coupling state at \f$\eta\f$ and initialize the score cache as empty.
+   * \brief Compute the coupling state at its hyperparameters and initialize the score cache as empty.
    * \param theta Hyperparameters, length `theta_size()`.
    * \param w Caller workspace of at least `state_size() + scratch_size()` doubles.
    * \return State pointing into `theta` and `w`.
@@ -370,13 +413,18 @@ struct normal_score_penalty_body {
     double* cache = w + coupling.state_size();
     cache[0] = -1.0;
     cache[1] = -1.0;
-    return state_type{theta, cs, cache};
+    const state_type st{theta, cs, cache};
+    if constexpr (!quadratic) {
+      coupling_cache(st)[0] = -1.0;
+    }
+    return st;
   }
 
   /**
-   * \brief Evaluate the penalty \f$P(b; \theta) = -\log \mathcal{N}(z(b); 0, S(\eta))\f$.
+   * \brief Evaluate the penalty \f$P(b; \theta)\f$.
    *
-   * Returns \f$+\infty\f$ when any normal score \f$z_k\f$ is infinite; NaN propagates as NaN.
+   * Returns \f$+\infty\f$ when any normal score \f$z_k\f$ is infinite (or, for a Student t coupling,
+   * when any Student score exceeds its finite range); NaN propagates as NaN.
    *
    * \param st State from `theta_state()`.
    * \param beta Coefficients \f$b\f$, length `dim()`.
@@ -386,19 +434,34 @@ struct normal_score_penalty_body {
   LAPLACE_HD double value(const state_type& st, const double* beta, double* w) const {
     need_b<0>(st, beta);
     const int d = dim();
-    double* zeros = w + coupling.scratch_size();
-    double* z = zeros + d;
-    margins.each_count([&](int k, int P, int, int at) {
-      z[k] = cached(st, P, at).z0(0);
-      zeros[k] = 0.0;
-    });
-    bool has_inf = false;
-    for (int i = 0; i < d; ++i) {
-      if (z[i] != z[i]) return z[i];
-      if (z[i] == distrib::distrib_infinity || z[i] == -distrib::distrib_infinity) has_inf = true;
+    if constexpr (quadratic) {
+      double* zeros = w + coupling.scratch_size();
+      double* z = zeros + d;
+      margins.each_count([&](int k, int P, int, int at) {
+        z[k] = cached(st, P, at).z0(0);
+        zeros[k] = 0.0;
+      });
+      bool has_inf = false;
+      for (int i = 0; i < d; ++i) {
+        if (z[i] != z[i]) return z[i];
+        if (z[i] == distrib::distrib_infinity || z[i] == -distrib::distrib_infinity) has_inf = true;
+      }
+      if (has_inf) return distrib::distrib_infinity;
+      return -coupling.logpdf(st.coupling, z, zeros);
+    } else {
+      double* x = w + coupling.scratch_size();
+      margins.each_count([&](int k, int P, int, int at) { x[k] = cached(st, P, at).z0(0); });
+      bool has_inf = false;
+      for (int i = 0; i < d; ++i) {
+        if (x[i] != x[i]) return x[i];
+        if (x[i] == distrib::distrib_infinity || x[i] == -distrib::distrib_infinity) has_inf = true;
+      }
+      if (has_inf) return distrib::distrib_infinity;
+      need_scores<0>(st, x);
+      const double* s = coupling_cache(st) + 1;
+      if (!coupling.in_range(s)) return distrib::distrib_infinity;
+      return -coupling.logpdf(st.coupling, x, s, w);
     }
-    if (has_inf) return distrib::distrib_infinity;
-    return -coupling.logpdf(st.coupling, z, zeros);
   }
 
   /**
@@ -409,7 +472,7 @@ struct normal_score_penalty_body {
    * `J = 1`: `dim()` entries; `J = 2`: packed lower triangle by rows; `J >= 3`: lexicographic).
    *
    * \tparam J Derivative order in \f$\beta\f$ (\f$0 \le J \le 5\f$).
-   * \tparam K Derivative order in \f$\theta\f$ (\f$0 \le K \le 2\f$, \f$J + K \le 6\f$).
+   * \tparam K Derivative order in \f$\theta\f$ (\f$0 \le K \le 2\f$, \f$J + K \le \text{max total order}\f$).
    * \param st State from `theta_state()`.
    * \param beta Coefficients \f$b\f$, length `dim()`.
    * \param idx Sorted tuple of `K` hyperparameter indices (unused when `K == 0`).
@@ -420,8 +483,8 @@ struct normal_score_penalty_body {
   template <int J, int K>
   LAPLACE_HD bool value_dbeta_dk(const state_type& st, const double* beta, const int* idx, double* out,
                                  double* w) const {
-    static_assert(J >= 0 && J <= 5 && K >= 0 && K <= 2 && J + K <= 6,
-                  "normal_score_penalty::value_dbeta_dk requires 0 <= J <= 5, 0 <= K <= 2, J + K <= 6");
+    static_assert(J >= 0 && J <= 5 && K >= 0 && K <= 2 && J + K <= 6 && J + K <= max_total_order,
+                  "normal_score_penalty::value_dbeta_dk requires 0 <= J <= 5, 0 <= K <= 2, J + K <= max_total_order");
     if constexpr (K == 0) {
       need_b<J>(st, beta);
     } else if constexpr (J == 0 && K == 1) {
@@ -430,6 +493,20 @@ struct normal_score_penalty_body {
       need_full<(J + K <= 4) ? 4 : 6>(st, beta);
     }
 
+    if constexpr (quadratic) {
+      return quadratic_dbeta_dk<J, K>(st, idx, out, w);
+    } else if constexpr (J == 0 && K == 0) {
+      out[0] = value(st, beta, w);
+      return true;
+    } else {
+      return composed_dbeta_dk<J, K>(st, idx, out, w);
+    }
+  }
+
+ private:
+  // value_dbeta_dk() with a Gaussian coupling: minus the log-density of the scores is a quadratic form in them.
+  template <int J, int K>
+  LAPLACE_HD bool quadratic_dbeta_dk(const state_type& st, const int* idx, double* out, double* w) const {
     int idx_margin[K > 0 ? K : 1] = {};
     int idx_param[K > 0 ? K : 1] = {};
     int eta_idx[K > 0 ? K : 1] = {};
@@ -569,6 +646,7 @@ struct normal_score_penalty_body {
     return true;
   }
 
+ public:
   /**
    * \brief Evaluate the marginal criterion term \f$C(b; \theta) = -\sum_{k=0}^{d-1} w_k\f$.
    * \param st State from `theta_state()`.
@@ -654,6 +732,169 @@ struct normal_score_penalty_body {
     return {st.cache + 2 + dim() + at, P};
   }
 
+  // Coupling score cache region (level followed by coupling.score_size() doubles), used when !quadratic.
+  LAPLACE_HD double* coupling_cache(const state_type& st) const {
+    return st.cache + 2 + dim() + margins.orders_size();
+  }
+
+  template <int L>
+  LAPLACE_HD void need_scores(const state_type& st, const double* x) const {
+    static_assert(!quadratic && (L == 0 || L == 2 || L == 4),
+                  "normal_score_penalty::need_scores requires !quadratic and L in {0, 2, 4}");
+    double* cc = coupling_cache(st);
+    if (static_cast<int>(cc[0]) >= L) return;
+    coupling.template fill_scores<L>(st.coupling, x, cc + 1);
+    cc[0] = static_cast<double>(L);
+  }
+
+  template <int M_ord, int N, int KE>
+  LAPLACE_HD void fill_l_tensors(const state_type& st, const double* x, const double* s, const int* eta_idx,
+                                 double* tensors, double* w_coup) const {
+    coupling.template logpdf_dy_dk<M_ord, KE>(
+        st.coupling, x, s, eta_idx, tensors + detail_student_score_coupling::tensor_at(dim(), M_ord), w_coup);
+    if constexpr (M_ord < N) {
+      fill_l_tensors<M_ord + 1, N, KE>(st, x, s, eta_idx, tensors, w_coup);
+    }
+  }
+
+  template <int J, int K, int KE>
+  LAPLACE_HD void composed_with_ke(const state_type& st, const double* x, const double* s, const int* eta_idx,
+                                   const int* param_margin, const int* param_bit, const double* zt, double* tensors,
+                                   double* out, double* w_coup) const {
+    constexpr int N = J + K - KE;
+    const int d = dim();
+    if constexpr (N == 0) {
+      coupling.template logpdf_dy_dk<0, K>(st.coupling, x, s, eta_idx, out, w_coup);
+      out[0] = -out[0];
+    } else {
+      fill_l_tensors<1, N, KE>(st, x, s, eta_idx, tensors, w_coup);
+      constexpr int n_masks = 1 << K;
+      auto zt_at = [&](int i, int n, int mask) -> double { return zt[(i * (J + 1) + n) * n_masks + mask]; };
+
+      auto eval_chain = [&](const int* t_coords) -> double {
+        double acc = 0.0;
+        detail_student_score_coupling::each_partition<N>([&](const int* a, int m) {
+          int kb[4] = {-1, -1, -1, -1};
+          int jb[4] = {0, 0, 0, 0};
+          int mb[4] = {0, 0, 0, 0};
+          for (int p = 0; p < N; ++p) {
+            const int b = a[p];
+            if constexpr (J > 0) {
+              if (p < J) {
+                const int coord = t_coords[p];
+                if (kb[b] < 0) {
+                  kb[b] = coord;
+                } else if (kb[b] != coord) {
+                  return;
+                }
+                ++jb[b];
+                continue;
+              }
+            }
+            if constexpr (K > KE) {
+              const int coord = param_margin[p - J];
+              if (kb[b] < 0) {
+                kb[b] = coord;
+              } else if (kb[b] != coord) {
+                return;
+              }
+              mb[b] |= param_bit[p - J];
+            }
+          }
+          double prod = detail_student_score_coupling::entry(tensors, d, m, kb);
+          for (int b = 0; b < m; ++b) {
+            prod *= zt_at(kb[b], jb[b], mb[b]);
+          }
+          acc += prod;
+        });
+        return -acc;
+      };
+
+      if constexpr (J == 0) {
+        out[0] = eval_chain(nullptr);
+      } else {
+        int t[J];
+        for (int r = 0; r < J; ++r) t[r] = 0;
+        int q = 0;
+        do {
+          out[q++] = eval_chain(t);
+        } while (distrib::detail_mv::next_block_tuple(d, J, t));
+      }
+    }
+  }
+
+  template <int J, int K>
+  LAPLACE_HD bool composed_dbeta_dk(const state_type& st, const int* idx, double* out, double* w) const {
+    int idx_margin[K > 0 ? K : 1] = {};
+    int idx_param[K > 0 ? K : 1] = {};
+    int eta_idx[K > 0 ? K : 1] = {};
+    int param_margin[K > 0 ? K : 1] = {};
+    int param_bit[K > 0 ? K : 1] = {};
+    int ke = 0;
+    int km = 0;
+    if constexpr (K > 0) {
+      for (int r = 0; r < K; ++r) {
+        decode_theta_index(idx[r], idx_margin[r], idx_param[r]);
+        if (idx_margin[r] < 0) {
+          eta_idx[ke++] = idx_param[r];
+        } else {
+          param_margin[km] = idx_margin[r];
+          param_bit[km] = 1 << r;
+          ++km;
+        }
+      }
+    }
+
+    const int d = dim();
+    double* w_coup = w;
+    double* x = w_coup + coupling.scratch_size();
+    double* zt = x + d;
+    double* tensors = zt + 5 * 4 * d;
+
+    margins.each_count([&](int k, int P, int, int at) { x[k] = cached(st, P, at).z0(0); });
+    need_scores<(J + K <= 2) ? 2 : 4>(st, x);
+    const double* s = coupling_cache(st) + 1;
+    // where value() is +infinity because a score is beyond the range, a search reads a point without slope
+    if (!coupling.in_range(s)) {
+      for (int i = 0; i < distrib::sym_tensor_size(d, J); ++i) out[i] = 0.0;
+      return true;
+    }
+
+    constexpr int n_masks = 1 << K;
+    auto zt_at = [&](int i, int n, int mask) -> double& { return zt[(i * (J + 1) + n) * n_masks + mask]; };
+    margins.each_count([&](int k, int P, int, int at) {
+      const auto ord = cached(st, P, at);
+      for (int n = 0; n <= J; ++n) {
+        zt_at(k, n, 0) = ord.z0(n);
+        if constexpr (K >= 1) {
+          zt_at(k, n, 1) = (idx_margin[0] == k) ? ord.z1(n, idx_param[0]) : 0.0;
+        }
+        if constexpr (K == 2) {
+          zt_at(k, n, 2) = (idx_margin[1] == k) ? ord.z1(n, idx_param[1]) : 0.0;
+          if (idx_margin[0] == k && idx_margin[1] == k) {
+            const int p0 = idx_param[0];
+            const int p1 = idx_param[1];
+            const int pq = detail_normal_score_penalty::sym_pair_index(P, p0 <= p1 ? p0 : p1, p0 <= p1 ? p1 : p0);
+            zt_at(k, n, 3) = ord.z2(n, pq);
+          } else {
+            zt_at(k, n, 3) = 0.0;
+          }
+        }
+      }
+    });
+
+    if (ke == 0) {
+      composed_with_ke<J, K, 0>(st, x, s, eta_idx, param_margin, param_bit, zt, tensors, out, w_coup);
+    } else if constexpr (K >= 1) {
+      if (ke == 1) {
+        composed_with_ke<J, K, 1>(st, x, s, eta_idx, param_margin, param_bit, zt, tensors, out, w_coup);
+      } else if constexpr (K >= 2) {
+        composed_with_ke<J, K, 2>(st, x, s, eta_idx, param_margin, param_bit, zt, tensors, out, w_coup);
+      }
+    }
+    return true;
+  }
+
   LAPLACE_HD void decode_theta_index(int gidx, int& margin_out, int& local_out) const {
     margin_out = -1;
     local_out = -1;
@@ -684,6 +925,9 @@ struct normal_score_penalty_body {
     if (!same) {
       c[0] = -1.0;
       c[1] = -1.0;
+      if constexpr (!quadratic) {
+        coupling_cache(st)[0] = -1.0;
+      }
       for (int i = 0; i < d; ++i) c[2 + i] = beta[i];
     }
   }
@@ -729,12 +973,14 @@ struct normal_score_penalty_body {
 
 /**
  * \ingroup penalty_normal_score
- * \brief Penalty on the normal scores of a vector \f$b \in \mathbb{R}^d\f$ with heterogeneous univariate margins and a Gaussian coupling.
+ * \brief Penalty on the normal scores of a vector \f$b \in \mathbb{R}^d\f$ with heterogeneous univariate margins and a Gaussian or Student t coupling.
  *
- * The law of each coordinate is a type, and so is the dimension. Values, derivatives and state are those of
- * \ref normal_score_penalty_body.
+ * The law of each coordinate is a type, and so is the dimension. Hyperparameters are the margin
+ * parameters in coordinate order followed by the coupling parameters (\f$\eta\f$ for a Gaussian
+ * coupling, or \f$\eta\f$ followed by \f$\nu\f$, the last, for a Student t coupling). Values,
+ * derivatives and state are those of \ref normal_score_penalty_body.
  *
- * \tparam M Coupling multivariate Gaussian (`mvgaussian1_distrib<S>` or `mvgaussian2_distrib<S>`, proper).
+ * \tparam M Proper Gaussian or Student t coupling (`mvgaussian1_distrib<S>`, `mvgaussian2_distrib<S>`, or `student_score_coupling<E>`).
  * \tparam D Univariate continuous infinitely smooth margin distribution types (one per coordinate).
  */
 template <class M, class... D>
@@ -746,11 +992,11 @@ struct normal_score_penalty
   /// Default constructor.
   normal_score_penalty() = default;
   /**
-   * \brief Construct from a Gaussian coupling and one margin prototype per coordinate.
+   * \brief Construct from a Gaussian or Student t coupling and one margin prototype per coordinate.
    *
    * Parameters of each prototype are overwritten at each evaluation; non-parameter fields (such as bounds) are preserved.
    *
-   * \param m Proper Gaussian coupling of dimension `sizeof...(D)`.
+   * \param m Proper Gaussian or Student t coupling of dimension `sizeof...(D)`.
    * \param prototypes Margin prototypes, in coordinate order.
    * \throws std::invalid_argument when `m.dim() != sizeof...(D)`.
    */
@@ -769,10 +1015,11 @@ struct normal_score_penalty
  *
  * The penalty of \ref normal_score_penalty, with the same numbers: `D` is a set of laws, in any order, and coordinate
  * \f$k\f$ has the law of position `margin_code(k)` in it, counted from 0. A law may serve several coordinates or none.
- * The dimension is that of the coupling, at most `max_dim`. Values, derivatives and state are those of
- * \ref normal_score_penalty_body.
+ * The dimension is that of the coupling, at most `max_dim`. Hyperparameters are the margin parameters in coordinate
+ * order followed by the coupling parameters (\f$\eta\f$ for a Gaussian coupling, or \f$\eta\f$ followed by \f$\nu\f$,
+ * the last, for a Student t coupling). Values, derivatives and state are those of \ref normal_score_penalty_body.
  *
- * \tparam M Coupling multivariate Gaussian (`mvgaussian1_distrib<S>` or `mvgaussian2_distrib<S>`, proper).
+ * \tparam M Proper Gaussian or Student t coupling (`mvgaussian1_distrib<S>`, `mvgaussian2_distrib<S>`, or `student_score_coupling<E>`).
  * \tparam D The set: univariate continuous infinitely smooth distribution types.
  */
 template <class M, class... D>
@@ -787,11 +1034,11 @@ struct coded_normal_score_penalty
   /// Default constructor: no coordinate.
   coded_normal_score_penalty() = default;
   /**
-   * \brief Construct from a Gaussian coupling, the code of each coordinate and one prototype per law of the set.
+   * \brief Construct from a Gaussian or Student t coupling, the code of each coordinate and one prototype per law of the set.
    *
    * Parameters of each prototype are overwritten at each evaluation; non-parameter fields (such as bounds) are preserved.
    *
-   * \param m Proper Gaussian coupling of dimension `d`.
+   * \param m Proper Gaussian or Student t coupling of dimension `d`.
    * \param codes The position in the set of the law of each coordinate, `d` numbers.
    * \param d Number of coordinates, from 1 to `max_dim`.
    * \param prototypes One law per type of the set, in the order of the set.
@@ -800,8 +1047,8 @@ struct coded_normal_score_penalty
   explicit coded_normal_score_penalty(const M& m, const int* codes, int d, const D&... prototypes)
       : body(m, laws(detail_normal_score_penalty::law_set<D...>(prototypes...), codes, checked(m, codes, d))) {}
   /**
-   * \brief Construct from a Gaussian coupling and the code of each coordinate, with default prototypes.
-   * \param m Proper Gaussian coupling of dimension `codes.size()`.
+   * \brief Construct from a Gaussian or Student t coupling and the code of each coordinate, with default prototypes.
+   * \param m Proper Gaussian or Student t coupling of dimension `codes.size()`.
    * \param codes The position in the set of the law of each coordinate.
    * \throws std::invalid_argument as the constructor above.
    */

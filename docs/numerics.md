@@ -26289,3 +26289,25 @@ So the approximation is on b, as for separate laws. There a comparison with norm
 The quantile is within 4.7 ulp of max(1, |b|), the mean and the variance within 1.1.
 
 **Limits.** Relative to its own size, a derivative of log F of order 3 or more is poor for a small c and a large phi: 1.6e6 ulp at order 3, 2e13 at order 6, for phi = 1000. These derivatives are smaller than the first one by a factor of 1e8 or more. CUDA was not run.
+
+## Student t copula of random effects (2026-12-31)
+
+`student_score_coupling` is a coupling of `normal_score_penalty` and `coded_normal_score_penalty`: the effects b_1, ..., b_d of a group keep a law each, with distribution function F_k, and are joined by a Student t copula with nu degrees of freedom. With zeta_k the quantile at F_k(b_k) of the Student t law with nu degrees of freedom, zeta has the multivariate Student t law with matrix S. The penalty P is minus the log-density of the normal scores of b, so the criterion term C is that of the Gaussian copula, without nu, and P + C is minus the log-density of b.
+
+**Range.** The derivatives of order 4 hold the eighth power of a Student score, and those of order 3 the sixth. With a limit of 1e70 on a score the value and the first two orders were right, but the derivatives of order 4 were wrong and finite from about 1e42, those of order 3 from about 1e57. The limit is 1e37: a normal score of 12.8 at nu = 1, 6.9 at nu = 0.3, about 26 at nu = 4. Beyond it the value is +infinity, and the search steps back.
+
+**Errors.** gcc. P against mpmath from the definition at 150 digits (`tools/reference/penalty_student_score.py`: gamma, Student t and Gaussian laws, `ar1`; 945 values), orders J + K <= 4 with K <= 2 in the hyperparameters, in units of 2^-52 of the largest entry of the order: at most 1.8e3 at four points with nu from 1.2 to 200, at most 1.5e5 (3e-11 relative) at a fifth with nu = 1 and Student scores of 3e35. Other checks, relative differences:
+
+| check | value | gradient | Hessian |
+|---|---|---|---|
+| criterion, every law Student t with the same nu, against `mvstudent` | 0 | 8e-17 | 5e-16 |
+| criterion, nu = 1e8 against the Gaussian copula | 1.2e-7 | 3.5e-7 | 6.5e-7 |
+| criterion against central differences | | 9.2e-12 | 1.9e-10 |
+
+The penalty itself agrees with `mvstudent` within 1.9e-13 in all orders, and with its coordinates permuted within 2.4e-16.
+
+**Compile time.** One unit with ten laws and an unstructured matrix, gcc -O3: 25.4 s, against 21.7 s for the Gaussian copula.
+
+**Starts.** With one effect far in its tail the density of the others given that effect has more than one maximum, so a search over the effects started far from the data can fail. The criterion is then +infinity, and the search over the hyperparameters steps back. That search should start at nu = 30, with the constant near the data and the correlations of the fit with a Gaussian copula, never at a small nu.
+
+**Limits.** Derivatives stop at order 4, so this coupling cannot be used where order 5 is asked. CUDA was not run.

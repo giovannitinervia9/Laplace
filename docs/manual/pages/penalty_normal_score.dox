@@ -1,33 +1,33 @@
 /**
 \defgroup penalty_normal_score Penalty on normal scores
-\brief A prior on heterogeneous univariate margins coupled through a multivariate Gaussian on their normal scores.
+\brief A prior on heterogeneous univariate margins with a Gaussian or Student \f$t\f$ coupling on their normal scores.
 
-Include `<laplace/penalty/normal_score_penalty.hpp>` for \ref laplace::penalty::normal_score_penalty "normal_score_penalty\<M, D...\>" and \ref laplace::penalty::coded_normal_score_penalty "coded_normal_score_penalty\<M, D...\>", which live in namespace `laplace::penalty`. Their evaluation members are marked `LAPLACE_HD` and run on the host and inside Kokkos kernels on the device when `M` and `D...` do, while the constructors taking arguments are host-only. Against \f$150\f$-digit `mpmath` references on the CPU for \f$d = 3\f$, errors of the penalty \f$P\f$ stay within \f$212\f$ units of \f$2^{-52}\f$ of the largest entry across orders up to \f$5\f$ at moderate and tail points, reaching \f$9.1 \times 10^9\f$ at a point with strong cancellation.
+Include `<laplace/penalty/normal_score_penalty.hpp>` for \ref laplace::penalty::normal_score_penalty "normal_score_penalty\<M, D...\>" and \ref laplace::penalty::coded_normal_score_penalty "coded_normal_score_penalty\<M, D...\>", and `<laplace/penalty/student_score_coupling.hpp>` for \ref laplace::penalty::student_score_coupling "student_score_coupling\<E\>", all in namespace `laplace::penalty`. Their evaluation members are marked `LAPLACE_HD` and run on the host and inside Kokkos kernels on the device when `M` and `D...` do, while the constructors taking arguments are host-only. For the Gaussian coupling, against \f$150\f$-digit `mpmath` references on the CPU for \f$d = 3\f$, errors of the penalty \f$P\f$ stay within \f$212\f$ units of \f$2^{-52}\f$ of the largest entry across orders up to \f$5\f$ at moderate and tail points, reaching \f$9.1 \times 10^9\f$ at a point with strong cancellation.
 
 ## Definitions
 
-This penalty is a prior for a vector \f$b = (b_1, \dots, b_d)^\top \in \mathbb{R}^d\f$ of \f$d\f$ coefficients whose coordinates have different univariate continuous laws \f$F_1, \dots, F_d\f$ (the margins) and a Gaussian dependence, a Gaussian copula. For example, an intercept can carry a gamma law while a correlated slope carries a Student \f$t\f$ law. Each coordinate \f$b_k\f$ (\f$k = 1, \dots, d\f$) has univariate distribution function \f$F_k(\cdot; \theta_k)\f$ with density \f$f_k(\cdot; \theta_k)\f$ and parameters \f$\theta_k\f$, and normal score
+This penalty is a prior for a vector \f$b = (b_1, \dots, b_d)^\top \in \mathbb{R}^d\f$ of \f$d\f$ coefficients whose coordinates have different univariate continuous laws \f$F_1, \dots, F_d\f$ (the margins) coupled through a Gaussian or Student \f$t\f$ copula. For example, an intercept can carry a gamma law while a correlated slope carries a Student \f$t\f$ law. Each coordinate \f$b_k\f$ (\f$k = 1, \dots, d\f$) has univariate distribution function \f$F_k(\cdot; \theta_k)\f$ with density \f$f_k(\cdot; \theta_k)\f$ and parameters \f$\theta_k\f$, and normal score
 \f[
 z_k(b_k; \theta_k) = \Phi^{-1}\bigl(F_k(b_k; \theta_k)\bigr),
 \f]
-where \f$\Phi\f$ is the standard normal cumulative distribution function (see \ref distrib_normal_score "Normal score of a continuous distribution"). The score vector \f$z = (z_1, \dots, z_d)^\top\f$ has the proper multivariate Gaussian law \f$\mathcal{N}(0, S(\eta))\f$ with precision \f$A = S(\eta)^{-1}\f$ and coupling parameters \f$\eta\f$.
+where \f$\Phi\f$ is the standard normal cumulative distribution function (see \ref distrib_normal_score "Normal score of a continuous distribution"). With a Gaussian coupling, the score vector \f$z = (z_1, \dots, z_d)^\top\f$ has the proper multivariate Gaussian law \f$\mathcal{N}(0, S(\eta))\f$ with precision \f$A = S(\eta)^{-1}\f$ and coupling parameters \f$\eta\f$.
 
-The penalty \f$P\f$ and the companion criterion term \f$C\f$ (evaluated by `criterion_term()`) are
+For the Gaussian coupling, the penalty \f$P\f$ and the companion criterion term \f$C\f$ (evaluated by `criterion_term()`) are
 \f[
 \begin{aligned}
 P(b; \theta_1, \dots, \theta_d, \eta) &= -\log \mathcal{N}\bigl(z(b); 0, S(\eta)\bigr) = \frac{1}{2} z^\top A z + \frac{1}{2} \log\det S + \frac{d}{2} \log(2\pi), \\
 C(b; \theta_1, \dots, \theta_d) &= -\sum_{k=1}^{d} w_k, \qquad w_k = \log\frac{\mathrm{d}z_k}{\mathrm{d}b_k} = \log f_k(b_k; \theta_k) + \frac{z_k^2}{2} + \frac{1}{2} \log(2\pi).
 \end{aligned}
 \f]
-Together, \f$P + C\f$ is minus the logarithm of the joint density of \f$b\f$. A Laplace approximation of the integral over \f$b\f$ taken on the scale of \f$z\f$ minimizes minus the log-likelihood plus \f$P\f$, and adds \f$C\f$ at the minimum; the engine does this (\ref engine_marginal_laplace "Laplace criterion").
+Together, \f$P + C\f$ is minus the logarithm of the joint density of \f$b\f$ (see the section "Student coupling" below for the Student \f$t\f$ form of \f$P\f$). A Laplace approximation of the integral over \f$b\f$ taken on the scale of \f$z\f$ minimizes minus the log-likelihood plus \f$P\f$, and adds \f$C\f$ at the minimum; the engine does this (\ref engine_marginal_laplace "Laplace criterion"). With few observations per replicate of \f$b\f$, the approximation taken on the scale of \f$z\f$ favours small scales and heavy tails of the margins. A penalty whose value is \f$P + C\f$, without a criterion term, puts the approximation on the scale of \f$b\f$ and does not have this tendency.
 
-If every margin is Gaussian with mean \f$0\f$ and standard deviation \f$\sigma_k\f$, then \f$z_k = b_k / \sigma_k\f$ and \f$C = \sum_{k=1}^d \log\sigma_k\f$. In that case, \f$P + C\f$ is minus the log density of \f$\mathcal{N}(0, D S D)\f$ with \f$D = \operatorname{diag}(\sigma_1, \dots, \sigma_d)\f$.
+If every margin is Gaussian with mean \f$0\f$ and standard deviation \f$\sigma_k\f$, then \f$z_k = b_k / \sigma_k\f$ and \f$C = \sum_{k=1}^d \log\sigma_k\f$. In that case, with a Gaussian coupling, \f$P + C\f$ is minus the log density of \f$\mathcal{N}(0, D S D)\f$ with \f$D = \operatorname{diag}(\sigma_1, \dots, \sigma_d)\f$.
 
 ## Coupling, margins, and descriptors
 
-The coupling `M` must be a proper \ref laplace::distrib::mvgaussian1_distrib "mvgaussian1_distrib\<S\>" (\ref distrib_mvgaussian1 "mvgaussian1") or \ref laplace::distrib::mvgaussian2_distrib "mvgaussian2_distrib\<S\>" (\ref distrib_mvgaussian2 "mvgaussian2"), checked through \ref laplace::penalty::normal_score_coupling "normal_score_coupling\<M\>". The margin types `D...` give one law per coordinate and must be continuous and infinitely smooth in \f$y\f$; any other coupling or margin fails to compile. The constructor takes the coupling and one prototype per margin, whose parameters are overwritten at each evaluation while non-parameter fields such as bounds are kept. It throws `std::invalid_argument` when the coupling dimension differs from \f$d\f$.
+The coupling `M` must be a proper \ref laplace::distrib::mvgaussian1_distrib "mvgaussian1_distrib\<S\>" (\ref distrib_mvgaussian1 "mvgaussian1"), \ref laplace::distrib::mvgaussian2_distrib "mvgaussian2_distrib\<S\>" (\ref distrib_mvgaussian2 "mvgaussian2"), or \ref laplace::penalty::student_score_coupling "student_score_coupling\<E\>", where `E` is a proper \ref laplace::distrib::mvstudent_t1_distrib "mvstudent_t1_distrib\<S\>" (\ref distrib_mvstudent_t1 "mvstudent_t1") or \ref laplace::distrib::mvstudent_t2_distrib "mvstudent_t2_distrib\<S\>" (\ref distrib_mvstudent_t2 "mvstudent_t2"). The trait \ref laplace::penalty::normal_score_coupling "normal_score_coupling\<M\>" admits these three couplings; its static member `quadratic` is `true` for the two Gaussian couplings and `false` for `student_score_coupling<E>`. The margin types `D...` give one law per coordinate and must be continuous and infinitely smooth in \f$y\f$; any other coupling or margin fails to compile. The constructor takes the coupling and one prototype per margin, whose parameters are overwritten at each evaluation while non-parameter fields such as bounds are kept. It throws `std::invalid_argument` when the coupling dimension differs from \f$d\f$.
 
-The normal scores have unit variance when \f$S\f$ has a unit diagonal, as with \ref laplace::pdmat::ar1_pdmat "ar1_pdmat" or \ref laplace::pdmat::compound_symmetry_pdmat "compound_symmetry_pdmat" (\ref pdmat "Positive definite structures"). The class does not require unit diagonal on \f$S\f$; with another \f$S\f$, the margins of \f$b\f$ are no longer the \f$F_k\f$. Hyperparameters are ordered as the natural parameters of margin \f$1\f$, of margin \f$2\f$, and so on up to margin \f$d\f$ (in each law's field order), followed by \f$\eta\f$.
+In the Gaussian coupling, the normal scores have unit variance when \f$S\f$ has a unit diagonal, as with \ref laplace::pdmat::ar1_pdmat "ar1_pdmat" or \ref laplace::pdmat::compound_symmetry_pdmat "compound_symmetry_pdmat" (\ref pdmat "Positive definite structures"). The class does not require unit diagonal on \f$S\f$; with another \f$S\f$, the margins of \f$b\f$ are no longer the \f$F_k\f$. Hyperparameters are ordered as the natural parameters of margin \f$1\f$, of margin \f$2\f$, and so on up to margin \f$d\f$ (in each law's field order), followed by \f$\eta\f$ for a Gaussian coupling, or by \f$\eta\f$ and then \f$\nu\f$ last for a Student \f$t\f$ coupling.
 
 Outside or at the boundary of any margin's support, `value()` returns \f$+\infty\f$, and a NaN score propagates as quiet NaN. Calling `start_value()` writes the median of each margin into `beta`. Under the descriptors of \ref penalty_framework "Framework", the penalty is `proper` and `coupled`, has no kinks and no proximal operator (`prox` is `none`), is \f$C^\infty\f$ in both \f$\beta\f$ and \f$\theta\f$, and `weak_convexity()` returns \f$+\infty\f$.
 
@@ -37,11 +37,32 @@ In `normal_score_penalty` the law of each coordinate is a type, so every combina
 
 The definitions, the order of the hyperparameters, the derivatives and the state are those of this page for both types. `margin_code(k)`, `margin_param_count(k)` and `margin_param_offset(k)`, with \f$k\f$ counted from \f$0\f$, give the code of a coordinate, the number of its parameters and the place of the first of them in \f$\theta\f$; `margin_param_offset(dim())` is the place of \f$\eta\f$. The constructors take the coupling and the codes, with one prototype per law of the set or with default prototypes. They throw `std::invalid_argument` when the number of codes is not between \f$1\f$ and \f$16\f$ or differs from the dimension of the coupling, and when a code is not in the set.
 
+## Student coupling
+
+Include `<laplace/penalty/student_score_coupling.hpp>` for \ref laplace::penalty::student_score_coupling "student_score_coupling\<E\>", constructed from a proper \ref laplace::distrib::mvstudent_t1_distrib "mvstudent_t1_distrib\<S\>" or \ref laplace::distrib::mvstudent_t2_distrib "mvstudent_t2_distrib\<S\>". Each normal score \f$z_k\f$ is mapped to the Student score of coordinate \f$k\f$,
+\f[
+\zeta_k = T_\nu^{-1}\bigl(\Phi(z_k)\bigr) = T_\nu^{-1}\bigl(F_k(b_k; \theta_k)\bigr),
+\f]
+where \f$T_\nu\f$ is the distribution function of the standard Student \f$t\f$ law with \f$\nu > 0\f$ degrees of freedom (see \ref distrib_student_score "Student score of a continuous distribution"). The vector \f$\zeta = (\zeta_1, \dots, \zeta_d)^\top\f$ has the multivariate Student \f$t\f$ law with location \f$0\f$, matrix \f$S(\eta)\f$ (or inverse \f$Q(\eta) = S(\eta)^{-1}\f$ under `mvstudent_t2_distrib<S>`), and \f$\nu\f$ degrees of freedom, so \f$b\f$ has a Student \f$t\f$ copula.
+
+The penalty is minus the log-density of the normal scores \f$z\f$, not of \f$\zeta\f$:
+\f[
+P(b; \theta_1, \dots, \theta_d, \eta, \nu) = -\log t_d\bigl(\zeta; 0, S(\eta), \nu\bigr) + \sum_{k=1}^{d} \log t_1(\zeta_k; \nu) - \sum_{k=1}^{d} \log \phi(z_k),
+\f]
+where \f$t_d\f$ is the \f$d\f$-variate Student \f$t\f$ density, \f$t_1\f$ is the standard univariate Student \f$t\f$ density, and \f$\phi\f$ is the standard normal density. Because the change of variables from \f$b\f$ to \f$z\f$ does not involve \f$\nu\f$, the criterion term \f$C\f$ is unchanged and has no \f$\nu\f$, and \f$P + C\f$ is again minus the logarithm of the joint density of \f$b\f$:
+\f[
+P + C = -\log t_d\bigl(\zeta; 0, S(\eta), \nu\bigr) + \sum_{k=1}^{d} \log t_1(\zeta_k; \nu) - \sum_{k=1}^{d} \log f_k(b_k; \theta_k).
+\f]
+
+Any \f$\nu > 0\f$ is accepted, and nothing special happens at \f$\nu = 2\f$ since only the density is used. As \f$\nu\f$ grows, \f$P\f$ tends to the penalty of the Gaussian coupling. If every margin \f$F_k\f$ is a Student \f$t\f$ law with the same \f$\nu\f$, then \f$b\f$ is multivariate Student \f$t\f$. As with the Gaussian coupling, \f$S(\eta)\f$ needs a unit diagonal for the \f$F_k\f$ to be the margins. Hyperparameters are ordered as those of the margins, followed by \f$\eta\f$, and then \f$\nu\f$ last.
+
+Derivatives of \f$P\f$ exist for \f$J + K \le 4\f$ with \f$K \le 2\f$; `max_total_order` is \f$4\f$ (it is \f$6\f$ for a Gaussian coupling), and requesting a higher order does not compile. They follow from the multivariate Faà di Bruno formula, applied first from \f$\zeta\f$ to \f$z\f$ and \f$\nu\f$, and then from \f$z\f$ to \f$b\f$ and \f$\theta\f$. When any Student score \f$\zeta_k\f$ exceeds \f$10^{37}\f$ in absolute value, `value()` returns \f$+\infty\f$ and the derivatives of \f$P\f$ are \f$0\f$. For example, this happens at \f$z\f$ around \f$12.8\f$ for \f$\nu = 1\f$ and around \f$6.9\f$ for \f$\nu = 0.3\f$.
+
 ## Derivatives and state
 
-For \f$P\f$, `value_dbeta_dk<J, K>()` computes derivatives of order \f$J \le 5\f$ in \f$b\f$ and order \f$K \le 2\f$ in the hyperparameters with \f$J + K \le 6\f$. Output uses one dense block over \f$d\f$: a scalar for \f$J = 0\f$, a vector for \f$J = 1\f$, the lower triangle packed by rows for \f$J = 2\f$, and sorted \f$J\f$-tuples in lexicographic order for \f$J \ge 3\f$.
+For \f$P\f$, `value_dbeta_dk<J, K>()` computes derivatives of order \f$J\f$ in \f$b\f$ and order \f$K \le 2\f$ in the hyperparameters with \f$J + K \le\f$ `max_total_order` (\f$6\f$ with \f$J \le 5\f$ for a Gaussian coupling, and \f$4\f$ for a Student \f$t\f$ coupling). Output uses one dense block over \f$d\f$: a scalar for \f$J = 0\f$, a vector for \f$J = 1\f$, the lower triangle packed by rows for \f$J = 2\f$, and sorted \f$J\f$-tuples in lexicographic order for \f$J \ge 3\f$.
 
-Take a sorted tuple \f$c\f$ of \f$J\f$ coordinates of \f$b\f$ and a sorted tuple \f$\mathrm{idx}\f$ of \f$K\f$ hyperparameter indices, where each \f$\mathrm{idx}_r\f$ is either a parameter of margin \f$m_r\f$ or a parameter of \f$\eta\f$. Let \f$E\f$ be the \f$\eta\f$ indices in \f$\mathrm{idx}\f$, \f$A^E = \partial^E A\f$ (\f$A\f$ itself when \f$E\f$ is empty), \f$F_i\f$ the positions \f$r\f$ with \f$m_r = i\f$, \f$n_i\f$ the multiplicity of coordinate \f$i\f$ in \f$c\f$, and \f$T\f$ the set of coordinates \f$i\f$ with \f$n_i > 0\f$ or \f$F_i\f$ nonempty. Writing \f$z_i^{(n, R)}\f$ for the derivative of \f$z_i\f$ of order \f$n\f$ in \f$b_i\f$ and once in each parameter of \f$R\f$:
+For a Gaussian coupling, the derivatives have the following closed form (which holds only for the Gaussian coupling; for the Student \f$t\f$ coupling, the derivatives come from the multivariate Faà di Bruno composition and need not vanish when \f$\lvert T \rvert \ge 3\f$). Take a sorted tuple \f$c\f$ of \f$J\f$ coordinates of \f$b\f$ and a sorted tuple \f$\mathrm{idx}\f$ of \f$K\f$ hyperparameter indices, where each \f$\mathrm{idx}_r\f$ is either a parameter of margin \f$m_r\f$ or a parameter of \f$\eta\f$. Let \f$E\f$ be the \f$\eta\f$ indices in \f$\mathrm{idx}\f$, \f$A^E = \partial^E A\f$ (\f$A\f$ itself when \f$E\f$ is empty), \f$F_i\f$ the positions \f$r\f$ with \f$m_r = i\f$, \f$n_i\f$ the multiplicity of coordinate \f$i\f$ in \f$c\f$, and \f$T\f$ the set of coordinates \f$i\f$ with \f$n_i > 0\f$ or \f$F_i\f$ nonempty. Writing \f$z_i^{(n, R)}\f$ for the derivative of \f$z_i\f$ of order \f$n\f$ in \f$b_i\f$ and once in each parameter of \f$R\f$:
 - when \f$\lvert T \rvert = 0\f$ (\f$J = 0\f$, every index in \f$\eta\f$), the derivative is \f$\partial^E P\f$ at fixed \f$z\f$, minus the parameter derivative of the coupling's log-density at \f$z\f$;
 - when \f$\lvert T \rvert = 1\f$ with \f$T = \{i\}\f$, the derivative is
 \f[
@@ -50,13 +71,13 @@ z_i^{(n_i, F_i)} \sum_{j=1}^{d} A^E_{ij} z_j + \frac{1}{2} A^E_{ii} \sum_{\subst
 - when \f$\lvert T \rvert = 2\f$ with \f$T = \{i, j\}\f$, the derivative is \f$A^E_{ij} z_i^{(n_i, F_i)} z_j^{(n_j, F_j)}\f$;
 - when \f$\lvert T \rvert \ge 3\f$, the derivative is \f$0\f$.
 
-For \f$C\f$, `criterion_term_dbeta_dk<J, K>()` computes orders \f$1 \le J + K \le 4\f$ with \f$K \le 2\f$. Because \f$C\f$ is a sum over coordinates, mixed derivatives in \f$b\f$ vanish, so \f$J = 0\f$ writes one scalar and \f$J \ge 1\f$ writes the \f$d\f$ diagonal derivatives in \f$b\f$. Calls involving an \f$\eta\f$ index or two different margins return `false` without altering the output buffer.
+For \f$C\f$, `criterion_term_dbeta_dk<J, K>()` computes orders \f$1 \le J + K \le 4\f$ with \f$K \le 2\f$. Because \f$C\f$ is a sum over coordinates, mixed derivatives in \f$b\f$ vanish, so \f$J = 0\f$ writes one scalar and \f$J \ge 1\f$ writes the \f$d\f$ diagonal derivatives in \f$b\f$. Calls involving a coupling parameter (\f$\eta\f$ or \f$\nu\f$) or two different margins return `false` without altering the output buffer.
 
-`theta_state(theta, w)` precomputes the coupling state at \f$\eta\f$ and initializes a score cache in caller workspace `w` of at least `state_size() + scratch_size()` doubles. The normal scores and their derivatives are kept in the state for the last \f$b\f$, so that successive orders at the same \f$b\f$ do not recompute them. The state's pointer `cache` may be moved to other memory of `point_cache_size()` doubles, whose first two are \f$-1\f$ when nothing is kept there: with one such block per replicate of the penalty, a second pass over the replicates at the same coordinates computes no score again. A block is valid for one \f$\theta\f$ only.
+`theta_state(theta, w)` precomputes the coupling state at the coupling parameters (\f$\eta\f$, or \f$(\eta, \nu)\f$ for a Student \f$t\f$ coupling) and initializes a score cache in caller workspace `w` of at least `state_size() + scratch_size()` doubles. The normal scores (and, for a Student \f$t\f$ coupling, the Student scores) and their derivatives are kept in the state for the last \f$b\f$, so that successive orders at the same \f$b\f$ do not recompute them. The state's pointer `cache` may be moved to other memory of `point_cache_size()` doubles, whose first two are \f$-1\f$ when nothing is kept there: with one such block per replicate of the penalty, a second pass over the replicates at the same coordinates computes no score again. A block is valid for one \f$\theta\f$ only.
 
 ## Accuracy
 
-See \ref accuracy "How accuracy is measured" for test conventions. Tests on the CPU in `tests/penalty/test_normal_score_penalty.cpp` compare \f$P\f$, \f$C\f$, and their derivatives against `mpmath` (The mpmath development team, 2023) at \f$150\f$ digits from the definition (`tools/reference/penalty_normal_score.py`). The test case uses \f$d = 3\f$ with \ref distrib_gamma1 "gamma1", \ref distrib_student_t1 "student_t1", and \ref distrib_gaussian1 "gaussian1" margins under `ar1_pdmat`. Error is measured in units of \f$2^{-52}\f$ of the largest entry of the order, taking the worst over \f$K\f$ for each \f$J = 0, \dots, 5\f$ of \f$P\f$ (test bounds in parentheses):
+See \ref accuracy "How accuracy is measured" for test conventions. For the Gaussian coupling, tests on the CPU in `tests/penalty/test_normal_score_penalty.cpp` compare \f$P\f$, \f$C\f$, and their derivatives against `mpmath` (The mpmath development team, 2023) at \f$150\f$ digits from the definition (`tools/reference/penalty_normal_score.py`). The test case uses \f$d = 3\f$ with \ref distrib_gamma1 "gamma1", \ref distrib_student_t1 "student_t1", and \ref distrib_gaussian1 "gaussian1" margins under `ar1_pdmat`. Error is measured in units of \f$2^{-52}\f$ of the largest entry of the order, taking the worst over \f$K\f$ for each \f$J = 0, \dots, 5\f$ of \f$P\f$ (test bounds in parentheses):
 
 | Point (scores) | \f$J = 0\f$ | \f$J = 1\f$ | \f$J = 2\f$ | \f$J = 3\f$ | \f$J = 4\f$ | \f$J = 5\f$ |
 |---|---|---|---|---|---|---|
@@ -65,6 +86,20 @@ See \ref accuracy "How accuracy is measured" for test conventions. Tests on the 
 | \f$(6, -5.5, 7)\f$, \f$\phi = 0.1\f$, \f$\nu = 20\f$ | \f$1.2\f$ (\f$4\f$) | \f$11\f$ (\f$23\f$) | \f$821\f$ (\f$1700\f$) | \f$1.6 \times 10^6\f$ (\f$3.2 \times 10^6\f$) | \f$1.5 \times 10^8\f$ (\f$3.1 \times 10^8\f$) | \f$9.1 \times 10^9\f$ (\f$1.9 \times 10^{10}\f$) |
 
 At the third point (gamma margin with \f$\phi = 0.1\f$ and Student \f$t\f$ margin with \f$\nu = 20\f$ degrees of freedom), derivatives of order \f$2\f$ and above are small differences of large terms. For \f$C\f$, the worst errors over the three points at total orders \f$0\f$, \f$1\f$, and \f$2\f$ are \f$6.3\f$, \f$892\f$, and \f$2.1 \times 10^5\f$ (test bounds \f$13\f$, \f$1800\f$, and \f$4.3 \times 10^5\f$). Additional checks confirm cache consistency across points, parameters, and clones, \f$+\infty\f$ outside a margin's support, zero scores within \f$10^{-12}\f$ at `start_value()`, refusals of mismatched dimension and unsupported derivative orders, and agreement with \ref penalty_distrib_penalty "distrib_penalty" for Gaussian margins within \f$10^{-13}\f$ relative.
+
+For the Student \f$t\f$ coupling, tests on `gcc` in `tests/penalty/test_student_score_penalty.cpp` compare \f$P\f$ and its derivatives against `mpmath` (The mpmath development team, 2023) at \f$150\f$ digits from the definition (`tools/reference/penalty_student_score.py`), for \f$d = 3\f$ with \ref distrib_gamma1 "gamma1", \ref distrib_student_t1 "student_t1", and \ref distrib_gaussian1 "gaussian1" margins under `ar1_pdmat`. The table gives the largest error in units of \f$2^{-52}\f$ of the largest entry of the order, taking the worst over \f$K\f$ for each \f$J = 0, \dots, 4\f$, with the largest test bound over \f$K\f$ in parentheses:
+
+| Point (scores), \f$\nu\f$ | \f$J = 0\f$ | \f$J = 1\f$ | \f$J = 2\f$ | \f$J = 3\f$ | \f$J = 4\f$ |
+|---|---|---|---|---|---|
+| \f$(0.4, -0.7, 1.1)\f$, \f$4\f$ | \f$1.8\f$ (\f$20\f$) | \f$0.95\f$ (\f$20\f$) | \f$2.3\f$ (\f$20\f$) | \f$5.9\f$ (\f$30\f$) | \f$4.7\f$ (\f$20\f$) |
+| \f$(-5, 7.5, -0.6)\f$, \f$3\f$ | \f$3.9\f$ (\f$20\f$) | \f$897\f$ (\f$4000\f$) | \f$1459\f$ (\f$6000\f$) | \f$357\f$ (\f$2000\f$) | \f$11\f$ (\f$50\f$) |
+| \f$(2, 1.5, -1)\f$, \f$1.2\f$ | \f$3.5\f$ (\f$20\f$) | \f$11\f$ (\f$50\f$) | \f$25\f$ (\f$100\f$) | \f$10\f$ (\f$40\f$) | \f$7.0\f$ (\f$30\f$) |
+| \f$(0.9, -2.5, 1.6)\f$, \f$200\f$ | \f$0.90\f$ (\f$20\f$) | \f$1.7\f$ (\f$20\f$) | \f$8.5\f$ (\f$40\f$) | \f$442\f$ (\f$2000\f$) | \f$1773\f$ (\f$8000\f$) |
+| \f$(12.6, -12, 0.5)\f$, \f$1\f$ | \f$44\f$ (\f$200\f$) | \f$1.0 \times 10^5\f$ (\f$5 \times 10^5\f$) | \f$1.5 \times 10^5\f$ (\f$6 \times 10^5\f$) | \f$2041\f$ (\f$9000\f$) | \f$61\f$ (\f$300\f$) |
+
+At the last point the Student scores are \f$3.0 \times 10^{35}\f$ and \f$-1.8 \times 10^{32}\f$, near the end of the range.
+
+In `tests/penalty/test_student_score_twins.cpp`, with Student \f$t\f$ margins sharing the same \f$\nu\f$ (\f$\nu = 1.5, 4, 40\f$), \f$P + C\f$ and its derivatives in \f$b\f$ up to order \f$4\f$ agree with minus the log-density of \ref laplace::distrib::mvstudent_t1_distrib "mvstudent_t1_distrib" within \f$1.9 \times 10^{-13}\f$ relative (test bound \f$10^{-12}\f$). At \f$\nu = 10^8\f$, \f$P\f$ and its derivatives agree with those of the Gaussian coupling within \f$4.2 \times 10^{-8}\f$ relative (test bound \f$2 \times 10^{-7}\f$).
 
 ## Example
 
@@ -100,9 +135,12 @@ double normal_score_penalty_example(double (&grad)[2]) {
 }
 \endcode
 
+For a Student \f$t\f$ coupling, include `<laplace/distrib/mvstudent_t1.hpp>` and `<laplace/penalty/student_score_coupling.hpp>`, replace `coupling_type` with `laplace::penalty::student_score_coupling<laplace::distrib::mvstudent_t1_distrib<laplace::pdmat::ar1_pdmat>>` constructed from `mvstudent_t1_distrib`, and append \f$\nu\f$ to `theta`.
+
 ## Module types
 
-- \ref laplace::penalty::normal_score_coupling "normal_score_coupling\<M\>" — trait identifying admissible Gaussian couplings
+- \ref laplace::penalty::normal_score_coupling "normal_score_coupling\<M\>" — trait identifying admissible Gaussian or Student \f$t\f$ couplings
+- \ref laplace::penalty::student_score_coupling "student_score_coupling\<E\>" — multivariate Student \f$t\f$ coupling on normal scores
 - \ref laplace::penalty::normal_score_penalty "normal_score_penalty\<M, D...\>" — penalty on normal scores of heterogeneous univariate margins, one type per coordinate
 - \ref laplace::penalty::coded_normal_score_penalty "coded_normal_score_penalty\<M, D...\>" — the same penalty with the law of each coordinate chosen by a code from a set
 - \ref laplace::penalty::normal_score_penalty_body "normal_score_penalty_body\<M, Margins\>" — the values, derivatives and state that the two share
