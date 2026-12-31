@@ -76,3 +76,22 @@ test_that("the intervals of the average positions can be left to confint()", {
   expect_equal(confint(without, parm = psi), confint(with, parm = psi), tolerance = 1e-6)
   expect_no_error(summary(without))
 })
+
+test_that("the curve of a term with break-points does not read the other columns of its equation", {
+  skip_without_library()
+  set.seed(5)
+  d <- data.frame(age = stats::runif(240, 20, 70), x = stats::rnorm(240), g = gl(3, 1, 240, labels = c("a", "b", "c")))
+  d$y <- 2 + 0.1 * d$age - 0.25 * pmax(d$age - 45, 0) + d$x + as.integer(d$g) + stats::rnorm(240, 0, 0.6)
+  at <- c(30, 40, 60)
+  # the last one has a column that follows from the others
+  for (rest in c("1 + x", "1 + g", "0 + g", "1 + g + s(x)", "1 + x * g + poly(x, 3)")) {
+    form <- stats::as.formula(paste("mu ~", rest, "+ seg(age)"))
+    f <- laplace(model = laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(form)), data = d)
+    curve <- term_curve(f, term = "mu:seg(age)", newdata = data.frame(age = at))
+    k <- coef(f)
+    past <- pmax(at - k[["mu:seg(age):psi[1]:(Intercept)"]], 0)
+    expect_equal(curve$estimate, k[["mu:age"]] * at + k[["mu:seg(age):gamma[1]:(Intercept)"]] * past, tolerance = 1e-8)
+    # before the break-point the error is that of the slope
+    expect_equal(curve$se[1L], 30 * sqrt(vcov(f)["mu:age", "mu:age"]), tolerance = 1e-8)
+  }
+})

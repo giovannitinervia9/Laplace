@@ -143,7 +143,9 @@ one_term_curve <- function(f, name, curve, newdata, n, where) {
     grid <- expand.grid(grid, KEEP.OUT.ATTRS = FALSE)
     made <- list(columns = as.list(grid), matrices = list(), rows = nrow(grid))
   } else {
-    made <- new_rows(f@data$learned, newdata, where, columns)
+    learned <- f@data$learned
+    learned$left_out <- NULL  # columns of the equation, which the curve does not read
+    made <- new_rows(learned, newdata, where, columns)
     if (!is.null(argument)) {
       x <- newdata[[argument]]
       if (!is.numeric(x) || !all(is.finite(x))) {
@@ -160,6 +162,12 @@ one_term_curve <- function(f, name, curve, newdata, n, where) {
   key <- strsplit(names(f@names$terms)[match(name, f@names$terms)], "\r", fixed = TRUE)[[1L]]
   # the library has the slope before the break-points as a term of its own
   slope <- if (!is.null(curve$slope)) {
+    # that term has the other columns of the equation too: at zero they add nothing to the curve
+    one <- new_rows(f@data$learned, one_row(f@data$learned$variables), where)$columns
+    for (column in setdiff(names(Filter(function(x) !is.factor(x), one)), names(made$columns))) {
+      x <- one[[column]]
+      made$columns[[column]] <- if (length(dim(x)) == 2L) matrix(0, made$rows, ncol(x)) else double(made$rows)
+    }
     rows <- coefficient_rows(f)
     rows$term[match(curve$slope, rows$name)]
   }
