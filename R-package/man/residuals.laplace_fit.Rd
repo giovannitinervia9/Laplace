@@ -22,6 +22,8 @@ Computes the residuals of the observations to which a model was fitted by \code{
 Random effects are evaluated at their estimates. In a model with a score-driven recursion or hidden states, the
 distribution of each observation conditions on the earlier observations of its series. A response with several columns
 has no quantile residuals, and a model with \code{\link{mixture_distrib}} and \code{by} has no residuals.
+For \code{\link{ordinal_distrib}}, the response and Pearson residuals have one column for each category, and the quantile
+residuals have one column.
 }
 \section{Usage}{
 

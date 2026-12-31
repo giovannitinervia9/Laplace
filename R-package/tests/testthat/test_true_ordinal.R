@@ -98,7 +98,26 @@ test_that("simulated responses, means and residuals of an ordered response", {
   expect_identical(dim(simulate(f, newdata = data.frame(x = 0))), c(1L, 1L))
   own <- outer(as.integer(e$pain), 1:4, "==") - p
   expect_equal(unname(as.matrix(residuals(f, type = response_residuals()))), unname(own), tolerance = 1e-12)
-  expect_error(residuals(f), "no quantile residuals", class = "laplace_error")
+  # a quantile residual lies between the cumulative probabilities of the categories below and up to the observed one
+  k <- as.integer(e$pain)
+  upto <- cbind(0, t(apply(p, 1L, cumsum)))
+  r <- residuals(f, type = quantile_residuals(seed = 1))
+  expect_identical(c(names(r), nrow(r)), c("residual", "400"))
+  expect_true(all(is.finite(r$residual)))
+  u <- stats::pnorm(r$residual)
+  expect_true(all(u >= upto[cbind(1:400, k)] - 1e-12 & u <= upto[cbind(1:400, k + 1L)] + 1e-12))
+  expect_gt(stats::ks.test(u, "punif")$p.value, 0.001)
+  # a seed gives the same draws and leaves the generator of the session alone
+  set.seed(5)
+  first <- stats::runif(1)
+  set.seed(5)
+  expect_identical(residuals(f, type = quantile_residuals(seed = 1)), r)
+  expect_identical(stats::runif(1), first)
+  set.seed(5)
+  other <- residuals(f)
+  expect_false(identical(other, r))
+  set.seed(5)
+  expect_identical(residuals(f), other)
 })
 
 test_that("the curve of an ordinal model has mean zero, beside its intercepts", {

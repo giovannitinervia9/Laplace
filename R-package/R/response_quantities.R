@@ -84,7 +84,8 @@ simulated_effects <- function() {
 #' For a continuous observation \eqn{y} with estimated distribution function \eqn{F}, the quantile residual is
 #' \eqn{r = \Phi^{-1}\bigl(F(y)\bigr)}, where \eqn{\Phi} is the distribution function of the standard Gaussian. For a
 #' count \eqn{y}, \eqn{F(y)} is replaced by a value drawn from the uniform distribution between \eqn{P(Y < y)} and
-#' \eqn{P(Y \le y)}, where \eqn{Y} follows the estimated distribution of the row. For a censored observation, \eqn{F(y)}
+#' \eqn{P(Y \le y)}, where \eqn{Y} follows the estimated distribution of the row. Ordered categories are treated as counts,
+#' in the order of the categories. For a censored observation, \eqn{F(y)}
 #' is replaced by a value drawn from the uniform distribution between the cumulative probabilities at the lower and upper
 #' ends of the censored interval. When the model is correctly specified, the residuals are close to independent standard
 #' Gaussian draws.
@@ -151,6 +152,8 @@ pearson_residuals <- function() {
 #' Random effects are evaluated at their estimates. In a model with a score-driven recursion or hidden states, the
 #' distribution of each observation conditions on the earlier observations of its series. A response with several columns
 #' has no quantile residuals, and a model with \code{\link{mixture_distrib}} and `by` has no residuals.
+#' For \code{\link{ordinal_distrib}}, the response and Pearson residuals have one column for each category, and the quantile
+#' residuals have one column.
 #'
 #' @section Usage:
 #' ```r
@@ -184,6 +187,7 @@ S7::method(residuals, fit_class) <- function(object, ..., type = quantile_residu
   refuse_dots("residuals()", ...)
   check_object(type, residual_class, "type", where, "quantile_residuals()")
   kind <- sub("_residuals$", "", type@name)
+  if (kind == "quantile" && base_law(object@data$model@distrib)@name == "ordinal") return(ordinal_residuals(object, type@values$seed))
   ask <- function(seed = NULL) ask_fit(object, "residuals", kind = kind, seed = seed, where = where)$residuals
   table <- ask(type@values$seed)
   # only a step of the distribution function reads the seed, and only then the generator of R is used
@@ -191,6 +195,25 @@ S7::method(residuals, fit_class) <- function(object, ..., type = quantile_residu
     table <- ask(new_seed())
   }
   as.data.frame(table[startsWith(names(table), "residual")], optional = TRUE)
+}
+
+# The quantile residuals of ordered categories, as those of a count: a response residual is 1 - p in the observed category and -p in
+# the others, where p is the probability of the category.
+ordinal_residuals <- function(object, seed) {
+  r <- as.matrix(residuals(object, type = response_residuals()))
+  observed <- max.col(r, ties.method = "first")
+  below <- rowSums(-r * (col(r) < observed))
+  above <- rowSums(-r * (col(r) > observed))
+  # rounding can leave nothing to an observed category that is very improbable
+  own <- pmax(1 - below - above, .Machine$double.eps)
+  if (is.null(seed)) seed <- new_seed()
+  # the generator of the session goes on as if nothing had been drawn
+  before <- get0(".Random.seed", envir = globalenv(), inherits = FALSE)
+  on.exit(if (is.null(before)) rm(".Random.seed", envir = globalenv()) else assign(".Random.seed", before, envir = globalenv()))
+  set.seed(seed)
+  # from the nearer end, where the probabilities have all their digits
+  residual <- ifelse(below <= above, 1, -1) * stats::qnorm(pmin(below, above) + stats::runif(nrow(r)) * own)
+  data.frame(residual = residual)
 }
 
 #' Simulate responses from a model fit

@@ -21,7 +21,8 @@ Requests randomized quantile residuals (Dunn and Smyth, 1996) in \code{type} of 
 For a continuous observation \eqn{y} with estimated distribution function \eqn{F}, the quantile residual is
 \eqn{r = \Phi^{-1}\bigl(F(y)\bigr)}, where \eqn{\Phi} is the distribution function of the standard Gaussian. For a
 count \eqn{y}, \eqn{F(y)} is replaced by a value drawn from the uniform distribution between \eqn{P(Y < y)} and
-\eqn{P(Y \le y)}, where \eqn{Y} follows the estimated distribution of the row. For a censored observation, \eqn{F(y)}
+\eqn{P(Y \le y)}, where \eqn{Y} follows the estimated distribution of the row. Ordered categories are treated as counts,
+in the order of the categories. For a censored observation, \eqn{F(y)}
 is replaced by a value drawn from the uniform distribution between the cumulative probabilities at the lower and upper
 ends of the censored interval. When the model is correctly specified, the residuals are close to independent standard
 Gaussian draws.
