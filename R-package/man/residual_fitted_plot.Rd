@@ -14,10 +14,14 @@ Requests a plot in \code{what} of \code{\link{plot.laplace_fit}} that shows at w
 the response.
 }
 \details{
-Each point is the quantile residual of one observation against its fitted value, which is the one of
-\code{\link{response_plot}}. The observations are divided into ten groups of similar size in the order of the fitted value.
-Three lines join the 5, 50 and 95 per cent quantiles of the residuals of the groups. There are fewer groups when there are
-fewer than 100 observations. With fewer than 40 observations, only the points are drawn.
+Each point is the quantile residual of one observation against its fitted value. The fitted value is the one of
+\code{\link{response_plot}}. For ordered categories the fitted value is the fitted mean category: the mean of the numbers
+1, 2, 3 and so on of the categories, with their fitted probabilities as weights.
+
+The observations are divided into ten groups of similar size in the order of the fitted value. Three lines join the 5, 50
+and 95 per cent quantiles of the residuals of the groups. There are fewer groups when there are fewer than 100
+observations. Observations with the same fitted value stay in one group. There can then be fewer groups, of different
+sizes. With fewer than 40 observations, or when all fitted values are equal, only the points are drawn.
 
 Each line has a grey band. When the model is right, the line lies in its band at each group with probability \code{level} from
 \code{\link{plot.laplace_fit}}. The middle line outside its band shows a wrong location at those fitted values. The outer

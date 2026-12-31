@@ -7,8 +7,8 @@
 response_plot(swap_axes = FALSE)
 }
 \arguments{
-\item{swap_axes}{If \code{FALSE} (the default), the observed response is on the vertical axis. If \code{TRUE}, it is on the horizontal
-axis, and a point above the line has a fitted value larger than its response.}
+\item{swap_axes}{If \code{FALSE} (the default), the observed response is on the vertical axis. If \code{TRUE}, it is on the
+horizontal axis, and a point above the line has a fitted value larger than its response.}
 }
 \value{
 A \code{laplace_plot} specification.
@@ -18,17 +18,18 @@ Requests a plot in \code{what} of \code{\link{plot.laplace_fit}} that compares e
 fitted model gives to the same observation.
 }
 \details{
-The fitted value is the estimated median of the response for a continuous response and the estimated mean for a response of
-whole numbers, both given the random effects at their estimates. Each point is one observation. The dotted line marks equal
-values. With \code{swap_axes = FALSE}, a point above the line has a response larger than its fitted value. For whole numbers both
-axes use a square root scale, which spreads out the small values.
+The fitted value is the estimated median of the response for a continuous response and the estimated mean for a response
+of whole numbers, both given the random effects at their estimates. Each point is one observation. The dotted line marks
+equal values. With \code{swap_axes = FALSE}, a point above the line has a response larger than its fitted value. For whole
+numbers both axes use a square root scale, which spreads out the small values.
 
-For a response of 0 and 1, the plot is the one of \code{\link{simulation_plot}}: the proportion of 1 in groups of observations
-against their fitted probability.
+For a response of 0 and 1, the plot is the one of \code{\link{simulation_plot}}: the proportion of 1 in groups of
+observations against their fitted probability.
 
 When the model is right, the points at each fitted value lie on both sides of the line. This does not hold at each
-observed value, because the largest responses are partly large by chance. Most of them are larger than their fitted values
-also when the model is right. With \code{swap_axes = TRUE} these responses are at the right end of the plot and below the line.
+observed value, because the largest responses are partly large by chance. Most of them are larger than their fitted
+values also when the model is right. With \code{swap_axes = TRUE} these responses are at the right end of the plot and below
+the line.
 
 For a censored response the plot shows what is known of each observation:
 \itemize{
@@ -38,13 +39,19 @@ For a censored response the plot shows what is known of each observation:
 \item a vertical segment is an interval-censored response, from the lower to the upper end of its interval.
 }
 With \code{swap_axes = TRUE} the signs \code{>} and \code{<} take the place of the two triangles, and the segments are
-horizontal. The fitted value is that of the response before censoring. A triangle above the line that points down, a triangle
-below it that points up and a segment that crosses it do not say on which side the response is. With many censored responses
-the two sides of the line can therefore have different numbers of observations when the model is right.
-\code{\link{simulation_plot}} and \code{\link{residual_plot}} take the censoring into account.
+horizontal. The fitted value is that of the response before censoring. A triangle that points down and lies above the
+line, a triangle that points up and lies below it, and a segment that crosses it do not say on which side the response
+is. With many censored responses the two sides of the line can therefore have different numbers of observations when the
+model is right. \code{\link{simulation_plot}} and \code{\link{residual_plot}} take the censoring into account.
 
-Responses with several columns, ordinal responses, and responses with \code{entry} or \code{exit} are refused when
-\code{\link{plot.laplace_fit}} draws the plot.
+For ordered categories, there is one panel for each category but the last. Its title, such as \code{rating > 2}, says which
+observations are counted: those in a category above the one named. The panel is the plot for a response of 0 and 1 that
+is 1 for these observations. The dotted line marks equal values. Points on a line steeper than the simulated proportions
+show an effect of the explanatory variables that is larger at this category than in the model. Points on a flatter line
+show a smaller effect.
+
+Responses with several columns, and responses with \code{entry} or \code{exit}, are refused when \code{\link{plot.laplace_fit}}
+draws the plot.
 }
 \examples{
 response_plot()

@@ -170,7 +170,10 @@ test_that("the response against its fitted value, with either axis", {
   expect_equal(plot(f, what = response_plot())$data, plot(f, what = simulation_plot())$data)
   d$level <- factor(d$one, ordered = TRUE)
   f <- laplace(model = of(level, ordinal_distrib(), mu ~ 1 + trt), data = d)
-  expect_error(plot(f, what = response_plot()), "ordered categories", class = "laplace_error_not_available")
+  # two ordered categories are a response of 0 and 1
+  two <- plot(f, what = response_plot())$data
+  expect_equal(two[c("x", "observed")], plot(laplace(model = of(one, bernoulli_distrib(), mu ~ 1 + trt), data = d), what = simulation_plot())$data, tolerance = 1e-5)
+  expect_identical(as.character(unique(two$panel)), "level > 0")
 })
 
 test_that("plot() draws the diagnostics, and leaves out what the model does not have", {
@@ -237,6 +240,19 @@ test_that("the residuals against the fitted value, with their quantiles in group
   set.seed(4)
   drawn <- replicate(4000, quantile(rnorm(round(size)), c(0.05, 0.5, 0.95)))
   expect_equal(unname(rowMeans(drawn > band$ymin & drawn < band$ymax)), rep(0.95, 3), tolerance = 0.02)
+  # equal fitted values stay in one group, with the band of its size
+  set.seed(5)
+  d <- data.frame(g = factor(rep(1:3, c(20, 80, 200))), y = rnorm(300))
+  # one group has no line to draw
+  one <- plot(laplace(model = of(y, gaussian1_distrib(), mu ~ 1), data = d), what = residual_fitted_plot())
+  expect_length(one$layers, 1L)
+  ties <- plot(laplace(model = of(y, gaussian1_distrib(), mu ~ 1 + g), data = d), what = residual_fitted_plot())
+  line <- ggplot2::layer_data(ties, 3L)
+  own <- order(tapply(ties$data$fitted, d$g, mean))
+  expect_equal(line$y, unname(as.vector(t(simplify2array(tapply(ties$data$residual, d$g, quantile, c(0.05, 0.5, 0.95)))[, own]))))
+  band <- ggplot2::layer_data(ties, 1L)
+  wide <- tapply(band$ymax - band$ymin, band$x, max)
+  expect_identical(order(unname(wide), decreasing = TRUE), order(c(20, 80, 200)[own]))
   few <- laplace(model = of(y, gaussian1_distrib(), mu ~ 1 + x), data = data.frame(x = 1:30, y = sin(1:30)))
   expect_length(plot(few, what = residual_fitted_plot())$layers, 1L)
   expect_identical(plot(counts, what = residual_fitted_plot())$labels$x, "fitted mean")
@@ -1155,6 +1171,29 @@ test_that("the density of a response reaches its smallest and its largest value"
   )
   own <- ggplot2::layer_data(plot(f, what = simulation_plot(nsim = 1)), 2)
   expect_gt(own$y[1L], 0.8 * stats::dnorm(0.5) / (1 - stats::pnorm(0.5)))
+})
+
+test_that("response_plot() of ordered categories has a panel for each category but the last", {
+  d <- MASS::housing[rep(1:72, MASS::housing$Freq), ]
+  f <- laplace(laplace_model(response = Sat, distrib = ordinal_distrib(), formula = list(mu ~ 1 + Infl)), data = d)
+  p <- plot(f, what = response_plot())
+  expect_identical(levels(p$data$panel), c("Sat > Low", "Sat > Medium"))
+  # Infl has three levels, so three groups, in the order of their probabilities
+  above <- function(k) vapply(split(as.integer(d$Sat) > k, d$Infl), mean, numeric(1L), USE.NAMES = FALSE)
+  expect_equal(p$data$observed, c(above(1), above(2)))
+  fitted <- as.matrix(fitted(f, what = category_values()))[match(levels(d$Infl), d$Infl), ]
+  expect_equal(p$data$x, unname(c(fitted[, 2] + fitted[, 3], fitted[, 3])))
+  # the simulated proportions are around the fitted probabilities
+  shades <- ggplot2::layer_data(p, 1)
+  middle <- vapply(split(shades, list(shades$xmin, shades$PANEL), drop = TRUE), function(s) weighted.mean((s$ymin + s$ymax) / 2, s$alpha), numeric(1L))
+  expect_equal(unname(middle), 2 * asin(sqrt(p$data$x)), tolerance = 0.03)
+  # the residuals against the mean of the numbers of the categories
+  p <- plot(f, what = residual_fitted_plot())
+  expect_identical(p$labels$x, "fitted mean category")
+  expect_equal(p$data$fitted, as.vector(as.matrix(fitted(f, what = category_values())) %*% 1:3))
+  expect_length(plot(f)$patches$plots, 2L)
+  # it is not in the figure of the diagnostics
+  expect_null(plot(f)$patches$annotation$caption)
 })
 
 test_that("a square root axis has at least three values", {
