@@ -239,12 +239,15 @@ A number at a boundary counts in \f$A\f$. The part of a smooth that its penalty 
 | The larger model also has | Law of \f$\Lambda\f$ |
 |---|---|
 | no other law of effects | \f$\chi^2_q\f$ |
+| lags of a recursion that both models have | \f$\chi^2_q\f$ |
 | one more variance of the effects of a grouping, with its \f$c\f$ covariances | \f$\frac12 \chi^2_{q+c} + \frac12 \chi^2_{q+c+1}\f$, with \f$\chi^2_0\f$ the number zero |
 | more variances, a smooth or another term | not known: the p-value is NaN, and `no_p_value_because` says why |
 
 The second law is a mixture because the smaller model has the variance at zero, the end of its domain (Self and Liang, 1987; Stram and Lee, 1994). It also assumes that the variances that both models have are not zero in truth. With few levels its p-values are too large. As an example, adding a random slope to a random intercept adds one variance and one covariance, so the law is \f$\frac12 \chi^2_1 + \frac12 \chi^2_2\f$.
 
 The coefficients of the linear terms are compared by the names of their columns, so it does not matter how the columns are divided into terms. A coefficient that the smaller model holds at a value, and the larger one estimates, counts in \f$q\f$. Every other term of the smaller model must be written in the same way in the larger one.
+
+Two recursions of the same parameter, written with `score_driven_term()`, are compared when they differ only in their lags and in the terms of their equations. The added coefficients count in \f$q\f$. With another order or series, another scaling of the score, another start or another use of the rows without a response, neither model contains the other, and the test is refused. It is also refused when only the smaller model has the recursion. When only the larger model has the recursion, the p-value is NaN: without an effect of the score, \f$\kappa = 0\f$, the coefficients \f$\xi\f$ of the past states have no value, so the statistic does not have a chi-squared law.
 
 An equation of a hyperparameter is compared with a special case of it, recognized by the columns over the levels and not by the names of the terms. The degrees of freedom are the difference of the ranks of the two equations over the levels. There is no p-value when the smaller model is at an end of its domain in that comparison.
 

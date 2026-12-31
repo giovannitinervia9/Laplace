@@ -26737,3 +26737,9 @@ With the change, a Laplace approximation written apart from the library, at the 
 | slope at the mode, in standard deviations of the effect | 1.5e-9 | 2e-8 |
 
 The first error is that of the second derivative by differences, in a sample where it is almost zero. CUDA was not run.
+
+## Likelihood ratio test of recursions written as terms (2026-12-31)
+
+`likelihood_ratio_test()` did not see the options of a recursion written with `score_driven_term()`. Two models that differed in the scaling of the score or in the start were compared as if one contained the other, and a recursion against no recursion had a p-value from \f$\chi^2_2\f$. That law is not valid: without an effect of the score, \f$\kappa = 0\f$, the persistence \f$\xi\f$ has no value.
+
+Now the test refuses two recursions of a parameter whose order, series, scaling, start or use of the rows without a response differ, and a smaller model that has a recursion which the larger one does not have. When only the larger model has the recursion the statistic is given and the p-value is NaN, with the reason in `no_p_value_because`. Recursions that differ in their lags or in the terms of their equations are compared as before: one more lag of the score or of the state has \f$\chi^2_1\f$. The law of the statistic without a recursion in the smaller model was not simulated. CUDA was not run.

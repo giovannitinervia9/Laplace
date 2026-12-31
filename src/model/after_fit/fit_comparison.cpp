@@ -208,6 +208,7 @@ void add_terms_without_coefficients(const std::string& equation, const term_sum&
   for (model_term t : sum.terms) {
     if (const auto* r = std::get_if<score_driven_content>(&t.content)) {
       for (const auto& [name, e] : r->coefficients) add_terms_without_coefficients(equation + "." + name, e, out);
+      if (r->options.start) add_terms_without_coefficients(equation + ".start", r->options.start->equation, out);
       continue;
     }
     if (auto* f = std::get_if<formula_content>(&t.content)) {
@@ -246,6 +247,48 @@ std::map<std::string, score_driven_recursion> without_coefficients(std::map<std:
   for (auto& [name, r] : recursions)
     for (auto& [parameter, level] : r.levels) level.coefficients.clear();
   return recursions;
+}
+
+// The recursions written as terms, by equation, without what is counted as coefficients: the lags and the terms of the start.
+std::map<std::string, score_driven_options> recursion_terms(const model_content& m) {
+  std::map<std::string, score_driven_options> out;
+  for (const auto& [name, p] : m.parameters)
+    for (const model_term& t : p.equation.terms.value_or(term_sum{}).terms)
+      if (const auto* r = std::get_if<score_driven_content>(&t.content)) {
+        score_driven_options o = r->options;
+        o.score_lags.reset(), o.state_lags.reset();
+        o.scaling = o.scaling.value_or(0.0);
+        if (!o.start) o.start = recursion_start{};
+        o.start->equation = {};
+        out.emplace(name, std::move(o));
+      }
+  return out;
+}
+
+// Refuses recursions of one parameter that are not the same but for their coefficients. Returns why the statistic has no known
+// law, when only the larger model has a recursion.
+std::string compare_recursion_terms(const model_content& smaller, const model_content& larger) {
+  const std::map<std::string, score_driven_options> s = recursion_terms(smaller), l = recursion_terms(larger);
+  for (const auto& [name, a] : s) {
+    const auto at = l.find(name);
+    if (at == l.end())
+      throw not_comparable("the smaller model has a recursion of " + quoted(name) + ", which the larger one does not have");
+    const score_driven_options& b = at->second;
+    texts differences;
+    if (a.order != b.order || a.series != b.series) differences.push_back("the columns of the order and of the series");
+    if (a.scaling != b.scaling) differences.push_back("the scaling of the score");
+    if (a.start != b.start) differences.push_back("the start");
+    if (a.zero_score_if_missing != b.zero_score_if_missing) differences.push_back("the use of the rows without a response");
+    if (!differences.empty())
+      throw not_comparable("the recursions of " + quoted(name) + " in the two models differ in " + listed(differences) +
+                               ", so the larger model does not contain the smaller one",
+                           "Give the two recursions the same options");
+  }
+  for (const auto& [name, b] : l)
+    if (!s.contains(name))
+      return "the statistic has no chi-squared law for the recursion of " + quoted(name) +
+             ", which only the larger model has: without an effect of the score its persistence has no value";
+  return {};
 }
 
 // The number of places of break-points, common to all the rows, that only the larger model has, or the reason why the smaller one
@@ -792,7 +835,7 @@ result_table likelihood_ratio_test(const fitted_model& smaller, const fitted_mod
   };
   const std::vector<const lowered_term*> s_others = filter_others(of_s.others, paired_s_blocks);
   const std::vector<const lowered_term*> l_others = filter_others(of_l.others, paired_l_blocks);
-  std::string unknown;
+  std::string unknown = compare_recursion_terms(a, b);
   for (const lowered_term* t : s_others)
     if (std::ranges::none_of(l_others, [&](const lowered_term* o) { return same_term(*t, *o); }))
       throw not_comparable("the smaller model has " + term_text(*t) + ", which the larger one does not have in the same form");

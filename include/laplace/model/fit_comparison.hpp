@@ -55,6 +55,10 @@ result_table information_criterion_comparison(const std::vector<named_fitted_mod
 /// With another difference that is only in the larger model, such as two variances, a smooth or a break-point, the p-value is NaN
 /// and `no_p_value_because` has the reason. A place common to all the rows counts one in `added_coefficients`.
 ///
+/// Two recursions of one parameter written with score_driven_term() differ only by the terms of their equations and by their lags:
+/// with another order, series, scaling or start, neither model contains the other and the test is refused. When only the
+/// larger model has the recursion the p-value is NaN, because the persistence has no value where the score has no effect.
+///
 /// Two models with break-points of each subject are compared by the likelihood that the fit integrated numerically. By weighted
 /// points it has an error, `break_point_integration::log_likelihood_error`, and a statistic below zero by less than three
 /// standard errors of its own counts as zero.
