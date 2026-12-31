@@ -26587,3 +26587,45 @@ CUDA was not run: the sum over the points is on the host.
 For the Poisson counts with the Student t effect the log-likelihood is -197.838969 with 9 points, -197.838408 with 15, -197.838477 with 21 and -197.838471 from 25 to 61. The change on the certificate was 4.9e-4, -6.4e-5 and 5.6e-6 with 9, 15 and 21 points, and the differences from the last value are 5.0e-4, -6.4e-5 and 5.6e-6. With a `cauchy` effect, Bernoulli responses and 3 points it was 2.0, and the fit has the event `too_few_points`.
 
 CUDA was not run.
+## The CUDA build of 3d83fc1 and the cases that failed there (2026-12-31)
+
+**What.** The whole test suite of 3d83fc1 (26 December) on an RTX 4070 SUPER, sm_89, relocatable device code, slow cases included. Two changes were needed for nvcc: the form of a law with adjusted points in `register_law.hpp` (on main since 5e0332e1) and `test_plan_law.cpp` in the list of the files that nvcc compiles (8ea7e528). The instances of the censored multivariate Gaussian were moved from four test files to files of their own (5cb710ee). The programs ran on 28 December, in parts.
+
+| executable | cases passed | failed |
+|---|---|---|
+| `laplace_tests` | 1197 of 1227 | 30, on 138 assertions of 2.27 million |
+| `laplace_tests_engine` | 472 of 481 | 4 on 12 assertions, 5 stopped the process |
+| `laplace_tests_recursion` | 187 of 190 | 3, on 6 assertions |
+| `laplace_tests_model` | 459 of 459 | 0 |
+| `laplace_tests_laws` | 30 of 30 | 0 |
+| `laplace_tests_fit` | 100 of 100 | 0 |
+
+The two cases of the censored Gaussian copula are not in the 481: three of its kernels did not compile, stopped with ptxas or cicc between 3 and 21 GB when the memory of the machine was at its end.
+
+**Why the 42 cases failed.**
+
+| cause | cases | repair |
+|---|---|---|
+| wrong numbers: the device linker exchanged two tables of constants of the double-double arithmetic, in the expected information of order 3 of inflated atoms over betabinom | 1 | ef8fff7c |
+| the process stopped: a kernel of a header, compiled in several units, called address 0 | 5 | 2de0fb5d |
+| bounds measured with gcc alone, exceeded by up to 7.1 times | 27 | a04645a7 |
+| pairs of calls compared to the last digit, which differ on the card by rounding | 7 | a04645a7 |
+| a comparison in a wrong scale: entries that cancel to 0, each relative to itself | 1 | a04645a7 |
+| the place of an optimum where the criterion is flat | 1 | a04645a7 |
+
+Only the first was a wrong result. The entries "Constants that the device linker exchanges", "Header kernels: a lambda for the device only" and "Bounds of the tests on the card" have the details. The kernels of the censored copula compile since 91ab5791.
+
+**After the repairs.** The failed cases then passed on the card in later trees, in small programs that hold their test files and what these need, never in one run of the whole suite:
+
+| program | tree | cases | assertions |
+|---|---|---|---|
+| censored copula, 30 December | 91ab5791 | 2 of 2 | 12 |
+| the 9 of the engine, 30 December | 13cb362a | 18 of 18 | 19293 |
+| the 3 of the recursions, and a hidden chain of two Poisson states from the units of the library, 31 December | 13cb362a, with 781a4efc | 8 of 8 | 170 |
+| the 30 of `laplace_tests`, and the window forms of gaussian2, gaussian3, lognormal1 and lognormal2, 31 December | the same, with one kernel of `window_form_common.hpp` rewritten | 73 of 73 | 86777 |
+
+No weak table of the device has two contents in the objects of the last three programs (343 tables in 127 objects). nvcc refused two things that gcc accepts: `regime_mixture_states()`, not marked for the device and called in a kernel (781a4efc), and in the tests of the window forms a variable that a kernel captures for the first time inside `if constexpr`.
+
+**What has not run on the card.** The commits after 3d83fc1 up to 13cb362a (160, those of the R package apart) have been there only through the 101 cases above. Those after 13cb362a, from 99c18ccb on, have not been there at all, except 781a4efc. The benchmarks were not built.
+
+**Time.** 1006 units took 69 hours of nvcc, with up to 6 at a time and other builds beside. 40 of them took more than 10 minutes, the longest 84 (a hidden chain against its list), and most have been split since. In the later programs, three at a time, four test units were still above 10 minutes: the window forms of the Gaussian laws (1664 s), the hidden chain against its list (928 s, and 410 s when it was compiled again), and the passes of the two multivariate Gaussian laws (737 s) and of the multivariate Student t with the multinomial (640 s). The last two had taken 583 and 483 s in the build of 3d83fc1, so the time of one unit changes by a third or more with what runs beside it.
