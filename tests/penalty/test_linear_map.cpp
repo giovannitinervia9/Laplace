@@ -440,6 +440,16 @@ double logdet_kernel(const std::vector<int>& ks, const std::vector<int>& ps_, co
   return worst;
 }
 
+// a device lambda is not written inside a TEST_CASE, which has internal linkage
+void diagonal_kernel(const Kokkos::View<double[3]>& res) {
+  Kokkos::parallel_for(
+      "diagonal_twins", Kokkos::RangePolicy<>(0, 1), KOKKOS_LAMBDA(int) {
+        double r[3];
+        diagonal_twins(r);
+        for (int i = 0; i < 3; ++i) res(i) = r[i];
+      });
+}
+
 }  // namespace linear_map_test
 
 TEST_CASE("linear_map_penalty: the maps") {
@@ -479,12 +489,7 @@ TEST_CASE("linear_map_penalty: Gaussian on differences against the intrinsic mvg
 TEST_CASE("linear_map_penalty: diagonal map against the scales moved onto beta, in a kernel") {
   using namespace linear_map_test;
   Kokkos::View<double[3]> res("diag_res");
-  Kokkos::parallel_for(
-      "diagonal_twins", Kokkos::RangePolicy<>(0, 1), KOKKOS_LAMBDA(int) {
-        double r[3];
-        diagonal_twins(r);
-        for (int i = 0; i < 3; ++i) res(i) = r[i];
-      });
+  diagonal_kernel(res);
   auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), res);
   MESSAGE("gaussian ", h(0), ", laplace1 ", h(1), ", prox ", h(2));
   CHECK(h(0) < 5e-14);
