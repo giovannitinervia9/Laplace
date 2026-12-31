@@ -25,6 +25,7 @@ set(LAPLACE_TEST_SOURCES
   math/test_bessel_k.cpp
   math/test_faa_di_bruno.cpp
   math/test_quadrature.cpp
+  math/test_gauss_hermite_points.cpp
   math/test_double_double.cpp
   math/test_polygamma_dd.cpp
   bijector/test_scalar.cpp

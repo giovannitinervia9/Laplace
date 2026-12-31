@@ -26,6 +26,7 @@ The table below summarizes all rules.
 | \ref laplace::math::quad::gauss_legendre_quad "gauss_legendre_quad\<N\>()" | Finite \f$[a, b]\f$ | `f(x)` | `double` | Smooth; exact to degree \f$2N - 1\f$ (\f$N \in \{16, 32, 64\}\f$) |
 | \ref laplace::math::quad::gauss_hermite32_quad "gauss_hermite32_quad()" | \f$(-\infty, \infty)\f$ | `f(x)` | `double` | 32-node rule, weight \f$e^{-y^2}\f$ |
 | \ref laplace::math::quad::gauss_laguerre32_quad "gauss_laguerre32_quad()" | \f$[a, \infty)\f$ | `f(x)` | `double` | 32-node rule, weight \f$e^{-y}\f$ |
+| \ref laplace::math::quad::gauss_hermite_points "gauss_hermite_points()" | \f$(-\infty, \infty)\f$ | none: returns points and weights | `gauss_hermite_rule` | Mean over a standard Gaussian number with 1 to 201 points; host only |
 
 ## Domain and special values
 
@@ -59,7 +60,7 @@ After tail trimming, step \f$h\f$ halves up to `max_level` (default 8), summing 
 
 ### Fixed Gauss rules
 
-Nodes and weights come from 256-bit Golub-Welsch (Golub and Welsch, 1969). `gauss_legendre_quad<N>()` (\f$N \in \{16, 32, 64\}\f$) is exact to degree \f$2N - 1\f$. `gauss_hermite32_quad()` and `gauss_laguerre32_quad()` evaluate \f$s\sum_{i=0}^{31} w_i e^{y_i^2} f(c + s y_i)\f$ and \f$s\sum_{i=0}^{31} w_i e^{y_i} f(a + s y_i)\f$.
+Nodes and weights come from 256-bit Golub-Welsch (Golub and Welsch, 1969). `gauss_legendre_quad<N>()` (\f$N \in \{16, 32, 64\}\f$) is exact to degree \f$2N - 1\f$. `gauss_hermite32_quad()` and `gauss_laguerre32_quad()` evaluate \f$s\sum_{i=0}^{31} w_i e^{y_i^2} f(c + s y_i)\f$ and \f$s\sum_{i=0}^{31} w_i e^{y_i} f(a + s y_i)\f$. The header `<laplace/math/gauss_hermite_points.hpp>` computes the rule of any size up to 201 points when it is called, on the host.
 
 ## Accuracy
 

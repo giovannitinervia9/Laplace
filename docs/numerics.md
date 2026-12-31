@@ -26523,3 +26523,22 @@ A pair outside a graph correlation has the correlation 0, the state `held` and n
 **How.** Explicit comparisons: a term with the factor y = 0 (or n - y = 0, or the shift 0 of a sum) is left out instead of multiplied by a power of 1 / mu. In `atom_mixture` the shortcut for a total mass of one is taken only where the derivatives of the part of the parent are all 0.
 
 **Accuracy** against mpmath from the definition (`tools/reference/distrib_count_end_derivatives.py`, 1587 derivatives, orders 1 to 6, 1 to 4 for the inflated `negbin2`; means 0, 1e-310, 1e-200, 1e-100 and 1e-20, y = 0 and 1, probabilities 0 and 1), largest |error| / max(1, |exact|): `poisson` 1.5e-16, `geometric` 1.8e-16, `binomial` 1.5e-16, `pig` 4.6e-16, `negbin1` 6.9e-16, inflated `poisson` 6.7e-16, inflated `negbin2` 1.1e-14, `negbin2` 1.0e-12 and `betabinom` 1.3e-12, the last two at order 6 in the dispersion alone, where larger terms cancel. CUDA was not run.
+
+## Gauss-Hermite points of any number (2026-12-31)
+
+`gauss_hermite_points(n)` (`laplace/math/gauss_hermite_points.hpp`, host only) gives the points and the weights of the rule for the mean of a function of a standard Gaussian number, n = 1 to 201. It is the rule that `predictive_quantile.cpp` had for odd n, extended to even n. The points are the zeros of the Hermite polynomial He_n, bracketed by steps of 0.05 and
+then found by bisection on the orthonormal polynomials He_k / sqrt(k!); a weight is one over the sum of their squares for k < n, and the weights are divided by their sum.
+
+For even n the steps start at 0.03: the smallest positive zero is above 0.11 up to n = 200, and a step that falls exactly on a zero (1 for n = 2, when the steps are multiples of 0.05) was counted twice.
+
+Errors against mpmath at 1600 bits (`tools/reference/gauss_hermite_points.py`: Newton's method on the integer coefficients of He_n, weights from He_(n-1); the script checks the means of x^(2j) for every 2j < 2n), gcc:
+
+| n | largest error of a point, ulp | largest relative error of a weight | smallest weight |
+|---:|---:|---:|---:|
+| 9 | 0.88 | 2.9e-15 | 2.2e-5 |
+| 15 | 1.05 | 4.5e-15 | 8.6e-10 |
+| 31 | 0.92 | 1.3e-14 | 2.6e-22 |
+| 100 | 0.97 | 5.9e-14 | 3.3e-79 |
+| 201 | 1.10 | 9.6e-14 | 1.8e-164 |
+
+The largest errors of the weights are at the outermost points; where a weight is above 1e-6 the error is at most 4.8e-15. The bounds of the test are 1.6 ulp and 1.5e-13. For the 101 odd n up to 201 the numbers are the same, bit for bit, as those of the function that `predictive_quantile.cpp` had.

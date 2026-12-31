@@ -9,6 +9,7 @@
 #include "effect_spread.hpp"
 #include "../engine_map.hpp"
 
+#include <laplace/math/gauss_hermite_points.hpp>
 #include <laplace/math/normal.hpp>
 
 #include <algorithm>
@@ -58,42 +59,10 @@ gaussian_rule trapezoid(double step) {
   return out;
 }
 
-// The Gauss-Hermite rule of n points, n odd: the zeros of the orthonormal polynomial of degree n.
+// The Gauss-Hermite rule of n points.
 gaussian_rule hermite(int n) {
-  // the polynomial at x, and in `squares` the sum of the squares of those of lower degree
-  const auto polynomial = [n](double x, double& squares) {
-    double before = 0.0, now = 1.0;
-    squares = 0.0;
-    for (int k = 0; k < n; ++k) {
-      squares += now * now;
-      const double next = (x * now - std::sqrt(static_cast<double>(k)) * before) / std::sqrt(k + 1.0);
-      before = now, now = next;
-    }
-    return now;
-  };
-  double squares = 0.0;
-  numbers positive;
-  constexpr double step = 0.05;
-  for (double a = step; a < 2.0 * std::sqrt(static_cast<double>(n)) + 1.0; a += step) {
-    double low = a, high = a + step;
-    const double at_low = polynomial(low, squares);
-    if (at_low * polynomial(high, squares) > 0.0) continue;
-    for (int k = 0; k < 60; ++k) {
-      const double middle = 0.5 * (low + high);
-      (at_low * polynomial(middle, squares) > 0.0 ? low : high) = middle;
-    }
-    positive.push_back(high);
-  }
-  gaussian_rule out{.dimension = 1};
-  for (std::size_t k = positive.size(); k-- > 0;) out.point.push_back(-positive[k]);
-  out.point.push_back(0.0);
-  out.point.insert(out.point.end(), positive.begin(), positive.end());
-  for (const double x : out.point) {
-    polynomial(x, squares);
-    out.weight.push_back(1.0 / squares);
-  }
-  normalize(out.weight);
-  return out;
+  math::quad::gauss_hermite_rule rule = math::quad::gauss_hermite_points(n);
+  return {.dimension = 1, .point = std::move(rule.point), .weight = std::move(rule.weight)};
 }
 
 gaussian_rule product(const gaussian_rule& a, const gaussian_rule& b) {
