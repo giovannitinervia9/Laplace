@@ -1660,7 +1660,8 @@ void model_check::check_counts() {
     if (!counted.emplace(p.name, component).second) continue;
     // the matrix of a vector law is written on its free coordinates, which take no node
     const std::string& link = e && e->link ? e->link->name : p.default_link.name;
-    if (p.role == described_parameter_role::law && !p.of_matrix && link != "identity" && link != "alr")
+    if ((p.role == described_parameter_role::law && !p.of_matrix && link != "identity" && link != "alr") ||
+        (p.role == described_parameter_role::atom_mass && p.default_link.name != "alr" && link != p.default_link.name))
       links.push_back(p.name + (component ? " of component " + std::to_string(component) : ""));
     if (e && e->terms)
       count_sum(*e->terms);

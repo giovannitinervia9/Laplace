@@ -49,7 +49,25 @@ TEST_CASE("plan and lowering: censored rows, windows, truncation and points of m
   check_same("a point of mass", m);
   m.parameter("mass_at_0").link(log_map()) = intercept_term();
   check_both_refuse("the link of a point of mass", m, code::unsupported_combination,
-                    "equation of `mass_at_0`: the law takes it on the scale of `logit`, and no other link. Leave the link out");
+                    "equation of `mass_at_0`: the link of the probability of a point of mass is `logit`, `probit`, `cauchit`, "
+                    "`cloglog` or `loglog`, and not `log`. Leave the link out");
+}
+
+TEST_CASE("plan and lowering: the links of a point of mass") {
+  for (const map_description& link : {logit_map(), probit_map(), cauchit_map(), cloglog_map(), loglog_map()}) {
+    model_description m = with_law("count", poisson().inflated_at(0.0));
+    m.parameter("mass_at_0").link(link) = line();
+    check_same(link.name, m);
+    m.parameter("mu") = line() + m.parameter("mass_at_0").value();
+    check_same(link.name + " read by mu", m);
+    m = with_law("count", poisson().inflated_at(0.0).mixture(2));
+    m.parameter("mu").per_component() = line();
+    m.parameter("mass_at_0").link(link) = line();
+    check_same(link.name + " in a mixture", m);
+  }
+  model_description two = with_law("count", poisson().inflated_at(0.0).inflated_at(3.0));
+  two.parameter("mass_at_0").link(probit_map()) = line();
+  CHECK_THROWS_AS(check(two, same_table()), model_error);
 }
 
 TEST_CASE("plan and lowering: laws of a vector and copulas") {

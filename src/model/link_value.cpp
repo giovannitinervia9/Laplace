@@ -2,8 +2,10 @@
 #include "engine_map.hpp"
 #include "map_values.hpp"
 #include "name_list.hpp"
+#include "shared_rules.hpp"
 
 #include <laplace/model/link_value.hpp>
+#include <laplace/model/plain_lowering.hpp>
 
 #include <map>
 #include <string>
@@ -15,6 +17,13 @@ bijector::scalar_bijector engine_map(const map_description& m) {
   if (m.name == "alr")
     throw model_error(model_error_code::not_applicable, {},
                       "the map `alr` takes all the shares together and has no value for one of them");
+  using map = bijector::scalar_bijector_map;
+  using bijector::scalar_bijector;
+  static const std::map<std::string, map> of_log_odds = {{"probit_log_odds", map::probit_log_odds},
+                                                         {"cauchit_log_odds", map::cauchit_log_odds},
+                                                         {"cloglog_log_odds", map::cloglog_log_odds},
+                                                         {"loglog_log_odds", map::loglog_log_odds}};
+  if (const auto at = of_log_odds.find(m.name); at != of_log_odds.end()) return scalar_bijector{at->second};
   const auto known = detail_maps::map_table().find(m.name);
   if (known == detail_maps::map_table().end())
     throw model_error(model_error_code::unknown_name, {}, "there is no map " + detail_names::quoted(m.name));
@@ -24,8 +33,6 @@ bijector::scalar_bijector engine_map(const map_description& m) {
                           " numbers, not " + std::to_string(m.numbers.size()));
   if (const std::string fault = detail_maps::map_fault(m); !fault.empty())
     throw model_error(model_error_code::invalid_number, {}, "the map " + detail_names::quoted(m.name) + ": " + fault);
-  using map = bijector::scalar_bijector_map;
-  using bijector::scalar_bijector;
   static const std::map<std::string, map> plain = {
       {"identity", map::identity}, {"log", map::log},         {"exp", map::exp},       {"logit", map::logit},
       {"probit", map::probit},     {"cauchit", map::cauchit}, {"cloglog", map::cloglog},
@@ -46,6 +53,12 @@ bijector::scalar_bijector engine_map(const map_description& m) {
     b.map = m.name == "box_cox" ? map::box_cox : map::yeo_johnson, b.exponent = m.numbers.at(0);
   }
   return b;
+}
+
+bool reads_log_odds(const lowered_parameter& p) { return !p.free_scale && p.name.starts_with("mass_at_"); }
+
+map_description map_from_law(const lowered_parameter& p) {
+  return reads_log_odds(p) ? detail_shared::log_odds_map(p.link) : p.link;
 }
 
 }  // namespace detail_lowering

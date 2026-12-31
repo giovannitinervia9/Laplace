@@ -6,6 +6,7 @@
 #include "row_gradients.hpp"
 #include "row_laws.hpp"
 #include "../category_probabilities.hpp"
+#include "../engine_map.hpp"
 #include "../name_list.hpp"
 #include "../shared_rules.hpp"
 
@@ -81,12 +82,13 @@ detail_fit::uncertain_laws uncertain_laws_of(const fitted_model_data& f, const d
   for (std::size_t p = 0; p < parameters.size(); ++p) {
     const lowered_parameter& parameter = parameters[p];
     const bool mapped = !link[p].empty() && !parameter.free_scale;
-    out.link.push_back(mapped ? parameter.link : identity_map());
+    out.link.push_back(mapped ? detail_lowering::map_from_law(parameter) : identity_map());
     out.value.push_back(mapped ? link[p] : read[p]);
     const auto domain = std::ranges::find_if(known, [&](const described_parameter& d) {
       return (d.bare_name.empty() ? d.name : d.bare_name) == parameter.name;
     });
-    const bool bounded = !parameter.free_scale && domain != known.end() && !domain->circular;
+    const bool bounded = !parameter.free_scale && !detail_lowering::reads_log_odds(parameter) && domain != known.end() &&
+                         !domain->circular;
     out.lower.push_back(bounded ? domain->lower : -infinite);
     out.upper.push_back(bounded ? domain->upper : infinite);
   }

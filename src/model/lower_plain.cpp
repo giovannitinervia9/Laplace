@@ -399,8 +399,12 @@ class plain_lowering {
       const detail_lowering::parameter_source source = detail_lowering::source_of(m_, p);
       const map_description link = source.link ? *source.link : p.default_link;
       // the matrix of a vector law, the shares and the points of mass are on their free scale inside the law
+      const bool mass = p.role == described_parameter_role::atom_mass && p.default_link.name != "alr";
+      if (mass && link != p.default_link && !detail_shared::is_mass_link(link))
+        refuse(model_error_code::unsupported_combination, source.equation, {}, detail_shared::refused_mass_link(link),
+               "Leave the link out");
       const bool own_scale =
-          p.on_link_scale || p.default_link.name == "alr" || p.role == described_parameter_role::atom_mass || p.of_matrix;
+          p.on_link_scale || p.default_link.name == "alr" || p.of_matrix || (mass && link == p.default_link);
       if (own_scale && link != p.default_link)
         refuse(model_error_code::unsupported_combination, source.equation, {},
                "the law takes it on the scale of " + quoted(p.default_link.name) + ", and no other link",
@@ -442,7 +446,7 @@ class plain_lowering {
       // the engine reads the logarithm of the probability of staying over that of the move
       s.param_value[index] = p.role == described_parameter_role::transition ? linked(value, affine_map(0.0, -1.0))
                              : own_scale                                    ? value
-                                                                            : linked(value, lowered.link);
+                                                                            : linked(value, detail_lowering::map_from_law(lowered));
       out_.parameters[index] = std::move(lowered);
     };
     natural_value_ = [&](const placed_term& t) {
@@ -460,6 +464,8 @@ class plain_lowering {
       if (at == table.end()) at = std::ranges::find(table, name, &described_parameter::bare_name);
       const auto index = static_cast<std::size_t>(at - table.begin());
       lower_parameter(index);
+      if (detail_lowering::reads_log_odds(out_.parameters[index]))  // the probability itself, from the value of its equation
+        return linked(s.nodes[static_cast<std::size_t>(s.param_value[index] - s.n_predictors)].input[0], out_.parameters[index].link);
       if (!out_.parameters[index].free_scale) return s.param_value[index];
       if (out_.parameters[index].link.name == "alr")
         refuse(model_error_code::unsupported_combination, t.equation, identifier(t),

@@ -228,7 +228,8 @@ std::vector<numbers> component_start_values(const data_table& data, const lowere
         const auto& vals = slice_values[static_cast<std::size_t>(param.component - 1)];
         const double value = vals.at(p % vals.size());  // the parameters of the components follow one another
         const double mapped =
-            (param.free_scale ? value : detail_lowering::engine_map(param.link).forward(value)) - offset_mean_of(low, p);
+            (param.free_scale ? value : detail_lowering::engine_map(detail_lowering::map_from_law(param)).forward(value)) -
+            offset_mean_of(low, p);
         if (!std::isfinite(mapped)) {
           why = "the start of component " + std::to_string(param.component) + " is not finite";
           ok = false;

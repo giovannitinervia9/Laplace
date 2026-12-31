@@ -2,6 +2,7 @@
 #include "row_gradients.hpp"
 
 #include "../break_point_values.hpp"
+#include "../engine_map.hpp"
 #include "row_laws.hpp"
 
 #include <laplace/engine/unit_value_derivatives.hpp>
@@ -97,8 +98,9 @@ row_gradients gradients_of_rows(const lowered_model& low, const engine::row_mode
     const bool linked = !link[p].empty();
     if (linked && node.kind == engine::pointwise_node_kind::link && node.input[0] < s.n_predictors) {
       out.link[p] = of_predictor[static_cast<std::size_t>(node.input[0])];
+      const map_description map = detail_lowering::map_from_law(law[p]);
       for (std::size_t i = 0; i < rows; ++i)
-        add(out.read[p][i], out.link[p][i], link_value(law[p].link, link[p][i]).derivative);
+        add(out.read[p][i], out.link[p][i], link_value(map, link[p][i]).derivative);
       continue;
     }
     if (model.view.has_wide_layer) {
@@ -123,8 +125,9 @@ row_gradients gradients_of_rows(const lowered_model& low, const engine::row_mode
     }
     if (!linked) continue;
     out.link[p].resize(rows);
+    const map_description map = detail_lowering::map_from_law(law[p]);
     for (std::size_t i = 0; i < rows; ++i)
-      add(out.link[p][i], out.read[p][i], law[p].free_scale ? 1.0 : 1.0 / link_value(law[p].link, link[p][i]).derivative);
+      add(out.link[p][i], out.read[p][i], law[p].free_scale ? 1.0 : 1.0 / link_value(map, link[p][i]).derivative);
   }
   return out;
 }

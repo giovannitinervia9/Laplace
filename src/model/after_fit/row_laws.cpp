@@ -64,7 +64,7 @@ std::vector<numbers> link_values_of_rows(const lowered_model& model, const numbe
       out[p] = linear_predictor(s, input, x);
       continue;
     }
-    const bijector::scalar_bijector link = detail_lowering::engine_map(parameter.link);
+    const bijector::scalar_bijector link = detail_lowering::engine_map(detail_lowering::map_from_law(parameter));
     for (std::size_t i = p; i < parameters.size(); i += count) out[p].push_back(link.forward(parameters[i]));
   }
   return out;
@@ -110,13 +110,14 @@ std::vector<numbers> natural_values(const std::vector<lowered_parameter>& parame
   std::map<std::pair<bool, int>, std::vector<std::size_t>> sets;
   for (std::size_t p = 0; p < read.size(); ++p) {
     const lowered_parameter& parameter = parameters[p];
-    if (!parameter.free_scale) continue;
+    const bool log_odds = detail_lowering::reads_log_odds(parameter);
+    if (!parameter.free_scale && !log_odds) continue;
     if (parameter.link.name == "alr") {
       const bool whole = of_components(parameter);
       sets[{whole, whole ? 0 : parameter.component}].push_back(p);
       continue;
     }
-    for (double& v : read[p]) v = link_value(parameter.link, v).value;
+    for (double& v : read[p]) v = link_value(log_odds ? logit_map() : parameter.link, v).value;
   }
   for (const auto& [which, shares] : sets)
     for (std::size_t i = 0; i < read[shares.front()].size(); ++i) {
@@ -138,9 +139,10 @@ numbers natural_derivatives(const std::vector<lowered_parameter>& parameters, co
   };
   numbers d(n * n, 0.0);
   for (std::size_t p = 0; p < n; ++p) {
-    d[p * n + p] = !parameters[p].free_scale             ? 1.0
-                   : parameters[p].link.name == "alr" ? natural[p][i]
-                                                      : link_value(parameters[p].link, read[p][i]).derivative;
+    d[p * n + p] = detail_lowering::reads_log_odds(parameters[p]) ? link_value(logit_map(), read[p][i]).derivative
+                   : !parameters[p].free_scale                    ? 1.0
+                   : parameters[p].link.name == "alr"             ? natural[p][i]
+                                                                  : link_value(parameters[p].link, read[p][i]).derivative;
     for (std::size_t q = 0; q < n; ++q)
       if (of_one_set(parameters[p], parameters[q])) d[p * n + q] -= natural[p][i] * natural[q][i];
   }

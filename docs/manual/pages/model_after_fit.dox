@@ -163,7 +163,7 @@ These four quantities belong to the law with its bounds, points of mass and comp
 
 With separate coefficients, the thresholds of a cumulative ordinal law are in order in the rows of the fit, and can cross in new rows. The \f$K\f$ probabilities of such a row do not exist and are NaN, while `mu[k]` and `link(mu[k])` are given as computed; the other rows are not touched. The plan has a remark when a model can do this. A fit that ends without converging where two thresholds almost meet, with a difference below \f$10^{-6}\f$, has the event `thresholds_meet` in its certificate, with the row and the category; the state of the certificate does not depend on it.
 
-A share and a probability of a point of mass are probabilities here, while `row_table()` has the number that the law reads. With \f$\eta_k\f$ the values of the equations of the shares that are parameters, the share \f$k\f$ is
+A share and a probability of a point of mass are probabilities here, while `row_table()` has the number that the law reads. For one point of mass, that number is the log-odds with every link, and `link(mass_at_0)` is the value of the equation. With \f$\eta_k\f$ the values of the equations of the shares that are parameters, the share \f$k\f$ is
 
 \f[
 \pi_k = \frac{e^{\eta_k}}{1 + \sum_j e^{\eta_j}} ,

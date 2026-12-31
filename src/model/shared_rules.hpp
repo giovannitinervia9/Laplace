@@ -22,6 +22,12 @@ namespace laplace::model::detail_shared {
 // Whether a block of coefficients has the constant density, without a penalty or hyperparameters.
 inline bool is_flat(const coefficient_block& b) { return b.law && b.law->name == "flat"; }
 
+// The links other than the logit that the probability of one point of mass can have. The law reads the log-odds of the probability, and
+// log_odds_map() is the map from these to the value of the equation, which detail_lowering::engine_map() knows by its name.
+bool is_mass_link(const map_description& link);
+map_description log_odds_map(const map_description& link);
+std::string refused_mass_link(const map_description& link);  // the reason, for a link that is none of them
+
 // The number of observations of an information criterion, asked of the table or of the rule that chooses among candidates.
 inline bool is_observation_count(double m) { return m > 0.0 && m <= std::numeric_limits<double>::max(); }
 inline constexpr const char* observation_count_text = "the number of observations is positive";

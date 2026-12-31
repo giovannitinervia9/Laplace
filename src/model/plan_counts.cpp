@@ -69,9 +69,13 @@ void plan_check::find_rows() {
     row.held = &p != &exponent_ && std::ranges::none_of(free_, [&](const described_parameter& f) {
       return f.name == p.name && f.component == p.component;
     });
-    row.own_scale = p.on_link_scale || p.default_link.name == "alr" || p.role == described_parameter_role::atom_mass ||
-                    p.of_matrix;
     const bool wrote = row.said && row.said->link;
+    const bool mass = p.role == described_parameter_role::atom_mass && p.default_link.name != "alr";
+    const bool other_link = mass && wrote && *row.said->link != p.default_link;
+    if (other_link && !detail_shared::is_mass_link(*row.said->link))
+      refuse(code::unsupported_combination, {"equation of " + quoted(row.name), row.name},
+             detail_shared::refused_mass_link(*row.said->link), "Leave the link out");
+    row.own_scale = p.on_link_scale || p.default_link.name == "alr" || p.of_matrix || (mass && !other_link);
     if (row.own_scale && wrote && *row.said->link != p.default_link)
       refuse(code::unsupported_combination, {"equation of " + quoted(row.name), row.name},
              "the law takes it on the scale of " + quoted(p.default_link.name) + ", and no other link",
@@ -421,8 +425,10 @@ plan_check::counted_value plan_check::count_row(std::size_t index) {
   } else {
     v = count_sum(*row.terms(), row.name, component_count() == 0);
   }
-  if (row.parameter && !row.held && !row.own_scale)
-    count_link(v, row.said && row.said->link ? *row.said->link : row.parameter->default_link);
+  if (row.parameter && !row.held && !row.own_scale) {
+    const map_description link = row.said && row.said->link ? *row.said->link : row.parameter->default_link;
+    count_link(v, row.parameter->role == described_parameter_role::atom_mass ? detail_shared::log_odds_map(link) : link);
+  }
   owner_ = before, reader_ = reader;
   counted_rows_.emplace(index, v);
   return v;
@@ -484,6 +490,7 @@ plan_check::counted_value plan_check::count_node(const placed& t) {
              quoted(c->parameter) + " is a share, which depends on the equations of all the shares, and cannot be read in this version");
     counted_value v = count_row(static_cast<std::size_t>(at - rows_.begin()));
     if (at->own_scale) count_link(v, at->parameter->default_link);
+    else if (at->parameter->role == described_parameter_role::atom_mass) count_link(v, *at->said->link);
     return v;
   }
   const std::pair<std::string, const model_term*> key{t.equation, t.term};
