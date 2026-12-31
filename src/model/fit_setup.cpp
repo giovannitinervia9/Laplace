@@ -993,6 +993,7 @@ fit_setup prepare_fit(const model_description& model, const data_table& data, co
   };
   s.lowered = lower_model_with_ranges(model, data, plan.rows, build, detail_shared::free_parts_of(plan.terms));
   s.penalties = lower_penalties(model, data, s.lowered);
+  if (plan.options.integral_points > 0) bound_coupling_for_points(s.penalties);
   place_first_candidates(s.penalties);
   fit_options coefficients = options;  // without the starts of places common to all the rows, which are no coefficients
   const bool common = has_common_break_points(s.lowered);

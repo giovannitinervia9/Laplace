@@ -42,8 +42,8 @@ TEST_CASE("plan quadrature: refusals") {
                  with_integral(), "the model has 2");
 
   check_contains(gaussian(lm::intercept_term().role(lm::on_criterion) + lm::linear_term("x").role(lm::on_criterion) +
-                          lm::random_term("g", {"1", "x"})),
-                 with_integral(), "here each level has 2 effects");
+                          lm::random_term("g", {"1", "x", "z"})),
+                 with_integral(), "here each level has 3 effects");
 
   check_contains(gaussian(lm::intercept_term().role(lm::on_criterion) + lm::smooth_term("x") + lm::random_term("g")),
                  with_integral(), "have a law too, which joins the groups");
@@ -53,7 +53,11 @@ TEST_CASE("plan quadrature: refusals") {
 
   check_contains(gaussian(lm::intercept_term().role(lm::on_criterion) +
                           lm::random_term("g", {.law = lm::named_distrib("laplace1").hold("sigma", 1.0)})),
-                 with_integral(), "the points take one effect with a smooth law of one number");
+                 with_integral(), "the points take effects with a smooth law of one number");
+
+  check_contains(gaussian(lm::intercept_term().role(lm::on_criterion) +
+                          lm::random_term("g", {"1", "x"}, {.law = lm::mvstudent_distrib().hold("nu", 5.0)})),
+                 with_integral(), "the points take effects with a smooth law of one number");
 
   check_contains(one_effect(), with([](auto& o) {
                    o.integral = lm::adaptive_quadrature{};
@@ -83,6 +87,12 @@ TEST_CASE("plan quadrature: defaults") {
   CHECK(plan_of(one_effect(), small_table(), with_integral()).options.integral_points == 15);
   CHECK(plan_of(one_effect(), small_table(), with_integral(7)).options.integral_points == 7);
   CHECK(plan_of(one_effect(), small_table()).options.integral_points == 0);
+
+  const lm::model_description two_effects =
+      gaussian(lm::intercept_term().role(lm::on_criterion) + lm::linear_term("x").role(lm::on_criterion) +
+               lm::random_term("g", {"1", "x"}));
+  CHECK(plan_of(two_effects, small_table(), with_integral()).options.integral_points == 9);
+  CHECK(plan_of(two_effects, small_table(), with_integral(7)).options.integral_points == 7);
 }
 
 TEST_CASE("plan quadrature: text") {

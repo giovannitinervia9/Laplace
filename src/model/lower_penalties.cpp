@@ -867,19 +867,58 @@ std::vector<engine::penalty_term> make_lowered_penalty_terms(const lowered_penal
 }
 
 lowered_point_integral lower_point_integral(const lowered_penalties& penalties) {
-  if (penalties.blocks.size() != 1)
-    throw model_error(code::unsupported_combination, {}, "the points integrate the effects of one term, and the model has " +
-                                                             std::to_string(penalties.blocks.size()) + " with a law");
-  const penalized_block& b = penalties.blocks.front();
-  if (const std::string why = why_no_points(b.table); !why.empty()) place_of(b).refuse(code::unsupported_combination, why);
-  lowered_penalties scores = penalties;
-  block_law_table& table = scores.blocks.front().table;
-  table = score_form_of(b.table);
+  std::vector<block_law_table> tables;
+  std::size_t effects = 0;
+  for (const penalized_block& b : penalties.blocks) {
+    if (const std::string why = why_no_points(b.table); !why.empty()) place_of(b).refuse(code::unsupported_combination, why);
+    tables.push_back(b.table);
+    effects += b.table.coordinates.size();
+  }
+  if (effects < 1 || effects > 2)
+    throw model_error(code::unsupported_combination, {}, "the points integrate one or two effects for each level, and the model has " +
+                                                             std::to_string(effects));
+  const penalized_block &first = penalties.blocks.front(), &last = penalties.blocks.back();
+  if (first.replicates.size() != last.replicates.size() || first.replicate_labels != last.replicate_labels)
+    throw model_error(code::unsupported_combination, {}, "the points integrate the effects of one grouping, and the two terms have other levels");
+  const score_form form = score_form_of(tables);
+  lowered_penalties scores;
+  scores.blocks.push_back(first);
+  penalized_block& joined = scores.blocks.front();
+  joined.table = form.table;
+  joined.sources.clear();
+  for (const auto& [block, row] : form.rows)
+    joined.sources.push_back(block < 0 ? hyperparameter_source{.value = 0.0}
+                                       : penalties.blocks[static_cast<std::size_t>(block)].sources[static_cast<std::size_t>(row)]);
+  if (penalties.blocks.size() == 2)
+    for (std::size_t g = 0; g < joined.replicates.size(); ++g)
+      joined.replicates[g].insert(joined.replicates[g].end(), last.replicates[g].begin(), last.replicates[g].end());
+  for (penalty_coordinate c : penalties.coordinates) {
+    const auto at = std::ranges::find(form.rows, std::pair(c.block, c.hyperparameter));
+    if (at == form.rows.end()) throw std::logic_error("the points do not read the hyperparameter " + c.name);
+    c.block = 0;
+    c.hyperparameter = static_cast<int>(at - form.rows.begin());
+    scores.coordinates.push_back(std::move(c));
+  }
   lowered_point_integral out;
   out.terms = terms_of_blocks(scores, 0, true);
   out.hyperparameters = lowered_outer_hyperparameters(scores);
-  out.effects = {.law = {effect_score_of_law(table.laws.front().law)}, .theta_begin = {0}};
+  int next = 0;
+  for (const block_law_entry& e : form.table.laws) {
+    out.effects.law.push_back(effect_score_of_law(e.law));
+    out.effects.theta_begin.push_back(next);
+    next += out.effects.law.back()->n_params();
+  }
+  if (form.table.laws.size() == 2) out.effects.correlation = next;
   return out;
+}
+
+void bound_coupling_for_points(lowered_penalties& penalties) {
+  for (penalized_block& b : penalties.blocks) {
+    if (!has_student_coupling(b.table) || b.sources.back().coordinate < 0) continue;
+    block_hyperparameter& nu = b.table.hyperparameters.back();
+    nu.lower = least_coupling_nu_with_points;
+    nu.default_link = nu.outer_map = lower_bounded_map(least_coupling_nu_with_points);
+  }
 }
 
 std::vector<engine::penalty_hyperparameter> lowered_outer_hyperparameters(const lowered_penalties& penalties) {

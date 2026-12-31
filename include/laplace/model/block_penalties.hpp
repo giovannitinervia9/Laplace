@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <laplace/bijector/scalar.hpp>
@@ -66,12 +67,21 @@ std::vector<engine::penalty_term> make_block_penalty_terms(const block_law_table
                                                            const std::vector<block_matrix>& matrices = {}, bool on_scores = false);
 
 /// \ingroup model_block_laws
-/// \brief The same law of one coefficient as a law of its normal score, with the same hyperparameters in the same order.
+/// \brief The laws of one or two effects as laws joined by their normal scores.
+struct score_form {
+  block_law_table table;  ///< one law of one number for each effect, joined; make_block_penalty_terms() takes it with `on_scores`
+  /// For each hyperparameter of `table`, the table and the row it comes from; -1, -1 for a correlation to be held at 0. A
+  /// hyperparameter common to the two effects is there twice.
+  std::vector<std::pair<int, int>> rows;
+};
+
+/// \ingroup model_block_laws
+/// \brief The laws of the effects of a level as a law of their normal scores: one block of one or two effects, or two of one.
 ///
-/// The number that the engine keeps becomes the natural value of each of them, so that make_block_penalty_terms() can be given
-/// `on_scores`.
-/// \throw std::logic_error If why_no_points() is not empty.
-block_law_table score_form_of(const block_law_table& table);
+/// Separate effects are joined with a correlation of 0. The number that the engine keeps becomes the natural value of each
+/// hyperparameter of a law.
+/// \throw std::logic_error If why_no_points() of a table is not empty, or if the effects are more than two.
+score_form score_form_of(const std::vector<block_law_table>& tables);
 
 /// \ingroup model_block_laws
 /// \brief The quantile and the normal score of a law of one coefficient, by its name in `laplace/distrib/`.

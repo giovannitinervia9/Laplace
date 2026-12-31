@@ -405,6 +405,17 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
   }
   for (const penalized_block& block : s.penalties.blocks) {
     if (!has_student_coupling(block.table) || block.sources.back().value) continue;  // a value held
+    if (o.integral) {  // by points: the few rows are no matter, but the estimate has a lower end
+      const double nu = hyperparameter_natural_value(block.table.hyperparameters.back(),
+                                                     o.u[static_cast<std::size_t>(block.sources.back().coordinate)]);
+      if (nu < 1.001 * least_coupling_nu_with_points)
+        c.events.push_back({certificate_event_kind::inexact_integral, "coupling_nu_at_its_least", 1,
+                            "The degrees of freedom `nu` of the Student t copula of " + owner_text(block.equation, block.term) +
+                                " are at " + number_text(least_coupling_nu_with_points) +
+                                ", the least that a fit by points estimates: below it the sum over the points can be too large. The "
+                                "likelihood may be higher at a smaller value."});
+      continue;
+    }
     if (const double rows = median_rows(s.lowered, block); rows > 0.0 && rows < rows_for_student_coupling)
       c.events.push_back({certificate_event_kind::inexact_integral, "few_rows_for_student_coupling", 1,
                           "The levels of " + owner_text(block.equation, block.term) + " have a median of " + number_text(rows) +

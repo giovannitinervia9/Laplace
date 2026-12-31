@@ -304,14 +304,57 @@ std::shared_ptr<const engine::effect_score> effect_score_of_law(const std::strin
   return at->second.score();
 }
 
-block_law_table score_form_of(const block_law_table& t) {
-  if (const std::string why = why_no_points(t); !why.empty()) throw std::logic_error("score_form_of: " + why);
-  block_law_table out = t;
-  block_law_entry& e = out.laws.front();
-  if (e.law == "mvgaussian1")
-    e = {.form = block_law_form::independent, .law = "gaussian1", .structure = {}, .location = e.location, .constants = {}};
-  for (block_hyperparameter& h : out.hyperparameters) h.outer_map = h.default_link;
-  out.score_correlation = unstructured_correlation();
+score_form score_form_of(const std::vector<block_law_table>& tables) {
+  score_form out;
+  const auto add = [&](int table, std::size_t row, int law) {
+    block_hyperparameter h = tables[static_cast<std::size_t>(table)].hyperparameters[row];
+    h.law = law;
+    if (law >= 0) h.outer_map = h.default_link;  // the penalty of the scores reads the natural values of the laws
+    out.table.hyperparameters.push_back(std::move(h));
+    out.rows.emplace_back(table, static_cast<int>(row));
+  };
+  // a correlation in the matrix of the block, or what a coupling has
+  const auto joins = [](const block_hyperparameter& h) { return h.law < 0 || h.name == "correlation"; };
+  for (std::size_t b = 0; b < tables.size(); ++b) {
+    const block_law_table& t = tables[b];
+    if (const std::string why = why_no_points(t); !why.empty()) throw std::logic_error("score_form_of: " + why);
+    const std::size_t size = t.coordinates.size();
+    const bool one_each = t.laws.size() == size;
+    std::vector<std::size_t> own;
+    for (std::size_t k = 0; k < t.hyperparameters.size(); ++k)
+      if (!joins(t.hyperparameters[k])) own.push_back(k);
+    for (std::size_t i = 0; i < size; ++i) {
+      const block_law_entry& e = t.laws[one_each ? i : 0];
+      const int law = static_cast<int>(out.table.laws.size());
+      const bool vector = e.law == "mvgaussian1";
+      const std::vector<double> location = e.location.empty() ? std::vector<double>{} : std::vector<double>{e.location[one_each ? 0 : i]};
+      out.table.laws.push_back({.form = block_law_form::independent, .law = vector ? "gaussian1" : e.law, .structure = {},
+                                .location = location, .constants = {}});
+      out.table.coordinates.push_back(t.coordinates[i]);
+      if (vector) add(static_cast<int>(b), own[own.size() == size ? i : 0], law);
+      else
+        for (const std::size_t k : own)
+          if (!one_each || t.hyperparameters[k].law == static_cast<int>(i)) add(static_cast<int>(b), k, law);
+    }
+  }
+  const std::size_t size = out.table.laws.size();
+  if (size > 2) throw std::logic_error("score_form_of: more than two effects");
+  if (size == 1) {
+    out.table.score_correlation = unstructured_correlation();
+    return out;
+  }
+  if (tables.size() == 1)
+    for (std::size_t k = 0; k < tables.front().hyperparameters.size(); ++k)
+      if (joins(tables.front().hyperparameters[k])) add(0, k, -1);
+  if (std::ranges::none_of(out.table.hyperparameters, [](const block_hyperparameter& h) { return h.name == "correlation"; })) {
+    block_hyperparameter none;  // separate effects: a correlation held at 0
+    static_cast<distrib_parameter&>(none) = {"correlation", -1.0, 1.0, false, atanh_map(), "between normal scores"};
+    none.outer_map = identity_map();
+    none.law = -1;
+    out.table.hyperparameters.push_back(std::move(none));
+    out.rows.emplace_back(-1, -1);
+  }
+  out.table.score_correlation = ar1_correlation();  // of two effects every correlation is one number, with its atanh as parameter
   return out;
 }
 

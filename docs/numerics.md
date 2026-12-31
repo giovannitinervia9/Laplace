@@ -26755,3 +26755,35 @@ After a search over the criterion that stalls, the mode reached from the refused
 | two past states, 30 series of 150 rows | 8023.827 | 8146.909 | 8098.530, stalled | 36 |
 
 The second search ends higher and stalls in all three, also where its inner objective is lower, 2846.98 against 2851.02 in the first: the criterion has the determinant too. No code was changed: a fit that stalls keeps the best point of its first search, and the certificate says that it did not converge. Only these samples were tried.
+## Two effects a group integrated by points in fit() (2026-12-31)
+
+`fit_options::integral` takes two effects a group, with K x K points, 9 a coordinate when the number is not given. The effects of a block are read as one law for each, joined on their normal scores: `mvgaussian` with standard deviations and a correlation is two `gaussian1` with a Gaussian copula, and separate effects have a correlation held at 0. gcc, 1 and 4 threads.
+
+**Against the integral.** The reference is written in the test: a sum over 161 x 161 points, 0.1 apart from -8 to 8 on the two normal scores of each group, at the estimates of the fit. 60 groups of 5 rows. The table has the log-likelihood of the fit minus that of the grid.
+
+| fit | 5 points | 9 | 15 | 25 | 35 |
+|---|---|---|---|---|---|
+| Poisson counts, constant and slope, Gaussian copula | -1.9e-2 | -1.4e-4 | 6.2e-7 | -8.8e-9 | -9.5e-9 |
+| the same, correlation held at 0 | -2.3e-2 | -1.8e-4 | 6.8e-7 | -7.3e-9 | -7.6e-9 |
+| the same, Student t copula, nu held at 4 | -7.9e-2 | -5.5e-3 | -3.6e-4 | -6.0e-6 | -2.1e-8 |
+| the same, nu held at 4, correlation held at 0 | -5.4e-2 | -1.0e-3 | 1.4e-6 | -1.6e-7 | 8.6e-8 |
+| Gaussian response, effects on the mean and on the logarithm of the standard deviation | | -2.2e-2 | -2.4e-3 | -1.6e-4 | -1.9e-5 |
+
+The last is -2.5e-6 with 49 points. The error goes to that of the grid, so it is that of the number of points. The change on the certificate, with 2K + 1 points, is minus the error within 4 per cent wherever the error is above 1e-5, except in the last row at 35 points, where it is 5 per cent smaller.
+
+Other checks, as the test asks them: a Gaussian response with 3 points gives the Laplace fit, exact there (log-likelihood 1e-8, estimates 1e-5); a term with a constant and a slope and a block with a Gaussian copula are one fit (1e-8); separate effects as two terms, as a diagonal `mvgaussian`, as a block without a copula and with the correlation held at 0 have one log-likelihood (1e-8).
+
+**The degrees of freedom of a Student t copula.** Estimated by points, `nu` is at least 2. Near 1 the density of the scores has long arms along the diagonals, and with few rows a sum over few points can be too large there, so that the search goes there. The certificate has the event `coupling_nu_at_its_least` when the estimate stands at 2. A value held can be smaller.
+
+**A constant and a slope joined by a Student t copula, 400 groups.** Gaussian response with standard deviation 1 held, normal effects with standard deviation 0.7, correlation 0.5, nu 4, 50 samples for each number of rows. AIC chooses between the two copulas; the wrong choice is the Gaussian one. The integral is that of an independent program with 15 x 15 points on the same samples.
+
+| rows a group | method | wrong choices of 50 | the same, independent program | median nu | mean of 1/nu | mean correlation |
+|---|---|---|---|---|---|---|
+| 10 | 9 x 9 points | 11 | 11 | 3.54 | 0.270 | 0.509 |
+| 10 | Laplace | 41 | 41 | Gaussian limit | 0.053 | 0.492 |
+| 20 | 9 x 9 points | 3 | 3 | 3.36 | 0.273 | 0.498 |
+| 20 | Laplace | 22 | 22 | 5.33 | 0.183 | 0.481 |
+
+The two programs make the same choice in all 200 cases. Where the integral has nu of at least 2, the gain in log-likelihood of the Student t copula differs by at most 7.7e-3 with 10 rows and 1.0e-3 with 20. In 3 samples of each size the integral has nu below 2: there the fit stands at 2, and the gain is smaller by at most 0.22 and 0.52. The change with 19 x 19 points is at most 6.4e-3. The median time of the fit with the Student t copula was 24 and 26 s by points, 3.9 and 2.1 s by Laplace, at 2 threads, five fits at a time and other builds running.
+
+CUDA was not run.

@@ -351,9 +351,13 @@ options.integral = lm::adaptive_quadrature{.points = 15};
 const lm::fitted_model f = lm::fit(m, data, options);
 \endcode
 
-The member `points` sets the number of points \f$K\f$ for each effect, from 3 to 100, and is 15 when not set.
+The member `points` sets the number of points \f$K\f$ for each effect, from 3 to 100. When it is not set, \f$K\f$ is 15 with one effect for each level, and 9 with two. With two effects the criterion sums over the \f$K^2\f$ pairs of points.
 
-The option takes a model with one effect for each level of one grouping, a smooth law of one number for that effect, and every other coefficient on the criterion with role `on_criterion`, corresponding to maximum likelihood. When coefficients of the mean are integrated, `check()` refuses the fit and its message names them. Smooths, a second grouping, equations of the parameters of the law of the effects, recursions, hidden states, latent classes, the law of a vector, and break-points are refused.
+The option takes a model with one or two effects for each level of one grouping, and every other coefficient on the criterion with role `on_criterion`, corresponding to maximum likelihood. When coefficients of the mean are integrated, `check()` refuses the fit and its message names them. Smooths, a second grouping, equations of the parameters of the law of the effects, recursions, hidden states, latent classes, and break-points are refused.
+
+Two effects can belong to one term, such as a constant and a slope, or to two terms, also in the equations of two parameters. Each effect has a smooth law of one number, and the two are separate or joined by `gaussian_coupling()` or `student_coupling()`. The law `mvgaussian` is accepted with standard deviations and a correlation; the other laws of a vector, such as `mvstudent`, are refused.
+
+With `student_coupling()`, a fit by points estimates degrees of freedom `nu` of at least 2. Near 1 the density of the effects has long arms along the diagonals, and with few rows in a level the sum over the points can be too large there. When the estimate stands at 2, the certificate has the event `coupling_nu_at_its_least`, and the likelihood may be higher at a smaller value. A value of `nu` held by the user can be smaller.
 
 After the search, the criterion is evaluated at the estimates with \f$2K + 1\f$ points. The member `certificate().integral` (\ref laplace::model::quadrature_check "quadrature_check") holds the change of the log-likelihood. Above \f$0.1\f$, the certificate has the event `too_few_points`, and the comparison functions refuse the fit.
 

@@ -116,7 +116,18 @@ struct lowered_point_integral {
 
 /// \ingroup model_penalties
 /// \brief The same penalties for the integral by points; the outer vector is the same.
-/// \throw laplace::model::model_error If the model has not one block, of one effect for each level, that the points integrate.
+/// \throw laplace::model::model_error If the blocks are not one or two effects of one grouping that the points integrate.
 lowered_point_integral lower_point_integral(const lowered_penalties& penalties);
+
+/// \ingroup model_penalties
+/// \brief The least degrees of freedom that a fit by points estimates for a Student t copula of effects.
+///
+/// Near 1 the density of the scores has long arms along the diagonals, and with few rows a sum over few points can be too large
+/// there, so that the search goes there.
+inline constexpr double least_coupling_nu_with_points = 2.0;
+
+/// \ingroup model_penalties
+/// \brief Gives the estimated degrees of freedom of a Student t copula the lower end `least_coupling_nu_with_points`.
+void bound_coupling_for_points(lowered_penalties& penalties);
 
 }  // namespace laplace::model

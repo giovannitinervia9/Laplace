@@ -568,15 +568,23 @@ std::vector<std::string> block_law_names() {
 }
 
 std::string why_no_points(const block_law_table& t) {
-  if (t.coordinates.size() != 1)
-    return "it has " + std::to_string(t.coordinates.size()) + " effects for each level, and the points integrate one in this version";
-  const block_law_entry& e = t.laws.front();
-  if (!t.weights.empty() || t.matrices > 0 || t.difference_order > 0) return "it is not the law of one effect for each level";
-  // of one coefficient, `mvgaussian` over a correlation is `gaussian1` with the standard deviation as its sigma
-  if (e.law == "mvgaussian1" && t.hyperparameters.size() == 1 && t.hyperparameters.front().bare_name == "sd") return {};
-  const auto smooth = [&](const auto& l) { return l.second.type == e.law && !l.second.kinks; };
-  if (e.form == block_law_form::independent && (e.law == "log_gamma1" || std::ranges::any_of(known_laws(), smooth))) return {};
-  return "the points take one effect with a smooth law of one number, such as `gaussian1` or `student_t1`";
+  if (t.coordinates.size() > 2)
+    return "it has " + std::to_string(t.coordinates.size()) + " effects for each level, and the points integrate one or two";
+  if (!t.weights.empty() || t.matrices > 0 || t.difference_order > 0) return "it is not the law of the effects of a level";
+  // `mvgaussian` with standard deviations, and with a correlation or without, is `gaussian1` for each effect, joined by a
+  // Gaussian copula
+  const auto takes = [](const block_law_entry& e) {
+    if (e.law == "mvgaussian1") {
+      const std::string& s = e.structure.name;
+      return s == "diagonal" || s == "scaled_identity" ||
+             ((s == "scaled" || s == "common_scale") && !detail_block::scales_an_inverse(e.structure));
+    }
+    const auto smooth = [&](const auto& l) { return l.second.type == e.law && !l.second.kinks; };
+    return e.form == block_law_form::independent && (e.law == "log_gamma1" || std::ranges::any_of(known_laws(), smooth));
+  };
+  if (std::ranges::all_of(t.laws, takes)) return {};
+  return "the points take effects with a smooth law of one number, such as `gaussian1` or `student_t1`, separate or joined by a "
+         "coupling, or `mvgaussian` over standard deviations and a correlation";
 }
 
 void check_shared_hyperparameters(const block_hyperparameter& a, const block_hyperparameter& b) {

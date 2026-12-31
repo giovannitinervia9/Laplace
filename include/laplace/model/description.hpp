@@ -765,9 +765,9 @@ inline bool break_point_fit_settings::operator==(const break_point_fit_settings&
 /// \brief The integral of the effects of each group by Gauss-Hermite points around their mode.
 ///
 /// It takes the place of the Laplace approximation, which is the default. It is for a model whose only integrated coefficients
-/// are the effects of one grouping, one effect for each level.
+/// are the effects of one grouping, one or two effects for each level. With two, the points are the pairs of the points of each.
 struct adaptive_quadrature {
-  std::optional<int> points;  ///< the points of each effect, from 3 to 100; not set: 15
+  std::optional<int> points;  ///< the points of each effect, from 3 to 100; not set: 15, and 9 with two effects for each level
   bool operator==(const adaptive_quadrature&) const = default;
 };
 

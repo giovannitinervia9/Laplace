@@ -803,7 +803,8 @@ void plan_check::choose_integral() {
   const auto unsupported = [&](const std::string& what, const std::string& remedy = "Leave the option out") {
     refuse(code::unsupported_combination, at, "the points integrate the effects of one grouping, and " + what, remedy);
   };
-  plan_.options.integral_points = options_.integral->points.value_or(15);
+  const std::int64_t effects = in_level_.empty() ? 0 : in_level_.begin()->second;
+  plan_.options.integral_points = options_.integral->points.value_or(effects == 2 ? 9 : 15);
   if (plan_.route == fit_route::penalized_likelihood)
     return refuse(code::not_applicable, at, "the penalized likelihood has no integral", "Leave it out");
   if (options_.determinant_information)
@@ -822,8 +823,8 @@ void plan_check::choose_integral() {
     return unsupported(groupings == 0 ? "the model has none" : "the model has " + std::to_string(groupings));
   for (const auto& [name, b] : m_.blocks)
     if (b.across_levels) return unsupported("the levels of the block " + quoted(name) + " depend on each other");
-  if (const std::int64_t effects = in_level_.begin()->second; effects != 1)
-    return unsupported("here each level has " + std::to_string(effects) + " effects: they take one in this version");
+  if (effects > 2)
+    return unsupported("here each level has " + std::to_string(effects) + " effects: they take one or two");
   if (equations_) return unsupported("a parameter of their law has an equation");
   for (const auto& [place, why] : without_points_) refuse(code::unsupported_combination, place, "with the option `integral`, " + why);
   for (const planned_term& t : plan_.terms)
