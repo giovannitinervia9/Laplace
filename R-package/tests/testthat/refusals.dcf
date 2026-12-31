@@ -970,6 +970,10 @@ Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(
 Class: invalid_value
 Words: omega
 
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ gas(subformulas = list(omega ~ 0 + x + random(1 | g)))))
+Class: not_available
+Words: `random(1 | g)` cannot be in the equation of `omega` @@ `omega ~ 0 + z`
+
 Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ gas(links = list("kappa[1]" = log_link()), subformulas = list(omega ~ 0 + x))))
 Class: invalid_value
 Words: `links` @@ omega

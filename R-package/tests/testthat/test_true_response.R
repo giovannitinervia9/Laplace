@@ -534,6 +534,12 @@ test_that("the coefficients of `gas()` have equations: a factor of the series gi
   expect_identical(convergence(none)@state, "converged")
   random <- fit(mu ~ 1 + gas(time = time, by = id, subformulas = list(kappa ~ 1 + random(1 | id))))
   expect_identical(unique(random_effects(random)$parameter), "mu:gas():kappa[1]")
+  # a constant coefficient of a level that depends on the equation of another one says its scale
+  one <- fit(mu ~ 1 + gas(time = time, by = id, q = 2, subformulas = list(xi[1] ~ 1 + kind)))
+  for (lines in list(summary(one)@lines, utils::capture.output(print(one)))) {
+    at <- match("    xi[2], partial autocorrelation scale", lines)
+    expect_match(lines[at + 1L], "^      \\(Intercept\\) ")
+  }
 })
 
 test_that("the start of `gas()` has random effects, with the likelihood computed by hand", {

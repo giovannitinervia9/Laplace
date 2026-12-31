@@ -730,7 +730,9 @@ term_print_rows <- function(tm, path, values, indent) {
     rows <- equation_print_rows(v$subformulas[[nm]], paste0(path, ":", nm), values, indent + 2L)
     # a number of a break-point or of a recursion without explanatory variables or random effects is one row, without `(Intercept)`
     natural <- nrow(rows) == 2L && isTRUE(values$natural$natural[rows$at[2L]])
-    if (tm@kind %in% c("break_points", "gas") && !natural && nrow(rows) == 2L && rows$left[2L] == "(Intercept)") {
+    # but on the scale of the partial autocorrelations, which is not that of the coefficient, the title stays
+    if (tm@kind %in% c("break_points", "gas") && !natural && nrow(rows) == 2L && rows$left[2L] == "(Intercept)" &&
+        !identical(v$subformulas[[nm]]@link, partial_scale)) {
       rows <- transform(rows[2L, ], indent = rows$indent[1L], left = if (tm@kind == "gas") nm else rows$left[1L])
     }
     # a parameter of a nonlinear curve or the coefficient of a past level is one row too, on its natural scale

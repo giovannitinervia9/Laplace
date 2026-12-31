@@ -225,10 +225,19 @@ read_gas <- function(call, env, eq_where) {
         argument = "subformulas"
       )
     }
-    if (length(om@columns) == 0L && length(om@terms) == 0L) {
+    if (length(om@terms) > 0L) {
+      stop_laplace(
+        code = "not_available",
+        sentence = paste0("`", om@terms[[1L]]@label, "` cannot be in the equation of `omega` of `gas()`."),
+        remedy = "That equation takes only explanatory variables: `omega ~ 0 + z`.",
+        where = where,
+        argument = "subformulas"
+      )
+    }
+    if (length(om@columns) == 0L) {
       stop_laplace(
         code = "invalid_value",
-        sentence = "the equation of `omega` must have at least one variable or term.",
+        sentence = "the equation of `omega` must have at least one explanatory variable.",
         where = where,
         argument = "subformulas"
       )

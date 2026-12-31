@@ -1638,14 +1638,15 @@ NULL
 #' @param subformulas List of two-sided formulas for `kappa[...]`, `xi[...]`, or `omega`, or `NULL` (the default, which
 #'   gives each `kappa[...]` and `xi[...]` an intercept-only equation and sets `omega` to `0`). Writing `kappa` or `xi`
 #'   without brackets applies to all own lags, cross-lag coefficients are named such as `kappa[sigma, 1] ~ 1 + x`, and
-#'   `omega` has no intercept and at least one variable or term (such as `omega ~ 0 + x`). A formula outside a list, an
-#'   `omega` equation with an intercept or without variables or terms, and \code{\link{gas}} inside a subformula are
+#'   `omega` takes only explanatory variables, at least one, and no intercept (such as `omega ~ 0 + x`). A formula outside
+#'   a list, an `omega` equation with an intercept or with other terms, and \code{\link{gas}} inside a subformula are
 #'   refused.
 #' @param links Named list of link objects (such as \code{\link{identity_link}} or \code{\link{log_link}}) for
 #'   `kappa[1]` and `xi[1]`, or `NULL`. The default is `NULL`, which uses \code{\link{identity_link}} for `kappa[...]`
 #'   and a stationarity-enforcing scale for the own lags `xi[j]` (the `atanh` link when `q = 1`, the `atanh` of the partial
 #'   autocorrelations when `q > 1`); `xi[...]` is unconstrained for the cross-lags and when the levels form a cycle.
-#'   \code{\link{summary.laplace_fit}} prints a constant `xi[j]` on its natural scale. `links` is refused when
+#'   \code{\link{summary.laplace_fit}} prints a constant `xi[j]` on its natural scale, unless `q > 1` and
+#'   another own `xi[j]` has explanatory variables or terms. `links` is refused when
 #'   `p` or `q` is not `1`, when `p_cross`, `q_cross`, or `omega` is given, or when more than one parameter of the model
 #'   has a `gas()` term.
 #' @param label Non-empty string naming the term, or `NULL` (the default, which labels it `"gas()"`). A label that

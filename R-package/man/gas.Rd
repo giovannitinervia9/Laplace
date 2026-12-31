@@ -33,15 +33,16 @@ a model must share the same \code{init}.}
 \item{subformulas}{List of two-sided formulas for \code{kappa[...]}, \code{xi[...]}, or \code{omega}, or \code{NULL} (the default, which
 gives each \code{kappa[...]} and \code{xi[...]} an intercept-only equation and sets \code{omega} to \code{0}). Writing \code{kappa} or \code{xi}
 without brackets applies to all own lags, cross-lag coefficients are named such as \code{kappa[sigma, 1] ~ 1 + x}, and
-\code{omega} has no intercept and at least one variable or term (such as \code{omega ~ 0 + x}). A formula outside a list, an
-\code{omega} equation with an intercept or without variables or terms, and \code{\link{gas}} inside a subformula are
+\code{omega} takes only explanatory variables, at least one, and no intercept (such as \code{omega ~ 0 + x}). A formula outside
+a list, an \code{omega} equation with an intercept or with other terms, and \code{\link{gas}} inside a subformula are
 refused.}
 
 \item{links}{Named list of link objects (such as \code{\link{identity_link}} or \code{\link{log_link}}) for
 \code{kappa[1]} and \code{xi[1]}, or \code{NULL}. The default is \code{NULL}, which uses \code{\link{identity_link}} for \code{kappa[...]}
 and a stationarity-enforcing scale for the own lags \code{xi[j]} (the \code{atanh} link when \code{q = 1}, the \code{atanh} of the partial
 autocorrelations when \code{q > 1}); \code{xi[...]} is unconstrained for the cross-lags and when the levels form a cycle.
-\code{\link{summary.laplace_fit}} prints a constant \code{xi[j]} on its natural scale. \code{links} is refused when
+\code{\link{summary.laplace_fit}} prints a constant \code{xi[j]} on its natural scale, unless \code{q > 1} and
+another own \code{xi[j]} has explanatory variables or terms. \code{links} is refused when
 \code{p} or \code{q} is not \code{1}, when \code{p_cross}, \code{q_cross}, or \code{omega} is given, or when more than one parameter of the model
 has a \code{gas()} term.}
 
