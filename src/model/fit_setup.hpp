@@ -185,6 +185,7 @@ struct fit_outcome {
   bool second_start = false;  // the criterion had no value at the first start, and the search began from another
   std::optional<vanishing_mode> vanishing;  // of a search that did not converge, or that ended where the criterion has no minimum
   double inner_tolerance = 1e-6, outer_tolerance = 1e-6;
+  std::optional<quadrature_check> integral{};  // of the effects by points
 };
 
 // The inverse of the second derivative of the criterion without the coordinates at a boundary, by columns, with zeros
@@ -278,7 +279,7 @@ numbers units_of_hyperparameters(const lowered_penalties& p);
 
 // Shared by fit() and what evaluates its criterion again.
 engine::row_curvature engine_curvature(curvature_kind k);
-void set_criterion_options(engine::law_criterion& c, const planned_options& options);
+void set_criterion_options(engine::laplace_marginal_criterion<engine::law_table>& c, const planned_options& options);
 double conditional_log_likelihood(const engine::row_model& model, const numbers& x);
 
 }  // namespace laplace::model::detail_fit

@@ -165,7 +165,12 @@ std::string different_criteria(const fitted_model_data& a, const fitted_model_da
   if (kind(a) != kind(b)) return "the fits do not minimize the same kind of criterion";
   if (leaves_directions_out(a) || leaves_directions_out(b))
     return "the criterion of a fit leaves out directions that the data and the penalties do not determine";
+  for (const fitted_model_data* d : {&a, &b})
+    if (const auto& i = d->certificate.integral; i && !(std::abs(i->change) <= 0.1))
+      return "the " + std::to_string(i->points) + " points of a fit are too few for its likelihood: fit it again with more points";
   if (has_no_integral(a) || has_no_integral(b)) return {};  // the options are of the integral
+  if ((a.criterion.options.integral_points > 0) != (b.criterion.options.integral_points > 0))
+    return "one fit integrates the effects by points and the other by the Laplace approximation: fit both with `adaptive_quadrature`";
   const planned_options &p = a.criterion.options, &q = b.criterion.options;
   if (p.determinant_information != q.determinant_information || p.kink_correction != q.kink_correction ||
       p.kink_integral != q.kink_integral)

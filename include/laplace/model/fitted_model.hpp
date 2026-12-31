@@ -117,6 +117,15 @@ struct common_break_point_search {
 };
 
 /// \ingroup model_fits
+/// \brief How well the points of adaptive_quadrature integrate the effects, at the estimates.
+struct quadrature_check {
+  int points = 0;        ///< points of each effect in the fit
+  int check_points = 0;  ///< points of each effect in the check: twice as many and one more
+  /// The logarithm of the likelihood with the points of the check less that with those of the fit; infinite when either has no value.
+  double change = std::numeric_limits<double>::quiet_NaN();
+};
+
+/// \ingroup model_fits
 /// \brief What a fit reached, and how.
 ///
 /// It is about the point where the fit ended: another point may be better.
@@ -138,6 +147,7 @@ struct fit_certificate {
   std::vector<std::string> coefficients_at_kink;         ///< the coefficients, or sums of coefficients, that sit at the kink of their penalty
   std::optional<break_point_integration> break_points;   ///< set for a model with break-points of each subject
   std::optional<common_break_point_search> common_break_points;  ///< set for a model with break-points at places common to all the rows
+  std::optional<quadrature_check> integral;              ///< set for a fit with adaptive_quadrature
   std::vector<certificate_event> events;                 ///< what happened on the way
   int starts_tried = 1;                                  ///< the number of starting points at which the function was computed
   double elapsed_seconds = 0.0;                          ///< the time of fit()
@@ -148,7 +158,7 @@ struct fit_certificate {
 enum class likelihood_kind {
   conditional,        ///< of the response, given every coefficient at its estimate
   marginal,           ///< with the integrated coefficients integrated out by the Laplace approximation
-  marginal_numerical  ///< with the effects of the subjects integrated out numerically, without the Laplace approximation
+  marginal_numerical  ///< with the effects of the subjects or of the groups integrated out by points, without the Laplace approximation
 };
 
 /// \ingroup model_fits

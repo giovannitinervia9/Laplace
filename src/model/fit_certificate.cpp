@@ -364,6 +364,13 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
                             (*o.moved_search_tolerance > o.outer_tolerance
                                  ? ", with ten times the tolerance, because the slope was rounding before the tolerance was reached."
                                  : ".")});
+  c.integral = o.integral;
+  if (o.integral && !(std::abs(o.integral->change) <= 0.1))  // 0.2 on the scale of AIC, whose unit is 2
+    c.events.push_back({certificate_event_kind::inexact_integral, "too_few_points", 1,
+                        "With " + std::to_string(o.integral->check_points) + " points for each effect the logarithm of the likelihood at the "
+                            "estimates " +
+                            (std::isfinite(o.integral->change) ? "changes by " + number_text(o.integral->change) : "has no value") + ": " +
+                            std::to_string(o.integral->points) + " points are too few. Fit again with more points."});
   if (o.left_out > 0)
     c.events.push_back({certificate_event_kind::fallback, left_out_directions, o.left_out,
                         "Directions that neither the data nor the penalties determine, left out of the criterion."});

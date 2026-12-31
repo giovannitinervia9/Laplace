@@ -517,7 +517,9 @@ const model_plan& fitted_model::plan() const { return data_->plan; }
 const std::vector<lowering_decision>& fitted_model::lowering_decisions() const { return data_->decisions; }
 
 fitted_likelihood fitted_model::log_likelihood() const {
-  if (data_->criterion.kind == criterion_kind::laplace_marginal) return {likelihood_kind::marginal, data_->criterion.free_part_constant - data_->criterion.value};
+  if (data_->criterion.kind == criterion_kind::laplace_marginal)
+    return {data_->criterion.options.integral_points > 0 ? likelihood_kind::marginal_numerical : likelihood_kind::marginal,
+            data_->criterion.free_part_constant - data_->criterion.value};
   if (data_->plan.route == fit_route::break_points)
     return {likelihood_kind::marginal_numerical, -data_->criterion.value};
   return {likelihood_kind::conditional, data_->conditional_log_likelihood};

@@ -18,6 +18,7 @@
 #include <laplace/engine/inner_fit.hpp>
 #include <laplace/engine/law_capabilities.hpp>
 #include <laplace/engine/marginal_criterion.hpp>
+#include <laplace/engine/quadrature_criterion.hpp>
 #include <laplace/engine/nonlinear_start.hpp>
 #include <laplace/engine/outer_rows.hpp>
 #include <laplace/engine/row_kernels.hpp>
@@ -410,9 +411,10 @@ inline std::vector<nonlinear_start> nonlinear_start_values<law_table>(const row_
  * \brief The marginal criterion of a model that carries its law, compiled in Laplace::engine.
  *
  * It can be evaluated at any outer vector, before a fit and after it, by code that does not name the law.
- * \see laplace_marginal_criterion, attach_law(), \ref engine_law_table
+ * It is by the Laplace approximation until quadrature_criterion::integrate_by_points() is called.
+ * \see quadrature_criterion, laplace_marginal_criterion, attach_law(), \ref engine_law_table
  */
-using law_criterion = laplace_marginal_criterion<law_table>;
+using law_criterion = quadrature_criterion<law_table>;
 
 /**
  * \ingroup engine_law_table
@@ -455,6 +457,7 @@ using law_composite_objective = row_model_composite_objective<law_table, Curvatu
   LAPLACE_LAW_TABLE_OBJECTIVE_INSTANCES(EXT, laplace::optimizers::sparse_curvature_matrix)                        \
   LAPLACE_LAW_TABLE_OBJECTIVE_INSTANCES(EXT, laplace::optimizers::dense_curvature_matrix)                         \
   EXT template class laplace::engine::laplace_marginal_criterion<laplace::engine::law_table>;                     \
+  EXT template class laplace::engine::quadrature_criterion<laplace::engine::law_table>;                           \
   EXT template class laplace::engine::factorized_inner_curvature<laplace::engine::law_table>;                     \
   EXT template laplace::engine::marginal_fit_report laplace::engine::fit_marginal(                                \
       laplace::engine::law_criterion&, const laplace::optimizers::optimizer_point&,                               \

@@ -82,7 +82,8 @@ std::vector<engine::penalty_term> make_block_penalty_terms(const block_law_table
                                                            const std::vector<std::vector<int>>& replicates,
                                                            const std::vector<int>& outer,
                                                            const std::vector<double>& natural,
-                                                           const std::vector<block_matrix>& matrices) {
+                                                           const std::vector<block_matrix>& matrices, bool on_scores) {
+  if (on_scores && !table.score_correlation) throw std::logic_error("block laws: laws that are not joined have no form on the scores");
   const std::size_t size = table.coordinates.size(), count = table.hyperparameters.size();
   for (const std::vector<int>& r : replicates) check_count(r.size(), size, "coefficients in a copy of the block");
   check_count(outer.size(), count, "outer coordinates");
@@ -128,7 +129,7 @@ std::vector<engine::penalty_term> make_block_penalty_terms(const block_law_table
       locations.push_back(e.location.empty() ? 0.0 : e.location.front());
     }
     const auto coupled = has_student_coupling(table) ? student_coupled_penalty : coupled_penalty;
-    add_term(coupled(names, *table.score_correlation), replicates, locations);
+    add_term(coupled(names, *table.score_correlation, on_scores), replicates, locations);
     return terms;
   }
   const bool one_each = table.laws.size() > 1;

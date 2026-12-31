@@ -100,6 +100,7 @@ void read(const json_node& at, score_driven_recursion& out);
 void read(const json_node& at, selection_rule& out);
 void read(const json_node& at, start_value& out);
 void read(const json_node& at, break_point_fit_settings& out);
+void read(const json_node& at, adaptive_quadrature& out);
 void read(const json_node& at, engine::interval_request& out);
 
 void read(const json_node& at, std::pair<int, int>& out) {
@@ -721,6 +722,12 @@ void read(const json_node& at, engine::interval_request& out) {
   object.finish();
 }
 
+void read(const json_node& at, adaptive_quadrature& out) {
+  json_object object(at);
+  take(object, "points", out.points);
+  object.finish();
+}
+
 void read(const json_node& at, break_point_fit_settings& out) {
   json_object object(at);
   take(object, "points", out.points);
@@ -741,6 +748,7 @@ void read(const json_node& at, fit_options& out) {
   take(object, "kink_correction", out.kink_correction);
   take(object, "kink_integral", out.kink_integral);
   take(object, "kink_orthant_limit", out.kink_orthant_limit);
+  take(object, "integral", out.integral);
   take(object, "inner_tolerance", out.inner_tolerance);
   take(object, "outer_tolerance", out.outer_tolerance);
   take(object, "iteration_budget", out.iteration_budget);

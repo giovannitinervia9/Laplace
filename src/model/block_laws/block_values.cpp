@@ -104,10 +104,27 @@ double law_quantile(double location, const std::vector<double>& natural, double 
 struct effect_law_functions {
   std::vector<double> (*start)(double sd);  // the natural values, without the location, from which the search starts
   double (*quantile)(double location, const std::vector<double>& natural, double score);
+  std::shared_ptr<const engine::effect_score> (*score)();
+};
+
+// The score of the engine with the quantiles above, one of which is much faster than the generic one.
+template <class D>
+struct score_of_law final : engine::effect_score {
+  engine::effect_score_of<D> generic;
+  int n_params() const override { return D::n_params; }
+  double quantile(const double* theta, double z) const override {
+    return value_of_score(distrib::distrib_with_params(D{}, theta), z);
+  }
+  void orders(const double* theta, double b, engine::effect_score_orders& out) const override { generic.orders(theta, b, out); }
 };
 
 template <class D>
-constexpr effect_law_functions functions_of{law_start<D>, law_quantile<D>};
+std::shared_ptr<const engine::effect_score> law_score() {
+  return std::make_shared<score_of_law<D>>();
+}
+
+template <class D>
+constexpr effect_law_functions functions_of{law_start<D>, law_quantile<D>, law_score<D>};
 
 const std::map<std::string, effect_law_functions>& known_effect_laws() {
   using namespace distrib;
@@ -277,6 +294,25 @@ double effect_quantile(const std::string& law, double location, const std::vecto
   if (at == laws.end())
     throw model_error(code::not_applicable, {}, "the law " + detail_names::quoted(law) + " has no quantile for an effect");
   return at->second.quantile(location, natural, score);
+}
+
+std::shared_ptr<const engine::effect_score> effect_score_of_law(const std::string& law) {
+  const auto& laws = known_effect_laws();
+  const auto at = laws.find(law);
+  if (at == laws.end())
+    throw model_error(code::not_applicable, {}, "the law " + detail_names::quoted(law) + " has no normal score");
+  return at->second.score();
+}
+
+block_law_table score_form_of(const block_law_table& t) {
+  if (const std::string why = why_no_points(t); !why.empty()) throw std::logic_error("score_form_of: " + why);
+  block_law_table out = t;
+  block_law_entry& e = out.laws.front();
+  if (e.law == "mvgaussian1")
+    e = {.form = block_law_form::independent, .law = "gaussian1", .structure = {}, .location = e.location, .constants = {}};
+  for (block_hyperparameter& h : out.hyperparameters) h.outer_map = h.default_link;
+  out.score_correlation = unstructured_correlation();
+  return out;
 }
 
 std::vector<double> block_start_values(const block_law_table& t, const std::vector<double>& sd,

@@ -27,12 +27,16 @@ void make_criterion(const fitted_model_data& d, detail_fit::opened_criterion& ou
   if (d.criterion.kind != criterion_kind::laplace_marginal) return;
   optimizers::newton_optimizer<> inner;
   inner.stop_rule.tolerance = d.certificate.coefficient_search.tolerance;
+  const int points = d.plan.options.integral_points;
+  std::optional<lowered_point_integral> by_points;
+  if (points > 0) by_points = lower_point_integral(out.setup.penalties);
   out.criterion = std::make_unique<engine::law_criterion>(
-      out.setup.model, make_lowered_penalty_terms(out.setup.penalties, 0),
-      lowered_outer_hyperparameters(out.setup.penalties), out.setup.on_criterion, out.setup.fixed, d.x,
-      inner);
+      out.setup.model, by_points ? by_points->terms : make_lowered_penalty_terms(out.setup.penalties, 0),
+      by_points ? by_points->hyperparameters : lowered_outer_hyperparameters(out.setup.penalties), out.setup.on_criterion,
+      out.setup.fixed, d.x, inner);
   detail_fit::set_criterion_options(*out.criterion, d.plan.options);
   if (!out.setup.counted.empty()) out.criterion->count_held_coordinates(out.setup.counted);
+  if (by_points) out.criterion->integrate_by_points(by_points->effects, points);
 }
 
 }  // namespace

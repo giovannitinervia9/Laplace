@@ -103,6 +103,8 @@ void plan_check::assign_term(const placed& t, bool location, const std::string& 
   const bool curve_counted = !shared_curve.empty() && !assigned_curves_.insert(shared_curve).second;  // at another place
   if (!shared_curve.empty()) location = curves_in_locations_.contains(shared_curve);
   if (penalized && !curve_counted) read_law_of(t);
+  if (penalized && !is<random_content>(term))
+    penalized_beside_.push_back({"equation of " + quoted(t.equation) + ", term " + quoted(name), t.equation, name});
   const bool likelihood = options_.method == fit_method::penalized_likelihood;
   if (likelihood && (term.assigned_role == on_criterion ||
                      std::ranges::any_of(term.coefficient_roles, [](const auto& r) { return r.second == on_criterion; })))
@@ -339,6 +341,7 @@ void plan_check::read_law(const planned_hyperparameter& place, const block_descr
       if (const term_sum* equation = b ? detail_hyper::equation_of(*b, block, h) : nullptr) read_equation(one, *equation, at);
       plan_.hyperparameters.push_back(std::move(one));
     }
+    if (const std::string why = why_no_points(table); !why.empty()) without_points_.emplace_back(at, why);
     for (std::size_t k = 0; k < table.laws.size(); ++k)
       if (const kink_kind kind = kink_of(table.laws[k].law); kind != kink_kind::none)
         kinks_.push_back({block.laws[k].name, kind, at});
@@ -746,6 +749,8 @@ void plan_check::check_numbers() {
   const auto& o = options_;
   wrong(o.kink_orthant_limit && (*o.kink_orthant_limit < 0 || *o.kink_orthant_limit > 4), "kink_orthant_limit",
         "it goes from 0 to 4");
+  wrong(o.integral && o.integral->points && (*o.integral->points < 3 || *o.integral->points > 100), "integral",
+        "`points` goes from 3 to 100");
   for (const auto& [value, name] : {std::pair(o.inner_tolerance, "inner_tolerance"), std::pair(o.outer_tolerance, "outer_tolerance")})
     wrong(value && !(*value > 0.0 && std::isfinite(*value)), name, "it must be a number above 0");
   for (const auto& [value, name] : {std::pair(o.iteration_budget, "iteration_budget"), std::pair(o.restarts, "restarts"),
@@ -775,6 +780,7 @@ void plan_check::refuse_break_point_options() {
   refused(o.kink_correction.has_value(), "kink_correction", likelihood);
   refused(o.kink_integral.has_value(), "kink_integral", likelihood);
   refused(o.kink_orthant_limit.has_value(), "kink_orthant_limit", likelihood);
+  refused(o.integral.has_value(), "integral", likelihood + "; its points are those of `break_points`");
   refused(o.inner_tolerance.has_value(), "inner_tolerance", likelihood);
   refused(o.outer_tolerance.has_value(), "outer_tolerance",
           "the search of a fit with break-points fixes its own tolerance; `break_points.tolerance` is that of the estimates, "
@@ -789,6 +795,42 @@ void plan_check::refuse_break_point_options() {
               "break_points",
               "the likelihood of a model with break-points has every number in it: its Wald interval has no other uncertainty "
               "to add and no degrees of freedom");
+}
+
+// The points integrate the effects of one grouping, one for each level, and nothing else.
+void plan_check::choose_integral() {
+  const check_place at{"option `integral`"};
+  const auto unsupported = [&](const std::string& what, const std::string& remedy = "Leave the option out") {
+    refuse(code::unsupported_combination, at, "the points integrate the effects of one grouping, and " + what, remedy);
+  };
+  plan_.options.integral_points = options_.integral->points.value_or(15);
+  if (plan_.route == fit_route::penalized_likelihood)
+    return refuse(code::not_applicable, at, "the penalized likelihood has no integral", "Leave it out");
+  if (options_.determinant_information)
+    refuse(code::contradictory_statement, at, "with points the criterion has no determinant, and `determinant_information` is given",
+           "Leave one of the two out");
+  if (options_.device && *options_.device != device_kind::cpu) unsupported("they are computed on the processor only");
+  const std::string part = recursion_ ? "a score-driven recursion" : chain_ ? "hidden states" : classes_ ? "latent classes"
+                           : vector_ ? "the law of a vector" : transform_ ? std::string("a ") + transform_ + " response"
+                           : !break_points_.empty() ? "a break-point term" : "";
+  if (!part.empty()) return unsupported("with " + part + " they are not available");
+  if (!penalized_beside_.empty())
+    return unsupported("the coefficients of " + penalized_beside_.front().where + " have a law too, which joins the groups");
+  std::size_t groupings = 0;
+  for (const auto& [factor, columns] : level_columns_) groupings += columns.size();
+  if (groupings != 1)
+    return unsupported(groupings == 0 ? "the model has none" : "the model has " + std::to_string(groupings));
+  for (const auto& [name, b] : m_.blocks)
+    if (b.across_levels) return unsupported("the levels of the block " + quoted(name) + " depend on each other");
+  if (const std::int64_t effects = in_level_.begin()->second; effects != 1)
+    return unsupported("here each level has " + std::to_string(effects) + " effects: they take one in this version");
+  if (equations_) return unsupported("a parameter of their law has an equation");
+  for (const auto& [place, why] : without_points_) refuse(code::unsupported_combination, place, "with the option `integral`, " + why);
+  for (const planned_term& t : plan_.terms)
+    if (t.role == integrated && t.reason != has_law)
+      return unsupported("the restricted likelihood integrates also the coefficients of " + quoted(t.term) +
+                             (t.equation.empty() ? "" : " in the equation of " + quoted(t.equation)),
+                         "Fit by maximum likelihood: give these coefficients the role `on_criterion`");
 }
 
 void plan_check::choose_options() {
@@ -824,6 +866,8 @@ void plan_check::choose_options() {
   } else if (approximated && !marginal && has_component(component_kind::mixture) && entry_->kind == distrib_value_kind::continuous) {
     p.inner_curvature = curvature_kind::observed;  // the expected information of these mixtures is an integral for each row
   }
+
+  if (approximated && o.integral) choose_integral();
 
   const bool kinks = !kinks_.empty();
   for (const auto& [set, name] : {std::pair(o.kink_correction.has_value(), "kink_correction"),

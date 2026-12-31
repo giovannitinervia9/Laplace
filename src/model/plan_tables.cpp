@@ -140,13 +140,14 @@ void add_rule(summary_builder& out, const std::string& prefix, const selection_r
 }
 
 void add_options(summary_builder& out, const planned_options& options) {
-  const auto& [determinant_information, inner_curvature, kink_correction, kink_integral, kink_orthant_limit, restarts,
-               selection] = options;
+  const auto& [determinant_information, inner_curvature, kink_correction, kink_integral, kink_orthant_limit, integral_points,
+               restarts, selection] = options;
   out.add_text("determinant_information", enum_name(determinant_information));
   out.add_text("inner_curvature", enum_name(inner_curvature));
   out.add_text("kink_correction", optional_enum_name(kink_correction));
   out.add_text("kink_integral", optional_enum_name(kink_integral));
   out.add_number("kink_orthant_limit", static_cast<double>(kink_orthant_limit));
+  out.add_number("integral_points", static_cast<double>(integral_points));
   out.add_number("restarts", static_cast<double>(restarts));
   if (selection) add_rule(out, "selection_", *selection);
 }
@@ -368,7 +369,7 @@ std::vector<named_result_table> plan_tables(const model_plan& plan) {
 std::vector<named_result_table> certificate_tables(const fit_certificate& certificate) {
   const auto& [state, reason, reason_code, stopped_by_request, route, criterion_search, coefficient_search,
                coefficient_curvature, determinant_curvature, criterion_curvature, boundary, coefficients_at_kink,
-               break_points, common_break_points, events, starts_tried, elapsed_seconds] = certificate;
+               break_points, common_break_points, integral, events, starts_tried, elapsed_seconds] = certificate;
 
   summary_builder summary;
   summary.add_text("state", enum_name(state));
@@ -401,6 +402,13 @@ std::vector<named_result_table> certificate_tables(const fit_certificate& certif
     integration.add_number("laplace_effective_share", laplace_effective_share);
     out.push_back({"integration", integration.finish()});
     out.push_back({"few_points", result_table({{"subject", few_points}})});
+  }
+  if (integral) {
+    summary_builder by_points;
+    by_points.add_number("points", static_cast<double>(integral->points));
+    by_points.add_number("check_points", static_cast<double>(integral->check_points));
+    by_points.add_number("log_likelihood_change", integral->change);
+    out.push_back({"integral", by_points.finish()});
   }
   if (common_break_points) {
     const auto& [status, rounds, fits, criterion_fits, scans, places_tried, places_possible, by_scores] = *common_break_points;

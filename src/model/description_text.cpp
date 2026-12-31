@@ -136,6 +136,7 @@ void write(json_writer& w, const coefficient_block& v);
 void write(json_writer& w, const recursion_level& v);
 void write(json_writer& w, const score_driven_recursion& v);
 void write(json_writer& w, const break_point_fit_settings& v);
+void write(json_writer& w, const adaptive_quadrature& v);
 void write(json_writer& w, const selection_rule& v);
 void write(json_writer& w, const start_value& v);
 void write(json_writer& w, const std::pair<int, int>& v) {
@@ -615,6 +616,12 @@ void write(json_writer& w, const model_content& v) {
 
 // ---------------------------------------------------------------- the options of a fit
 
+void write(json_writer& w, const adaptive_quadrature& v) {
+  w.begin('{');
+  optional_member(w, "points", v.points);
+  w.end('}');
+}
+
 void write(json_writer& w, const break_point_fit_settings& v) {
   const break_point_fit_settings def;
   w.begin('{');
@@ -685,6 +692,7 @@ std::string fit_options_text(const fit_options& v) {
   optional_member(w, "kink_correction", v.kink_correction);
   optional_member(w, "kink_integral", v.kink_integral);
   optional_member(w, "kink_orthant_limit", v.kink_orthant_limit);
+  optional_member(w, "integral", v.integral);
   optional_member(w, "inner_tolerance", v.inner_tolerance);
   optional_member(w, "outer_tolerance", v.outer_tolerance);
   optional_member(w, "iteration_budget", v.iteration_budget);

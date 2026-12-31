@@ -1058,6 +1058,7 @@ add_executable(laplace_tests_model main.cpp
   model/test_validate_identify.cpp
   model/test_plan_models.cpp model/test_plan_law.cpp model/test_units_to_compile.cpp model/test_plan_counts.cpp
   model/test_plan_recursion.cpp model/test_plan_route.cpp model/test_plan_component_route.cpp model/test_plan_options.cpp
+  model/test_plan_quadrature.cpp
   model/test_plan_lowered.cpp model/test_plan_latent.cpp model/test_plan_selection.cpp
   model/test_plan_same_response.cpp model/test_yeo_johnson_response.cpp model/test_plan_same_terms.cpp model/test_plan_same_steps.cpp
   model/test_plan_recursion_equations.cpp
@@ -1181,7 +1182,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     model/test_save_tables.cpp model/test_save_structures.cpp model/test_save_damaged.cpp model/test_save_files.cpp
     model/test_save_effect_laws.cpp
     model/test_fit_plateau.cpp model/test_fit_vanishing_mode.cpp model/test_fit_units.cpp model/test_fit_shared_coefficients.cpp
-    model/test_fit_student_effects.cpp model/test_fit_coupled_effects.cpp model/test_fit_student_coupling.cpp model/test_fit_coupled_kinds.cpp model/test_after_fit_coupled_effects.cpp
+    model/test_fit_student_effects.cpp model/test_fit_quadrature.cpp model/test_fit_coupled_effects.cpp model/test_fit_student_coupling.cpp model/test_fit_coupled_kinds.cpp model/test_after_fit_coupled_effects.cpp
     model/test_gamma_effects_fit.cpp model/test_gamma_effects_equation.cpp model/test_gamma_effects_draws.cpp
     model/test_fit_known_precision.cpp)
   if("mvgaussian-scaled" IN_LIST LAPLACE_LAW_UNIT_NAMES)

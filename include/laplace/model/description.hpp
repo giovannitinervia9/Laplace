@@ -762,6 +762,16 @@ inline bool break_point_fit_settings::operator==(const break_point_fit_settings&
 }
 
 /// \ingroup model_whole
+/// \brief The integral of the effects of each group by Gauss-Hermite points around their mode.
+///
+/// It takes the place of the Laplace approximation, which is the default. It is for a model whose only integrated coefficients
+/// are the effects of one grouping, one effect for each level.
+struct adaptive_quadrature {
+  std::optional<int> points;  ///< the points of each effect, from 3 to 100; not set: 15
+  bool operator==(const adaptive_quadrature&) const = default;
+};
+
+/// \ingroup model_whole
 /// \brief The options of a fit. What is not set is chosen by the library.
 struct fit_options {
   std::optional<fit_method> method;                         ///< what is maximized
@@ -770,6 +780,7 @@ struct fit_options {
   std::optional<kink_correction_kind> kink_correction;      ///< the correction for a penalty with kinks
   std::optional<kink_integral_kind> kink_integral;          ///< the integral of a penalty with kinks
   std::optional<int> kink_orthant_limit;                    ///< the most kinks for which the sum over orthants is used
+  std::optional<adaptive_quadrature> integral;              ///< the integral of the effects by points; not set: by the Laplace approximation
   std::optional<double> inner_tolerance;                    ///< the tolerance of the inner fit
   std::optional<double> outer_tolerance;                    ///< the tolerance of the search over the criterion
   std::optional<int> iteration_budget;                      ///< the most iterations

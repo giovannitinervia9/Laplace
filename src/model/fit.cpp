@@ -491,7 +491,11 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
   fit_outcome o;
   o.inner_tolerance = options.inner_tolerance.value_or(o.inner_tolerance);
   o.outer_tolerance = options.outer_tolerance.value_or(o.outer_tolerance);
-  const std::vector<engine::penalty_hyperparameter> hyper = lowered_outer_hyperparameters(s.penalties);
+  const int points = plan.options.integral_points;
+  std::optional<lowered_point_integral> by_points;
+  if (points > 0) by_points = lower_point_integral(s.penalties);
+  const std::vector<engine::penalty_hyperparameter> hyper =
+      by_points ? by_points->hyperparameters : lowered_outer_hyperparameters(s.penalties);
   optimizers::newton_optimizer<> inner, outer;
   inner.stop_rule.tolerance = o.inner_tolerance;
   outer.stop_rule.tolerance = o.outer_tolerance;
@@ -499,12 +503,13 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
   decrement_watch watch;
   inner.trace = progress.trace(fit_phase::coefficient_search);
   outer.trace = watch.around(progress.trace(fit_phase::criterion_search));
-  const std::vector<engine::penalty_term> terms = make_lowered_penalty_terms(s.penalties, 0);
+  const std::vector<engine::penalty_term> terms = by_points ? by_points->terms : make_lowered_penalty_terms(s.penalties, 0);
   held_criterion c(s.model, terms, hyper, s.on_criterion, fixed,
                           s.starts.front(), inner);
   if (options.iteration_budget) c.set_inner_iteration_budget(*options.iteration_budget);
   set_criterion_options(c, plan.options);
   if (!s.counted.empty()) c.count_held_coordinates(s.counted);
+  if (by_points) c.integrate_by_points(by_points->effects, points);
   const bool kinked = std::ranges::any_of(terms, [](const engine::penalty_term& t) {
     return t.penalty->kinks() != penalty::penalty_kink_geometry::none;
   });
@@ -560,11 +565,25 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
   const numbers hyper_unit = units_of_hyperparameters(s.penalties);
   o.moved_search_tolerance = move_back_from_plateau(c, outer, u0, hyper_unit, r);
   if (!r.criterion_at_optimum && !progress.stopped()) (void)c.value(r.optimizer.point);
+  // The effects and the standard errors given u are those of their own mode, not of the mode of their normal scores.
+  std::optional<engine::law_criterion> of_effects;
+  if (by_points && c.has_point() && !progress.stopped()) {
+    const optimizers::optimizer_vector u = host_copy(to_numbers(r.optimizer.point));
+    of_effects.emplace(s.model, make_lowered_penalty_terms(s.penalties, 0), lowered_outer_hyperparameters(s.penalties),
+                       s.on_criterion, fixed, c.inner_point(), inner);
+    (void)of_effects->value(u);
+    engine::law_criterion check(s.model, terms, hyper, s.on_criterion, fixed, c.inner_point(), inner);
+    check.integrate_by_points(by_points->effects, 2 * points + 1);
+    const double finer = check.value(u);
+    o.integral = {.points = points, .check_points = 2 * points + 1,
+                  .change = std::isfinite(finer) ? r.optimizer.value - finer : std::numeric_limits<double>::infinity()};
+  }
+  engine::law_criterion& mode = of_effects ? *of_effects : c;
 
   o.criterion_search = r.optimizer;
   o.value = r.optimizer.value;
   o.u = to_numbers(r.optimizer.point);
-  o.x = c.has_point() || r.inner_point_at_optimum.empty() ? c.inner_point() : r.inner_point_at_optimum;
+  o.x = mode.has_point() || r.inner_point_at_optimum.empty() ? mode.inner_point() : r.inner_point_at_optimum;
   for (std::size_t k = 0; k < s.on_criterion.size(); ++k)
     o.x[static_cast<std::size_t>(s.on_criterion[k])] = o.u[s.penalties.coordinates.size() + k];
   o.conditional = log_likelihood_at(s.model, o.x);
@@ -572,29 +591,29 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
   o.at_kink.assign(o.x.size(), 0);
   o.variance.assign(o.x.size(), nan);
   o.coefficient_search.tolerance = o.inner_tolerance;
-  if (c.has_point()) {
-    o.coefficient_search.value = c.inner_value();
-    o.coefficient_search.decrement = c.inner_decrement();
+  if (mode.has_point()) {
+    o.coefficient_search.value = mode.inner_value();
+    o.coefficient_search.decrement = mode.inner_decrement();
     const double resolution = std::numeric_limits<double>::epsilon() * std::abs(o.coefficient_search.value);
     o.coefficient_search_ended_well = o.coefficient_search.decrement <= 10.0 * std::max(o.inner_tolerance, resolution);
     o.coefficient_search.status = o.coefficient_search_ended_well ? "converged" : "not_converged";
-    o.coefficient_pivots = c.inner_curvature_pivots();
-    o.determinant_pivots = c.determinant_pivots();
-    o.information = c.log_likelihood_information();
-    o.penalty_curvature = c.penalty_curvature();
-    o.kinks = c.coordinates_at_kinks();
+    o.coefficient_pivots = mode.inner_curvature_pivots();
+    if (!by_points) o.determinant_pivots = mode.determinant_pivots();
+    o.information = mode.log_likelihood_information();
+    o.penalty_curvature = mode.penalty_curvature();
+    o.kinks = mode.coordinates_at_kinks();
     for (const std::vector<int>& k : o.kinks)
       if (k.size() == 1) o.at_kink[static_cast<std::size_t>(k.front())] = 1;
     constexpr auto off = engine::inner_curvature_directions::off_kinks;
     read_inverse(
-        s, o, [&](int j) { return c.inverse_curvature_entry(j, j, off); },
-        [&](const numbers& w) { return c.inverse_curvature_times(w, off); },
-        [&](const numbers& w) { return c.mode_derivative_transpose_times(w); });
-    o.mode_derivative = c.mode_derivative_matrix();
+        s, o, [&](int j) { return mode.inverse_curvature_entry(j, j, off); },
+        [&](const numbers& w) { return mode.inverse_curvature_times(w, off); },
+        [&](const numbers& w) { return mode.mode_derivative_transpose_times(w); });
+    o.mode_derivative = mode.mode_derivative_matrix();
   } else {
     o.coefficient_search_ended_well = false;
     o.coefficient_search.status = status_text(progress.stopped() ? optimizers::optimizer_status::stopped_by_request
-                                                                 : c.counts().last_inner_failure);
+                                                                 : mode.counts().last_inner_failure);
     if (progress.stopped()) o.coefficient_search.value = r.inner_value_at_optimum;
   }
   o.closed = closed_components(s, o.x);
@@ -602,7 +621,8 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
   if (r.outer_hessian_available) o.criterion_hessian = r.outer_hessian;
   // at the mode of the best point: another inner search there, from the coefficients of a later trial, can end elsewhere.
   // Not with kinks: it takes every penalty twice, and the objective refuses two penalties with kinks on one coefficient
-  if (!kinked && !progress.stopped() && plan.options.determinant_information == information_kind::observed && !o.x.empty() &&
+  if (!kinked && !by_points && !progress.stopped() && plan.options.determinant_information == information_kind::observed &&
+      !o.x.empty() &&
       (!optimizers::optimizer_succeeded(r.optimizer.status) ||
        (!o.criterion_hessian.empty() && !invert_criterion_hessian(o).curvature.positive_definite)))
     o.vanishing = find_vanishing_mode(s, terms, c.natural_hyperparameters(r.optimizer.point),
@@ -1026,7 +1046,7 @@ engine::row_curvature engine_curvature(curvature_kind k) {
   }
 }
 
-void set_criterion_options(engine::law_criterion& c, const planned_options& options) {
+void set_criterion_options(engine::laplace_marginal_criterion<engine::law_table>& c, const planned_options& options) {
   if (options.determinant_information == information_kind::expected)
     c.set_determinant_information(engine::marginal_determinant_information::expected);
   c.set_kink_orthant_limit(options.kink_orthant_limit);

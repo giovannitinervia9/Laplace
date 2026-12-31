@@ -191,7 +191,7 @@ common_place_problem common_place_problem_of(fit_setup& s, const model_plan& pla
   o.inner.stop_rule.tolerance = options.inner_tolerance.value_or(tolerances.inner_tolerance);
   o.outer.stop_rule.tolerance = options.outer_tolerance.value_or(tolerances.outer_tolerance);
   if (options.iteration_budget) o.inner.max_iterations = o.outer.max_iterations = o.round_limit = *options.iteration_budget;
-  o.configure = [budget = options.iteration_budget, planned = plan.options](engine::law_criterion& c) {
+  o.configure = [budget = options.iteration_budget, planned = plan.options](engine::laplace_marginal_criterion<engine::law_table>& c) {
     if (budget) c.set_inner_iteration_budget(*budget);
     set_criterion_options(c, planned);
   };

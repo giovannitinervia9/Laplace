@@ -5,10 +5,12 @@
 // names no penalty type.
 #pragma once
 
+#include <memory>
 #include <string>
 #include <vector>
 
 #include <laplace/bijector/scalar.hpp>
+#include <laplace/engine/effect_scores.hpp>
 #include <laplace/engine/penalty_term.hpp>
 #include <laplace/model/block_laws.hpp>
 
@@ -52,6 +54,7 @@ struct block_matrix {
 /// \param outer Per hyperparameter, the outer coordinate that it reads, or -1 where it is held.
 /// \param natural Per hyperparameter, its natural value; read only where `outer` is -1.
 /// \param matrices The matrices that the law reads, as many as `table.matrices`.
+/// \param on_scores Only with joined laws: the density of the normal scores, without the change of variable to the coefficients.
 /// \return The terms, in the order of `table.laws`. They own what they read, and so do the copies of their
 /// penalties made by `clone()`: neither the arguments nor the terms have to outlive them.
 /// \throw laplace::model::model_error If a count is wrong, a held value is outside its domain, or a matrix is not
@@ -60,7 +63,20 @@ std::vector<engine::penalty_term> make_block_penalty_terms(const block_law_table
                                                            const std::vector<std::vector<int>>& replicates,
                                                            const std::vector<int>& outer,
                                                            const std::vector<double>& natural,
-                                                           const std::vector<block_matrix>& matrices = {});
+                                                           const std::vector<block_matrix>& matrices = {}, bool on_scores = false);
+
+/// \ingroup model_block_laws
+/// \brief The same law of one coefficient as a law of its normal score, with the same hyperparameters in the same order.
+///
+/// The number that the engine keeps becomes the natural value of each of them, so that make_block_penalty_terms() can be given
+/// `on_scores`.
+/// \throw std::logic_error If why_no_points() is not empty.
+block_law_table score_form_of(const block_law_table& table);
+
+/// \ingroup model_block_laws
+/// \brief The quantile and the normal score of a law of one coefficient, by its name in `laplace/distrib/`.
+/// \throw laplace::model::model_error If the law has none.
+std::shared_ptr<const engine::effect_score> effect_score_of_law(const std::string& law);
 
 namespace detail_block {
 // For each term of make_block_penalty_terms() and each of its hyperparameters, the place in `table.hyperparameters`; -1 for

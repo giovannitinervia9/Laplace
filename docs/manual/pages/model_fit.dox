@@ -335,4 +335,22 @@ What `check()` refuses is refused with the same error. The other codes are:
 | `internal_error` | the engine refused a model that `check()` accepted; the message has the text of the engine |
 
 A fit that does not converge is not an error.
+
+\section model_fits_quadrature The effects integrated by points
+
+Setting `fit_options::integral` to \ref laplace::model::adaptive_quadrature "adaptive_quadrature" integrates the effects of the groups by Gauss-Hermite points around their mode instead of the Laplace approximation. This helps when each group has few rows and the response consists of 0 and 1 or of small counts, where the Laplace approximation is not accurate. A Gaussian response with an identity link and normal effects gains nothing, because the approximation is exact there.
+
+\code{.cpp}
+lm::fit_options options;
+options.integral = lm::adaptive_quadrature{.points = 15};
+const lm::fitted_model f = lm::fit(m, data, options);
+\endcode
+
+The member `points` sets the number of points \f$K\f$ for each effect, from 3 to 100, and is 15 when not set.
+
+The option takes a model with one effect for each level of one grouping, a smooth law of one number for that effect, and every other coefficient on the criterion with role `on_criterion`, corresponding to maximum likelihood. When coefficients of the mean are integrated, `check()` refuses the fit and its message names them. Smooths, a second grouping, equations of the parameters of the law of the effects, recursions, hidden states, latent classes, the law of a vector, and break-points are refused.
+
+After the search, the criterion is evaluated at the estimates with \f$2K + 1\f$ points. The member `certificate().integral` (\ref laplace::model::quadrature_check "quadrature_check") holds the change of the log-likelihood. Above \f$0.1\f$, the certificate has the event `too_few_points`, and the comparison functions refuse the fit.
+
+With this option, `log_likelihood().kind` is `marginal_numerical` (\ref laplace::model::likelihood_kind "likelihood_kind"), and a fit by points is not compared with one by the Laplace approximation. The effects of the levels and their standard errors are those of the mode of the effects given the estimates, as without the option. Both `profile()` and the likelihood ratio intervals of `confidence_intervals()` use the same points as the fit.
 */

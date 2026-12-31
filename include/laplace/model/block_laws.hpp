@@ -139,6 +139,10 @@ bool has_student_coupling(const block_law_table& table);
 block_law_table score_law_of_block(const block_law_table& table);
 
 /// \ingroup model_block_laws
+/// \brief Why the effects with this law cannot be integrated by points on the scale of their normal scores; empty: they can.
+std::string why_no_points(const block_law_table& table);
+
+/// \ingroup model_block_laws
 /// \brief Checks that two hyperparameters can be one: the engine shares a free coordinate between them.
 /// \throw laplace::model::model_error If their domains, links or stored numbers differ.
 void check_shared_hyperparameters(const block_hyperparameter& a, const block_hyperparameter& b);

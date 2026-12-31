@@ -259,6 +259,7 @@ TEST_CASE("plan of break-points: roles, starts and options") {
   with({.inner_curvature = curvature_kind::observed}, "inner_curvature");
   with({.kink_correction = kink_correction_kind::none}, "kink_correction");
   with({.kink_integral = kink_integral_kind::expectation_propagation}, "kink_integral");
+  with({.integral = adaptive_quadrature{}}, "integral");
   with({.kink_orthant_limit = 2}, "kink_orthant_limit");
   with({.inner_tolerance = 1e-6}, "inner_tolerance");
   with({.selection = marginal_criterion_rule()}, "selection");

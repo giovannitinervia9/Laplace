@@ -106,4 +106,17 @@ std::vector<engine::penalty_term> make_lowered_penalty_terms(const lowered_penal
 /// hyperparameter, the identity for a coefficient of an equation.
 std::vector<engine::penalty_hyperparameter> lowered_outer_hyperparameters(const lowered_penalties& penalties);
 
+/// \ingroup model_penalties
+/// \brief What the marginal criterion takes to integrate the effects of a grouping by points.
+struct lowered_point_integral {
+  std::vector<engine::penalty_term> terms;                      ///< the law of the effects as that of their normal scores
+  std::vector<engine::penalty_hyperparameter> hyperparameters;  ///< as lowered_outer_hyperparameters(), for `terms`
+  engine::quadrature_effects effects;                           ///< the laws that quadrature_criterion::integrate_by_points() takes
+};
+
+/// \ingroup model_penalties
+/// \brief The same penalties for the integral by points; the outer vector is the same.
+/// \throw laplace::model::model_error If the model has not one block, of one effect for each level, that the points integrate.
+lowered_point_integral lower_point_integral(const lowered_penalties& penalties);
+
 }  // namespace laplace::model

@@ -26572,3 +26572,18 @@ With 15 to 91 points, groups with counts (0, 0, 0) and (0, 1, 0) and 2.5 degrees
 **The penalty on the scores.** The points are on z, so `effect_density_penalty` has a flag that leaves out the logarithm of the change of variable from z to b. With the flag at false, 19,920 values and derivatives of ten joined laws, Gaussian and Student t, are those of the sources before it, bit for bit.
 
 CUDA was not run: the sum over the points is on the host.
+
+## Fits with the effects of the groups integrated by points (2026-12-31)
+
+`fit_options::integral` uses the criterion above for one effect a group. The certificate gives the change of the log-likelihood when it is computed at the estimates with 2K + 1 points. gcc, 1 and 4 threads.
+
+| fit | compared with | agreement asked by the test |
+|---|---|---|
+| Bernoulli and Poisson responses, 30 groups of 4 rows, a normal effect, 9, 15 and 25 points | `glmer()` of lme4 with as many points | log-likelihood 1e-7, estimates and standard deviation 2e-5 |
+| Gaussian response, 3 points | the Laplace fit, exact there | log-likelihood 1e-10, estimates and standard errors 1e-6 |
+| Poisson counts, one gamma effect a row, 40 points | the `negbin2` fit | log-likelihood 1e-4, coefficients 1e-3 |
+| Poisson counts, effects `student_t1` with 4 degrees of freedom, `logistic`, `gumbel` and the logarithm of a gamma, 15 points | 31 points | log-likelihood 1e-4 |
+
+For the Poisson counts with the Student t effect the log-likelihood is -197.838969 with 9 points, -197.838408 with 15, -197.838477 with 21 and -197.838471 from 25 to 61. The change on the certificate was 4.9e-4, -6.4e-5 and 5.6e-6 with 9, 15 and 21 points, and the differences from the last value are 5.0e-4, -6.4e-5 and 5.6e-6. With a `cauchy` effect, Bernoulli responses and 3 points it was 2.0, and the fit has the event `too_few_points`.
+
+CUDA was not run.

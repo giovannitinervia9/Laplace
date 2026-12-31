@@ -55,7 +55,7 @@ std::vector<double> optimum(le::laplace_marginal_criterion<L>& crit, const law_c
 // the criterion as a function of its second coordinate, the first held
 struct first_held {
   using curvature_type = lo::dense_curvature_matrix;
-  le::law_criterion& criterion;
+  le::laplace_marginal_criterion<le::law_table>& criterion;
   double held;
   lo::optimizer_vector at(const lo::optimizer_point& v) const { return vec({held, v(0)}); }
   double value(const lo::optimizer_point& v) { return criterion.value(at(v)); }

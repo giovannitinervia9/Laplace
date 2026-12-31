@@ -159,6 +159,7 @@ class plan_check : public detail_validate::model_check {
   void choose_options();
   void choose_starts();
   std::string part_without_expected() const;
+  void choose_integral();
 
   // ---- plan_selection.cpp
   std::vector<const planned_hyperparameter*> with_candidates() const;  // the shared ones once
@@ -177,6 +178,8 @@ class plan_check : public detail_validate::model_check {
   bool restricted() const { return by_subject_ && options_.method == fit_method::marginal_laplace; }
   bool jump_integrated_ = false;               // a jump at a place common to all the rows has integrated coefficients
   int formulas_ = 0, value_smooths_ = 0, recursion_formulas_ = 0;
+  std::vector<check_place> penalized_beside_;  // the terms with a law that are not effects of a grouping
+  std::vector<std::pair<check_place, std::string>> without_points_;  // the laws of effects that points do not integrate, and why
 
   described_parameter exponent_;                       // of a transformed response, which is not in the law
   std::vector<law_row> rows_;

@@ -107,6 +107,12 @@ void fields(A& a, break_point_integration& v) {
 }
 
 template <class A>
+void fields(A& a, quadrature_check& v) {
+  auto& [points, check_points, change] = v;
+  a("points", points), a("check_points", check_points), a("change", change);
+}
+
+template <class A>
 void fields(A& a, common_break_point_search& v) {
   auto& [status, rounds, fits, criterion_fits, scans, places_tried, places_possible, by_scores] = v;
   a("status", status), a("rounds", rounds), a("fits", fits), a("criterion_fits", criterion_fits), a("scans", scans);
@@ -117,14 +123,14 @@ template <class A>
 void fields(A& a, fit_certificate& v) {
   auto& [state, reason, reason_code, stopped_by_request, route, criterion_search, coefficient_search,
          coefficient_curvature, determinant_curvature, criterion_curvature, boundary, coefficients_at_kink,
-         break_points, common_break_points, events, starts_tried, elapsed_seconds] = v;
+         break_points, common_break_points, integral, events, starts_tried, elapsed_seconds] = v;
   a("state", state), a("reason", reason), a("reason_code", reason_code);
   a("stopped_by_request", stopped_by_request), a("route", route);
   a("criterion_search", criterion_search), a("coefficient_search", coefficient_search);
   a("coefficient_curvature", coefficient_curvature), a("determinant_curvature", determinant_curvature);
   a("criterion_curvature", criterion_curvature), a("boundary", boundary);
   a("coefficients_at_kink", coefficients_at_kink), a("break_points", break_points);
-  a("common_break_points", common_break_points), a("events", events);
+  a("common_break_points", common_break_points), a("integral", integral), a("events", events);
   a("starts_tried", starts_tried), a("elapsed_seconds", elapsed_seconds);
 }
 
@@ -193,10 +199,12 @@ void fields(A& a, planned_start& v) {
 
 template <class A>
 void fields(A& a, planned_options& v) {
-  auto& [determinant_information, inner_curvature, kink_correction, kink_integral, kink_orthant_limit, restarts, selection] = v;
+  auto& [determinant_information, inner_curvature, kink_correction, kink_integral, kink_orthant_limit, integral_points,
+         restarts, selection] = v;
   a("determinant_information", determinant_information), a("inner_curvature", inner_curvature);
   a("kink_correction", kink_correction), a("kink_integral", kink_integral);
-  a("kink_orthant_limit", kink_orthant_limit), a("restarts", restarts), a("selection", selection);
+  a("kink_orthant_limit", kink_orthant_limit), a("integral_points", integral_points);
+  a("restarts", restarts), a("selection", selection);
 }
 
 template <class A>

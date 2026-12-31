@@ -838,7 +838,7 @@ lowered_penalties lower_penalties(const model_description& model, const data_tab
   return penalty_lowering(model.content(), data, lowered).run();
 }
 
-std::vector<engine::penalty_term> make_lowered_penalty_terms(const lowered_penalties& penalties, int first_outer) {
+static std::vector<engine::penalty_term> terms_of_blocks(const lowered_penalties& penalties, int first_outer, bool on_scores) {
   std::vector<engine::penalty_term> terms;
   for (const penalized_block& b : penalties.blocks) {
     const block_place at = place_of(b);
@@ -853,13 +853,33 @@ std::vector<engine::penalty_term> make_lowered_penalty_terms(const lowered_penal
       outer.push_back(!s.equation.empty() ? 0 : s.coordinate < 0 ? -1 : first_outer + s.coordinate);
       natural.push_back(s.value.value_or(std::numeric_limits<double>::quiet_NaN()));
     }
-    auto own = at.placed([&] { return make_block_penalty_terms(b.table, b.replicates, outer, natural, b.matrices); });
+    auto own = at.placed([&] { return make_block_penalty_terms(b.table, b.replicates, outer, natural, b.matrices, on_scores); });
     if (std::ranges::any_of(b.sources, [](const hyperparameter_source& s) { return !s.equation.empty(); }))
       own = detail_lowering::terms_with_equations(b, std::move(own), first_outer,
                                                   first_outer + static_cast<int>(penalties.coordinates.size()));
     std::ranges::move(own, std::back_inserter(terms));
   }
   return terms;
+}
+
+std::vector<engine::penalty_term> make_lowered_penalty_terms(const lowered_penalties& penalties, int first_outer) {
+  return terms_of_blocks(penalties, first_outer, false);
+}
+
+lowered_point_integral lower_point_integral(const lowered_penalties& penalties) {
+  if (penalties.blocks.size() != 1)
+    throw model_error(code::unsupported_combination, {}, "the points integrate the effects of one term, and the model has " +
+                                                             std::to_string(penalties.blocks.size()) + " with a law");
+  const penalized_block& b = penalties.blocks.front();
+  if (const std::string why = why_no_points(b.table); !why.empty()) place_of(b).refuse(code::unsupported_combination, why);
+  lowered_penalties scores = penalties;
+  block_law_table& table = scores.blocks.front().table;
+  table = score_form_of(b.table);
+  lowered_point_integral out;
+  out.terms = terms_of_blocks(scores, 0, true);
+  out.hyperparameters = lowered_outer_hyperparameters(scores);
+  out.effects = {.law = {effect_score_of_law(table.laws.front().law)}, .theta_begin = {0}};
+  return out;
 }
 
 std::vector<engine::penalty_hyperparameter> lowered_outer_hyperparameters(const lowered_penalties& penalties) {
