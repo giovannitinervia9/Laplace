@@ -587,7 +587,7 @@ free_lines <- function(f) {
 #' For example, `random(1 + x | id)` in the equation of `mu` produces, for level `a`, one row with column `(Intercept)`
 #' and one row with column `x`.
 #' The estimate is the effect added to the equation.
-#' For effects with \code{\link{gamma1_distrib}}, `exp(estimate)` is the factor that multiplies the parameter.
+#' When the equation has a \code{\link{log_link}}, `exp(estimate)` is the factor that multiplies the parameter.
 #'
 #' @param object A model fitted by \code{\link{laplace}}. Models without a `random()` term are refused.
 #'

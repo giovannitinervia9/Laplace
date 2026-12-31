@@ -84,7 +84,9 @@ Writing \code{0 + year} for a factor gives one coefficient for each level; with 
 \code{\link{known_matrix}}, levels without rows stay.
 A standalone matrix in \code{x} can be a sparse matrix from the \code{Matrix} package.
 For a distrib on \eqn{(-\infty, \infty)}, the location is fixed at \code{0} unless held with \code{\link{fixed_distrib}}.
-For a distrib on \eqn{(0, \infty)}, the location must be held explicitly with \code{\link{fixed_distrib}}.
+Distribs on \eqn{(0, \infty)}, with which every coefficient would be positive, are refused.
+The logarithm of a gamma variable, \code{transformed_distrib(distrib = gamma1_distrib(), transformer = log_transform())}, is
+accepted in an equation with a \code{\link{log_link}}, and its mean \code{mu} is fixed at \code{1} unless held.
 When \code{distrib} is a univariate distrib with a kink (a point where the first derivative of the penalty jumps), all free
 hyperparameters must be held in \code{hyper}.
 These distribs are \code{\link{laplace1_distrib}}, \code{\link{laplace2_distrib}}, \code{\link{enet_distrib}},

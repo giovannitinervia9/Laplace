@@ -812,7 +812,7 @@ test_that("the numbers of random effects go one for each line when print() has n
   options(width = 60)
   lines <- format_fit(f)
   at <- grep("random(", lines, fixed = TRUE)
-  expect_match(lines[at], "^  random\\(1 \\+ x \\| g\\) +9 levels")
+  expect_match(lines[at], "^  random\\(1 \\+ x \\| g\\) +mvgaussian1 distrib, 9 levels")
   each <- strsplit(trimws(lines[at + 1:3]), " {2,}")
   expect_identical(vapply(each, `[`, "", 1L), c("sd[(Intercept)]", "sd[x]", "cor[(Intercept), x]"))
 })

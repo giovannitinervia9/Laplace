@@ -45,6 +45,6 @@ Davison, A. C. and Hinkley, D. V. (1997). \emph{Bootstrap Methods and their Appl
 \doi{10.1017/cbo9780511802843}
 }
 \seealso{
-\code{\link{break_point_test}}, \code{\link{davies_test}}, \code{\link{seg}}, \code{\link{jump}},
+\code{\link{break_point_test}}, \code{\link{davies_test}}, \code{\link{max_score_test}}, \code{\link{seg}}, \code{\link{jump}},
 \code{\link{jseg}}
 }

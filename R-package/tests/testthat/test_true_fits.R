@@ -655,7 +655,7 @@ test_that("summary() gives the correlations of three effects two by two", {
   expect_equal(sum(own), t$degrees_of_freedom[t$term == "u"], tolerance = 1e-6)
   expect_true(all(own > 0 & own < nlevels(factor(e$g))))
   expect_true(any(grepl("in block `u`, edf ", s@lines, fixed = TRUE)))
-  expect_true(ruled("random effects of `g` (block `u`)") %in% s@lines)
+  expect_true(ruled("random effects of `g` (block `u`), gaussian copula") %in% s@lines)
   # the same numbers in confint(), and as starting values
   expect_equal(confint(f, parm = names, level = 0.9)[c("estimate", "lower", "upper")], h[c("estimate", "lower", "upper")], ignore_attr = TRUE)
   expect_equal(free_correlations(h$estimate), free$estimate, tolerance = 1e-8)
@@ -692,7 +692,7 @@ test_that("a singular matrix of correlations is said of the matrix, and the pair
   h <- summary(f)@hyperparameters[4:6, ]
   expect_equal(h$estimate, ask_fit(f, "correlations")$correlations$estimate)
   expect_true(all(h$se > 0 & h$lower < h$estimate & h$estimate < h$upper))
-  expect_true(ruled("random effects of `Chick` (block `u`), singular correlation matrix") %in% summary(f)@lines)
+  expect_true(ruled("random effects of `Chick` (block `u`), gaussian copula, singular correlation matrix") %in% summary(f)@lines)
   expect_identical(sum(grepl("singular", summary(f)@lines)), 1L)
 })
 
@@ -1172,7 +1172,7 @@ test_that("the exponential of an effect has a gamma distrib", {
   set.seed(24)
   d <- data.frame(x = stats::runif(600), g = gl(60, 10))
   d$y <- stats::rpois(600, exp(0.5 + d$x) * stats::rgamma(60, shape = 1 / 0.4, scale = 0.4)[d$g])
-  gamma <- fixed_distrib(distrib = gamma1_distrib(), values = c(mu = 1))
+  gamma <- transformed_distrib(distrib = gamma1_distrib(), transformer = log_transform())
   f <- laplace(
     model = laplace_model(response = y, distrib = poisson_distrib(), formula = list(mu ~ 1 + x + random(1 | g, distrib = gamma))), data = d
   )
@@ -1185,8 +1185,6 @@ test_that("the exponential of an effect has a gamma distrib", {
   mean <- as.numeric(tapply(exp(b[["mu:(Intercept)"]] + b[["mu:x"]] * d$x), d$g, sum))
   counts <- as.numeric(tapply(d$y, d$g, sum))
   expect_equal(exp(random_effects(f)$estimate), (counts + 1 / h$estimate) / (mean + 1 / h$estimate), tolerance = 1e-5)
-  expect_error(
-    laplace(model = laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + random(1 | g, distrib = gamma))), data = d),
-    "needs an equation with `log_link()`, and `mu` has `identity_link()`", fixed = TRUE
-  )
+  held <- fixed_distrib(distrib = gamma, values = c(mu = 1, phi = h$estimate))
+  expect_equal(as.numeric(logLik(laplace(model = update(f@model, formula = list(mu ~ 1 + x + random(1 | g, distrib = held))), data = d))), as.numeric(logLik(f)))
 })

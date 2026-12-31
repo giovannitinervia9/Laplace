@@ -198,12 +198,47 @@ printed_table <- function(table, title, notes = NULL) {
   structure(table, title = title, notes = notes, class = c("laplace_table", "data.frame"))
 }
 
+# The table of hyperparameter_values(): the numbers that are the same at every level together, then one part for each of the others.
+print_values_by_name <- function(x, title) {
+  cat(title, "\n", sep = "")
+  numbers <- c("estimate", "se", "lower", "upper")
+  at <- setdiff(names(x), c("name", numbers, "state"))
+  # the lines of `rows`, whose first columns are `left`
+  part <- function(rows, left, of = rep(1L, nrow(rows))) {
+    cells <- lapply(numbers, function(nm) {
+      out <- character(nrow(rows))
+      for (g in split(seq_along(out), of)) out[g] <- decimals(rows[[nm]][g], 4L)
+      format(c(nm, ifelse(is.na(rows[[nm]]), "", out)), justify = "right")
+    })
+    columns <- c(left, cells, list(c("", ifelse(rows$state == "estimated", "", rows$state))))
+    sub(" +$", "", paste0("  ", do.call(paste, c(columns, sep = "  "))))
+  }
+  constant <- Reduce(`&`, lapply(x[at], is.na))
+  if (any(constant)) {
+    same <- x[constant, ]
+    # the same decimals for all, but for a held or infinite number
+    of <- ifelse(is.na(same$se), same$name, "")
+    cat("", part(same, list(format(c("", same$name))), of), sep = "\n")
+  }
+  for (name in unique(x$name[!constant])) {
+    all <- x[x$name == name, ]
+    rows <- utils::head(all, 10L)
+    cat("", name, part(rows, lapply(at, function(nm) format(c(nm, as.character(rows[[nm]]))))), sep = "\n")
+    more <- nrow(all) - nrow(rows)
+    if (more > 0L) cat("  (", more, " more ", if (identical(at, "level")) "level" else "row", if (more > 1L) "s", ")\n", sep = "")
+  }
+}
+
 #' @exportS3Method base::print
 print.laplace_table <- function(x, ...) {
   plain <- as.data.frame(x)
   class(plain) <- "data.frame"
   title <- attr(x, "title")
   intervals <- all(c("parameter", "estimate", "piece", "lower", "upper", "state") %in% names(x))
+  if (!is.null(title) && nrow(x) > 0L && all(c("name", "estimate", "se", "lower", "upper", "state") %in% names(x))) {
+    print_values_by_name(plain, title)
+    return(invisible(x))
+  }
   bends <- all(c("term", "npsi_null", "npsi_alternative", "psi", "statistic", "p", "test", "nsim_used") %in% names(x))
   if (is.null(title) || nrow(x) == 0L || !(intervals || bends || all(c("statistic", "df", "p") %in% names(x)))) {
     attr(plain, "title") <- attr(plain, "notes") <- NULL

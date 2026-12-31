@@ -123,11 +123,11 @@ test_that("a gamma effect without a log link is refused in plain words", {
   said <- "its law is `gamma1` transformed by `log`, so its exponential must multiply a parameter, and "
   expect_identical(
     laplace:::plain_words(paste0(said, "the link of `mu` is `identity`")),
-    "a term with `gamma1_distrib()` needs an equation with `log_link()`, and `mu` has `identity_link()`"
+    "in this version effects whose exponential has the gamma distrib need an equation with `log_link()`, and `mu` has `identity_link()`"
   )
   expect_identical(
     laplace:::plain_words(paste0(said, "`rate` is not the equation of a parameter of the law of the response")),
-    "a term with `gamma1_distrib()` can be only in the equation of a parameter of the distrib of the response, and `rate` is not one"
+    "in this version effects whose exponential has the gamma distrib can be only in the equation of a parameter of the distrib of the response, and `rate` is not one"
   )
 })
 

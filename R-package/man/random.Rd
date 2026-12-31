@@ -8,7 +8,8 @@
 grouping variable. It has no default. The operators \code{||} and \code{/} are refused, and so is a left side without columns.}
 
 \item{distrib}{A continuous univariate distrib (such as \code{\link{gaussian1_distrib}} or
-\code{\link{student_t1_distrib}}), a list of univariate distribs (one per column), \code{\link{mvgaussian1_distrib}},
+\code{\link{student_t1_distrib}}), \code{\link{gamma1_distrib}} inside \code{\link{transformed_distrib}} with
+\code{\link{log_transform}}, a list of univariate distribs (one per column), \code{\link{mvgaussian1_distrib}},
 \code{\link{mvstudent_t1_distrib}}, or \code{NULL}. A single univariate distrib with multiple columns assigns independent
 copies with separate parameters per column. In a \code{block}, a vector distrib goes in \code{\link{joint_random}}.
 The default is \code{NULL}, which uses zero-mean \code{\link{mvgaussian1_distrib}} with unstructured correlation when there
@@ -19,8 +20,9 @@ are multiple columns and neither \code{block} nor \code{correlated = FALSE} is g
 \code{\link{vonmises_distrib}};
 \item vector distribs other than \code{\link{mvgaussian1_distrib}} and \code{\link{mvstudent_t1_distrib}};
 \item \code{\link{factor_matrix}}, \code{\link{graph_matrix}}, and lists of links;
-\item a distrib on \eqn{(0, \infty)} whose location is not held, and, when fitting, any distrib on \eqn{(0, \infty)}
-other than \code{\link{gamma1_distrib}}.
+\item distribs on \eqn{(0, \infty)}, such as \code{\link{gamma1_distrib}} by itself, with which every effect would be
+positive;
+\item every other transformed distrib.
 }}
 
 \item{correlated}{If \code{TRUE}, effects of multiple columns follow zero-mean \code{\link{mvgaussian1_distrib}} with
@@ -80,17 +82,19 @@ Combinations of two columns are written \code{a:b}, so classes within schools ar
 \code{random(1 | school) + random(1 | school:class)}.
 A factor before \code{|} creates one random effect per contrast column in \code{1 + sex | id}, and one per level in
 \code{0 + sex | id}.
+The distrib is that of the effect itself, on the scale of the linear predictor, whatever the link of the equation.
 For a distrib on \eqn{(-\infty, \infty)}, the location is fixed at \code{0} unless held with \code{\link{fixed_distrib}}.
 With \code{sigma ~ 1 + teaching} in \code{subformulas}, the standard deviation of the effects of hospitals is not the same in
 teaching hospitals and in the others; \code{\link{summary.laplace_fit}} shows the coefficients of these equations, and
 \code{\link{hyperparameter_values}} gives the standard deviations and correlations that follow from them.
 
-With \code{\link{gamma1_distrib}}, the distrib is that of \eqn{\exp(u_g)}, where \eqn{u_g} is the effect added to the
-equation.
-The equation must have a \code{\link{log_link}}, so \eqn{\exp(u_g)} multiplies the parameter.
-The mean of \eqn{\exp(u_g)} must be held, usually at 1, as in
-\code{fixed_distrib(distrib = gamma1_distrib(), values = c(mu = 1))}.
-Its variance is then \code{phi}.
+With \code{transformed_distrib(distrib = gamma1_distrib(), transformer = log_transform())}, the effect \eqn{u_g} is the
+logarithm of a gamma variable, so \eqn{\exp(u_g)} has the distrib \code{\link{gamma1_distrib}}.
+In an equation with a \code{\link{log_link}}, \eqn{\exp(u_g)} multiplies the parameter; other links are refused in this
+version.
+The mean \code{mu} of \eqn{\exp(u_g)} is fixed at \code{1} unless held with \code{\link{fixed_distrib}}, and its variance is then
+\code{phi}.
+This is the only transformed distrib that can be fitted for effects.
 With few events for each level, as in Poisson counts with a small mean, the estimate of \code{phi} is too small, because
 the marginal likelihood is approximated.
 With Poisson counts and many levels, a true \code{phi} of 1 is estimated as 0.83 when a level has 2 expected events, 0.95

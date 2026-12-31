@@ -607,8 +607,7 @@ describe_law <- function(d, where) {
     links <- lapply(other_links(d), describe_map)
     return(members(
       name = d@name, parameters = held_settings(distrib_held_values(d)), links = if (length(links)) links,
-      # the exponential of the coefficient has the gamma distrib
-      transformed = if (d@name == "gamma1") describe_map(log_link())
+      transformed = if (!is.null(d@values$transformer)) describe_map(d@values$transformer)
     ))
   }
   refuse_other_links(d, where)

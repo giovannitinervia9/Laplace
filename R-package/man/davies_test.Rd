@@ -28,11 +28,12 @@ When the equation of \code{gamma} has more than one coefficient, \code{davies_te
 mean-zero multivariate normal distribution with the estimated covariance matrix across all candidate positions.
 For each draw \eqn{U^*} with subvector \eqn{U_c^*} at position \eqn{c}, it computes
 \eqn{\max_c U_c^{*\top} J_c^{-1} U_c^*}.
-The p-value is the share of draws that are at least \eqn{T}.
+With \eqn{m} draws that are at least \eqn{T}, the p-value is \eqn{(1 + m) / 10001}.
 The estimated smoothing parameters, standard deviations of random effects, and other hyperparameters are treated as
 known.
 \code{davies_test()} is refused for \code{\link{jump}} and \code{\link{jseg}} because Davies' bound requires a statistic
 that changes smoothly with the break-point position.
+For these terms use \code{\link{max_score_test}} or \code{\link{bootstrap_test}}.
 }
 \examples{
 davies_test()
@@ -42,6 +43,6 @@ Davies, R. B. (1987). Hypothesis testing when a nuisance parameter is present on
 74(1), 33--43. \doi{10.1093/biomet/74.1.33}
 }
 \seealso{
-\code{\link{break_point_test}}, \code{\link{bootstrap_test}}, \code{\link{seg}},
+\code{\link{break_point_test}}, \code{\link{bootstrap_test}}, \code{\link{max_score_test}}, \code{\link{seg}},
 \code{\link{confint.laplace_fit}}
 }

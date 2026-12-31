@@ -22,6 +22,10 @@ format_size_suffix <- function(size) {
   }
 }
 
+effect_law_text <- function(d) {
+  paste0(d@name, " distrib", if (!is.null(d@values$transformer)) paste0(" transformed with ", call_text(d@values$transformer)))
+}
+
 named_numbers <- function(x) {
   vals <- vapply(x, function(v) format(v, digits = 15), character(1))
   paste0(names(x), " = ", vals, collapse = ", ")
@@ -149,10 +153,19 @@ describe_random <- function(tm, whole) {
   if (!is.null(tm@values$block) && tm@values$block %in% names(whole)) {
     return(paste0("in block `", tm@values$block, "`"))
   }
+  d <- tm@values$distrib
+  c(
+    laws_of_effects(tm), if (tm@values$distrib_mode == "vector") call_text(d@matrix[[1L]]),
+    if (!is.null(tm@values$block)) paste0("in block `", tm@values$block, "`")
+  )
+}
+
+# The names of the distribs of the effects of a random() term.
+laws_of_effects <- function(tm) {
   mode <- tm@values$distrib_mode
-  parts <- if (mode == "univariate") {
+  if (mode == "univariate") {
     each <- if (length(tm@values$columns) > 1L) " for each column" else ""
-    paste0(tm@values$distrib@name, " distrib", each)
+    paste0(effect_law_text(tm@values$distrib), each)
   } else if (mode == "list") {
     dlist <- tm@values$distrib
     cols <- tm@values$columns
@@ -161,15 +174,13 @@ describe_random <- function(tm, whole) {
       seq_along(dlist),
       function(j) {
         lbl <- if (use_cols) paste0("`", cols[j], "`") else paste0("column ", j)
-        paste0(dlist[[j]]@name, " distrib for ", lbl)
+        paste0(effect_law_text(dlist[[j]]), " for ", lbl)
       },
       character(1)
     )
   } else {
-    d <- tm@values$distrib
-    c(paste0(d@name, " distrib"), call_text(d@matrix[[1L]]))
+    paste0(tm@values$distrib@name, " distrib")
   }
-  c(parts, if (!is.null(tm@values$block)) paste0("in block `", tm@values$block, "`"))
 }
 
 describe_penalized <- function(tm) {

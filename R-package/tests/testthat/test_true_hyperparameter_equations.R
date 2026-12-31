@@ -38,6 +38,11 @@ test_that("a standard deviation for each group of levels is that of two separate
   by_level <- hyperparameter_values(object = g)
   expect_identical(by_level$level, levels(data_of_groups()$g))
   expect_equal(by_level$estimate, rep(sds, each = 20), tolerance = 1e-4)
+  shown <- utils::capture.output(print(by_level))
+  expect_identical(shown[1:3], c("Hyperparameters of the random effects, 95% Wald intervals", "", "mu:random(1 | g):sigma"))
+  expect_match(shown[4L], "^  level +estimate +se +lower +upper$")
+  expect_length(shown, 15L)
+  expect_identical(shown[15L], "  (30 more levels)")
 
   # the sum of the two coefficients is the logarithm of the second standard deviation
   sum <- list(c("mu:random(1 | g):sigma:(Intercept)" = 1, "mu:random(1 | g):sigma:treatedyes" = 1))
@@ -58,7 +63,25 @@ test_that("a standard deviation for each group of levels is that of two separate
   rows <- summary(g)@coefficients
   expect_equal(terms[name, "p"], rows$p[rows$name == paste0(name, "yes")], tolerance = 1e-6)
   expect_false(any(grepl("sigma:treated", rownames(vcov(g)))))
-  expect_error(hyperparameter_values(object = one), "no hyperparameter of the fit has an equation", class = "laplace_error_not_applicable")
+  # without an equation, one row with the numbers of summary()
+  same <- hyperparameter_values(object = one, level = 0.9)
+  expect_identical(names(same), names(by_level))
+  expect_identical(same$level, NA_character_)
+  shown <- summary(one, level = 0.9)@hyperparameters
+  expect_equal(unlist(same[c("estimate", "se", "lower", "upper")]), unlist(shown[c("estimate", "se", "lower", "upper")]))
+  shown <- utils::capture.output(print(same))
+  expect_match(shown[3L], "^ +estimate +se +lower +upper$")
+  expect_match(shown[4L], "^  mu:random\\(1 \\| g\\):sigma  +[0-9.]+")
+  expect_error(
+    hyperparameter_values(object = one, newdata = data.frame(treated = "no")), "no hyperparameter of the fit has an equation",
+    class = "laplace_error_not_applicable"
+  )
+  expect_error(hyperparameter_values(object = fit_groups(mu ~ 1 + x)), "the model has no `random()` term", fixed = TRUE)
+  # one number with an equation and one without
+  both <- fit_groups(mu ~ 1 + random(1 | g, subformulas = list(sigma ~ 1 + treated)) + random(0 + x | g))
+  values <- hyperparameter_values(object = both, newdata = data.frame(treated = c("no", "yes")))
+  expect_identical(values$name, c(rep("mu:random(1 | g):sigma", 2L), "mu:random(0 + x | g):sigma"))
+  expect_identical(values$treated, c("no", "yes", NA))
 })
 
 test_that("the coefficients of the equation of a hyperparameter take starting values and values to simulate with", {
@@ -111,7 +134,7 @@ test_that("an equation of one correlation among three effects", {
   f <- fit(mu ~ 1 + random(1 + x + z | g, subformulas = list(cor[x, z] ~ 1)))
   expect_equal(as.numeric(logLik(f)), as.numeric(logLik(one)), tolerance = 1e-8)
   cors <- hyperparameter_values(object = f)
-  cors <- cors[!duplicated(cors$name), ]
+  cors <- cors[!duplicated(cors$name) & grepl(":cor[", cors$name, fixed = TRUE), ]
   known <- summary(one)@hyperparameters
   known <- known[grepl(":cor[", known$name, fixed = TRUE), ]
   expect_identical(cors$name, known$name)
@@ -144,6 +167,7 @@ test_that("equations in a copula of random effects", {
   t <- hyperparameter_values(object = f, newdata = data.frame(treated = c("no", "yes")))
   b <- coef(f)
   name <- "u:cor[mu:(Intercept), mu:x]"
+  t <- t[t$name == name, ]
   expect_identical(t$name, rep(name, 2L))
   expect_equal(t$estimate, unname(tanh(cumsum(b[paste0(name, c(":(Intercept)", ":treatedyes"))]))), tolerance = 1e-8)
 })

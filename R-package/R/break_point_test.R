@@ -17,17 +17,18 @@
 #' mean-zero multivariate normal distribution with the estimated covariance matrix across all candidate positions.
 #' For each draw \eqn{U^*} with subvector \eqn{U_c^*} at position \eqn{c}, it computes
 #' \eqn{\max_c U_c^{*\top} J_c^{-1} U_c^*}.
-#' The p-value is the share of draws that are at least \eqn{T}.
+#' With \eqn{m} draws that are at least \eqn{T}, the p-value is \eqn{(1 + m) / 10001}.
 #' The estimated smoothing parameters, standard deviations of random effects, and other hyperparameters are treated as
 #' known.
 #' `davies_test()` is refused for \code{\link{jump}} and \code{\link{jseg}} because Davies' bound requires a statistic
 #' that changes smoothly with the break-point position.
+#' For these terms use \code{\link{max_score_test}} or \code{\link{bootstrap_test}}.
 #'
 #' @return A `laplace_break_point_test` specification.
 #' @references
 #' Davies, R. B. (1987). Hypothesis testing when a nuisance parameter is present only under the alternative. *Biometrika*,
 #'   74(1), 33--43. \doi{10.1093/biomet/74.1.33}
-#' @seealso \code{\link{break_point_test}}, \code{\link{bootstrap_test}}, \code{\link{seg}},
+#' @seealso \code{\link{break_point_test}}, \code{\link{bootstrap_test}}, \code{\link{max_score_test}}, \code{\link{seg}},
 #'   \code{\link{confint.laplace_fit}}
 #' @examples
 #' davies_test()
@@ -35,6 +36,53 @@
 davies_test <- function() {
   exact_arguments("davies_test")
   break_point_method_class(name = "davies_test", values = list())
+}
+
+#' Largest score test for a jump
+#'
+#' Builds a score test specification that is passed to `test` of \code{\link{break_point_test}} for a \code{\link{jump}}
+#' or \code{\link{jseg}} term.
+#' It computes the p-value from draws of a normal distribution, while \code{\link{bootstrap_test}} fits the model again to
+#' simulated responses.
+#' The time of `max_score_test()` changes little with the model, so it is the faster of the two when one fit of the model
+#' takes long, and the slower one when the model is simple.
+#'
+#' Let \eqn{T = \max_c U_c^\top J_c^{-1} U_c} be the largest score statistic across the candidate positions \eqn{c}, where
+#' \eqn{U_c} is the score vector for adding a change at \eqn{c} and \eqn{J_c} is its estimated covariance matrix (see
+#' \code{\link{break_point_test}}).
+#' `max_score_test()` draws `10000` vectors \eqn{U^*} from a normal distribution with mean zero and the estimated
+#' covariance matrix of the scores across all candidate positions.
+#' For each draw, with subvector \eqn{U_c^*} at position \eqn{c}, it computes \eqn{\max_c U_c^{*\top} J_c^{-1} U_c^*}.
+#' With \eqn{m} draws in which this maximum is at least \eqn{T}, the p-value is \eqn{(1 + m) / 10001} (Hansen, 1996).
+#'
+#' The normal distribution of the scores holds in large samples, and \code{\link{bootstrap_test}} does not need it.
+#' The estimated smoothing parameters, standard deviations of random effects, and other hyperparameters are treated as
+#' known.
+#' When the model of the null hypothesis has break-points, their estimated positions are treated as known too.
+#' The test can then reject too seldom, and \code{\link{break_point_test}} gives a warning.
+#'
+#' `max_score_test()` is refused for \code{\link{seg}}, whose score test is \code{\link{davies_test}}.
+#'
+#' @param seed An integer from `0` to `.Machine$integer.max` for the random number generator of the draws, or `NULL`. If
+#'   `NULL` (the default), a seed is drawn from R's random number generator, so `set.seed()` gives the same result.
+#'
+#' @return A `laplace_break_point_test` specification.
+#' @references
+#' Hansen, B. E. (1996). Inference when a nuisance parameter is not identified under the null hypothesis. *Econometrica*,
+#'   64(2), 413--430. \doi{10.2307/2171789}
+#' @seealso \code{\link{break_point_test}}, \code{\link{bootstrap_test}}, \code{\link{davies_test}}, \code{\link{jump}},
+#'   \code{\link{jseg}}
+#' @examples
+#' max_score_test(seed = 1)
+#' @export
+max_score_test <- function(seed = NULL) {
+  exact_arguments("max_score_test")
+  break_point_method_class(name = "max_score_test", values = list(seed = check_test_seed(seed, "`max_score_test()`")))
+}
+
+check_test_seed <- function(seed, where) {
+  if (is.null(seed)) return(NULL)
+  check_number(seed, "seed", where, lower = 0, upper = .Machine$integer.max, whole = TRUE)
 }
 
 #' Parametric bootstrap test for break-points
@@ -67,7 +115,7 @@ davies_test <- function() {
 #' @references
 #' Davison, A. C. and Hinkley, D. V. (1997). *Bootstrap Methods and their Application*. Cambridge University Press.
 #'   \doi{10.1017/cbo9780511802843}
-#' @seealso \code{\link{break_point_test}}, \code{\link{davies_test}}, \code{\link{seg}}, \code{\link{jump}},
+#' @seealso \code{\link{break_point_test}}, \code{\link{davies_test}}, \code{\link{max_score_test}}, \code{\link{seg}}, \code{\link{jump}},
 #'   \code{\link{jseg}}
 #' @examples
 #' bootstrap_test(nsim = 199, seed = 1)
@@ -76,8 +124,7 @@ bootstrap_test <- function(nsim = 199, seed = NULL) {
   exact_arguments("bootstrap_test")
   where <- "`bootstrap_test()`"
   nsim <- check_number(nsim, "nsim", where, lower = 19, upper = .Machine$integer.max, whole = TRUE)
-  if (!is.null(seed)) seed <- check_number(seed, "seed", where, lower = 0, upper = .Machine$integer.max, whole = TRUE)
-  break_point_method_class(name = "bootstrap_test", values = list(nsim = nsim, seed = seed))
+  break_point_method_class(name = "bootstrap_test", values = list(nsim = nsim, seed = check_test_seed(seed, where)))
 }
 
 #' Test for the number of break-points
@@ -110,14 +157,15 @@ bootstrap_test <- function(nsim = 199, seed = NULL) {
 #' Under the null hypothesis of \eqn{k} break-points, the position of the added break-point exists only under the
 #' alternative hypothesis, and \eqn{T} is the largest of the statistics across candidate positions.
 #' For both reasons, \eqn{T} does not follow a chi-squared distribution (Davies, 1987).
-#' The p-value is computed by \code{\link{davies_test}} (Davies, 1987) or \code{\link{bootstrap_test}} (Davison and
-#' Hinkley, 1997).
+#' The p-value is computed by \code{\link{davies_test}} (Davies, 1987), \code{\link{max_score_test}} (Hansen, 1996), or
+#' \code{\link{bootstrap_test}} (Davison and Hinkley, 1997).
 #' When the result has more than one row, the p-values are not adjusted for the number of rows.
 #'
 #' A warning of class `laplace_warning_not_converged` is issued if a refitted model with \eqn{k} break-points did not
 #' converge.
 #' A warning of class `laplace_warning_break_point_test` is issued if more than `5` per cent of simulated responses in
-#' \code{\link{bootstrap_test}} give no statistic.
+#' \code{\link{bootstrap_test}} give no statistic, and if \code{\link{max_score_test}} is used with \eqn{k > 0}, when it
+#' can reject too seldom.
 #'
 #' @param object A converged model fitted by \code{\link{laplace}} that contains at least one \code{\link{seg}},
 #'   \code{\link{jump}}, or \code{\link{jseg}} term. A fit made with
@@ -129,15 +177,16 @@ bootstrap_test <- function(nsim = 199, seed = NULL) {
 #'   `object`) for the null numbers of break-points to test against \eqn{k + 1}, or `NULL`. If `NULL` (the default), every
 #'   \eqn{k} from `0` to \eqn{K - 1} is tested. Passing `npsi = K` tests the fitted model against one more break-point
 #'   without refitting.
-#' @param test A test specification from \code{\link{davies_test}} or \code{\link{bootstrap_test}}, or `NULL`. If `NULL`
+#' @param test A test specification from \code{\link{davies_test}}, \code{\link{max_score_test}}, or
+#'   \code{\link{bootstrap_test}}, or `NULL`. If `NULL`
 #'   (the default), \code{\link{davies_test}} is used for \code{\link{seg}} terms and \code{\link{bootstrap_test}} is
 #'   used for \code{\link{jump}} and \code{\link{jseg}} terms. \code{\link{davies_test}} is refused for `jump()` and
-#'   `jseg()`, and \code{\link{bootstrap_test}} is refused for a response that is censored or has more than one column.
+#'   `jseg()`, \code{\link{max_score_test}} is refused for `seg()`, and \code{\link{bootstrap_test}} is refused for a response that is censored or has more than one column.
 #'
 #' @return A data frame with one row for each tested combination of `term` and `npsi`. Its columns are `term`,
 #'   `npsi_null` (\eqn{k}), `npsi_alternative` (\eqn{k + 1}), `psi` (candidate position where the statistic is largest),
-#'   `statistic` (\eqn{T}), `p` (p-value), `test` (`"davies_test"` or `"bootstrap_test"`), and `nsim_used` (number of
-#'   simulated responses whose fitted model converged, or `NA` for `davies_test()`).
+#'   `statistic` (\eqn{T}), `p` (p-value), `test` (`"davies_test"`, `"max_score_test"`, or `"bootstrap_test"`), and
+#'   `nsim_used` (number of simulated responses whose fitted model converged, or `NA` without a bootstrap).
 #' @references
 #' Davies, R. B. (1987). Hypothesis testing when a nuisance parameter is present only under the alternative. *Biometrika*,
 #'   74(1), 33--43. \doi{10.1093/biomet/74.1.33}
@@ -145,9 +194,12 @@ bootstrap_test <- function(nsim = 199, seed = NULL) {
 #' Davison, A. C. and Hinkley, D. V. (1997). *Bootstrap Methods and their Application*. Cambridge University Press.
 #'   \doi{10.1017/cbo9780511802843}
 #'
+#' Hansen, B. E. (1996). Inference when a nuisance parameter is not identified under the null hypothesis. *Econometrica*,
+#'   64(2), 413--430. \doi{10.2307/2171789}
+#'
 #' Muggeo, V. M. R. (2003). Estimating regression models with unknown break-points. *Statistics in Medicine*, 22(19),
 #'   3055--3071. \doi{10.1002/sim.1545}
-#' @seealso \code{\link{davies_test}}, \code{\link{bootstrap_test}}, \code{\link{seg}}, \code{\link{jump}},
+#' @seealso \code{\link{davies_test}}, \code{\link{max_score_test}}, \code{\link{bootstrap_test}}, \code{\link{seg}}, \code{\link{jump}},
 #'   \code{\link{confint.laplace_fit}}
 #' @examples
 #' \dontrun{
@@ -178,7 +230,7 @@ break_point_test <- function(object, term = NULL, npsi = NULL, test = NULL) {
   } else if (!is.character(term) || length(term) == 0L || !all(term %in% terms)) {
     stop_laplace("unknown_name", paste0("`term` must be one of ", quoted(terms), "."), where = where, argument = "term")
   }
-  if (!is.null(test)) check_object(test, break_point_method_class, "test", where, "davies_test()` or `bootstrap_test()")
+  if (!is.null(test)) check_object(test, break_point_method_class, "test", where, "davies_test()`, `max_score_test()` or `bootstrap_test()")
   if (!is.null(npsi)) {
     for (k in npsi) check_number(k, "npsi", where, lower = 0, whole = TRUE)
     if (length(npsi) == 0L) stop_laplace("invalid_value", "`npsi` is empty.", where = where, argument = "npsi")
@@ -195,7 +247,13 @@ break_point_test <- function(object, term = NULL, npsi = NULL, test = NULL) {
     if (v$fn != "seg" && !is.null(test) && test@name == "davies_test") {
       stop_laplace(
         "invalid_value", paste0("`davies_test()` is for `seg()` only, and `", name, "` has a jump."),
-        "Use `bootstrap_test()`.", where, "test"
+        "Use `max_score_test()` or `bootstrap_test()`.", where, "test"
+      )
+    }
+    if (v$fn == "seg" && !is.null(test) && test@name == "max_score_test") {
+      stop_laplace(
+        "invalid_value", paste0("`max_score_test()` is for `jump()` and `jseg()`, and `", name, "` is a change of slope."),
+        "Use `davies_test()` or `bootstrap_test()`.", where, "test"
       )
     }
     if (any(npsi > v$npsi)) {
@@ -276,7 +334,7 @@ one_break_point_test <- function(f, name, v, k, method, where) {
     }
   }
   by_bootstrap <- method@name == "bootstrap_test"
-  seed <- if (by_bootstrap) if (is.null(method@values$seed)) sample.int(.Machine$integer.max, 1L) else method@values$seed
+  seed <- if (method@name != "davies_test") method@values$seed %||% sample.int(.Machine$integer.max, 1L)
   t <- ask_fit(
     f, "break_point_test", equation = f@names$equations[[v$equation]], column = v$variable,
     change = switch(v$fn, seg = "slope", jump = "jump", jseg = "slope_and_jump"),

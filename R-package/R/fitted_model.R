@@ -676,7 +676,11 @@ term_print_rows <- function(tm, path, values, indent) {
   numbers <- if (!table) {
     c(if (own_law) hyper_text(v, path, values), if (length(sizes) > 0L) hyper_text(b, b$block, values, names(sizes), sizes))
   }
+  laws <- if (tm@kind == "random" && own_law) laws_of_effects(tm)
+  # the distribs of several columns go on a line of their own when they are not the same
+  laws_below <- if (length(laws) > 1L) print_row(indent + 2L, strwrap(paste0("(", paste(laws, collapse = ", "), ")"), width = getOption("width") - indent - 1L, exdent = 1L))
   said <- c(
+    if (length(laws) == 1L) laws,
     if (!is.null(v$block)) paste0("in block `", v$block, "`"),
     edf = edf$all,
     numbers,
@@ -703,7 +707,7 @@ term_print_rows <- function(tm, path, values, indent) {
       below <- print_row(indent + 2L, gsub("\u00a0", " ", lines))
     }
   }
-  out <- rbind(print_row(indent, tm@label, text = if (length(said) > 0L) paste(said, collapse = ", ") else NA_character_), below)
+  out <- rbind(print_row(indent, tm@label, text = if (length(said) > 0L) paste(said, collapse = ", ") else NA_character_), laws_below, below)
   if ((table || apart) && own_law) out <- rbind(out, hyper_print_rows(v, path, values, indent + 2L))
   if ((table || apart) && length(sizes) > 0L) out <- rbind(out, hyper_print_rows(b, b$block, values, indent + 2L, names(sizes), sizes))
   if (tm@kind == "penalized") {
@@ -926,7 +930,11 @@ fit_blocks <- function(f, values, format_rows) {
     rest <- setdiff(written, unlist(lapply(b$roots, function(r) names(sizes_of_term(b, written, r)))))
     said <- if (isTRUE(values$table) && b$block %in% names(values$edf) &&
                 !any(values$fit@names$effects[[b$block]]$paths %in% names(values$edf))) paste("edf", format(values$edf[[b$block]], digits = 3L))
-    rows <- rbind(print_row(0L, paste0(block_title(b), if (has_singular_matrix(b, b$block, values)) ", singular correlation matrix"), text = said %||% NA_character_), hyper_print_rows(b, b$block, values, 2L, rest))
+    law <- if (b$kind == "random") {
+      name <- b$distrib@name
+      paste0(", ", if (S7::S7_inherits(b$distrib, copula_class)) sub("_copula", " copula", name, fixed = TRUE) else paste(name, "distrib"))
+    }
+    rows <- rbind(print_row(0L, paste0(block_title(b), law, if (has_singular_matrix(b, b$block, values)) ", singular correlation matrix"), text = said %||% NA_character_), hyper_print_rows(b, b$block, values, 2L, rest))
     for (nm in names(b$subformulas)) {
       rows <- rbind(rows, equation_print_rows(b$subformulas[[nm]], paste0(b$block, ":", nm), values, 2L))
     }

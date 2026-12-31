@@ -296,9 +296,9 @@ library_sentences <- c(
   "its coordinates are joined by a coupling, which has no compiled penalty in this version" =
     "effects joined by a copula must all be normal in this version",
   "its law is `gamma1` transformed by `log`, so its exponential must multiply a parameter, and the link of `([^`]+)` is `([a-z0-9_]+)`" =
-    "a term with `gamma1_distrib()` needs an equation with `log_link()`, and `\\1` has `\\2_link()`",
+    "in this version effects whose exponential has the gamma distrib need an equation with `log_link()`, and `\\1` has `\\2_link()`",
   "its law is `gamma1` transformed by `log`, so its exponential must multiply a parameter, and `([^`]+)` is not the equation of a parameter of the law of the response" =
-    "a term with `gamma1_distrib()` can be only in the equation of a parameter of the distrib of the response, and `\\1` is not one",
+    "in this version effects whose exponential has the gamma distrib can be only in the equation of a parameter of the distrib of the response, and `\\1` is not one",
   "the variance of its effects changes with the level, and the score test holds for one variance. Use a likelihood ratio test against the fit without this term" =
     "random effects whose standard deviation has an equation have no test here. Give `anova()` also the model without them",
   "an estimate of the term goes to infinity, where a Wald test does not see its effect. Use a likelihood ratio test against the fit without this term" =
@@ -340,6 +340,8 @@ library_sentences <- c(
   "`copula`: " = "",
   "cannot be the law of a block: it is not a law on the whole real line; the laws of a block are .*" =
     "cannot be the distrib of an effect: its values do not cover the whole real line",
+  "The places already found are taken as known, so the test may reject too seldom[.]" =
+    "`max_score_test()` takes the break-points already found as known, so it can reject too seldom; `bootstrap_test()` estimates them again",
   "an average position" = "an average break-point",
   "the level of `" = "the `gas()` of `",
   # how a place is told

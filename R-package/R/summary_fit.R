@@ -125,13 +125,7 @@ S7::method(summary, fit_class) <- function(object, ..., level = 0.95, covariance
   values$natural <- natural_numbers(object@data$model, values$coefficients, function(names) {
     covariance_if_any(object, covariance, names)
   })
-  values$hyper <- with_intervals(values$hyper, level)
-  # a number that the library estimates on another scale, such as the degrees of freedom of a Student t
-  if (ended@state != "not_converged" && any(is.finite(values$hyper$se) & is.na(values$hyper$lower))) {
-    ends <- confint(object, parm = values$hyper$name[values$hyper$state == "estimated"], level = level)
-    at <- match(ends$parameter, values$hyper$name)
-    values$hyper[at, c("lower", "upper")] <- ends[c("lower", "upper")]
-  }
+  values$hyper <- hyper_with_ends(values$hyper, object, level, ended@state)
   columns <- c("name", "estimate", "se", "wald", "p", "lower", "upper", "state")
   hyper <- values$hyper[columns]
   values$hyper <- without_vague_intervals(with_sd_and_cor(values$hyper, object, level))
@@ -460,6 +454,17 @@ effect_degrees <- function(f, t) {
 
 # The entries of the free covariance matrix of random effects as the square roots of its diagonal, `sd`, and `cor`: rows
 # added below those of the table, for the print alone. With `level`, `rows` have their intervals.
+hyper_with_ends <- function(hyper, f, level, ended) {
+  hyper <- with_intervals(hyper, level)
+  # a number that the library estimates on another scale, such as the degrees of freedom of a Student t
+  if (ended != "not_converged" && any(is.finite(hyper$se) & is.na(hyper$lower))) {
+    ends <- confint(f, parm = hyper$name[hyper$state == "estimated"], level = level)
+    at <- match(ends$parameter, hyper$name)
+    hyper[at, c("lower", "upper")] <- ends[c("lower", "upper")]
+  }
+  hyper
+}
+
 with_sd_and_cor <- function(rows, f, level = NULL) {
   entry <- grepl(":covariance[", rows$name, fixed = TRUE) & !endsWith(rows$name, " (Cholesky scale)")
   if (!any(entry)) return(rows)

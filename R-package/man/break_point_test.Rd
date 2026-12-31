@@ -20,16 +20,17 @@ of \code{object} are refused.}
 \eqn{k} from \code{0} to \eqn{K - 1} is tested. Passing \code{npsi = K} tests the fitted model against one more break-point
 without refitting.}
 
-\item{test}{A test specification from \code{\link{davies_test}} or \code{\link{bootstrap_test}}, or \code{NULL}. If \code{NULL}
+\item{test}{A test specification from \code{\link{davies_test}}, \code{\link{max_score_test}}, or
+\code{\link{bootstrap_test}}, or \code{NULL}. If \code{NULL}
 (the default), \code{\link{davies_test}} is used for \code{\link{seg}} terms and \code{\link{bootstrap_test}} is
 used for \code{\link{jump}} and \code{\link{jseg}} terms. \code{\link{davies_test}} is refused for \code{jump()} and
-\code{jseg()}, and \code{\link{bootstrap_test}} is refused for a response that is censored or has more than one column.}
+\code{jseg()}, \code{\link{max_score_test}} is refused for \code{seg()}, and \code{\link{bootstrap_test}} is refused for a response that is censored or has more than one column.}
 }
 \value{
 A data frame with one row for each tested combination of \code{term} and \code{npsi}. Its columns are \code{term},
 \code{npsi_null} (\eqn{k}), \code{npsi_alternative} (\eqn{k + 1}), \code{psi} (candidate position where the statistic is largest),
-\code{statistic} (\eqn{T}), \code{p} (p-value), \code{test} (\code{"davies_test"} or \code{"bootstrap_test"}), and \code{nsim_used} (number of
-simulated responses whose fitted model converged, or \code{NA} for \code{davies_test()}).
+\code{statistic} (\eqn{T}), \code{p} (p-value), \code{test} (\code{"davies_test"}, \code{"max_score_test"}, or \code{"bootstrap_test"}), and
+\code{nsim_used} (number of simulated responses whose fitted model converged, or \code{NA} without a bootstrap).
 }
 \description{
 Tests the null hypothesis of \eqn{k} break-points against \eqn{k + 1} break-points for one or more
@@ -61,14 +62,15 @@ Only candidate positions that have at least three distinct values of the explana
 Under the null hypothesis of \eqn{k} break-points, the position of the added break-point exists only under the
 alternative hypothesis, and \eqn{T} is the largest of the statistics across candidate positions.
 For both reasons, \eqn{T} does not follow a chi-squared distribution (Davies, 1987).
-The p-value is computed by \code{\link{davies_test}} (Davies, 1987) or \code{\link{bootstrap_test}} (Davison and
-Hinkley, 1997).
+The p-value is computed by \code{\link{davies_test}} (Davies, 1987), \code{\link{max_score_test}} (Hansen, 1996), or
+\code{\link{bootstrap_test}} (Davison and Hinkley, 1997).
 When the result has more than one row, the p-values are not adjusted for the number of rows.
 
 A warning of class \code{laplace_warning_not_converged} is issued if a refitted model with \eqn{k} break-points did not
 converge.
 A warning of class \code{laplace_warning_break_point_test} is issued if more than \code{5} per cent of simulated responses in
-\code{\link{bootstrap_test}} give no statistic.
+\code{\link{bootstrap_test}} give no statistic, and if \code{\link{max_score_test}} is used with \eqn{k > 0}, when it
+can reject too seldom.
 }
 \examples{
 \dontrun{
@@ -90,10 +92,13 @@ Davies, R. B. (1987). Hypothesis testing when a nuisance parameter is present on
 Davison, A. C. and Hinkley, D. V. (1997). \emph{Bootstrap Methods and their Application}. Cambridge University Press.
 \doi{10.1017/cbo9780511802843}
 
+Hansen, B. E. (1996). Inference when a nuisance parameter is not identified under the null hypothesis. \emph{Econometrica},
+64(2), 413--430. \doi{10.2307/2171789}
+
 Muggeo, V. M. R. (2003). Estimating regression models with unknown break-points. \emph{Statistics in Medicine}, 22(19),
 3055--3071. \doi{10.1002/sim.1545}
 }
 \seealso{
-\code{\link{davies_test}}, \code{\link{bootstrap_test}}, \code{\link{seg}}, \code{\link{jump}},
+\code{\link{davies_test}}, \code{\link{max_score_test}}, \code{\link{bootstrap_test}}, \code{\link{seg}}, \code{\link{jump}},
 \code{\link{confint.laplace_fit}}
 }

@@ -166,7 +166,10 @@ parse_random_effects <- function(eff_expr, env, where) {
   list(columns = cols, formula = col_form, grouping = paste(grouping, collapse = ":"), grouping_columns = grouping)
 }
 
+# The distrib is that of the effect itself, on the scale of the equation. A transformed distrib becomes the one inside it,
+# with `transformer` among its values.
 prepare_effect_univariate <- function(d, where, what = "an effect") {
+  if (d@name == "transformed") d <- transformed_effect(d, what, where)
   info <- univariate_laws[[d@name]]
   if (is.null(info)) {
     not_for_effects(paste0("`", d@name, "`"), paste("distrib of", what), where)
@@ -196,17 +199,37 @@ prepare_effect_univariate <- function(d, where, what = "an effect") {
     if (info$support[1L] == -Inf && info$support[2L] == Inf) {
       held <- c(stats::setNames(0, loc), d@held)
       d@held <- held
-    } else {
-      stop_laplace(
-        code = "invalid_value",
-        sentence = paste0("the location `", loc, "` of `", d@name, "` must be held."),
-        remedy = paste0("Hold it: `fixed_distrib(distrib = ", d@name, "_distrib(), values = c(", loc, " = 1))`."),
-        where = where,
-        argument = "distrib"
-      )
     }
   }
+  if (info$support[1L] == 0 && is.null(d@values$transformer)) {
+    stop_laplace(
+      code = "not_available",
+      sentence = paste0("`", d@name, "_distrib()` as the distrib of ", what, ", which is then always positive, cannot be fitted in this version."),
+      remedy = if (d@name == "gamma1") paste0(
+        "For ", what, " whose exponential has this distrib, write `transformed_distrib(distrib = gamma1_distrib(), transformer = log_transform())`."
+      ),
+      where = where,
+      argument = "distrib"
+    )
+  }
   d
+}
+
+transformed_effect <- function(d, what, where) {
+  inner <- d@values$distrib
+  if (inner@name != "gamma1" || d@values$transformer@name != "log_transform") {
+    stop_laplace(
+      code = "not_available",
+      sentence = paste0("in this version `transformed_distrib()` can be the distrib of ", what, " only with `gamma1_distrib()` and `log_transform()`."),
+      where = where,
+      argument = "distrib"
+    )
+  }
+  # the logarithm of 1 is 0, where the location of the other effects is held
+  held <- c(inner@held, d@held)
+  inner@held <- c(if (!("mu" %in% names(held))) c(mu = 1), held)
+  inner@values$transformer <- d@values$transformer
+  inner
 }
 
 not_for_effects <- function(name, role, where) {

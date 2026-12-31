@@ -2,28 +2,32 @@
 % Please edit documentation in R/hyperparameter_values.R
 \name{hyperparameter_values}
 \alias{hyperparameter_values}
-\title{Hyperparameters that depend on explanatory variables}
+\title{Values of the hyperparameters of random effects}
 \usage{
 hyperparameter_values(object, newdata = NULL, level = 0.95)
 }
 \arguments{
-\item{object}{A model fitted by \code{\link{laplace}} with an equation for at least one hyperparameter of its random
-effects. Other models are refused.}
+\item{object}{A model fitted by \code{\link{laplace}}. Models without a \code{random()} term are refused.}
 
 \item{newdata}{Data frame with the explanatory variables of these equations, or \code{NULL}. The default is \code{NULL}, which gives
-a row for each level of the grouping variable in the fit. Missing values are refused.}
+a row for each level of the grouping variable in the fit. Missing values are refused, and so is \code{newdata} when no
+hyperparameter has an equation.}
 
 \item{level}{Probability level of the confidence intervals, strictly between \code{0} and \code{1}.}
 }
 \value{
 A data frame with the column \code{name}, such as \code{"mu:random(1 | patient):sigma"}; the column \code{level} with the
 level of the grouping variable, or with \code{newdata} one column for each explanatory variable; and the columns \code{estimate},
-\code{se}, \code{lower}, \code{upper} and \code{state}. The state is \code{"estimated"}, \code{"held"}, or \code{"boundary"}. A \code{"boundary"} value lies
+\code{se}, \code{lower}, \code{upper} and \code{state}. A hyperparameter without an equation has one row, with \code{NA} in the column \code{level} or
+in those of the explanatory variables. The state is \code{"estimated"}, \code{"held"}, or \code{"boundary"}. A \code{"boundary"} value lies
 at the end of its domain, such as a standard deviation that goes to 0, and has no standard error and no interval.
+Printed output has the hyperparameters without an equation in one table, and a table for each of the others with its
+first 10 rows and the number of those left out.
 }
 \description{
-Gives the values of the hyperparameters of random effects that have an equation, such as a standard deviation that is not
-the same in two groups of patients, for each level of the grouping variable or for each row of new data.
+Gives the values of the hyperparameters of random effects, such as standard deviations and correlations, on their natural
+scale. A hyperparameter that has an equation, such as a standard deviation that is not the same in two groups of patients,
+has a value for each level of the grouping variable or for each row of new data.
 }
 \details{
 In \code{random(1 | patient, subformulas = list(sigma ~ 1 + treated))}, the standard deviation of the effect of patient

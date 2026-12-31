@@ -19,7 +19,8 @@
 #' Each can be \code{\link{gaussian1_distrib}}, \code{\link{gaussian2_distrib}}, \code{\link{gaussian3_distrib}},
 #' \code{\link{student_t1_distrib}}, \code{\link{student_t2_distrib}}, \code{\link{logistic_distrib}},
 #' \code{\link{cauchy_distrib}}, \code{\link{gumbel_distrib}}, \code{\link{skewnormal_distrib}},
-#' \code{\link{pseudohuber_distrib}}, or \code{\link{gamma1_distrib}} as in \code{\link{random}}.
+#' \code{\link{pseudohuber_distrib}}, or \code{\link{gamma1_distrib}} inside \code{\link{transformed_distrib}} with
+#' \code{\link{log_transform}}, as in \code{\link{random}}.
 #' A block joins at most 16 effects of a level.
 #' Let \eqn{u_{gk}} be effect \eqn{k} of level \eqn{g}, \eqn{F_k} the cumulative distribution function of its distrib, and
 #' \eqn{\Phi} the standard normal cumulative distribution function.
