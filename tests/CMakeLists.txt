@@ -1232,7 +1232,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
       model/test_fit_component_equations.cpp model/test_fit_component_shares.cpp model/test_after_fit_components.cpp
       model/test_inference_components.cpp model/test_selection_components.cpp
       model/test_save_components.cpp model/test_component_probabilities.cpp
-      model/test_transition_probabilities.cpp)
+      model/test_transition_probabilities.cpp model/test_fit_component_shared_starts.cpp)
     if("gaussian1-mixture2" IN_LIST LAPLACE_LAW_UNIT_NAMES)  # not in the default set
       set_source_files_properties(model/test_fit_component_equations.cpp PROPERTIES COMPILE_DEFINITIONS LAPLACE_TEST_HAS_GAUSSIAN_MIXTURE)
     endif()

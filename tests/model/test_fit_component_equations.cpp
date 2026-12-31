@@ -86,9 +86,6 @@ TEST_CASE("fit: the constant of a component beside a shared one is the differenc
   const auto base = m.value("base", lm::intercept_term());
   m.parameter("mu").component(1) = base;
   m.parameter("mu").component(2) = base + lm::intercept_term();
-  // both components start from the same mean, which no search can leave
-  CHECK(error_of([&] { lm::fit(m, t); }).code() == lm::model_error_code::missing_statement);
-
   const lm::fitted_model f = lm::fit(m, t, {.starts = {start("base", 0.3), start("mu[2]", 1.7)}});
   const lm::fitted_model g = lm::fit(two_means(law), t, {.starts = {start("mu[1]", 0.3), start("mu[2]", 2.0)}});
   CAPTURE(f.certificate().reason);

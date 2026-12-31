@@ -37,14 +37,22 @@ struct start_unit {
   std::vector<std::size_t> rows;  // by place in the model
 };
 
-// The constant that feeds parameter p, if any; validate() refuses a second one.
-std::optional<std::size_t> constant_of(const lowered_model& low, int p) {
+// The constants that feed parameter p, in the order of the terms: several where a constant is added to a value that other
+// parameters read too.
+std::vector<std::size_t> constants_of(const lowered_model& low, int p) {
+  std::vector<std::size_t> out;
   for (const lowered_term& t : low.terms) {
     if (t.grouping >= 0 || !t.source || !std::holds_alternative<intercept_content>(t.source->content)) continue;
     const auto j = static_cast<std::size_t>(t.first);
-    if (std::ranges::find(low.coordinates[j].parameters, p) != low.coordinates[j].parameters.end()) return j;
+    const std::vector<int>& fed = low.coordinates[j].parameters;
+    if (std::ranges::find(fed, p) != fed.end() && std::ranges::find(out, j) == out.end()) out.push_back(j);
   }
-  return std::nullopt;
+  return out;
+}
+
+std::optional<std::size_t> constant_of(const lowered_model& low, int p) {
+  const auto all = constants_of(low, p);
+  return all.empty() ? std::nullopt : std::optional(all.front());
 }
 
 // The parameter that orders the components: the location, or the first one of a law without it.
@@ -59,8 +67,8 @@ bool own_locations(const lowered_model& low) {
   const std::string name = ordering_parameter(low);
   for (std::size_t p = 0; p < low.parameters.size(); ++p) {
     if (low.parameters[p].name != name || low.parameters[p].component <= 0) continue;
-    const auto j = constant_of(low, static_cast<int>(p));
-    if (j && low.coordinates[*j].parameters.size() == 1) return true;
+    for (const std::size_t j : constants_of(low, static_cast<int>(p)))
+      if (low.coordinates[j].parameters.size() == 1) return true;
   }
   return false;
 }
@@ -84,6 +92,50 @@ double offset_mean_of(const lowered_model& low, std::size_t p) {
   if (pred >= low.spec.offset.size() || low.spec.offset[pred].empty()) return 0.0;
   const numbers& off = low.spec.offset[pred];
   return std::accumulate(off.begin(), off.end(), 0.0) / static_cast<double>(off.size());
+}
+
+// What the constants of a component's parameter have to add up to.
+struct start_target {
+  std::vector<std::size_t> constants;
+  double value = 0.0;
+};
+
+// Gives the constants of `targets` their least squares values: with `mu[1]` = a and `mu[2]` = a + d, a is the first target
+// and d the difference. A held constant keeps its value; one that the earlier ones determine takes zero.
+void solve_constants(const lowered_model& low, const std::vector<start_target>& targets, numbers& x) {
+  std::map<std::size_t, double> held;
+  for (const held_coordinate& h : low.held) held.emplace(static_cast<std::size_t>(h.coordinate), h.value);
+  std::map<std::size_t, std::size_t> place;  // of a free constant, in the system
+  for (const start_target& t : targets)
+    for (const std::size_t j : t.constants)
+      if (!held.contains(j)) place.emplace(j, place.size());
+
+  // The normal equations. Their matrix counts the parameters that two constants feed together.
+  const std::size_t m = place.size();
+  std::vector<numbers> a(m, numbers(m + 1, 0.0));
+  for (const start_target& t : targets) {
+    double value = t.value;
+    for (const std::size_t j : t.constants)
+      if (const auto h = held.find(j); h != held.end()) value -= h->second;
+    for (const std::size_t j : t.constants) {
+      if (held.contains(j)) continue;
+      for (const std::size_t k : t.constants)
+        if (!held.contains(k)) a[place[j]][place[k]] += 1.0;
+      a[place[j]][m] += value;
+    }
+  }
+  // Elimination without exchanges, since the matrix is positive semidefinite.
+  std::vector<char> used(m, 0);
+  for (std::size_t c = 0; c < m; ++c) {
+    if (a[c][c] < 1e-9) continue;
+    used[c] = 1;
+    for (std::size_t i = 0; i < m; ++i) {
+      if (i == c) continue;
+      const double f = a[i][c] / a[c][c];
+      for (std::size_t k = c; k <= m; ++k) a[i][k] -= f * a[c][k];
+    }
+  }
+  for (const auto& [j, c] : place) x[j] = used[c] ? a[c][m] / a[c][c] : 0.0;
 }
 
 // Parses a positive integer in [1, K] from `s`; returns none otherwise.
@@ -217,14 +269,13 @@ std::vector<numbers> component_start_values(const data_table& data, const lowere
     // 5. Into the coordinates of `low`.
     numbers x(low.coordinates.size(), 0.0);
     if (ok) {
-      // A constant that several components share takes the mean of their starts.
-      std::vector<int> hits(low.coordinates.size(), 0);
+      std::vector<start_target> targets;
       for (std::size_t p = 0; p < low.parameters.size(); ++p) {
         const lowered_parameter& param = low.parameters[p];
         if (param.held || param.component <= 0) continue;
         if (param.name == "component_weight" || param.name == "transition" || param.name == "initial_state") continue;
-        const auto constant = constant_of(low, static_cast<int>(p));
-        if (!constant) continue;
+        std::vector<std::size_t> constants = constants_of(low, static_cast<int>(p));
+        if (constants.empty()) continue;
         const auto& vals = slice_values[static_cast<std::size_t>(param.component - 1)];
         const double value = vals.at(p % vals.size());  // the parameters of the components follow one another
         const double mapped =
@@ -235,11 +286,28 @@ std::vector<numbers> component_start_values(const data_table& data, const lowere
           ok = false;
           break;
         }
-        x[*constant] += mapped;
-        ++hits[*constant];
+        targets.push_back({std::move(constants), mapped});
       }
+      // The constants that some parameter adds together, and those that they meet in another one, are solved together.
+      std::vector<char> joint(low.coordinates.size(), 0);
+      const auto is_joint = [&](const start_target& v) {
+        return v.constants.size() > 1 || joint[v.constants.front()];
+      };
+      for (std::size_t before = 1, now = 0; before != now;) {
+        before = now;
+        for (const start_target& v : targets)
+          if (is_joint(v))
+            for (const std::size_t j : v.constants) joint[j] = 1;
+        now = static_cast<std::size_t>(std::ranges::count(joint, 1));
+      }
+      // Any other constant takes the mean of the starts of the components that share it.
+      std::vector<int> hits(low.coordinates.size(), 0);
+      for (const start_target& v : targets)
+        if (!is_joint(v)) x[v.constants.front()] += v.value, ++hits[v.constants.front()];
       for (std::size_t j = 0; j < x.size(); ++j)
         if (hits[j] > 0) x[j] /= static_cast<double>(hits[j]);
+      std::erase_if(targets, [&](const start_target& v) { return !is_joint(v); });
+      solve_constants(low, targets, x);
     }
 
     if (!ok) {
