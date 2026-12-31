@@ -1135,3 +1135,27 @@ test_that("a copula of effects with zeros in its correlations", {
   expect_identical(names(two), cor[1:2])
   expect_error(fit(list(c("mu:(Intercept)", "x"))), "there is no `x` here", fixed = TRUE)
 })
+
+test_that("the exponential of an effect has a gamma distrib", {
+  skip_without_library()
+  set.seed(24)
+  d <- data.frame(x = stats::runif(600), g = gl(60, 10))
+  d$y <- stats::rpois(600, exp(0.5 + d$x) * stats::rgamma(60, shape = 1 / 0.4, scale = 0.4)[d$g])
+  gamma <- fixed_distrib(distrib = gamma1_distrib(), values = c(mu = 1))
+  f <- laplace(
+    model = laplace_model(response = y, distrib = poisson_distrib(), formula = list(mu ~ 1 + x + random(1 | g, distrib = gamma))), data = d
+  )
+  expect_identical(convergence(f)@state, "converged")
+  h <- summary(f)@hyperparameters
+  expect_identical(h$name, "mu:random(1 | g):phi")
+  expect_true(h$lower < 0.4 && 0.4 < h$upper)
+  # the mode of the effect, given the counts, has a closed form
+  b <- coef(f)
+  mean <- as.numeric(tapply(exp(b[["mu:(Intercept)"]] + b[["mu:x"]] * d$x), d$g, sum))
+  counts <- as.numeric(tapply(d$y, d$g, sum))
+  expect_equal(exp(random_effects(f)$estimate), (counts + 1 / h$estimate) / (mean + 1 / h$estimate), tolerance = 1e-5)
+  expect_error(
+    laplace(model = laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + random(1 | g, distrib = gamma))), data = d),
+    "needs an equation with `log_link()`, and `mu` has `identity_link()`", fixed = TRUE
+  )
+})

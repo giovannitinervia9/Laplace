@@ -7,8 +7,9 @@
 estimated_init(formula = ~1)
 }
 \arguments{
-\item{formula}{A one-sided formula of explanatory variables for the initial state, or \code{~ 1} for a constant. Package
-terms such as \code{s()} are refused, and explanatory variables are refused in \code{\link{hidden_markov_distrib}}.}
+\item{formula}{A one-sided formula for the initial state, or \code{~ 1} (the default) for a constant. For \code{gas()} it takes
+explanatory variables, \code{\link{random}} and penalized terms such as \code{\link{lasso}}, while other terms such as
+\code{\link{s}} are refused. For \code{\link{hidden_markov_distrib}} only \code{~ 1} is accepted.}
 }
 \value{
 A \code{laplace_init} object.
@@ -19,8 +20,13 @@ probabilities of \code{\link{hidden_markov_distrib}}.
 It is passed to the \code{init} argument of \code{gas()} or \code{\link{hidden_markov_distrib}}.
 }
 \details{
-In \code{gas()}, \code{formula} models the initial state \eqn{z_1} on the parameter's link scale (evaluated at the first row
-of each series), and the intercept of the parameter's equation is moved inside the recursion step at every row.
+In \code{gas()}, \code{formula} is the equation of the first level \eqn{h_1} of each series, on the scale of the parameter's
+link. It is evaluated at the first row of the series, and the intercept of the parameter's equation is added at every
+step of the recursion.
+With \code{random(1 | id)}, where \code{id} is also the \code{by} of \code{gas()}, each series has a first level of its own, and the
+standard deviation of these levels is estimated.
+The coefficients are called \code{mu:gas():init:(Intercept)}, \code{mu:gas():init:x} and so on, for a \code{gas()} in the equation
+of \code{mu}.
 In \code{\link{hidden_markov_distrib}}, \code{formula} must be \code{~ 1}, estimating the initial state probabilities
 \eqn{\pi_1, \dots, \pi_K} via the log-ratios \eqn{\log(\pi_k / \pi_K)} relative to the last state \eqn{K}; this
 requires at least two series.
@@ -28,6 +34,7 @@ requires at least two series.
 \examples{
 estimated_init()
 estimated_init(formula = ~ 1 + treatment)
+estimated_init(formula = ~ 1 + treatment + random(1 | id))
 }
 \seealso{
 \code{\link{stationary_init}}, \code{\link{given_init}}, \code{\link{uniform_init}},

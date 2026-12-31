@@ -39,14 +39,20 @@ uniform_init <- function() {
 #' probabilities of \code{\link{hidden_markov_distrib}}.
 #' It is passed to the `init` argument of `gas()` or \code{\link{hidden_markov_distrib}}.
 #'
-#' In `gas()`, `formula` models the initial state \eqn{z_1} on the parameter's link scale (evaluated at the first row
-#' of each series), and the intercept of the parameter's equation is moved inside the recursion step at every row.
+#' In `gas()`, `formula` is the equation of the first level \eqn{h_1} of each series, on the scale of the parameter's
+#' link. It is evaluated at the first row of the series, and the intercept of the parameter's equation is added at every
+#' step of the recursion.
+#' With `random(1 | id)`, where `id` is also the `by` of `gas()`, each series has a first level of its own, and the
+#' standard deviation of these levels is estimated.
+#' The coefficients are called `mu:gas():init:(Intercept)`, `mu:gas():init:x` and so on, for a `gas()` in the equation
+#' of `mu`.
 #' In \code{\link{hidden_markov_distrib}}, `formula` must be `~ 1`, estimating the initial state probabilities
 #' \eqn{\pi_1, \dots, \pi_K} via the log-ratios \eqn{\log(\pi_k / \pi_K)} relative to the last state \eqn{K}; this
 #' requires at least two series.
 #'
-#' @param formula A one-sided formula of explanatory variables for the initial state, or `~ 1` for a constant. Package
-#'   terms such as `s()` are refused, and explanatory variables are refused in \code{\link{hidden_markov_distrib}}.
+#' @param formula A one-sided formula for the initial state, or `~ 1` (the default) for a constant. For `gas()` it takes
+#'   explanatory variables, \code{\link{random}} and penalized terms such as \code{\link{lasso}}, while other terms such as
+#'   \code{\link{s}} are refused. For \code{\link{hidden_markov_distrib}} only `~ 1` is accepted.
 #'
 #' @return A `laplace_init` object.
 #' @seealso \code{\link{stationary_init}}, \code{\link{given_init}}, \code{\link{uniform_init}},
@@ -54,6 +60,7 @@ uniform_init <- function() {
 #' @examples
 #' estimated_init()
 #' estimated_init(formula = ~ 1 + treatment)
+#' estimated_init(formula = ~ 1 + treatment + random(1 | id))
 #' @export
 estimated_init <- function(formula = ~ 1) {
   exact_arguments("estimated_init")
@@ -67,16 +74,24 @@ estimated_init <- function(formula = ~ 1) {
       argument = "formula"
     )
   }
-  if (contains_package_term(formula[[2L]])) {
-    stop_laplace(
-      code = "invalid_value",
-      sentence = paste0("`", expr_text(formula[[2L]]), "` cannot be used in `estimated_init()`."),
-      where = where,
-      argument = "formula"
-    )
-  }
-  linear_columns(formula, where)
+  read_start(formula, where)
   init_class(name = "estimated_init", values = list(formula = formula))
+}
+
+# The equation of the first level of a gas().
+read_start <- function(formula, where) {
+  eq <- read_equation(
+    stats::as.formula(call("~", quote(init), formula[[2L]]), env = environment(formula)), parameter = "init", link = "", where = where
+  )
+  for (tm in eq@terms) {
+    if (!(tm@kind %in% c("random", "penalized"))) {
+      stop_laplace(
+        "invalid_value", paste0("`", tm@text, "` cannot be used in `estimated_init()`."),
+        "It takes explanatory variables, `random()` and penalized terms such as `lasso()`.", where, "formula"
+      )
+    }
+  }
+  eq
 }
 
 #' Given initial state for a GAS recursion
@@ -218,6 +233,11 @@ read_gas <- function(call, env, eq_where) {
         argument = "subformulas"
       )
     }
+  }
+
+  # after the coefficients of the recursion, as an equation of its own
+  if (init@name == "estimated_init") {
+    subformulas$init <- read_start(init@values$formula, paste0(where, ", `estimated_init()`"))
   }
 
   if (!is.null(links_val)) {

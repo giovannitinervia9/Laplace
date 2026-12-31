@@ -35,6 +35,13 @@ test_that("the objects of a response and its distrib print cleanly", {
     '  phi        log link    dispersion: the variance is phi mu^2',
     '  mass[cap]  logit link  probability of 10'
   ))
+  expect_identical(printed(adjusted_distrib(distrib = gamma1_distrib(), at = c(zero = 0, cap = 10))), c(
+    'gamma1 distrib adjusted at (zero = 0, cap = 10)',
+    '  mu          log link               mean',
+    '  phi         log link               dispersion: the variance is phi mu^2',
+    '  mass[zero]  log ratio to the rest  probability of 0',
+    '  mass[cap]   log ratio to the rest  probability of 10'
+  ))
   expect_identical(printed(multinomial_distrib(reference = train)), c(
     'multinomial distrib, reference = `train`',
     '  mu  log ratio to `train`  probability of a category'

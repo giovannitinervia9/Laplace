@@ -19,7 +19,8 @@ are multiple columns and neither \code{block} nor \code{correlated = FALSE} is g
 \code{\link{vonmises_distrib}};
 \item vector distribs other than \code{\link{mvgaussian1_distrib}} and \code{\link{mvstudent_t1_distrib}};
 \item \code{\link{factor_matrix}}, \code{\link{graph_matrix}}, and lists of links;
-\item a distrib on \eqn{(0, \infty)} whose location is not held.
+\item a distrib on \eqn{(0, \infty)} whose location is not held, and, when fitting, any distrib on \eqn{(0, \infty)}
+other than \code{\link{gamma1_distrib}}.
 }}
 
 \item{correlated}{If \code{TRUE}, effects of multiple columns follow zero-mean \code{\link{mvgaussian1_distrib}} with
@@ -80,8 +81,17 @@ Combinations of two columns are written \code{a:b}, so classes within schools ar
 A factor before \code{|} creates one random effect per contrast column in \code{1 + sex | id}, and one per level in
 \code{0 + sex | id}.
 For a distrib on \eqn{(-\infty, \infty)}, the location is fixed at \code{0} unless held with \code{\link{fixed_distrib}}.
-For a distrib on \eqn{(0, \infty)}, the location must be held explicitly with \code{\link{fixed_distrib}}, such as
+
+With \code{\link{gamma1_distrib}}, the distrib is that of \eqn{\exp(u_g)}, where \eqn{u_g} is the effect added to the
+equation.
+The equation must have a \code{\link{log_link}}, so \eqn{\exp(u_g)} multiplies the parameter.
+The mean of \eqn{\exp(u_g)} must be held, usually at 1, as in
 \code{fixed_distrib(distrib = gamma1_distrib(), values = c(mu = 1))}.
+Its variance is then \code{phi}.
+With few events for each level, as in Poisson counts with a small mean, the estimate of \code{phi} is too small, because
+the marginal likelihood is approximated.
+With Poisson counts and many levels, a true \code{phi} of 1 is estimated as 0.83 when a level has 2 expected events, 0.95
+with 5, and 0.99 with 25.
 }
 \section{Usage}{
 

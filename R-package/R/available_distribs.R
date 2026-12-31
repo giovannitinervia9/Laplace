@@ -13,6 +13,7 @@
 #' | `gas` | with `gas()` |
 #' | `censored` | [right_censored_response()] (`left_`, `interval_`), or [exact_response()] with `entry` or `exit` |
 #' | `truncated`, `inflated`, `adjusted` | with [truncated_distrib()], [inflated_distrib()], or [adjusted_distrib()] |
+#' | `inflated at k points`, `adjusted at k points` | the same with `k` points in `at` |
 #' | `mixture of k` | with [mixture_distrib()], a component for each row (`k` components) |
 #' | `mixture of k by group` | with [mixture_distrib()], a component for each group (`k` components) |
 #' | `hidden Markov chain of k` | with [hidden_markov_distrib()] (`k` states) |
@@ -87,6 +88,8 @@ name_of_form <- function(law, form, unit) {
     recursion = "gas",
     windowed = "censored",
     breakpoint = "break-points by group",
+    inflated = ,
+    adjusted = if (nzchar(count)) paste(sub("[0-9]+$", "", kind), "at", count, "points") else kind,
     mixture = paste("mixture of", count),
     latent = paste("mixture of", count, "by group"),
     regime = paste("hidden Markov chain of", count),

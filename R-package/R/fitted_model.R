@@ -686,7 +686,7 @@ term_print_rows <- function(tm, path, values, indent) {
     }
     out <- rbind(out, rows)
   }
-  start <- startsWith(values$coefficients$name, paste0(path, ":init:"))
+  start <- is.null(v$subformulas$init) & startsWith(values$coefficients$name, paste0(path, ":init:"))
   if (any(start)) {
     rows <- coefficient_print_rows(which(start), paste0(path, ":init"), values, indent + 4L)
     out <- if (identical(rows$left, "(Intercept)")) {

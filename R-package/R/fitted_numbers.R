@@ -579,6 +579,8 @@ free_lines <- function(f) {
 #' coefficients estimated by \code{\link{ml}} together with the hyperparameters.
 #' For example, `random(1 + x | id)` in the equation of `mu` produces, for level `a`, one row with column `(Intercept)`
 #' and one row with column `x`.
+#' The estimate is the effect added to the equation.
+#' For effects with \code{\link{gamma1_distrib}}, `exp(estimate)` is the factor that multiplies the parameter.
 #'
 #' @param object A model fitted by \code{\link{laplace}}. Models without a `random()` term are refused.
 #'
@@ -1142,7 +1144,10 @@ estimated_errors <- function(interval, effects) {
 parameter_columns <- function(table, what, f, where, interval = NULL, averaged = FALSE) {
   known <- names(f@data$model@parameters)
   # the exponent of box_cox_response() is of the response, not of its law
-  known <- known[vapply(f@data$model@parameters, function(p) is.null(p$held) && p$base != "exponent", TRUE)]
+  free <- vapply(f@data$model@parameters, function(p) is.null(p$held), TRUE)
+  base <- vapply(f@data$model@parameters, function(p) p$base, "")
+  # a held log ratio is not a held probability: that one changes with the other probabilities of its kind
+  known <- known[(free | base %in% intersect(c("mass", "weight", "transition"), base[free])) & base != "exponent"]
   if (f@data$model@distrib@name == "ordinal") {
     # one for each comparison
     known <- unique(sub("^link\\((.*)\\)$", "\\1", grep("^(link\\()?mu\\[[0-9]+\\]\\)?$", names(table), value = TRUE)))
@@ -1292,7 +1297,7 @@ link_of_quantity <- function(name, m) {
   if (startsWith(name, "probability[")) return(logit_link())
   if (law == "ordinal") return(m@distrib@values$ordlink@values$link)
   if (law %in% c("multinomial", "dirichlet") && startsWith(name, "mu[")) return(logit_link())
-  if (grepl("^(weight|transition)\\[", name)) return(logit_link())
+  if (grepl("^(weight|transition|mass)\\[", name)) return(logit_link())
   # an entry of a free matrix: the logarithm on its diagonal
   if (on_cholesky_scale(m@parameters[[name]])) {
     diagonal <- length(m@parameters[[name]]$indices) == 1L + !is.null(components_of(m@distrib))

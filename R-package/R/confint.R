@@ -436,7 +436,7 @@ estimate_rows <- function(f, level, covariance, where) {
   paths <- hyperparameter_paths(hyper, f@names)
   # with break-points of each group every shared number is estimated with the hyperparameters: the two covariances are one
   if (covariance@name == "full_covariance" && !is.null(position_intervals(f, where))) covariance <- conditional_covariance()
-  all <- wald_table(f, hyper, level, covariance, where)
+  all <- ask_fit(f, "wald_intervals", interval = library_wald(level, covariance), where = where)$intervals
   # the coefficients come first, then the hyperparameters, then the parameters that are one number
   n <- nrow(table)
   h <- nrow(hyper)
@@ -470,26 +470,6 @@ estimate_rows <- function(f, level, covariance, where) {
   out <- out[order(match(out$name, c(ours, paths$path))), ]
   rownames(out) <- NULL
   out
-}
-
-# The Wald intervals of the library.
-# ponytail: it refuses the whole table of a law whose probabilities are constant, such as the weights of a mixture. The table
-# is then made here from the standard errors; remove when the library gives it (R76 of the design).
-wald_table <- function(f, hyper, level, covariance, where) {
-  asked <- library_wald(level, covariance)
-  tryCatch(ask_fit(f, "wald_intervals", interval = asked, where = where)$intervals, laplace_error_not_applicable = function(e) {
-    if (!grepl("`alr`", conditionMessage(e), fixed = TRUE)) stop(e)
-    table <- ask_fit(f, "coefficients", covariance = asked$covariance, where = where)$coefficients
-    half <- stats::qnorm((1 + level) / 2) * table$standard_error
-    hyper <- with_intervals(cbind(hyper, free_se = hyper$free_standard_error, se = hyper$standard_error), level)
-    upper <- c(table$estimate + half, hyper$upper)
-    state <- ifelse(is.na(upper), "no_estimate", "found")
-    data.frame(
-      equation = c(table$equation, hyper$equation), term = c(table$term, hyper$term), name = c(table$label, hyper$name),
-      estimate = c(table$estimate, hyper$estimate), lower = c(table$estimate - half, hyper$lower), upper = upper,
-      lower_state = state, upper_state = state
-    )
-  })
 }
 
 # The link of each hyperparameter, by its path, as the print of the model has it.

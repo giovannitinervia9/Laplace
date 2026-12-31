@@ -167,6 +167,7 @@ test_that("forms are told in the words of the package", {
   said <- function(unit) laplace:::name_of_form(sub("-.*$", "", unit), "the form", unit)
   expect_identical(said("poisson-plain"), "plain")
   expect_identical(said("poisson-mixture2"), "mixture of 2")
+  expect_identical(c(said("poisson-inflated"), said("poisson-inflated2")), c("inflated", "inflated at 2 points"))
   expect_identical(said("poisson-latent3"), "mixture of 3 by group")
   expect_identical(said("poisson-regime2"), "hidden Markov chain of 2")
   expect_identical(said("student_t1-windowed"), "censored")

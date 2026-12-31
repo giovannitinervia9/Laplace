@@ -508,6 +508,40 @@ test_that("the start of `gas()` can change with the explanatory variables of a s
   expect_error(started(estimated_init(formula = ~ 1 + time)), "do not tell its coefficients apart.\n  Leave a term out.", fixed = TRUE)
 })
 
+test_that("the start of `gas()` has random effects, with the likelihood computed by hand", {
+  skip_without_library()
+  set.seed(1)
+  n <- 15
+  e <- data.frame(id = gl(40, n), time = rep(seq_len(n), 40), w = rep(rnorm(40), each = n))
+  e$n <- rpois(600, exp(1 + (0.8 * e$w + rnorm(40, sd = 0.7)[e$id]) * 0.8^(e$time - 1)))
+  f <- laplace(
+    model = laplace_model(
+      response = n, distrib = poisson_distrib(),
+      formula = list(mu ~ 1 + gas(time = time, by = id, init = estimated_init(formula = ~ 1 + w + random(1 | id)))),
+      fixed = c("mu:gas():kappa[1]:(Intercept)" = 0)
+    ),
+    data = e
+  )
+  b <- coef(f)
+  sigma <- ask_fit(f, "hyperparameters")$hyperparameters$estimate
+  xi <- tanh(b[["mu:gas():xi[1]:(Intercept)"]])
+  # without the score the level is a line in the effect of the series, and each series is an integral in one dimension
+  one_series <- function(d) {
+    eta <- function(u) {
+      level <- b[["mu:gas():init:(Intercept)"]] + b[["mu:gas():init:w"]] * d$w[1L] + u
+      Reduce(function(h, i) b[["mu:(Intercept)"]] + xi * h, seq_len(n - 1L), level, accumulate = TRUE)
+    }
+    joint <- function(u) sum(dpois(d$n, exp(eta(u)), log = TRUE)) + dnorm(u, sd = sigma, log = TRUE)
+    mode <- stats::optimize(joint, c(-5, 5), maximum = TRUE, tol = 1e-10)$maximum
+    joint(mode) + 0.5 * log(2 * pi) - 0.5 * log(sum(exp(eta(mode)) * xi^(2 * (seq_len(n) - 1))) + 1 / sigma^2)
+  }
+  expect_equal(as.numeric(logLik(f)), sum(vapply(split(e, e$id), one_series, 1)), tolerance = 1e-8)
+  expect_identical(unique(random_effects(f)$parameter), "mu:gas():init")
+  tests <- anova(f)
+  expect_identical(rownames(tests), c("mu:gas():init:w", "mu:gas():init:random(1 | id)"))
+  expect_equal(tests$statistic[1L], (b[["mu:gas():init:w"]] / sqrt(vcov(f)["mu:gas():init:w", "mu:gas():init:w"]))^2)
+})
+
 test_that("the degrees of freedom of each column are those of the library, for effects that are not normal and for many effects", {
   skip_without_library()
   set.seed(5)
@@ -687,6 +721,43 @@ test_that("a constant probability of a point is printed as a probability, and wi
   expect_false(any(grepl("added probability", varying, fixed = TRUE)))
 })
 
+test_that("several points with a probability of their own", {
+  skip_without_library()
+  set.seed(10)
+  d <- data.frame(x = stats::runif(400), k = gl(3, 1, 400))
+  d$share <- ifelse(d$k == 1, sample(0:1, 400, TRUE), stats::rbeta(400, 2, 3))
+  law <- adjusted_distrib(distrib = beta_distrib(), at = c(none = 0, all = 1))
+  f <- laplace(model = laplace_model(response = share, distrib = law, formula = list(mu ~ 1 + x)), data = d)
+  # constant probabilities are the frequencies of the points, and the coefficients the logarithms of their ratios
+  p <- c(mean(d$share == 0), mean(d$share == 1))
+  expect_equal(unname(coef(f)[c("mass[none]:(Intercept)", "mass[all]:(Intercept)")]), log(p / (1 - sum(p))), tolerance = 1e-5)
+  v <- predict(f, newdata = d[1L, ], what = parameter_values(names = "mass"), interval = confidence_interval())
+  se <- sqrt(p * (1 - p) / 400)
+  expect_equal(unlist(v[c("mass[none]", "mass[all]")], use.names = FALSE), p, tolerance = 1e-5)
+  expect_equal(unlist(v[c("mass[none].se", "mass[all].se")], use.names = FALSE), se, tolerance = 1e-4)
+  z <- stats::qnorm(0.975) * se / (p * (1 - p))
+  expect_equal(unlist(v[c("mass[none].lower", "mass[all].lower")], use.names = FALSE), stats::plogis(stats::qlogis(p) - z), tolerance = 1e-4)
+  lines <- summary(f)@lines
+  at <- match(ruled("probabilities of the points"), lines)
+  shown <- utils::read.table(text = lines[at + 2:3], row.names = 1L)
+  expect_identical(rownames(shown), c("mass[none]", "mass[all]"))
+  expect_equal(shown[[1L]], p, tolerance = 1e-3)
+  expect_false(any(grepl("logit link", lines[at:length(lines)], fixed = TRUE)))
+
+  # with an explanatory variable the equations stay on their scale: a factor gives the frequencies of its levels
+  g <- laplace(model = laplace_model(response = share, distrib = law, formula = list(mu ~ 1, mass ~ 1 + big)), data = transform(d, big = x > 0.5))
+  expect_true(ruled("mass[none], log ratio to the rest") %in% summary(g)@lines)
+  v <- fitted(g, what = parameter_values(names = "mass"))
+  expect_equal(v[["mass[all]"]], stats::ave(as.numeric(d$share == 1), d$x > 0.5), tolerance = 1e-5)
+
+  # a held number is the logarithm of a ratio: the probability of its point follows that of the other one
+  held <- fixed_distrib(distrib = law, values = c("mass[all]" = -2))
+  h <- laplace(model = laplace_model(response = share, distrib = held, formula = list(mu ~ 1)), data = d)
+  v <- unlist(fitted(h, what = parameter_values(names = "mass"))[1L, ])
+  expect_equal(v[["mass[all]"]] / (1 - sum(v)), exp(-2), tolerance = 1e-8)
+  expect_equal(v[["mass[none]"]], p[1L], tolerance = 1e-5)
+})
+
 test_that("numbers that are the same at every row are printed for a fit that keeps no rows", {
   set.seed(9)
   d <- data.frame(a = stats::rnorm(200), x = stats::runif(200), g = gl(10, 20), t = letters[1:4], l = c(TRUE, FALSE))
@@ -736,4 +807,34 @@ test_that("the head of a summary has the options that differ from the defaults",
     "intervals: level = 0.9, conditional_covariance()", ""
   ))
   expect_identical(summary(f, level = 0.9)@lines[6L], "intervals: level = 0.9")
+})
+
+test_that("the curve of a smooth of another parameter adds up to the value of the equation, alone and by a number", {
+  skip_without_library()
+  set.seed(2)
+  d <- data.frame(x = runif(400), z = runif(400), g = gl(2, 1, 400, labels = c("a", "b")))
+  d$in_a <- as.double(d$g == "a")
+  d$in_b <- 1 - d$in_a
+  d$y <- 2 * d$x + rnorm(400, sd = exp(-1 + sin(3 * d$x)))
+  over <- bspline_smooth(k = 6, lower = -0.5, upper = 2.8)
+  of <- function(sigma) laplace(model = laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x, sigma)), data = d)
+  f <- of(sigma ~ 1 + s(predictor_of(mu), smoother = over))
+  p <- fitted(f, what = parameter_values(link_scale = TRUE))
+  at <- term_curve(f, newdata = list("predictor_of(mu)" = p[[1L]]))
+  expect_equal(mean(at$estimate), 0, tolerance = 1e-8)
+  expect_equal(coef(f)[["sigma:(Intercept)"]] + at$estimate, p[[2L]], tolerance = 1e-8)
+  expect_true(all(at$se > 0))
+  grid <- term_curve(f)
+  expect_equal(range(grid[["predictor_of(mu)"]]), range(p[[1L]]))
+  expect_s3_class(plot(f), "ggplot")
+  expect_error(term_curve(f, newdata = d), "must have a column `predictor_of(mu)` of finite numbers", fixed = TRUE)
+
+  h <- of(sigma ~ 1 + z + s(value_of(mu), by = z, smoother = over))
+  p <- fitted(h, what = parameter_values(link_scale = TRUE))
+  at <- term_curve(h, newdata = list("value_of(mu)" = p[[1L]], z = d$z))
+  expect_equal(coef(h)[["sigma:(Intercept)"]] + coef(h)[["sigma:z"]] * d$z + at$estimate, p[[2L]], tolerance = 1e-8)
+  expect_error(of(sigma ~ 1 + s(value_of(mu), by = g, smoother = over)), "a curve of `value_of(mu)` for each level of `g`", fixed = TRUE)
+  # what the message says to write
+  two <- of(sigma ~ 0 + in_a + in_b + s(value_of(mu), by = in_a, smoother = over) + s(value_of(mu), by = in_b, smoother = over))
+  expect_identical(nrow(term_curve(two)), 200L)
 })

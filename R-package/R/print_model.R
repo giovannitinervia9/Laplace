@@ -73,6 +73,8 @@ parameter_lines <- function(v, indent, whole, after = "") {
     idx <- which(sub("\\[.*$", "", order) == base)
     order <- if (length(idx) == 0L) c(order, nm) else append(order, nm, after = idx[length(idx)])
   }
+  # the start of a gas() is among its arguments: its equation says more only when it has terms
+  if (!is.null(v$subformulas$init) && length(v$subformulas$init@terms) == 0L) order <- setdiff(order, "init")
   sub_names <- names(v$subformulas)
   for (nm in order) {
     if (nm %in% names(v$hyper)) {

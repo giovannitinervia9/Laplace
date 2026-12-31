@@ -326,6 +326,8 @@ test_that("series, times and starts of `gas()`, and the columns of a mixture and
   expect_identical(r$columns$day, as.double(20454:20461))
   expect_identical(g$start$terms[[2L]]$columns, list("sex"))
   expect_identical(r$columns$sex[, "sexM"], d$z)
+  r <- data_of(list(mu ~ 1 + gas(by = school, init = estimated_init(formula = ~ 1 + random(1 | school)))))
+  expect_identical(vapply(term_of(r)$start$terms, function(t) t$kind, ""), c("intercept", "random"))
   r <- data_of(list(mu ~ 1 + gas(init = given_init(value = x))))
   expect_identical(term_of(r)$start$column, "x")
   expect_identical(r$columns$x, d$x)

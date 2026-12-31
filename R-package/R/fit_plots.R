@@ -155,7 +155,9 @@ S7::method(plot, fit_class) <- function(x, y, ..., what = curve_plot(), level = 
     }
     numbers <- term_curve(x, term = what@values$term, level = level)
     drawn <- lapply(unique(numbers$term), function(name) {
-      draw_curves(numbers[numbers$term == name, ], name, curves[[name]], if (!isTRUE(x@data$without_rows)) x@data$columns)
+      columns <- if (!isTRUE(x@data$without_rows)) x@data$columns
+      if (!is.null(columns) && !is.null(curves[[name]]$parameter)) columns[[curves[[name]]$variables]] <- argument_values(x, curves[[name]])
+      draw_curves(numbers[numbers$term == name, ], name, curves[[name]], columns)
     })
     show_plot(join_plots(drawn))
   } else if (what@name == "prediction_plot") {

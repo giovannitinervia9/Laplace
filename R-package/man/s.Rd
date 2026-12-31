@@ -13,8 +13,7 @@ of the distrib. It has no default. Other compound expressions are refused.}
 
 \item{by}{An unquoted name of a factor, text, logical, or numeric column, or \code{NULL}. A factor, text, or logical
 column fits one zero-mean curve per level; a numeric column multiplies the curve by that column. The default is
-\code{NULL}, which fits one curve. Using \code{by} when \code{x} is another parameter is refused by \code{\link{laplace}} and
-\code{\link{check_model}}.}
+\code{NULL}, which fits one curve. When \code{x} is another parameter, \code{by} can only be a numeric column.}
 
 \item{shared_hyper}{If \code{TRUE}, all levels of a factor, text, or logical \code{by} column share one smoothing parameter
 \eqn{\lambda}. If \code{FALSE} (the default), each level has its own smoothing parameter \eqn{\lambda_l}. \code{TRUE} is

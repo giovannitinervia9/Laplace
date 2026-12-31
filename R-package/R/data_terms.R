@@ -54,7 +54,6 @@ model_reads <- function(m) {
           start <- v$init@values
           add("numbers", c(v$time, if (is.list(start$value)) column_text(start$value)), where)
           add("factor", v$by, where)
-          if (!is.null(start$formula)) add_formula(start$formula, where)
         }
       )
       tm
@@ -220,9 +219,6 @@ term_with_data <- function(tm, path, contrasts, book) {
     gas = {
       if (!is.null(v$by)) v$by <- add_factor(v$by, book, where)
       if (is.null(v$time)) v$time <- add_row_number(book)
-      if (!is.null(v$init@values$formula)) {
-        v$start_columns <- add_made(formula_columns(v$init@values$formula, where, contrasts, book), book, where)
-      }
       v
     },
     v
@@ -236,6 +232,12 @@ smooth_with_data <- function(v, path, where, book) {
   if (!is.null(v$by)) {
     x <- book$read[[v$by]]
     if (is.factor(x) || is.logical(x)) {
+      if (length(v$references) > 0L) {
+        stop_laplace(
+          "not_available", paste0("a curve of `", v$variables, "` for each level of `", v$by, "` is not in this version."),
+          paste0("Add to the data a column of 0 and 1 for each level, and write a term for each: `s(", v$variables, ", by = <column>)`."), where, "by"
+        )
+      }
       v$by <- add_factor(v$by, book, where, closed = TRUE)
       if (!v$shared_hyper) {
         levels <- levels(book$columns[[v$by]])

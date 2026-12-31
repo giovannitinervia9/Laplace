@@ -8,35 +8,49 @@ adjusted_distrib(distrib, at = 0, link_mass = logit_link())
 }
 \arguments{
 \item{distrib}{Univariate distrib for one numeric response, optionally wrapped in \code{\link{transformed_distrib}} or
-\code{\link{truncated_distrib}}, that applies outside the point in \code{at}. It has no default. Distribs for several
+\code{\link{truncated_distrib}}, that applies outside the points in \code{at}. It has no default. Distribs for several
 responses or for categories, and distribs built by \code{\link{inflated_distrib}}, \code{adjusted_distrib()},
 \code{\link{mixture_distrib}}, or \code{\link{hidden_markov_distrib}} are refused.}
 
-\item{at}{Finite number, with or without a name, for the point set apart from \code{distrib}. The default is \code{0}.}
+\item{at}{Numeric vector of 1 to 6 distinct finite numbers for the points set apart from \code{distrib}. Its elements must
+be either all unnamed or all named with unique non-empty names. The default is \code{0}.}
 
-\item{link_mass}{Link that maps the point probability \code{mass} in \eqn{(0, 1)} to the real line. The default, and the only
-one accepted, is the logit link, built by \code{\link{logit_link}}.}
+\item{link_mass}{Link that maps the point probability \code{mass} in \eqn{(0, 1)} to the real line when \code{at} has one
+point. The default, and the only one accepted, is the logit link, built by \code{\link{logit_link}}. The argument is
+refused when \code{at} has more than one point.}
 }
 \value{
 A \code{laplace_distrib} distrib.
 }
 \description{
-Builds a distrib by setting one point apart, with a probability of its own, from a distrib of one numeric response.
-The resulting distrib has the parameters of the inner distrib and the parameter \code{mass}, the probability of the point.
+Builds a distrib by setting one to six points apart, each with a probability of its own, from a distrib of one
+numeric response.
+The resulting distrib has the parameters of the inner distrib and one \code{mass} parameter for each point.
 }
 \details{
-Adjustment replaces the probability mass of \code{distrib} at the point \eqn{c} in \code{at} with a separate probability
-\eqn{\pi \in (0, 1)}, leaving weight \eqn{1 - \pi} for the other values, as in hurdle models (Cragg, 1971; Mullahy, 1986)
-and zero-or-one adjusted beta models (Ospina and Ferrari, 2012). To add extra probability to a point that a discrete law
-already produces, use \code{\link{inflated_distrib}}.
+Adjustment replaces the probability mass of \code{distrib} at the \eqn{m} points \eqn{c_1, \dots, c_m} in \code{at} with
+separate probabilities \eqn{\pi_1, \dots, \pi_m > 0}, leaving weight \eqn{\pi_0 = 1 - \sum_{j=1}^m \pi_j > 0} for
+values outside \code{at}, as in hurdle models (Cragg, 1971; Mullahy, 1986) and zero-or-one adjusted beta models (Ospina
+and Ferrari, 2012). To add extra probability to a point that a discrete law already produces, use
+\code{\link{inflated_distrib}}.
 
-Let \eqn{f(y; \theta)} be the density or probability mass function of \code{distrib}, and let
-\eqn{R(\theta) = 1 - p(c; \theta)}, where \eqn{p(c; \theta)} is the point mass of \code{distrib} at \eqn{c} (equal to 0 when
-\code{distrib} is continuous, so \eqn{R(\theta) = 1}). Then \eqn{P(Y = c) = \pi}, and for \eqn{y \ne c} the density or
-probability mass function is
-\deqn{f_{\text{adj}}(y; \theta, \pi) = \frac{(1 - \pi)\, f(y; \theta)}{R(\theta)}.}
-The parameter \eqn{\pi} is named \verb{mass[<point>]}, where \verb{<point>} is the name of the element if \code{at} is named, or the
-numeric value if \code{at} is unnamed. Its link is the logit.
+Let \eqn{Y} be the response, \eqn{\theta} be the parameters of \code{distrib}, \eqn{\pi = (\pi_1, \dots, \pi_m)}, and
+\eqn{f(y; \theta)} be the density or probability mass function of \code{distrib} at value \eqn{y}. Let
+\eqn{R(\theta) = 1 - \sum_{j=1}^m p(c_j; \theta)}, where \eqn{p(c_j; \theta)} is the point mass of \code{distrib} at
+\eqn{c_j} (equal to 0 when \code{distrib} is continuous, so \eqn{R(\theta) = 1}). Then \eqn{P(Y = c_j) = \pi_j} for
+\eqn{j = 1, \dots, m}, and for \eqn{y \notin \{c_1, \dots, c_m\}} the density or probability mass function of
+\eqn{Y} is
+\deqn{f_{\text{adj}}(y; \theta, \pi) = \frac{\pi_0\, f(y; \theta)}{R(\theta)}.}
+For each point in \code{at}, the result adds a parameter named \verb{mass[<point>]}, where \verb{<point>} is the name of the
+element if \code{at} is named, or the numeric value if \code{at} is unnamed.
+With one point (\eqn{m = 1}), the equation of \verb{mass[<point>]} gives the logit of its probability,
+\eqn{\log\{\pi_1 / (1 - \pi_1)\}}. With two to six points, it gives
+\eqn{u_j = \log(\pi_j / \pi_0)}, the logarithm of the ratio of the probability of the point to the probability left to
+\code{distrib}, so \eqn{\pi_j = \exp(u_j) / \bigl(1 + \sum_{r=1}^m \exp(u_r)\bigr)}.
+A second point therefore changes the meaning of the coefficients of the first one. With several points,
+\code{\link{fixed_distrib}} holds \eqn{u_j} and not \eqn{\pi_j}, so \eqn{\pi_j} still changes with the other
+points. The probabilities \eqn{\pi_j} are given by \code{\link{parameter_values}}, and by
+\code{\link{summary.laplace_fit}} when no \code{mass} has explanatory variables.
 
 \code{adjusted_distrib()} may wrap a univariate distrib, \code{\link{transformed_distrib}}, or
 \code{\link{truncated_distrib}}, and may sit inside \code{\link{mixture_distrib}} or
@@ -44,7 +58,7 @@ numeric value if \code{at} is unnamed. Its link is the logit.
 }
 \examples{
 adjusted_distrib(distrib = gamma1_distrib(), at = c(zero = 0))
-adjusted_distrib(distrib = poisson_distrib(), at = 0)
+adjusted_distrib(distrib = beta_distrib(), at = c(0, 1))
 }
 \references{
 Cragg, J. G. (1971). Some statistical models for limited dependent variables with application to the demand for

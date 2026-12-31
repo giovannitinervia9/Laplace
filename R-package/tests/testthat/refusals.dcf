@@ -1142,9 +1142,25 @@ Call: inflated_distrib(distrib = truncated_distrib(distrib = poisson_distrib(), 
 Class: invalid_value
 Words: `at` @@ 0 @@ `poisson`
 
-Call: inflated_distrib(distrib = poisson_distrib(), at = c(0, 1))
-Class: not_available
-Words: `at` @@ one point
+Call: inflated_distrib(distrib = poisson_distrib(), at = c(0, 0))
+Class: conflict
+Words: `at` @@ twice
+
+Call: inflated_distrib(distrib = poisson_distrib(), at = 0:6)
+Class: invalid_value
+Words: `at` @@ 6
+
+Call: inflated_distrib(distrib = poisson_distrib(), at = c(zero = 0, 1))
+Class: invalid_value
+Words: `at` @@ name
+
+Call: inflated_distrib(distrib = poisson_distrib(), at = c(a = 0, a = 1))
+Class: conflict
+Words: `a` @@ twice
+
+Call: inflated_distrib(distrib = poisson_distrib(), at = c(0, 1), link_mass = logit_link())
+Class: invalid_value
+Words: `link_mass` @@ one point
 
 Call: inflated_distrib(distrib = poisson_distrib(), at = numeric(0))
 Class: invalid_value

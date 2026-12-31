@@ -70,6 +70,7 @@ not_available <- function(e) {
   }
   law <- substring(unit, 1L, nchar(unit) - nchar(kind) - 1L)
   use <- sub("%s", count, uses_of_forms[[base]], fixed = TRUE)
+  if (base %in% c("inflated", "adjusted") && nzchar(count)) use <- paste(use, "with", count, "points")
   forms <- tryCatch(library_catalogue()$forms, laplace_error = function(error) NULL)
   forms <- forms[forms$cpu == 1 & nzchar(forms$unit), ]
   others <- setdiff(forms$law[forms$unit == paste0(forms$law, "-", kind)], law)
@@ -290,6 +291,16 @@ library_sentences <- c(
     "`lasso()` and the other terms that choose their penalty on a path cannot be used with break-points in this version",
   "its coordinates are joined by a coupling, which has no compiled penalty in this version" =
     "effects joined by `gaussian_copula()` must all be normal in this version",
+  "its law is `gamma1` transformed by `log`, so its exponential must multiply a parameter, and the link of `([^`]+)` is `([a-z0-9_]+)`" =
+    "a term with `gamma1_distrib()` needs an equation with `log_link()`, and `\\1` has `\\2_link()`",
+  "its law is `gamma1` transformed by `log`, so its exponential must multiply a parameter, and `([^`]+)` is not the equation of a parameter of the law of the response" =
+    "a term with `gamma1_distrib()` can be only in the equation of a parameter of the distrib of the response, and `\\1` is not one",
+  "`(.*)` is a share, which depends on the equations of all the shares, and cannot be read in this version" =
+    "an equation cannot read `\\1`, which depends on the equations of all the probabilities of its kind",
+  "`gamma1` transformed by `log` is the law of the coefficients themselves, and takes no (weights|differences)" =
+    "`gamma1_distrib()` cannot be used with \\1 of the coefficients",
+  "Put it in the equation of a parameter with the link `log`, or choose a law on the whole real line" =
+    "Give that parameter `log_link()`, or choose a distrib with values on the whole real line",
   "the effects cannot be (drawn from|averaged over) their law, because their law is `([a-z0-9_]+)`, which is not in this version" =
     "the random effects cannot be \\1 their distrib: this version of the package cannot do it with `\\2_distrib()`",
   "Simulate with the effects of the fit" = "Use `effects = estimated_effects()`",

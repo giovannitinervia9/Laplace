@@ -12,39 +12,61 @@ to which extra point mass is added. It has no default. Continuous distribs, dist
 categories, and distribs built by \code{\link{inflated_distrib}}, \code{\link{adjusted_distrib}},
 \code{\link{mixture_distrib}}, or \code{\link{hidden_markov_distrib}} are refused.}
 
-\item{at}{Finite number, with or without a name, for the point where probability is added. The default is \code{0}. It must
-be a whole number in the support of \code{distrib} (between \code{lower} and \code{upper} when truncated).}
+\item{at}{Numeric vector of 1 to 6 distinct finite numbers for the points where probability is added. Its elements
+must be either all unnamed or all named with unique non-empty names. The default is \code{0}. The points must be whole
+numbers in the support of \code{distrib} (between \code{lower} and \code{upper} when truncated).}
 
-\item{link_mass}{Link that maps the added probability \code{mass} in \eqn{(0, 1)} to the real line. The default, and the only
-one accepted, is the logit link, built by \code{\link{logit_link}}.}
+\item{link_mass}{Link that maps the added probability \code{mass} in \eqn{(0, 1)} to the real line when \code{at} has one
+point. The default, and the only one accepted, is the logit link, built by \code{\link{logit_link}}. The argument is
+refused when \code{at} has more than one point.}
 }
 \value{
 A \code{laplace_distrib} distrib.
 }
 \description{
-Builds a distrib by adding extra probability mass at one point of a discrete distrib of one response.
-The resulting distrib has the parameters of the inner distrib and the parameter \code{mass}, the added probability.
+Builds a distrib by adding extra probability mass at one to six points of a discrete distrib of one response.
+The resulting distrib has the parameters of the inner distrib and one \code{mass} parameter for each inflated point.
 }
 \details{
-Inflation adds probability to a point that \code{distrib} already has in its support, such as zero inflation at 0
-(Lambert, 1992). To set a point apart from a continuous or discrete law instead, use \code{\link{adjusted_distrib}}.
+Inflation adds probability to points that \code{distrib} already has in its support, such as zero inflation at 0
+(Lambert, 1992), at zero and one (Zhang, Tian and Ng, 2016), or at up to six values (Arora, Chaganty and Sellers,
+2021). To set a point apart from a continuous or discrete law instead, use \code{\link{adjusted_distrib}}.
 
-Let \eqn{c} be the point in \code{at}, \eqn{p(y; \theta)} be the probability mass function of \code{distrib}, and
-\eqn{\pi \in (0, 1)} be the added probability. The probability mass function is
-\deqn{P(Y = y) = \begin{cases} \pi + (1 - \pi) p(c; \theta), & y = c, \\ (1 - \pi) p(y; \theta), & y \ne c. \end{cases}}
-The parameter \eqn{\pi} is named \verb{mass[<point>]}, where \verb{<point>} is the name of the element if \code{at} is named, or the
-numeric value if \code{at} is unnamed. Its link is the logit.
+Let \eqn{Y} be the response, \eqn{c_1, \dots, c_m} be the \eqn{m} points in \code{at}, \eqn{\theta} be the parameters
+of \code{distrib}, and \eqn{p(y; \theta)} be the probability mass function of \code{distrib} at value \eqn{y}. Let
+\eqn{\pi_1, \dots, \pi_m > 0} be the added probabilities, and let \eqn{\pi_0 = 1 - \sum_{j=1}^m \pi_j > 0} be the
+weight of the inner distrib. The probability mass function of \eqn{Y} is
+\deqn{P(Y = y) = \begin{cases}
+  \pi_j + \pi_0 p(c_j; \theta), & y = c_j \ (j = 1, \dots, m), \\
+  \pi_0 p(y; \theta), & y \notin \{c_1, \dots, c_m\}.
+\end{cases}}
+For each point in \code{at}, the result adds a parameter named \verb{mass[<point>]}, where \verb{<point>} is the name of the
+element if \code{at} is named, or the numeric value if \code{at} is unnamed.
+With one point (\eqn{m = 1}), the equation of \verb{mass[<point>]} gives the logit of its probability,
+\eqn{\log\{\pi_1 / (1 - \pi_1)\}}. With two to six points, it gives
+\eqn{u_j = \log(\pi_j / \pi_0)}, the logarithm of the ratio of the probability of the point to the probability left to
+\code{distrib}, so \eqn{\pi_j = \exp(u_j) / \bigl(1 + \sum_{r=1}^m \exp(u_r)\bigr)}.
+A second point therefore changes the meaning of the coefficients of the first one. With several points,
+\code{\link{fixed_distrib}} holds \eqn{u_j} and not \eqn{\pi_j}, so \eqn{\pi_j} still changes with the other points.
+The probabilities \eqn{\pi_j} are given by \code{\link{parameter_values}}, and by \code{\link{summary.laplace_fit}}
+when no \code{mass} has explanatory variables.
 
 \code{inflated_distrib()} may wrap a discrete univariate distrib or \code{\link{truncated_distrib}},
 and may sit inside \code{\link{mixture_distrib}} or \code{\link{hidden_markov_distrib}}.
 }
 \examples{
 inflated_distrib(distrib = negbin2_distrib(), at = 0)
-inflated_distrib(distrib = poisson_distrib(), at = c(one = 1))
+inflated_distrib(distrib = poisson_distrib(), at = c(zero = 0, one = 1))
 }
 \references{
 Lambert, D. (1992). Zero-inflated Poisson regression, with an application to defects in manufacturing.
 \emph{Technometrics}, 34(1), 1--14. \doi{10.2307/1269547}
+
+Zhang, C., Tian, G.-L. and Ng, K.-W. (2016). Properties of the zero-and-one inflated Poisson distribution and
+likelihood-based inference methods. \emph{Statistics and Its Interface}, 9(1), 11--32. \doi{10.4310/sii.2016.v9.n1.a2}
+
+Arora, M., Chaganty, N. R. and Sellers, K. F. (2021). A flexible regression model for zero- and k-inflated count
+data. \emph{Journal of Statistical Computation and Simulation}, 91(9), 1815--1845. \doi{10.1080/00949655.2021.1872077}
 }
 \seealso{
 \code{\link{adjusted_distrib}}, \code{\link{truncated_distrib}}, \code{\link{logit_link}},

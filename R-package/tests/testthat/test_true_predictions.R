@@ -179,19 +179,16 @@ test_that("a transformed response has the predictions of its law", {
   expect_true(all(p$mu.lower < p$mu & p$mu < p$mu.upper))
 })
 
-test_that("the intervals made here, where the library refuses its table, are those of the library", {
+test_that("the coefficients of a mixture have their Wald intervals beside constant weights", {
   skip_without_library()
-  d <- grouped()
-  fits <- list(
-    laplace(model = make(list(mu ~ 1 + x + random(1 + x | g), sigma ~ 1 + z)), data = d),
-    laplace(model = make(list(mu ~ 1 + s(x) + random(1 | g))), data = d)
-  )
-  tables <- lapply(fits, confint)
-  ask <- ask_fit
-  refused <- function(f, what, ...) {
-    if (what == "wald_intervals") stop_laplace("not_applicable", "the map `alr` takes all the shares together.")
-    ask(f, what, ...)
-  }
-  local_mocked_bindings(ask_fit = refused)
-  for (i in 1:2) expect_equal(confint(fits[[i]]), tables[[i]], tolerance = 1e-10)
+  set.seed(4)
+  d <- data.frame(x = rnorm(600))
+  d$y <- rpois(600, ifelse(runif(600) < 0.4, 8, exp(0.3 * d$x)))
+  m <- laplace_model(response = y, distrib = mixture_distrib(distrib = poisson_distrib(), components = 2), formula = list(mu ~ 1 + x))
+  f <- laplace(model = m, data = d)
+  ends <- confint(f)
+  expect_identical(ends$parameter, names(coef(f)))
+  half <- qnorm(0.975) * sqrt(diag(vcov(f)))[ends$parameter]
+  expect_equal(ends$lower, unname(coef(f) - half), tolerance = 1e-8)
+  expect_equal(ends$upper, unname(coef(f) + half), tolerance = 1e-8)
 })

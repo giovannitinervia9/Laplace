@@ -12,7 +12,7 @@ term_curve(object, term = NULL, newdata = NULL, n = 100, level = 0.95)
 
 \item{term}{Character vector naming the curve terms to evaluate, such as \code{"mu:s(age)"}, or \code{NULL}, which selects all
 curves whose break-point equations do not depend on additional explanatory variables (or the first curve if all do).
-Unknown names and smooths of another parameter are refused.}
+Unknown names are refused.}
 
 \item{newdata}{Data frame or named list of columns with the same number of rows that contains points for the curve
 variables, or \code{NULL}, which builds an evenly spaced grid from minimum to maximum for numeric variables and uses all
@@ -42,6 +42,9 @@ For one curve read at two variables (\code{shared} of \code{\link{laplace_model}
 variables together, so the curve is the same function in both places.
 For every other term, including curves with \code{by} and equations with a held intercept, the value is
 \eqn{b^\top \hat{\beta}}.
+The variable of a smooth of another parameter, such as \code{s(predictor_of(mu))}, is not a column of the data: the grid goes
+from the smallest to the largest value that it has in the rows of the fit, and \code{newdata} gives it in a column with the
+name \code{predictor_of(mu)}. The mean \eqn{m} is taken at the estimated values, which count as known in the interval.
 For a curve multiplied by a numeric variable, such as \code{s(x, by = z)}, \code{z} is set to \code{1} when \code{newdata} is \code{NULL};
 when \code{newdata} is supplied, the curve is multiplied by the values of \code{z} in \code{newdata}.
 

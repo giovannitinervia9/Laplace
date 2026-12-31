@@ -12,6 +12,9 @@
 #' variables together, so the curve is the same function in both places.
 #' For every other term, including curves with `by` and equations with a held intercept, the value is
 #' \eqn{b^\top \hat{\beta}}.
+#' The variable of a smooth of another parameter, such as `s(predictor_of(mu))`, is not a column of the data: the grid goes
+#' from the smallest to the largest value that it has in the rows of the fit, and `newdata` gives it in a column with the
+#' name `predictor_of(mu)`. The mean \eqn{m} is taken at the estimated values, which count as known in the interval.
 #' For a curve multiplied by a numeric variable, such as `s(x, by = z)`, `z` is set to `1` when `newdata` is `NULL`;
 #' when `newdata` is supplied, the curve is multiplied by the values of `z` in `newdata`.
 #'
@@ -39,7 +42,7 @@
 #'   `jseg()` term are refused.
 #' @param term Character vector naming the curve terms to evaluate, such as `"mu:s(age)"`, or `NULL`, which selects all
 #'   curves whose break-point equations do not depend on additional explanatory variables (or the first curve if all do).
-#'   Unknown names and smooths of another parameter are refused.
+#'   Unknown names are refused.
 #' @param newdata Data frame or named list of columns with the same number of rows that contains points for the curve
 #'   variables, or `NULL`, which builds an evenly spaced grid from minimum to maximum for numeric variables and uses all
 #'   levels for factors. Missing values are refused, and `NULL` is refused when break-point positions depend on additional
@@ -127,12 +130,13 @@ one_term_curve <- function(f, name, curve, newdata, n, where) {
     read <- function(column) c(f@data$learned$recipes[[column]]$variables, column)
     columns <- c(columns, curve$others, Filter(function(g) any(read(g) %in% names(newdata)), curve$groupings))
   }
-  if (!all(columns %in% names(f@data$columns))) {
-    stop_laplace("not_available", paste0("the curve of `", name, "`, a smooth of another parameter, is not available in this version."), where = where)
-  }
+  # the value of another parameter is no column of the data
+  argument <- if (!is.null(curve$parameter)) curve$variables
+  columns <- setdiff(columns, argument)
   if (is.null(newdata)) {
     each <- if (length(curve$variables) == 1L) n else 40L
-    grid <- lapply(f@data$columns[columns], function(x) {
+    seen <- c(if (!is.null(argument)) stats::setNames(list(argument_values(f, curve)), argument), f@data$columns[columns])
+    grid <- lapply(seen, function(x) {
       if (is.factor(x)) factor(levels(x), levels = levels(x)) else seq(min(x), max(x), length.out = each)
     })
     if (!is.null(curve$by) && !is.factor(grid[[curve$by]])) grid[[curve$by]] <- 1
@@ -140,8 +144,19 @@ one_term_curve <- function(f, name, curve, newdata, n, where) {
     made <- list(columns = as.list(grid), matrices = list(), rows = nrow(grid))
   } else {
     made <- new_rows(f@data$learned, newdata, where, columns)
-    grid <- as.data.frame(made$columns[columns], optional = TRUE)
+    if (!is.null(argument)) {
+      x <- newdata[[argument]]
+      if (!is.numeric(x) || !all(is.finite(x))) {
+        stop_laplace(
+          "missing_argument", paste0("`newdata` must have a column `", argument, "` of finite numbers."),
+          paste0("Write `newdata = list(\"", argument, "\" = c(0, 1))`, with your values."), where, "newdata"
+        )
+      }
+      made$columns[[argument]] <- as.double(x)
+    }
+    grid <- as.data.frame(made$columns[c(argument, columns)], optional = TRUE)
   }
+  if (!is.null(argument)) names(made$columns)[names(made$columns) == argument] <- "argument"
   key <- strsplit(names(f@names$terms)[match(name, f@names$terms)], "\r", fixed = TRUE)[[1L]]
   # the library has the slope before the break-points as a term of its own
   slope <- if (!is.null(curve$slope)) {
@@ -152,4 +167,11 @@ one_term_curve <- function(f, name, curve, newdata, n, where) {
   data.frame(
     term = name, grid, estimate = t$estimate, se = t$standard_error, why = t$no_error_because, check.names = FALSE
   )
+}
+
+# The values that the variable of a smooth of another parameter has in the rows of the fit; the ends of its basis when the
+# fit has no rows.
+argument_values <- function(f, curve) {
+  if (isTRUE(f@data$without_rows)) return(curve$range)
+  fitted(f, what = parameter_values(names = curve$parameter, link_scale = startsWith(curve$references, "predictor_of(")))[[1L]]
 }

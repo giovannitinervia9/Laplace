@@ -119,6 +119,30 @@ test_that("what a copula of effects cannot join is said in plain words", {
   )
 })
 
+test_that("a gamma effect without a log link is refused in plain words", {
+  said <- "its law is `gamma1` transformed by `log`, so its exponential must multiply a parameter, and "
+  expect_identical(
+    laplace:::plain_words(paste0(said, "the link of `mu` is `identity`")),
+    "a term with `gamma1_distrib()` needs an equation with `log_link()`, and `mu` has `identity_link()`"
+  )
+  expect_identical(
+    laplace:::plain_words(paste0(said, "`rate` is not the equation of a parameter of the law of the response")),
+    "a term with `gamma1_distrib()` can be only in the equation of a parameter of the distrib of the response, and `rate` is not one"
+  )
+})
+
+test_that("a distrib with several points that is not compiled is refused with their number", {
+  said <- function(unit) not_available(list(sentence = "", unit = unit))$sentence
+  expect_match(said("gamma1-adjusted3"), "`gamma1_distrib()` cannot be used in `adjusted_distrib()` with 3 points", fixed = TRUE)
+  expect_no_match(said("gamma1-adjusted"), "points", fixed = TRUE)
+})
+
+test_that("a gamma distrib with weights or differences is refused in plain words", {
+  said <- "`gamma1` transformed by `log` is the law of the coefficients themselves, and takes no "
+  expect_identical(laplace:::plain_words(paste0(said, "weights")), "`gamma1_distrib()` cannot be used with weights of the coefficients")
+  expect_identical(laplace:::plain_words(paste0(said, "differences")), "`gamma1_distrib()` cannot be used with differences of the coefficients")
+})
+
 test_that("joined effects that go to 0 are said in plain words", {
   expect_identical(
     laplace:::plain_words(paste(

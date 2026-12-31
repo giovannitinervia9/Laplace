@@ -10,7 +10,7 @@ laplace_model(response = stay, distrib = gamma1_distrib(),
   "mu":{"terms":[{"kind":"intercept"},{"kind":"linear","columns":["age"]},{"kind":"block_coordinate","block":"u","coordinate":"mu:(Intercept)"}]},
   "phi":{"terms":[{"kind":"intercept"},{"kind":"block_coordinate","block":"u","coordinate":"phi:(Intercept)"}]}},
  "blocks":{"u":{"by":"hospital","coordinates":[
-   {"name":"mu:(Intercept)","law":{"name":"gamma1","parameters":{"mu":{"state":"hold","value":1}}}},
+   {"name":"mu:(Intercept)","law":{"name":"gamma1","parameters":{"mu":{"state":"hold","value":1}},"transformed":{"name":"log"}}},
    {"name":"phi:(Intercept)","law":{"name":"gaussian1","parameters":{"mu":{"state":"hold","value":0}}}}],
   "coupling":{"name":"gaussian","correlation":{"name":"unstructured_correlation"}},
   "hyper":{"correlation":{"terms":[{"kind":"intercept"},{"kind":"linear","columns":["teaching"]}]}}}}}

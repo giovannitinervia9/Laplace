@@ -41,6 +41,7 @@
 #' The test statistic is \eqn{\hat{b}^\top V^{-1} \hat{b}}, which is compared with a chi-squared distribution whose
 #' degrees of freedom equal the number of coefficients in \eqn{\hat{b}} (Wald, 1943).
 #' Intercepts and coefficients held by `fixed` in \code{\link{laplace_model}} are not tested.
+#' The terms of the equations in `subformulas` have the same test.
 #' When a model includes an interaction, the test of a main effect depends on the contrasts of the factors and on where
 #' the other interacting variable is `0`.
 #'
@@ -133,14 +134,15 @@ term_tests <- function(f, where) {
   v <- vcov(f)
   # a coefficient that is held has no variance, and is not tested
   b <- coef(f)[rownames(v)]
-  equation <- sub(":.*$", "", names(b))
-  column <- substring(names(b), nchar(equation) + 2L)
+  # `mu[1]:x` is of the equation of `mu`
+  common <- sub("^([^:[]*)\\[[^:]*\\]:", "\\1:", names(b))
   linear <- do.call(c, lapply(names(f@data$linear), function(path) {
     labels <- f@data$linear[[path]]$names
     labels <- labels[names(labels) != "(Intercept)"]
     tests <- lapply(labels, function(columns) {
       # an ordinal response has one coefficient for each comparison
-      at <- which((equation == path | without_index(equation) == path) & column %in% columns)
+      own <- paste0(path, ":", columns)
+      at <- which(names(b) %in% own | common %in% own)
       if (length(at) > 0L) joint_test(b[at], v[at, at, drop = FALSE])
     })
     stats::setNames(tests, sprintf("%s:%s", path, names(labels)))

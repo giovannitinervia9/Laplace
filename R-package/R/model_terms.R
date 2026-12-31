@@ -52,8 +52,7 @@
 #'   `bspline_smooth()`. Only `bspline_smooth()` and `legendre_smooth()` are accepted when `x` is another parameter.
 #' @param by An unquoted name of a factor, text, logical, or numeric column, or `NULL`. A factor, text, or logical
 #'   column fits one zero-mean curve per level; a numeric column multiplies the curve by that column. The default is
-#'   `NULL`, which fits one curve. Using `by` when `x` is another parameter is refused by \code{\link{laplace}} and
-#'   \code{\link{check_model}}.
+#'   `NULL`, which fits one curve. When `x` is another parameter, `by` can only be a numeric column.
 #' @param shared_hyper If `TRUE`, all levels of a factor, text, or logical `by` column share one smoothing parameter
 #'   \eqn{\lambda}. If `FALSE` (the default), each level has its own smoothing parameter \eqn{\lambda_l}. `TRUE` is
 #'   refused when `by` is `NULL`, and is ignored when `by` is numeric because there is only one curve.
@@ -214,8 +213,17 @@ NULL
 #' A factor before `|` creates one random effect per contrast column in `1 + sex | id`, and one per level in
 #' `0 + sex | id`.
 #' For a distrib on \eqn{(-\infty, \infty)}, the location is fixed at `0` unless held with \code{\link{fixed_distrib}}.
-#' For a distrib on \eqn{(0, \infty)}, the location must be held explicitly with \code{\link{fixed_distrib}}, such as
+#'
+#' With \code{\link{gamma1_distrib}}, the distrib is that of \eqn{\exp(u_g)}, where \eqn{u_g} is the effect added to the
+#' equation.
+#' The equation must have a \code{\link{log_link}}, so \eqn{\exp(u_g)} multiplies the parameter.
+#' The mean of \eqn{\exp(u_g)} must be held, usually at 1, as in
 #' `fixed_distrib(distrib = gamma1_distrib(), values = c(mu = 1))`.
+#' Its variance is then `phi`.
+#' With few events for each level, as in Poisson counts with a small mean, the estimate of `phi` is too small, because
+#' the marginal likelihood is approximated.
+#' With Poisson counts and many levels, a true `phi` of 1 is estimated as 0.83 when a level has 2 expected events, 0.95
+#' with 5, and 0.99 with 25.
 #'
 #' @section Usage:
 #' ```r
@@ -235,7 +243,8 @@ NULL
 #'     \code{\link{vonmises_distrib}};
 #'   - vector distribs other than \code{\link{mvgaussian1_distrib}} and \code{\link{mvstudent_t1_distrib}};
 #'   - \code{\link{factor_matrix}}, \code{\link{graph_matrix}}, and lists of links;
-#'   - a distrib on \eqn{(0, \infty)} whose location is not held.
+#'   - a distrib on \eqn{(0, \infty)} whose location is not held, and, when fitting, any distrib on \eqn{(0, \infty)}
+#'     other than \code{\link{gamma1_distrib}}.
 #' @param correlated If `TRUE`, effects of multiple columns follow zero-mean \code{\link{mvgaussian1_distrib}} with
 #'   unstructured correlation. If `FALSE`, they are independent zero-mean \code{\link{gaussian1_distrib}} effects with one
 #'   standard deviation `sigma[<column>]` per column. The default is `NULL`, which correlates the effects when `distrib`

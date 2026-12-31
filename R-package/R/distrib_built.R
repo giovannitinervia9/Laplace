@@ -111,17 +111,31 @@ truncated_distrib <- function(distrib, lower = NULL, upper = NULL) {
 
 #' Inflated distrib
 #'
-#' Builds a distrib by adding extra probability mass at one point of a discrete distrib of one response.
-#' The resulting distrib has the parameters of the inner distrib and the parameter `mass`, the added probability.
+#' Builds a distrib by adding extra probability mass at one to six points of a discrete distrib of one response.
+#' The resulting distrib has the parameters of the inner distrib and one `mass` parameter for each inflated point.
 #'
-#' Inflation adds probability to a point that `distrib` already has in its support, such as zero inflation at 0
-#' (Lambert, 1992). To set a point apart from a continuous or discrete law instead, use \code{\link{adjusted_distrib}}.
+#' Inflation adds probability to points that `distrib` already has in its support, such as zero inflation at 0
+#' (Lambert, 1992), at zero and one (Zhang, Tian and Ng, 2016), or at up to six values (Arora, Chaganty and Sellers,
+#' 2021). To set a point apart from a continuous or discrete law instead, use \code{\link{adjusted_distrib}}.
 #'
-#' Let \eqn{c} be the point in `at`, \eqn{p(y; \theta)} be the probability mass function of `distrib`, and
-#' \eqn{\pi \in (0, 1)} be the added probability. The probability mass function is
-#' \deqn{P(Y = y) = \begin{cases} \pi + (1 - \pi) p(c; \theta), & y = c, \\ (1 - \pi) p(y; \theta), & y \ne c. \end{cases}}
-#' The parameter \eqn{\pi} is named `mass[<point>]`, where `<point>` is the name of the element if `at` is named, or the
-#' numeric value if `at` is unnamed. Its link is the logit.
+#' Let \eqn{Y} be the response, \eqn{c_1, \dots, c_m} be the \eqn{m} points in `at`, \eqn{\theta} be the parameters
+#' of `distrib`, and \eqn{p(y; \theta)} be the probability mass function of `distrib` at value \eqn{y}. Let
+#' \eqn{\pi_1, \dots, \pi_m > 0} be the added probabilities, and let \eqn{\pi_0 = 1 - \sum_{j=1}^m \pi_j > 0} be the
+#' weight of the inner distrib. The probability mass function of \eqn{Y} is
+#' \deqn{P(Y = y) = \begin{cases}
+#'   \pi_j + \pi_0 p(c_j; \theta), & y = c_j \ (j = 1, \dots, m), \\
+#'   \pi_0 p(y; \theta), & y \notin \{c_1, \dots, c_m\}.
+#' \end{cases}}
+#' For each point in `at`, the result adds a parameter named `mass[<point>]`, where `<point>` is the name of the
+#' element if `at` is named, or the numeric value if `at` is unnamed.
+#' With one point (\eqn{m = 1}), the equation of `mass[<point>]` gives the logit of its probability,
+#' \eqn{\log\{\pi_1 / (1 - \pi_1)\}}. With two to six points, it gives
+#' \eqn{u_j = \log(\pi_j / \pi_0)}, the logarithm of the ratio of the probability of the point to the probability left to
+#' `distrib`, so \eqn{\pi_j = \exp(u_j) / \bigl(1 + \sum_{r=1}^m \exp(u_r)\bigr)}.
+#' A second point therefore changes the meaning of the coefficients of the first one. With several points,
+#' \code{\link{fixed_distrib}} holds \eqn{u_j} and not \eqn{\pi_j}, so \eqn{\pi_j} still changes with the other points.
+#' The probabilities \eqn{\pi_j} are given by \code{\link{parameter_values}}, and by \code{\link{summary.laplace_fit}}
+#' when no `mass` has explanatory variables.
 #'
 #' `inflated_distrib()` may wrap a discrete univariate distrib or \code{\link{truncated_distrib}},
 #' and may sit inside \code{\link{mixture_distrib}} or \code{\link{hidden_markov_distrib}}.
@@ -130,59 +144,81 @@ truncated_distrib <- function(distrib, lower = NULL, upper = NULL) {
 #'   to which extra point mass is added. It has no default. Continuous distribs, distribs for several responses or for
 #'   categories, and distribs built by \code{\link{inflated_distrib}}, \code{\link{adjusted_distrib}},
 #'   \code{\link{mixture_distrib}}, or \code{\link{hidden_markov_distrib}} are refused.
-#' @param at Finite number, with or without a name, for the point where probability is added. The default is `0`. It must
-#'   be a whole number in the support of `distrib` (between `lower` and `upper` when truncated).
-#' @param link_mass Link that maps the added probability `mass` in \eqn{(0, 1)} to the real line. The default, and the only
-#'   one accepted, is the logit link, built by \code{\link{logit_link}}.
+#' @param at Numeric vector of 1 to 6 distinct finite numbers for the points where probability is added. Its elements
+#'   must be either all unnamed or all named with unique non-empty names. The default is `0`. The points must be whole
+#'   numbers in the support of `distrib` (between `lower` and `upper` when truncated).
+#' @param link_mass Link that maps the added probability `mass` in \eqn{(0, 1)} to the real line when `at` has one
+#'   point. The default, and the only one accepted, is the logit link, built by \code{\link{logit_link}}. The argument is
+#'   refused when `at` has more than one point.
 #'
 #' @return A `laplace_distrib` distrib.
 #' @references
 #' Lambert, D. (1992). Zero-inflated Poisson regression, with an application to defects in manufacturing.
 #' *Technometrics*, 34(1), 1--14. \doi{10.2307/1269547}
+#'
+#' Zhang, C., Tian, G.-L. and Ng, K.-W. (2016). Properties of the zero-and-one inflated Poisson distribution and
+#' likelihood-based inference methods. *Statistics and Its Interface*, 9(1), 11--32. \doi{10.4310/sii.2016.v9.n1.a2}
+#'
+#' Arora, M., Chaganty, N. R. and Sellers, K. F. (2021). A flexible regression model for zero- and k-inflated count
+#' data. *Journal of Statistical Computation and Simulation*, 91(9), 1815--1845. \doi{10.1080/00949655.2021.1872077}
 #' @seealso \code{\link{adjusted_distrib}}, \code{\link{truncated_distrib}}, \code{\link{logit_link}},
 #'   \code{\link{fixed_distrib}}, \code{\link{laplace_model}}
 #' @examples
 #' inflated_distrib(distrib = negbin2_distrib(), at = 0)
-#' inflated_distrib(distrib = poisson_distrib(), at = c(one = 1))
+#' inflated_distrib(distrib = poisson_distrib(), at = c(zero = 0, one = 1))
 #' @export
 inflated_distrib <- function(distrib, at = 0, link_mass = logit_link()) {
   exact_arguments("inflated_distrib")
   where <- "`inflated_distrib()`"
   check_required(missing(distrib), "distrib", where)
-  values <- check_points(distrib, "inflated", at, link_mass, where)
+  values <- check_points(distrib, "inflated", at, link_mass, missing(link_mass), where)
   check_inflated_points(distrib, values$at, where)
   built_distrib("inflated", values)
 }
 
 #' Adjusted distrib
 #'
-#' Builds a distrib by setting one point apart, with a probability of its own, from a distrib of one numeric response.
-#' The resulting distrib has the parameters of the inner distrib and the parameter `mass`, the probability of the point.
+#' Builds a distrib by setting one to six points apart, each with a probability of its own, from a distrib of one
+#' numeric response.
+#' The resulting distrib has the parameters of the inner distrib and one `mass` parameter for each point.
 #'
-#' Adjustment replaces the probability mass of `distrib` at the point \eqn{c} in `at` with a separate probability
-#' \eqn{\pi \in (0, 1)}, leaving weight \eqn{1 - \pi} for the other values, as in hurdle models (Cragg, 1971; Mullahy, 1986)
-#' and zero-or-one adjusted beta models (Ospina and Ferrari, 2012). To add extra probability to a point that a discrete law
-#' already produces, use \code{\link{inflated_distrib}}.
+#' Adjustment replaces the probability mass of `distrib` at the \eqn{m} points \eqn{c_1, \dots, c_m} in `at` with
+#' separate probabilities \eqn{\pi_1, \dots, \pi_m > 0}, leaving weight \eqn{\pi_0 = 1 - \sum_{j=1}^m \pi_j > 0} for
+#' values outside `at`, as in hurdle models (Cragg, 1971; Mullahy, 1986) and zero-or-one adjusted beta models (Ospina
+#' and Ferrari, 2012). To add extra probability to a point that a discrete law already produces, use
+#' \code{\link{inflated_distrib}}.
 #'
-#' Let \eqn{f(y; \theta)} be the density or probability mass function of `distrib`, and let
-#' \eqn{R(\theta) = 1 - p(c; \theta)}, where \eqn{p(c; \theta)} is the point mass of `distrib` at \eqn{c} (equal to 0 when
-#' `distrib` is continuous, so \eqn{R(\theta) = 1}). Then \eqn{P(Y = c) = \pi}, and for \eqn{y \ne c} the density or
-#' probability mass function is
-#' \deqn{f_{\text{adj}}(y; \theta, \pi) = \frac{(1 - \pi)\, f(y; \theta)}{R(\theta)}.}
-#' The parameter \eqn{\pi} is named `mass[<point>]`, where `<point>` is the name of the element if `at` is named, or the
-#' numeric value if `at` is unnamed. Its link is the logit.
+#' Let \eqn{Y} be the response, \eqn{\theta} be the parameters of `distrib`, \eqn{\pi = (\pi_1, \dots, \pi_m)}, and
+#' \eqn{f(y; \theta)} be the density or probability mass function of `distrib` at value \eqn{y}. Let
+#' \eqn{R(\theta) = 1 - \sum_{j=1}^m p(c_j; \theta)}, where \eqn{p(c_j; \theta)} is the point mass of `distrib` at
+#' \eqn{c_j} (equal to 0 when `distrib` is continuous, so \eqn{R(\theta) = 1}). Then \eqn{P(Y = c_j) = \pi_j} for
+#' \eqn{j = 1, \dots, m}, and for \eqn{y \notin \{c_1, \dots, c_m\}} the density or probability mass function of
+#' \eqn{Y} is
+#' \deqn{f_{\text{adj}}(y; \theta, \pi) = \frac{\pi_0\, f(y; \theta)}{R(\theta)}.}
+#' For each point in `at`, the result adds a parameter named `mass[<point>]`, where `<point>` is the name of the
+#' element if `at` is named, or the numeric value if `at` is unnamed.
+#' With one point (\eqn{m = 1}), the equation of `mass[<point>]` gives the logit of its probability,
+#' \eqn{\log\{\pi_1 / (1 - \pi_1)\}}. With two to six points, it gives
+#' \eqn{u_j = \log(\pi_j / \pi_0)}, the logarithm of the ratio of the probability of the point to the probability left to
+#' `distrib`, so \eqn{\pi_j = \exp(u_j) / \bigl(1 + \sum_{r=1}^m \exp(u_r)\bigr)}.
+#' A second point therefore changes the meaning of the coefficients of the first one. With several points,
+#' \code{\link{fixed_distrib}} holds \eqn{u_j} and not \eqn{\pi_j}, so \eqn{\pi_j} still changes with the other
+#' points. The probabilities \eqn{\pi_j} are given by \code{\link{parameter_values}}, and by
+#' \code{\link{summary.laplace_fit}} when no `mass` has explanatory variables.
 #'
 #' `adjusted_distrib()` may wrap a univariate distrib, \code{\link{transformed_distrib}}, or
 #' \code{\link{truncated_distrib}}, and may sit inside \code{\link{mixture_distrib}} or
 #' \code{\link{hidden_markov_distrib}}.
 #'
 #' @param distrib Univariate distrib for one numeric response, optionally wrapped in \code{\link{transformed_distrib}} or
-#'   \code{\link{truncated_distrib}}, that applies outside the point in `at`. It has no default. Distribs for several
+#'   \code{\link{truncated_distrib}}, that applies outside the points in `at`. It has no default. Distribs for several
 #'   responses or for categories, and distribs built by \code{\link{inflated_distrib}}, `adjusted_distrib()`,
 #'   \code{\link{mixture_distrib}}, or \code{\link{hidden_markov_distrib}} are refused.
-#' @param at Finite number, with or without a name, for the point set apart from `distrib`. The default is `0`.
-#' @param link_mass Link that maps the point probability `mass` in \eqn{(0, 1)} to the real line. The default, and the only
-#'   one accepted, is the logit link, built by \code{\link{logit_link}}.
+#' @param at Numeric vector of 1 to 6 distinct finite numbers for the points set apart from `distrib`. Its elements must
+#'   be either all unnamed or all named with unique non-empty names. The default is `0`.
+#' @param link_mass Link that maps the point probability `mass` in \eqn{(0, 1)} to the real line when `at` has one
+#'   point. The default, and the only one accepted, is the logit link, built by \code{\link{logit_link}}. The argument is
+#'   refused when `at` has more than one point.
 #'
 #' @return A `laplace_distrib` distrib.
 #' @references
@@ -198,13 +234,13 @@ inflated_distrib <- function(distrib, at = 0, link_mass = logit_link()) {
 #'   \code{\link{fixed_distrib}}, \code{\link{laplace_model}}
 #' @examples
 #' adjusted_distrib(distrib = gamma1_distrib(), at = c(zero = 0))
-#' adjusted_distrib(distrib = poisson_distrib(), at = 0)
+#' adjusted_distrib(distrib = beta_distrib(), at = c(0, 1))
 #' @export
 adjusted_distrib <- function(distrib, at = 0, link_mass = logit_link()) {
   exact_arguments("adjusted_distrib")
   where <- "`adjusted_distrib()`"
   check_required(missing(distrib), "distrib", where)
-  built_distrib("adjusted", check_points(distrib, "adjusted", at, link_mass, where))
+  built_distrib("adjusted", check_points(distrib, "adjusted", at, link_mass, missing(link_mass), where))
 }
 
 #' Mixture distrib
@@ -382,20 +418,31 @@ any_value_left <- function(law, ends) {
   }
 }
 
-check_points <- function(distrib, name, at, link_mass, where) {
+check_points <- function(distrib, name, at, link_mass, default_link, where) {
   check_inner_distrib(distrib, name, where)
   refuse <- function(code, sentence, argument = "at") stop_laplace(code, sentence, where = where, argument = argument)
-  if (!is.numeric(at) || length(at) == 0L || !all(is.finite(at))) {
-    refuse("invalid_value", "`at` must be a number.")
+  if (!is.numeric(at) || !(length(at) %in% 1:6) || !all(is.finite(at))) {
+    refuse("invalid_value", "`at` must be 1 to 6 numbers.")
   }
-  if (length(at) > 1L) {
-    refuse("not_available", "`at` can have only one point in this version of the package.")
+  nms <- names(at)
+  if (!is.null(nms) && (anyNA(nms) || any(!nzchar(nms)))) {
+    refuse("invalid_value", "give a name to every point of `at`, or to none.")
   }
-  if (!is.null(names(at)) && names(at) %in% c(NA, "")) {
-    refuse("invalid_value", "the name of the point in `at` is empty.")
+  twice <- c(format(at[duplicated(at)]), nms[duplicated(nms)])
+  if (length(twice) > 0L) {
+    refuse("conflict", paste0("`", twice[1L], "` is given twice in `at`."))
   }
   check_object(link_mass, link_class, "link_mass", where, "logit_link()")
-  if (link_mass@name != "logit") {
+  if (length(at) > 1L) {
+    if (!default_link) {
+      refuse(
+        "invalid_value",
+        "`link_mass` is for one point only; with several points each `mass` is the logarithm of the ratio of two probabilities.",
+        "link_mass"
+      )
+    }
+    link_mass <- NULL
+  } else if (link_mass@name != "logit") {
     refuse("not_available", "`link_mass` can be only `logit_link()` in this version of the package.", "link_mass")
   }
   list(distrib = distrib, at = at, link_mass = link_mass)

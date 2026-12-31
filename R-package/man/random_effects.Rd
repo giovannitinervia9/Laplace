@@ -26,6 +26,8 @@ standard deviations of random effects, and other penalty parameters) and any unp
 coefficients estimated by \code{\link{ml}} together with the hyperparameters.
 For example, \code{random(1 + x | id)} in the equation of \code{mu} produces, for level \code{a}, one row with column \code{(Intercept)}
 and one row with column \code{x}.
+The estimate is the effect added to the equation.
+For effects with \code{\link{gamma1_distrib}}, \code{exp(estimate)} is the factor that multiplies the parameter.
 }
 \examples{
 \dontrun{

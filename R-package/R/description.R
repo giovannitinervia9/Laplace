@@ -605,7 +605,11 @@ held_settings <- function(held) lapply(as.list(held), function(value) list(state
 describe_law <- function(d, where) {
   if (!is_vector_distrib(d)) {
     links <- lapply(other_links(d), describe_map)
-    return(members(name = d@name, parameters = held_settings(distrib_held_values(d)), links = if (length(links)) links))
+    return(members(
+      name = d@name, parameters = held_settings(distrib_held_values(d)), links = if (length(links)) links,
+      # the exponential of the coefficient has the gamma distrib
+      transformed = if (d@name == "gamma1") describe_map(log_link())
+    ))
   }
   refuse_other_links(d, where)
   # the location is 0 also when nothing is said
@@ -706,14 +710,12 @@ describe_smooth <- function(tm, name, root, book) {
   if (length(v$references) == 0L) {
     return(c(list(kind = "smooth", column = v$variables), basis, smooth_options(v, name, book), members(role = book$role)))
   }
-  if (!is.null(v$by)) {
-    no_description(paste0("`", tm@text, "`, a curve of a parameter with `by`,"), name)
-  }
-  c(
-    list(kind = "smooth_of", argument = list(describe_reference(v$references, root, book))),
-    basis,
-    smooth_options(v, name, book)
-  )
+  options <- smooth_options(v, name, book)
+  book$smooths[[name]] <- c(book$smooths[[name]], list(
+    references = v$references, parameter = referred_parameter(v$references, root, book$model),
+    range = unlist(v$smooths[[1L]]@values[c("lower", "upper")])
+  ))
+  c(list(kind = "smooth_of", argument = list(describe_reference(v$references, root, book))), basis, options)
 }
 
 # ---------------------------------------------------------------- effects of groups
@@ -987,7 +989,7 @@ describe_recursion <- function(tm, name, root, book) {
   key <- function(p) parameter_place(book$model@parameters[[p]], book$model)$key
   coefficients <- list()
   book$holders[[name]] <- key(root)  # the library names the parts of a recursion by the parameter
-  for (p in setdiff(names(v$subformulas), "omega")) {
+  for (p in setdiff(names(v$subformulas), c("omega", "init"))) {
     link <- described_link(v$links[[p]], identity_link())
     parts <- regmatches(p, regexec("^([a-z]+)\\[(.+), ([0-9]+)\\]$", p))[[1L]]
     in_library <- if (length(parts) == 0L) p else paste0(parts[2L], "[", key(parts[3L]), ", ", parts[4L], "]")
@@ -1002,9 +1004,8 @@ describe_recursion <- function(tm, name, root, book) {
     }
   }
   note_part(name, "init", "start", book)
-  book$tables[[paste0(name, ":init")]] <- v$start_columns
   if (!is.null(v$subformulas$omega)) note_part(name, "omega", "step", book)
-  common <- members(order = v$time, series = v$by, scaling = v$scaling, start = describe_start(v$init, v$start_columns, book))
+  common <- members(order = v$time, series = v$by, scaling = v$scaling, start = describe_start(v, name, root, book))
   if (!book$joint_gas) {
     return(c(
       list(kind = "score_driven", score_lags = v$p, state_lags = v$q), common, members(coefficients = coefficients)
@@ -1025,18 +1026,12 @@ describe_recursion <- function(tm, name, root, book) {
   list(kind = "recursion_level", recursion = "gas", level = key(root))
 }
 
-describe_start <- function(init, table, book) {
-  value <- init@values$value
-  if (init@name == "stationary_init") {
+describe_start <- function(v, name, root, book) {
+  value <- v$init@values$value
+  if (v$init@name == "stationary_init") {
     NULL
-  } else if (init@name == "estimated_init") {
-    columns <- linear_columns(init@values$formula, "`estimated_init()`")
-    slopes <- setdiff(columns, "(Intercept)")
-    terms <- c(
-      if ("(Intercept)" %in% columns) list(constant_term(book)),
-      if (length(slopes) > 0L) list(members(kind = "linear", columns = array_of(in_table(slopes, table)), role = book$role))
-    )
-    list(kind = "free", terms = terms)
+  } else if (v$init@name == "estimated_init") {
+    list(kind = "free", terms = describe_equation(v$subformulas$init, paste0(name, ":init"), root, book))
   } else if (is.list(value)) {
     list(kind = "given", column = column_text(value))
   } else {

@@ -28,6 +28,7 @@ reports that the form is not compiled and \code{\link{laplace}} cannot fit it.
    \code{gas} \tab with \code{gas()} \cr
    \code{censored} \tab \code{\link[=right_censored_response]{right_censored_response()}} (\code{left_}, \code{interval_}), or \code{\link[=exact_response]{exact_response()}} with \code{entry} or \code{exit} \cr
    \code{truncated}, \code{inflated}, \code{adjusted} \tab with \code{\link[=truncated_distrib]{truncated_distrib()}}, \code{\link[=inflated_distrib]{inflated_distrib()}}, or \code{\link[=adjusted_distrib]{adjusted_distrib()}} \cr
+   \verb{inflated at k points}, \verb{adjusted at k points} \tab the same with \code{k} points in \code{at} \cr
    \verb{mixture of k} \tab with \code{\link[=mixture_distrib]{mixture_distrib()}}, a component for each row (\code{k} components) \cr
    \verb{mixture of k by group} \tab with \code{\link[=mixture_distrib]{mixture_distrib()}}, a component for each group (\code{k} components) \cr
    \verb{hidden Markov chain of k} \tab with \code{\link[=hidden_markov_distrib]{hidden_markov_distrib()}} (\code{k} states) \cr
