@@ -414,6 +414,8 @@ set(LAPLACE_TEST_SOURCES
   engine/test_normal_score_criterion_gaussian.cpp
   engine/test_normal_score_criterion_gamma.cpp
   engine/test_normal_score_criterion_student.cpp
+  engine/test_quadrature_poisson.cpp
+  engine/test_quadrature_general.cpp engine/test_quadrature_far_points.cpp
   engine/test_coded_normal_score_criterion.cpp
   engine/test_student_score_criterion.cpp
   engine/test_student_score_limit.cpp

@@ -26542,3 +26542,33 @@ Errors against mpmath at 1600 bits (`tools/reference/gauss_hermite_points.py`: N
 | 201 | 1.10 | 9.6e-14 | 1.8e-164 |
 
 The largest errors of the weights are at the outermost points; where a weight is above 1e-6 the error is at most 4.8e-15. The bounds of the test are 1.6 ulp and 1.5e-13. For the 101 odd n up to 201 the numbers are the same, bit for bit, as those of the function that `predictive_quantile.cpp` had.
+
+## Effects of the groups integrated by Gauss-Hermite points (2026-12-31)
+
+`quadrature_criterion` (`laplace/engine/quadrature_criterion.hpp`) replaces the Laplace approximation of the integral of each group, with one or two effects a group, by a sum over Gauss-Hermite points. The points are on the normal scores z of the effects, around the mode of the group on z, with the width given by the information of the rows and the precision of the scores. The gradient and the Hessian are the exact derivatives of that sum, in which the points and the width move with the hyperparameters.
+
+Largest relative errors against mpmath at 60 digits over the cases of the tests (`tools/reference/engine_quadrature_criterion.py`), gcc:
+
+| | value | gradient | Hessian |
+|---|---:|---:|---:|
+| largest relative error | 1.8e-16 | 7.8e-16 | 3.7e-15 |
+| bound of the test | 1e-14 | 1e-13 | 1e-13 |
+
+With one point and normal effects the value is that of the Laplace criterion within 6.7e-16. Distance from the integral with one normal effect and Poisson counts:
+
+| points | 3 | 7 | 15 | 31 |
+|---|---:|---:|---:|---:|
+| distance | 1.6e-2 | 3.9e-5 | 3.9e-9 | 6e-14 |
+
+With many points and an effect with heavy tails the far points put the mean of a count at 0 or near 0, and two things made the derivatives NaN there: a fit with a Student t effect with 4 degrees of freedom, 30 groups of 4 Poisson counts and 25 points or more ended without convergence, and with 15 points it converged.
+
+- The derivatives of the log mass of `poisson` at y = 0 and a mean of 0 were NaN (repaired, see "The derivatives of the count laws at a mean of 0").
+- At a mean mu near 0 the second derivative at y = 1 is -1 / mu^2, which overflows below 1e-154, at a point whose weight is of the size of mu. A point with a weight below 1e-100 in its group is left out of the derivatives, not of the value. What a point left out would have added to a component is its weight times the sum of the second derivative of its log term and the product of two first ones, so with 201 points the loss is below 201 x 1e-100 times the largest of these sums: less than 1e-16 as long as they are below 1e81. Three cases remain where the point has weight, and each is settled at its own place: the count laws at a mean of 0 (repaired in the laws); a log density that is NaN because a parameter has left the range of a double, which counts as -infinity; and a parameter above 1e150, the square root of the range, where the chain rule of a log link has 0 times infinity although the likelihood is finite, as for zeros with a probability of their own. In the last case the rows of the group are read at an effect moved towards the mode, by halves, until every parameter is below 1e150; the density of the effect keeps the point. The likelihood has reached its limit long before, so the value does not move, except for a unit of the same group whose covariate is hundreds of times smaller than that of the others. Before this, a zero-adjusted `poisson` with a Student t effect had no finite gradient at the default 15 points. Tests: `test_quadrature_far_points.cpp`, `poisson`, `exponential`, and `poisson` adjusted and inflated at 0, up to 91 points, gradient within 1.6e-9 and Hessian within 4.8e-9 of central differences.
+
+With 15 to 91 points, groups with counts (0, 0, 0) and (0, 1, 0) and 2.5 degrees of freedom, the gradient and the Hessian agree with central differences within 1.5e-9 and 4.8e-9.
+
+**Time.** One evaluation of the value, the gradient and the Hessian, Poisson counts, one normal effect, 10 rows a group, one thread, gcc: with 15 points 12 to 12.5 times the Laplace criterion with 100 groups, 13 to 14 times with 10,000. Two measurements, each the smallest of nine evaluations, with other builds running on the machine: rough, and the ratio more reliable than the seconds (133 ms against 1.8 s with 10,000 groups).
+
+**The penalty on the scores.** The points are on z, so `effect_density_penalty` has a flag that leaves out the logarithm of the change of variable from z to b. With the flag at false, 19,920 values and derivatives of ten joined laws, Gaussian and Student t, are those of the sources before it, bit for bit.
+
+CUDA was not run: the sum over the points is on the host.
