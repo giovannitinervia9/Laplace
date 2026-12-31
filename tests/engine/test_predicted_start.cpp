@@ -153,3 +153,27 @@ TEST_CASE("predicted start: with nothing integrated no pass is added") {
   CHECK(r.counts.predicted_starts == 0);
   CHECK(r.counts.refused_trials == 0);
 }
+
+TEST_CASE("value at a mode: the evaluation of the search again, whatever was evaluated after it") {
+  const scale_model sm(3);
+  auto c = sm.make();
+  const auto r = le::fit_marginal(c, vec(u0));
+  REQUIRE(lo::optimizer_succeeded(r.optimizer.status));
+  REQUIRE(r.outer_hessian_available);
+  const std::vector<double>& mode = r.inner_point_at_optimum;
+  (void)c.value(vec({5.0, -3.0}));
+  const long steps = c.counts().inner_iterations;
+  const double v = c.value_at_mode(r.optimizer.point, mode);
+  CHECK(std::abs(v - r.optimizer.value) <= 1e-14 * (1.0 + std::abs(v)));
+  CHECK(c.has_point());
+  CHECK(c.inner_point() == mode);
+  CHECK(c.counts().inner_iterations == steps);
+  CHECK_THROWS_AS(c.value_at_mode(r.optimizer.point, std::vector<double>(3, 0.0)), std::invalid_argument);
+
+  // a point that is not a mode has its own value, and the next evaluation runs an inner fit again
+  std::vector<double> other = mode;
+  other[3] += 0.1;
+  CHECK(c.value_at_mode(r.optimizer.point, other) > v);
+  CHECK(std::abs(c.value(vec({1.0, 4.0})) - sm.make().value(vec({1.0, 4.0}))) <= 1e-8 * (1.0 + std::abs(v)));
+  CHECK(c.counts().inner_iterations > steps);
+}

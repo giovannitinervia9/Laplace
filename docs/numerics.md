@@ -26713,3 +26713,27 @@ The right value is the criterion of the model without the effect, plus for `logi
 In the 600 fits of the table of the section on equations of a hyperparameter only one result changes: `logistic` with the equation on the scale of the second effect does not converge in 13 fits of 50, and not in 14. In those 13 the scale goes to 0 in one group only, and in the other it is about e^-3.5, while the correlation goes to 1 or -1; the correlation is still read there, and holding it would not be right.
 
 **Limits.** The 13 fits above. CUDA was not run.
+
+## The numbers reported by a fit that does not converge (2026-12-31)
+
+**What.** `fit()` reports the criterion, the hyperparameters and the coefficients of one evaluation: the best point of the search over the criterion, at the mode that the search found there. The engine has one new function, `laplace_marginal_criterion::value_at_mode(u, mode)`, which evaluates the criterion at a mode already found, without an inner fit.
+
+**Why.** A search can end with a trial that it refuses. The coefficients were then those of a second inner fit at the best point, begun from the mode of the refused trial. With several modes at the same hyperparameters it can end in another one than that of the search, and the coefficients did not belong to the criterion beside them. Two Poisson models with a random effect on the persistence of a recursion, whose searches stall:
+
+| model | criterion of the search | criterion at the coefficients that were reported | inner objective of the two modes | largest difference of an effect |
+|---|---|---|---|---|
+| one past state | 2851.5333 | 2852.7406 | 2851.0213, 2850.0733 | 0.92 |
+| two past states, 30 series of 150 rows | 8023.8267 | 8146.9089 | 7988.05, 8111.73 | 0.17 |
+
+With the change, a Laplace approximation written apart from the library, at the reported numbers, gives 2851.533318 and 8023.826745.
+
+**How often.** All the 4240 fits of `laplace_tests_fit` were evaluated twice. In 5 fits, all stalled, of 9 that stalled, the second inner fit gives another criterion (more than 1e-9 relative, or not finite). In the 4200 that converged the largest relative difference is 3.4e-15. At the mode of the search the criterion is that of the search, bit for bit, in all the 4226 fits that have its record.
+
+**Checks, gcc, 1 and 4 threads.** At the reported numbers, against a likelihood and a Laplace approximation written in the test, for fits that converge, that end their iterations, that the user stops and that stall:
+
+| quantity | largest error | bound |
+|---|---|---|
+| criterion, relative | 8.2e-10 | 1e-8 |
+| slope at the mode, in standard deviations of the effect | 1.5e-9 | 2e-8 |
+
+The first error is that of the second derivative by differences, in a sample where it is almost zero. CUDA was not run.

@@ -1266,7 +1266,8 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   endforeach()
   if("poisson-recursion" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_stop.cpp model/test_fit_recursion_start.cpp
-      model/test_fit_recursion_equations.cpp model/test_fit_recursion_equations_start.cpp)
+      model/test_fit_recursion_equations.cpp model/test_fit_recursion_equations_start.cpp
+      model/test_fit_reported_point.cpp)
   endif()
   if("gaussian1-recursion" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_recursion_equations_levels.cpp)

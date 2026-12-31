@@ -552,6 +552,32 @@ class laplace_marginal_criterion {
   }
   /**
    * \ingroup engine_marginal_laplace
+   * \brief \f$V(u)\f$ at a mode already found, without an inner fit.
+   *
+   * The inner problem can have several minima at one \f$u\f$, and value() takes the one that its start leads to, which depends
+   * on the points evaluated before. Along a direction in which a coefficient goes to infinity every inner fit goes a little
+   * further. With the point and the mode of last_outer_hessian() the accessors answer again for that evaluation.
+   * \param u Outer vector.
+   * \param mode The inner minimum at `u`, of length \f$N\f$; its coordinates estimated on the criterion are taken from `u`.
+   * \return \f$V(u)\f$ with this mode.
+   */
+  double value_at_mode(const optimizers::optimizer_point& u, const std::vector<double>& mode) {
+    if (static_cast<int>(mode.size()) != n_)
+      throw std::invalid_argument("laplace_marginal_criterion: the mode has length " + std::to_string(mode.size()) +
+                                  " and the model has " + std::to_string(n_) + " coordinates");
+    struct restore {
+      laplace_marginal_criterion& c;
+      const bool starts = c.starts_, polish = c.polish_;
+      ~restore() { c.starts_ = starts, c.polish_ = polish, c.at_mode_ = false; }
+    } const after{*this};
+    set_recursion_starts(false);  // drops the evaluation held too
+    polish_ = false, at_mode_ = true;
+    kept_ = {};
+    xhat_ = mode;
+    return value(u);
+  }
+  /**
+   * \ingroup engine_marginal_laplace
    * \brief Whether the last evaluation of the value kept a cold start's optimum.
    * \return `true` when the last evaluation replaced the warm start with one of the cold starts.
    */
@@ -1248,6 +1274,7 @@ class laplace_marginal_criterion {
   std::vector<int> held_;
   int q_ = 0;  // integrated coordinates
   bool polish_ = true;
+  bool at_mode_ = false;  // value_at_mode(): x0 is the inner minimum
   marginal_criterion_counts counts_;
   std::vector<penalty_term> penalties_;  // for the expected objective, built on demand
   std::vector<int> held_list_;
@@ -1657,6 +1684,16 @@ class laplace_marginal_criterion {
     return true;
   }
 
+  // the inner fit from x0, or x0 itself where it is the mode
+  template <class Objective, class Newton>
+  inner_fit_report first_fit(Objective& objective, const optimizers::optimizer_vector& x0, const Newton& newton) {
+    if (!at_mode_) return fit_inner(objective, x0, newton);
+    inner_fit_report r;
+    r.optimizer.point = x0;
+    r.optimizer.status = optimizers::optimizer_status::converged;
+    return r;
+  }
+
   void fit_value(const optimizers::optimizer_point& u) {
     trial_refused_ = false;
     switched_ = false;
@@ -1681,7 +1718,7 @@ class laplace_marginal_criterion {
       return;
     }
     auto t0 = clock::now();
-    inner_fit_report r = fit_inner(inner_, x0, newton_);
+    inner_fit_report r = first_fit(inner_, x0, newton_);
     counts_.seconds_inner += std::chrono::duration<double>(clock::now() - t0).count();
     add_inner_counts(r);
     if (take_stop(r)) return;
@@ -2010,7 +2047,7 @@ class laplace_marginal_criterion {
     for (int j = 0; j < n_; ++j) x0(j) = xhat_[j];
     for (std::size_t k = 0; k < psi_.size(); ++k) x0(psi_[k]) = u_last_[K() + k];
     auto t0 = clock::now();
-    inner_fit_report r = fit_inner(*composite_, x0, prox_);
+    inner_fit_report r = first_fit(*composite_, x0, prox_);
     counts_.seconds_inner += std::chrono::duration<double>(clock::now() - t0).count();
     if (take_stop(r)) {
       add_inner_counts(r);

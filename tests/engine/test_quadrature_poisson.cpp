@@ -184,3 +184,23 @@ TEST_CASE("engine quadrature: without points the criterion is Laplace's") {
   CHECK_THROWS_AS(crit.integrate_by_points(setup.effects, 202), std::invalid_argument);
   CHECK(crit.points() == 0);
 }
+
+// A search that ends with a trial that it refuses reads its best point again so: the mode of that point, then the value there.
+TEST_CASE("engine quadrature: after another point, the value at a mode already found") {
+  const auto spec = poisson_spec(1, counts_data(), default_x());
+  const auto model = le::build_row_model(spec, 1, 7);
+  const auto setup = build_penalty(spec, {margin_law::student}, coupling_kind::separate, true);
+  const std::vector<double> x0(static_cast<std::size_t>(model.n_coordinates()), 0.0);
+  le::quadrature_criterion<poisson_list> crit(model, setup.penalties, setup.hyper, {0, 1}, {}, x0, tight());
+  crit.integrate_by_points(setup.effects, 9);
+  const std::vector<double> best{-0.35, 1.6, 0.2, -0.4}, trial{0.1, 1.2, 0.5, -0.1};
+  const double v = crit.value(vec(best));
+  const std::vector<double> mode = crit.inner_point();
+  REQUIRE(std::isfinite(crit.value(vec(trial))));
+  CHECK(crit.last_outer_point() == trial);
+  (void)crit.value_at_mode(vec(best), mode);
+  CHECK(crit.value(vec(best)) == doctest::Approx(v).epsilon(1e-14));
+  CHECK(crit.last_outer_point() == best);
+  CHECK(crit.has_point());
+  for (std::size_t i = 0; i < mode.size(); ++i) CHECK(std::abs(crit.inner_point()[i] - mode[i]) <= 1e-12);
+}

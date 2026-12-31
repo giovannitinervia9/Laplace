@@ -566,10 +566,21 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
   search_without_vanished(s, c, outer, u0, o, r, progress);
   const numbers hyper_unit = units_of_hyperparameters(s.penalties);
   o.moved_search_tolerance = move_back_from_plateau(c, outer, u0, hyper_unit, r);
-  if (!r.criterion_at_optimum && !progress.stopped()) (void)c.value(r.optimizer.point);
+  // The numbers reported are those of one point and one mode. A search can end with a trial that it refuses, whose mode can be
+  // another one, and an inner fit from there at the best point can end in another minimum than that of the search.
+  if (!r.criterion_at_optimum && !progress.stopped()) {
+    if (r.inner_point_at_optimum.empty()) (void)c.value(r.optimizer.point);
+    else {
+      (void)c.value_at_mode(r.optimizer.point, r.inner_point_at_optimum);
+      (void)c.value(r.optimizer.point);  // by points the criterion has a last point of its own, and integrates at the mode held
+    }
+  }
+  o.u = to_numbers(r.optimizer.point);
+  const bool at_best = c.has_point() && c.last_outer_point() == o.u;
+  if (at_best) r.optimizer.value = c.value(r.optimizer.point);
   // The effects and the standard errors given u are those of their own mode, not of the mode of their normal scores.
   std::optional<engine::law_criterion> of_effects;
-  if (by_points && c.has_point() && !progress.stopped()) {
+  if (by_points && at_best && !progress.stopped()) {
     const optimizers::optimizer_vector u = host_copy(to_numbers(r.optimizer.point));
     of_effects.emplace(s.model, make_lowered_penalty_terms(s.penalties, 0), lowered_outer_hyperparameters(s.penalties),
                        s.on_criterion, fixed, c.inner_point(), inner);
@@ -581,11 +592,10 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
                   .change = std::isfinite(finer) ? r.optimizer.value - finer : std::numeric_limits<double>::infinity()};
   }
   engine::law_criterion& mode = of_effects ? *of_effects : c;
-
+  const bool at_mode = of_effects ? of_effects->has_point() : at_best;
   o.criterion_search = r.optimizer;
   o.value = r.optimizer.value;
-  o.u = to_numbers(r.optimizer.point);
-  o.x = mode.has_point() || r.inner_point_at_optimum.empty() ? mode.inner_point() : r.inner_point_at_optimum;
+  o.x = at_mode || r.inner_point_at_optimum.empty() ? mode.inner_point() : r.inner_point_at_optimum;
   for (std::size_t k = 0; k < s.on_criterion.size(); ++k)
     o.x[static_cast<std::size_t>(s.on_criterion[k])] = o.u[s.penalties.coordinates.size() + k];
   o.conditional = log_likelihood_at(s.model, o.x);
@@ -593,7 +603,7 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
   o.at_kink.assign(o.x.size(), 0);
   o.variance.assign(o.x.size(), nan);
   o.coefficient_search.tolerance = o.inner_tolerance;
-  if (mode.has_point()) {
+  if (at_mode) {
     o.coefficient_search.value = mode.inner_value();
     o.coefficient_search.decrement = mode.inner_decrement();
     const double resolution = std::numeric_limits<double>::epsilon() * std::abs(o.coefficient_search.value);
