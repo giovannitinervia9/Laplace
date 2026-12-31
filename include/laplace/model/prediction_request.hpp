@@ -102,7 +102,7 @@ enum class residual_kind {
 enum class effect_reading {
   conditional,  ///< at their estimates
   at_zero,      ///< all at zero, the centre of their law
-  averaged_over_law  ///< each quantity is its mean over the estimated law of the effects, which must be Gaussian
+  averaged_over_law  ///< each quantity is its mean over the estimated law of the effects
 };
 
 /// \ingroup model_after_fit

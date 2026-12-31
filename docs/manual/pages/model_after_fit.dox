@@ -259,22 +259,24 @@ With latent classes each row is read alone: the weights may differ between new r
 
 ## Means over the law of the effects
 
-With `effects = averaged_over_law` a row is that of a level drawn from the estimated law of the effects. Let \f$\eta^0\f$ be the values of the linear predictors of the row without effects, \f$b\f$ the effects that it reads, \f$Z\f$ their design and \f$\Sigma\f$ their covariance at the estimates. A quantity \f$q\f$ of the row becomes
+With `effects = averaged_over_law` a row is that of a level drawn from the estimated law of the effects. Let \f$\eta^0\f$ be the values of the linear predictors of the row without effects, \f$b\f$ the effects that it reads and \f$Z\f$ their design. A quantity \f$q\f$ of the row becomes
 
 \f[
-\mathrm{E}\{q(\eta^0 + Z b)\}, \qquad b \sim N(0, \Sigma) .
+\mathrm{E}\{q(\eta^0 + Z b)\}, \qquad b\ \text{from their estimated law} .
 \f]
 
-The value of an equation whose effects add up keeps the value \f$\eta^0\f$. With a log link and an effect of standard deviation \f$\tau\f$ the mean of the parameter is \f$e^{\eta^0 + \tau^2/2}\f$. These means are not the parameters of the law of a response averaged over the levels, which in general belongs to another family. The mean and the probability of a bound averaged over the effects are those of the response of a level drawn from their law; the variance and the quantiles are not such averages and are refused.
+The value of an equation whose effects add up and have mean zero stays \f$\eta^0\f$. For a Gaussian effect of mean zero and standard deviation \f$\tau\f$ with a log link, the mean of the parameter is \f$e^{\eta^0 + \tau^2/2}\f$. These means are not the parameters of the law of a response averaged over the levels, which in general belongs to another family. The mean and the probability of a bound averaged over the effects are those of the response of a level drawn from their law; the variance and the quantiles are not such averages and are refused.
 
 The level of a row has no influence, and one that the fit does not have is accepted. Smooths and penalized matrices keep their coefficients.
 
-- **A quantity that reads one linear predictor with effects** is an integral over one number, computed by the trapezoidal rule.
-- **A quantity that reads more than one**, such as a curve with two random parameters, is a mean over 4000 draws, the same at every call. The column `mu.simulation_error` has the standard error of that mean as a computation, and the draws are the only cause of it.
+- **A quantity that reads one linear predictor, with effects that are all Gaussian of mean zero,** is an integral over one number, computed by the trapezoidal rule.
+- **Every other quantity**, such as a curve with two random parameters or a parameter with Student t effects, is a mean over 4000 draws, the same at every call. The column `mu.simulation_error` has the standard error of that mean as a computation, and the draws are the only cause of it.
 
 With `standard_errors = true` the errors have the kind `conditional`: the law of the effects is taken as known. The kind `with_criterion_uncertainty` is refused. A mean over draws has no standard error, and `no_error_because` says so.
 
-The law must be Gaussian with mean zero and the same for every level, without a known matrix or differences between levels. Another law is refused, and so are the effects of subjects on their break-points.
+With a heavy-tailed law, some means do not exist. With a log link, the mean of `mu` is infinite for `student_t1`, `student_t2` and `cauchy` effects of any scale, and for `logistic` and `gumbel` effects whose scale, times the number that multiplies the effect in the row, is 1 or more. With an identity link, the mean over `cauchy` effects does not exist, nor that over Student t effects with 1 degree of freedom or fewer. The column is then infinite, or NaN where both tails are infinite. Its `simulation_error` is NaN, and `no_error_because` states the reason when standard errors are asked. When the mean is finite and that of the square is not, as for a `logistic` effect of scale from 0.5 to 1 with a log link or a Student t effect with 2 degrees of freedom or fewer and an identity link, `simulation_error` is infinite. Probabilities are bounded and always have a mean. This is found from the values of the quantity where one effect of a level is far in its tail, at normal scores of 25 and 35, each effect in its turn; an infinite mean that only several effects together would give is not found.
+
+The accepted and refused laws of the effects are the same as in \ref model_after_fit_simulation "Simulation". The law must also be the same for every level, without a known matrix or differences between levels. Another law, a law with explanatory variables, and the effects of subjects on their break-points are refused.
 
 ## Standard errors of a prediction
 

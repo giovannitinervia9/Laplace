@@ -40,6 +40,7 @@ struct quantity_columns {
   texts name;                             // the simulation errors last
   std::vector<numbers> value;             // by row
   std::vector<std::vector<char>> reads;   // the parameters that the column is a function of; none for a simulation error
+  std::vector<char> bounded;              // whether the column is bounded, so that every mean of it exists
   std::vector<weights_of_rows> gradient;  // by row, in the coefficients; empty when it was not asked
   std::vector<std::string> no_error_because;  // by row: why a gradient is NaN
   std::vector<weights_of_rows> link;      // by parameter and then by row, when their covariances are needed
@@ -165,8 +166,9 @@ quantity_columns quantities_of(const fitted_model_data& f, std::vector<predicted
     if (link_covariances) out.link_name.push_back(detail_fit::column_name(parameters[p]));
     if (of) out.link.push_back(of->link[p].empty() ? of->read[p] : of->link[p]);
   }
-  const auto add = [&](std::string name, const numbers& v, std::vector<char> reads) {
-    out.name.push_back(std::move(name)), out.value.push_back(v), out.reads.push_back(std::move(reads));
+  const auto add = [&](std::string name, const numbers& v, std::vector<char> reads, bool bounded = false) {
+    out.name.push_back(std::move(name)), out.value.push_back(v), out.reads.push_back(std::move(reads)),
+        out.bounded.push_back(bounded ? 1 : 0);
   };
   const std::vector<char> all(read.size(), 1);
   const auto differentiate = [&](std::size_t functions, const std::function<numbers(std::size_t)>& jacobian) {
@@ -192,7 +194,7 @@ quantity_columns quantities_of(const fitted_model_data& f, std::vector<predicted
       add_quantity_of_law(
           f, q, *laws,
           [&](std::string name, const numbers& v, const numbers& slope) {
-            add(std::move(name), v, all);
+            add(std::move(name), v, all, q.kind == predicted_quantity_kind::probability_at_most);
             if (!of) return;
             const std::size_t P = read.size();
             differentiate(1, [&](std::size_t i) {
@@ -220,7 +222,7 @@ quantity_columns quantities_of(const fitted_model_data& f, std::vector<predicted
     }
     if (q.kind == predicted_quantity_kind::category_probabilities) {
       const std::vector<numbers> p = detail_fit::category_probabilities(fitted, read);
-      for (std::size_t k = 0; k < p.size(); ++k) add("probability[" + fitted.response_coordinates[k] + "]", p[k], all);
+      for (std::size_t k = 0; k < p.size(); ++k) add("probability[" + fitted.response_coordinates[k] + "]", p[k], all, true);
       differentiate(p.size(), [&](std::size_t i) { return detail_fit::category_probability_derivatives(fitted, read, p, i); });
       continue;
     }
@@ -233,7 +235,7 @@ quantity_columns quantities_of(const fitted_model_data& f, std::vector<predicted
       const auto pairs = detail_fit::correlation_pairs(*matrix);
       const std::vector<numbers> values = detail_fit::correlations_of_rows(fitted, *matrix, read);
       for (std::size_t p = 0; p < pairs.size(); ++p)
-        add("correlation(" + pairs[p].first + ", " + pairs[p].second + ")", values[p], all);
+        add("correlation(" + pairs[p].first + ", " + pairs[p].second + ")", values[p], all, true);
       differentiate(pairs.size(), [&](std::size_t i) { return detail_fit::correlation_derivatives(fitted, *matrix, read, i); });
       continue;
     }
@@ -367,8 +369,81 @@ result_table quantity_table(const fitted_model_data& f, quantity_columns q, std:
 
 constexpr int averaging_draws = 4000;
 
-// The means of the columns over the Gaussian law of the effects. `at` gives the columns with numbers added to the linear
-// predictors, by predictor and row, with their gradients or without. A column that reads one linear predictor with effects is
+// Whether the mean of a column over the law of the effects, and that of its square, are finite. An effect with a heavy tail
+// behind a log link has no finite mean, and a mean over draws would not show it. Along the normal scores z = t R e_k, the most
+// likely ones with z_k = t, the column times exp(-t^2 / 2) falls for large t when the mean is finite.
+// ponytail: one effect of a level at a time; a sum of several effects whose tails are heavy only together is not found
+struct mean_existence {
+  std::vector<std::vector<char>> above, below;  // by column and row: the mean is infinite on this side
+  std::vector<std::vector<char>> square;        // the mean of the square is infinite
+};
+
+mean_existence existing_means(const detail_fit::effect_spread& spread, const std::vector<char>& drawn,
+                              const std::function<quantity_columns(const std::vector<numbers>&, bool)>& at) {
+  constexpr double tail_near = 25.0, tail_far = 35.0;
+  constexpr double tail_step = (tail_far * tail_far - tail_near * tail_near) / 2.0;
+  const std::size_t R = spread.reached.size(), rows = spread.covariance.size();
+  std::vector<numbers> added(R, numbers(rows, 0.0));
+  const quantity_columns zero = at(added, false);
+  const std::size_t count = zero.name.size();
+  mean_existence out{std::vector<std::vector<char>>(count, std::vector<char>(rows, 0)),
+                     std::vector<std::vector<char>>(count, std::vector<char>(rows, 0)),
+                     std::vector<std::vector<char>>(count, std::vector<char>(rows, 0))};
+  std::size_t total_effects = 0;
+  for (const detail_fit::level_law& law : spread.laws) total_effects += law.location.size();
+  const auto evaluate = [&](const detail_fit::level_law& law, std::size_t first, std::size_t k, double sign, double t) {
+    const std::size_t n = law.location.size();
+    numbers scores(n, 0.0), level_effects;
+    for (std::size_t j = 0; j < n; ++j) {
+      double corr = 0.0;
+      for (std::size_t m = 0; m <= std::min(j, k); ++m) corr += law.root[j * n + m] * law.root[k * n + m];
+      scores[j] = sign * t * corr;
+    }
+    detail_fit::effects_at_scores(law, scores, level_effects);
+    numbers effects(total_effects, 0.0);
+    std::ranges::copy(level_effects, effects.begin() + static_cast<std::ptrdiff_t>(first));
+    for (std::size_t r = 0; r < R; ++r)
+      for (std::size_t i = 0; i < rows; ++i) {
+        added[r][i] = 0.0;
+        for (const auto& [effect, multiplier] : spread.reads[i * R + r]) added[r][i] += multiplier * effects[effect];
+      }
+    return at(added, false);
+  };
+  std::size_t first = 0;
+  for (const detail_fit::level_law& law : spread.laws) {
+    const std::size_t n = law.location.size();
+    for (std::size_t k = 0; k < n; ++k)
+      for (const double sign : {-1.0, 1.0}) {
+        const quantity_columns near = evaluate(law, first, k, sign, tail_near);
+        const quantity_columns far = evaluate(law, first, k, sign, tail_far);
+        for (std::size_t c = 0; c < count; ++c) {
+          if (!drawn[c] || zero.bounded[c]) continue;
+          for (std::size_t i = 0; i < rows; ++i) {
+            const double q0 = zero.value[c][i], q25 = near.value[c][i], q35 = far.value[c][i];
+            const double a = q25 - q0, b = q35 - q0;
+            if (b == 0.0) continue;
+            if (!std::isfinite(b) || !std::isfinite(a)) {
+              if (std::isinf(q35))
+                (q35 > 0.0 ? out.above[c][i] : out.below[c][i]) = 1;
+              else
+                out.above[c][i] = out.below[c][i] = 1;
+              out.square[c][i] = 1;
+              continue;
+            }
+            const double g =
+                a == 0.0 ? std::numeric_limits<double>::infinity() : std::log(std::abs(b)) - std::log(std::abs(a));
+            if (g >= tail_step) (b > 0.0 ? out.above[c][i] : out.below[c][i]) = 1;
+            if (2.0 * g >= tail_step) out.square[c][i] = 1;
+          }
+        }
+      }
+    first += n;
+  }
+  return out;
+}
+
+// The means of the columns over the law of the effects. `at` gives the columns with numbers added to the linear predictors, by
+// predictor and row, with their gradients or without. A column that reads one linear predictor with only Gaussian effects is
 // an integral over one number; the others are means over draws, with `<column>.simulation_error`.
 quantity_columns averaged(const lowered_model& low, const detail_fit::effect_spread& spread, bool gradients,
                           const std::function<quantity_columns(const std::vector<numbers>&, bool)>& at) {
@@ -384,7 +459,10 @@ quantity_columns averaged(const lowered_model& low, const detail_fit::effect_spr
         const std::vector<char> one = detail_fit::predictors_of_value(low.spec, low.spec.param_value[p]);
         for (std::size_t r = 0; r < R; ++r) of_column[r] = of_column[r] || (one[r] && spread.reached[r]);
       }
-    drawn[c] = std::ranges::count(of_column, 1) > 1;
+    bool non_gaussian = false;
+    for (std::size_t r = 0; r < R; ++r)
+      if (of_column[r] && spread.by_draws[r]) non_gaussian = true;
+    drawn[c] = std::ranges::count(of_column, 1) > 1 || non_gaussian;
     std::ranges::fill(out.value[c], 0.0);
   }
   if (gradients) {
@@ -418,18 +496,27 @@ quantity_columns averaged(const lowered_model& low, const detail_fit::effect_spr
 
   std::vector<numbers> factor, squares(count, numbers(rows, 0.0));
   for (const numbers& v : spread.covariance) factor.push_back(detail_fit::factor_of(v, R));
-  std::mt19937_64 bits(20261227);  // the same draws at every call and for every row
-  const auto uniform = [&] { return (static_cast<double>(bits() >> 11) + 0.5) * 0x1p-53; };
-  numbers z(R);
+  std::mt19937_64 bits(20261227), others(20261230);  // the same draws at every call and for every row
+  const auto normal = [](std::mt19937_64& state) {   // one normal number from two uniform ones
+    const auto uniform = [&] { return (static_cast<double>(state() >> 11) + 0.5) * 0x1p-53; };
+    const double radius = std::sqrt(-2.0 * std::log(uniform()));
+    return radius * std::cos(2.0 * std::numbers::pi * uniform());
+  };
+  numbers z(R), z_law, level_effects, effects_drawn;
   for (int draw = 1; draw <= averaging_draws; ++draw) {
-    for (double& v : z) {  // one normal number from two uniform ones
-      const double radius = std::sqrt(-2.0 * std::log(uniform()));
-      v = radius * std::cos(2.0 * std::numbers::pi * uniform());
+    for (double& v : z) v = normal(bits);
+    effects_drawn.clear();
+    for (const detail_fit::level_law& law : spread.laws) {
+      z_law.resize(law.location.size());
+      for (double& v : z_law) v = normal(others);
+      detail_fit::effects_of_level(law, z_law, level_effects);
+      std::ranges::copy(level_effects, std::back_inserter(effects_drawn));
     }
     for (std::size_t r = 0; r < R; ++r)
       for (std::size_t i = 0; i < rows; ++i) {
         added[r][i] = 0.0;
         for (std::size_t k = 0; k <= r; ++k) added[r][i] += factor[i][r * R + k] * z[k];
+        for (const auto& [effect, multiplier] : spread.reads[i * R + r]) added[r][i] += multiplier * effects_drawn[effect];
       }
     const quantity_columns one = at(added, false);
     for (std::size_t c = 0; c < count; ++c)
@@ -439,17 +526,34 @@ quantity_columns averaged(const lowered_model& low, const detail_fit::effect_spr
         squares[c][i] += step * (one.value[c][i] - out.value[c][i]);
       }
   }
+  const std::optional<mean_existence> existence =
+      spread.laws.empty() ? std::nullopt : std::optional<mean_existence>(existing_means(spread, drawn, at));
+  constexpr double infinite = std::numeric_limits<double>::infinity();
   for (std::size_t c = 0; c < count; ++c) {
     if (!drawn[c]) continue;
-    out.name.push_back(out.name[c] + ".simulation_error");
     for (double& v : squares[c]) v = std::sqrt(v / (averaging_draws - 1.0) / averaging_draws);
-    out.value.push_back(std::move(squares[c]));
-    if (!gradients) continue;
     for (std::size_t i = 0; i < rows; ++i) {
+      const bool above = existence && existence->above[c][i];
+      const bool below = existence && existence->below[c][i];
+      const bool square = existence && existence->square[c][i];
+      if (above || below) {
+        out.value[c][i] = above && below ? detail_fit::nan : above ? infinite : -infinite;
+        squares[c][i] = detail_fit::nan;
+      } else if (square) {
+        squares[c][i] = infinite;
+      }
+      if (!gradients) continue;
       out.gradient[c][i][0] = detail_fit::nan;
-      if (out.no_error_because[i].empty())
-        out.no_error_because[i] = "a mean over draws of the effects has no standard error in this version";
+      if (out.no_error_because[i].empty() || above || below)
+        out.no_error_because[i] =
+            above || below
+                ? "the mean over the law of the effects is infinite or does not exist"
+                : square ? "the square of the quantity has no finite mean over the law of the effects, so its simulation error "
+                           "is not known"
+                         : "a mean over draws of the effects has no standard error in this version";
     }
+    out.name.push_back(out.name[c] + ".simulation_error");
+    out.value.push_back(std::move(squares[c]));
   }
   return out;
 }

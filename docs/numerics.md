@@ -24757,7 +24757,14 @@ The variance was estimated at zero, with p-value 1, in 200 (reml) and 215 (ml) o
 
 **Tests.** The mean of a Poisson law with a line of random effects against its closed form, within 5.5e-16, its standard error within 2.3e-16; a Bernoulli probability against Simpson's rule on 4000 intervals, within 2.3e-15; a mean and a scale with joint effects within 2.3e-16. For a curve with two random parameters the mean over draws is within four simulation errors of the closed form, and these are below 2 per cent of it.
 
-**Open.** Effects with a Gaussian law, the same for every level. The errors do not carry the uncertainty of S.
+**Other laws (2026-12-30).** A quantity that reads an effect whose law is not Gaussian of mean zero is a mean over the 4000 draws too, the effects from `effect_quantile()` with a generator of their own, so the draws of the Gaussian effects do not depend on them.
+
+**Means that do not exist.** exp(b) has no mean when b is Student t, and a mean over draws would show a finite number. Let z be the normal scores of the effects of a level, R their correlation and q the quantity. On the line z = t R e_k, the likeliest scores with z_k = t, the mean of q is finite when |q| exp(-t^2 / 2) falls for large t. The code compares |q - q(0)| at t = 25 and 35, on both sides and for each effect k: a growth of its logarithm by (35^2 - 25^2) / 2 = 300 or more makes the mean infinite, and a growth by half of that makes the mean of the square infinite. For exp(b) with b logistic of scale s the growth is 300 s and a term in log t, so the limits s = 1 and s = 1/2 are those of the exact means. Probabilities and correlations are bounded and are not checked. Near a limit the finite range decides, and an infinite mean that only several effects together give is not found.
+
+**Tests of the other laws.** `tests/model/test_prediction_averaged_laws.cpp`, all within 4.5 simulation errors: Student t effects with an identity, a logit and a log link against a trapezoidal rule on b = s sinh(u); exp(b), b logistic of scale 0.3, against pi s / sin(pi s). The simulation errors of the first are within 0.8 and 1.25 times the exact ones. Infinite: a log link with Student t effects and with logistic effects of scale 1.2; infinite error only: scale 0.6; no mean: an identity link with Cauchy effects.
+
+**Open.** One law for every level. The errors do not carry the uncertainty of S.
+
 ## Effects drawn from any smooth law of one number (2026-12-30)
 
 **What.** `effect_quantile()` of `src/model/block_laws/block_values.cpp` gives the value b = F^-1(Phi(z)) of an effect with cumulative function F from its normal score z, for gaussian1, gaussian2, gaussian3, student_t1, student_t2, logistic, cauchy, gumbel, skewnormal and pseudohuber. `simulate()` draws new effects with it: the scores of a level are Gaussian with the correlation of its block, the identity when the laws are independent.

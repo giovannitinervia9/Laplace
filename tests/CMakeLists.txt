@@ -1185,7 +1185,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
       model/test_selection_information.cpp)
   endif()
   if("poisson-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "bernoulli-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
-    list(APPEND laplace_tests_fit_sources model/test_prediction_averaged.cpp)
+    list(APPEND laplace_tests_fit_sources model/test_prediction_averaged.cpp model/test_prediction_averaged_laws.cpp)
   endif()
   if("gaussian1-smooth" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_value_smooth.cpp model/test_fit_outer_step.cpp)

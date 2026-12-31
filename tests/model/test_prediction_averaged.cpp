@@ -156,8 +156,8 @@ TEST_CASE("averaged effects: what is refused") {
     m.parameter("mu") = lm::intercept_term() + lm::random_term("g", law);
     return lm::fit(m, d.table);
   };
-  const lm::fitted_model student = fitted({.law = lm::named_distrib("student_t1").hold("mu", 0.0).hold("nu", 6.0)});
-  CHECK(error_of([&] { (void)student.predict(d.more, averaged); }).code() ==
+  const lm::fitted_model kinked = fitted({.law = lm::named_distrib("laplace1").hold("mu", 0.0).hold("sigma", 0.5)});
+  CHECK(error_of([&] { (void)kinked.predict(d.more, averaged); }).code() ==
         code::not_applicable);
   lm::prediction_request with_joint = averaged;
   with_joint.covariance = joint;

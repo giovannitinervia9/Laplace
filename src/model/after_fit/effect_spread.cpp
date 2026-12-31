@@ -129,13 +129,22 @@ level_law law_of_level(const fitted_model_data& f, const penalized_block& b, con
   return out;
 }
 
+void effects_at_scores(const level_law& law, const numbers& scores, numbers& effects) {
+  if (law.laws.empty()) {
+    effects = scores;
+    return;
+  }
+  const std::size_t n = scores.size();
+  effects.resize(n);
+  for (std::size_t i = 0; i < n; ++i) effects[i] = effect_quantile(law.laws[i], law.location[i], law.natural[i], scores[i]);
+}
+
 void effects_of_level(const level_law& law, const numbers& z, numbers& effects) {
   const std::size_t n = z.size();
-  effects.assign(n, 0.0);
+  numbers scores(n, 0.0);
   for (std::size_t i = 0; i < n; ++i)
-    for (std::size_t j = 0; j <= i; ++j) effects[i] += law.root[i * n + j] * z[j];
-  if (!law.laws.empty())
-    for (std::size_t i = 0; i < n; ++i) effects[i] = effect_quantile(law.laws[i], law.location[i], law.natural[i], effects[i]);
+    for (std::size_t j = 0; j <= i; ++j) scores[i] += law.root[i * n + j] * z[j];
+  effects_at_scores(law, scores, effects);
 }
 
 effect_spread spread_of_effects(const fitted_model_data& f, const lowered_model& low, std::size_t rows) {
@@ -148,17 +157,26 @@ effect_spread spread_of_effects(const fitted_model_data& f, const lowered_model&
     std::size_t copy = 0, position = 0;  // of all the copies of all the blocks
     const numbers* covariance = nullptr;
     std::size_t size = 0;
+    std::size_t block = 0;
   };
   const auto is_effect = [&](int j) { return is_effect_of_level(low, j); };
   std::map<int, place> places;
   std::vector<numbers> covariances(f.penalties.blocks.size());
+  std::vector<level_law> block_laws(f.penalties.blocks.size());
   std::size_t copies = 0;
   for (std::size_t k = 0; k < covariances.size(); ++k) {
     const penalized_block& b = f.penalties.blocks[k];
     if (b.replicates.empty() || b.replicates.front().empty() || !is_effect(b.replicates.front().front())) continue;
-    covariances[k] = covariance_of_level(f, b, "averaged over their law", "Use `effects = at_zero` for the centre of the law");
+    level_law law = law_of_level(f, b, "averaged over their law", "Use `effects = at_zero` for the centre of the law");
+    const numbers* covariance = nullptr;
+    if (law.laws.empty()) {
+      covariances[k] = covariance_of_level(f, b, "averaged over their law", "Use `effects = at_zero` for the centre of the law");
+      covariance = &covariances[k];
+    } else {
+      block_laws[k] = std::move(law);
+    }
     for (const std::vector<int>& copy : b.replicates) {
-      for (std::size_t i = 0; i < copy.size(); ++i) places[copy[i]] = {copies, i, &covariances[k], copy.size()};
+      for (std::size_t i = 0; i < copy.size(); ++i) places[copy[i]] = {copies, i, covariance, copy.size(), k};
       ++copies;
     }
   }
@@ -174,7 +192,8 @@ effect_spread spread_of_effects(const fitted_model_data& f, const lowered_model&
                             "Use `effects = at_zero`");
         read[e / static_cast<std::size_t>(d.width)][static_cast<std::size_t>(d.predictor)][d.coefficient[e]] += d.value[e];
       }
-  effect_spread out{std::vector<numbers>(rows, numbers(R * R, 0.0)), std::vector<char>(R, 0)};
+  effect_spread out{std::vector<numbers>(rows, numbers(R * R, 0.0)), std::vector<char>(R, 0), std::vector<char>(R, 0), {},
+                    std::vector<std::vector<std::pair<std::size_t, double>>>(rows * R)};
   for (std::size_t i = 0; i < rows; ++i)
     for (std::size_t p = 0; p < R; ++p)
       for (std::size_t q = 0; q < R; ++q) {
@@ -182,10 +201,33 @@ effect_spread spread_of_effects(const fitted_model_data& f, const lowered_model&
         for (const auto& [a, w] : read[i][p])
           for (const auto& [b, z] : read[i][q]) {
             const place &one = places.at(a), &other = places.at(b);
-            if (one.copy == other.copy) v += w * z * (*one.covariance)[one.position * one.size + other.position];
+            if (one.covariance != nullptr && other.covariance != nullptr && one.copy == other.copy)
+              v += w * z * (*one.covariance)[one.position * one.size + other.position];
           }
         if (p == q && v > 0.0) out.reached[p] = 1;
       }
+  std::map<std::pair<std::size_t, std::size_t>, std::size_t> first_of;  // (block, copy in row) -> first effect in out.laws
+  std::size_t total_effects = 0;
+  for (std::size_t i = 0; i < rows; ++i) {
+    std::map<std::size_t, std::size_t> seen_copy;        // place.copy -> copy number in this row for its block
+    std::map<std::size_t, std::size_t> copies_of_block;  // block -> count of distinct copies seen in this row
+    for (std::size_t p = 0; p < R; ++p)
+      for (const auto& [a, w] : read[i][p]) {
+        if (w == 0.0) continue;
+        const place& one = places.at(a);
+        if (one.covariance != nullptr) continue;
+        auto [it, inserted] = seen_copy.try_emplace(one.copy, 0);
+        if (inserted) it->second = copies_of_block[one.block]++;
+        const std::pair<std::size_t, std::size_t> key{one.block, it->second};
+        auto [entry, added] = first_of.try_emplace(key, total_effects);
+        if (added) {
+          out.laws.push_back(block_laws[one.block]);
+          total_effects += block_laws[one.block].location.size();
+        }
+        out.reads[i * R + p].emplace_back(entry->second + one.position, w);
+        out.by_draws[p] = out.reached[p] = 1;
+      }
+  }
   return out;
 }
 
