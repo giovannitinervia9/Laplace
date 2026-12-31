@@ -675,8 +675,8 @@ test_that("the edf of a smooth with a factor in `by` are printed for each level 
   local_mocked_bindings(ask_fit = answer(levels = TRUE))
   lines <- edf_lines()
   expect_length(lines, 2L)
-  expect_match(lines[1L], "s\\(x, by = sex\\) .*edf [0-9.]+ \\(F 1.25, M 2.5\\)$")
-  expect_match(lines[2L], "te\\(w, z, by = sex\\) .*edf [0-9.]+ \\(F 3.75, M 4.5\\)$")
+  expect_match(lines[1L], "s\\(x, by = sex\\) .*edf [0-9.]+ \\(F 1.25, M 2.50\\)$")
+  expect_match(lines[2L], "te\\(w, z, by = sex\\) .*edf [0-9.]+ \\(F 3.75, M 4.50\\)$")
 })
 
 test_that("a smoothing parameter whose interval says nothing is printed without it", {

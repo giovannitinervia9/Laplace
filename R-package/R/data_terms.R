@@ -242,7 +242,8 @@ smooth_with_data <- function(v, path, where, book) {
       if (!v$shared_hyper) {
         levels <- levels(book$columns[[v$by]])
         made <- lapply(stats::setNames(nm = v$variables), function(nm) paste0(nm, ", ", levels))
-        new <- if (v$anisotropic) paste0("lambda[", unlist(made), "]") else paste0("lambda[", levels, "]")
+        # the numbers of a level together
+        new <- if (v$anisotropic) paste0("lambda[", t(do.call(cbind, made)), "]") else paste0("lambda[", levels, "]")
       }
     } else {
       add_numbers(v$by, book, where)

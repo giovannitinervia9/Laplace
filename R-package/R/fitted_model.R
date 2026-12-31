@@ -645,7 +645,7 @@ edf_text <- function(tm, path, edf) {
   own <- edf[tm@kind %in% c("random", "s", "te") & startsWith(as.character(names(edf)), paste0(path, ":"))]
   all <- if (path %in% names(edf)) edf[[path]] else if (length(own) > 0L) sum(own)
   if (is.null(all)) return(NULL)
-  short <- function(x) format(x, digits = 3L)
+  short <- function(x) sprintf("%.2f", x)
   each <- paste(substring(names(own), nchar(path) + 2L), vapply(own, short, ""), recycle0 = TRUE)
   list(all = paste("edf", short(all)), each = each[length(each) > 1L])
 }
@@ -929,7 +929,7 @@ fit_blocks <- function(f, values, format_rows) {
     written <- printed_hyper(b, b$block, values, names(b$subformulas))
     rest <- setdiff(written, unlist(lapply(b$roots, function(r) names(sizes_of_term(b, written, r)))))
     said <- if (isTRUE(values$table) && b$block %in% names(values$edf) &&
-                !any(values$fit@names$effects[[b$block]]$paths %in% names(values$edf))) paste("edf", format(values$edf[[b$block]], digits = 3L))
+                !any(values$fit@names$effects[[b$block]]$paths %in% names(values$edf))) sprintf("edf %.2f", values$edf[[b$block]])
     law <- if (b$kind == "random") {
       name <- b$distrib@name
       paste0(", ", if (S7::S7_inherits(b$distrib, copula_class)) sub("_copula", " copula", name, fixed = TRUE) else paste(name, "distrib"))

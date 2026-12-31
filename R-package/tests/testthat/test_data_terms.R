@@ -177,7 +177,7 @@ test_that("a curve for each level has a smoothing parameter for each", {
   expect_identical(got[startsWith(got, "mu:s(") & grepl("lambda", got)], paste0("mu:s(x, by = sex):lambda[", c("F", "M"), "]"))
   expect_identical(
     got[startsWith(got, "mu:te(") & grepl("lambda", got)],
-    paste0("mu:te(x, z, by = sex):lambda[", c("x, F", "x, M", "z, F", "z, M"), "]")
+    paste0("mu:te(x, z, by = sex):lambda[", c("x, F", "z, F", "x, M", "z, M"), "]")
   )
   r <- data_of(f)
   expect_identical(r$columns$sex, d$sex)

@@ -452,8 +452,6 @@ effect_degrees <- function(f, t) {
   stats::setNames(t$degrees_of_freedom[use], path[use])
 }
 
-# The entries of the free covariance matrix of random effects as the square roots of its diagonal, `sd`, and `cor`: rows
-# added below those of the table, for the print alone. With `level`, `rows` have their intervals.
 hyper_with_ends <- function(hyper, f, level, ended) {
   hyper <- with_intervals(hyper, level)
   # a number that the library estimates on another scale, such as the degrees of freedom of a Student t
@@ -465,6 +463,8 @@ hyper_with_ends <- function(hyper, f, level, ended) {
   hyper
 }
 
+# The entries of the free covariance matrix of random effects as the square roots of its diagonal, `sd`, and `cor`: rows
+# added below those of the table, for the print alone. With `level`, `rows` have their intervals.
 with_sd_and_cor <- function(rows, f, level = NULL) {
   entry <- grepl(":covariance[", rows$name, fixed = TRUE) & !endsWith(rows$name, " (Cholesky scale)")
   if (!any(entry)) return(rows)
