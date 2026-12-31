@@ -42,10 +42,9 @@ namespace lb = laplace::bijector;
 namespace lpen = laplace::penalty;
 namespace lpd = laplace::pdmat;
 
-// Measured on gcc over the eight cases: 1.8e-16, 7.8e-16 and 3.7e-15.
+// Measured on gcc over the ten cases: 1.8e-16, 7.8e-16 and 3.7e-15, the cauchit one apart.
 inline constexpr double bound_value = 1e-14;
-inline constexpr double bound_gradient = 1e-13;
-inline constexpr double bound_hessian = 1e-13;
+inline constexpr double bound_derivatives = 1e-13;  // relative, of the gradient and the Hessian
 
 using corr_pdmat = lpd::unstructured_corr_pdmat;
 using gauss_coupling = ld::mvgaussian1_distrib<corr_pdmat>;
@@ -62,6 +61,8 @@ enum class coupling_kind : int { separate, gaussian, student };
 inline lb::scalar_bijector log_link() { return lb::scalar_bijector{lb::scalar_bijector_map::log}; }
 inline lb::scalar_bijector identity_link() { return lb::scalar_bijector{lb::scalar_bijector_map::identity}; }
 inline lb::scalar_bijector cloglog_link() { return lb::scalar_bijector{lb::scalar_bijector_map::cloglog}; }
+
+inline lb::scalar_bijector cauchit_link() { return lb::scalar_bijector{lb::scalar_bijector_map::cauchit}; }
 
 inline lo::optimizer_vector vec(const std::vector<double>& v) {
   lo::optimizer_vector x("v", v.size());
@@ -89,6 +90,14 @@ inline std::vector<std::vector<double>> binary_data() {
 
 inline std::vector<std::vector<double>> real_data() {
   return {{0.5, -1.0, 2.0}, {-0.75, 0.25, 1.5}, {1.0, 1.25, -0.25}};
+}
+
+inline std::vector<std::vector<double>> same_data() {
+  return {{1.0, 1.0, 1.0}, {0.0, 0.0, 1.0}, {0.0, 0.0, 0.0}};
+}
+
+inline std::vector<std::vector<double>> away_data() {
+  return {{0.5, -1.0, 2.0}, {2.5, 3.0, 2.75}, {1.0, 1.25, -0.25}};
 }
 
 struct reference_case {
@@ -305,7 +314,8 @@ inline penalty_setup build_penalty(const le::row_model_spec& spec, const std::ve
 template <class List>
 void run_case(const char* name, const le::row_model_spec& spec, const std::vector<margin_law>& laws,
               coupling_kind coupling, int points, const std::vector<double>& u,
-              le::marginal_determinant_information info = le::marginal_determinant_information::observed) {
+              le::marginal_determinant_information info = le::marginal_determinant_information::observed,
+              double bound_of_derivatives = bound_derivatives) {
   const auto table = read_reference_csv();
   const auto& ref = table.at(name);
 
@@ -346,8 +356,8 @@ void run_case(const char* name, const le::row_model_spec& spec, const std::vecto
 
   MESSAGE(std::string(name), ": rel_V=", err_V, ", rel_g=", err_g, ", rel_H=", err_H);
   CHECK(err_V <= bound_value);
-  CHECK(err_g <= bound_gradient);
-  CHECK(err_H <= bound_hessian);
+  CHECK(err_g <= bound_of_derivatives);
+  CHECK(err_H <= bound_of_derivatives);
 }
 
 }  // namespace quadrature_test

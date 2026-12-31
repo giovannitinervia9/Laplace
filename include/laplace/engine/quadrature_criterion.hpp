@@ -51,10 +51,12 @@ struct quadrature_counts {
  * \f$g\f$, the quadrature in normal-score space is centred at \f$m_g = z(\hat b_g; \theta)\f$ with width given by the
  * lower-triangular factor \f$C_g\f$ satisfying \f$C_g C_g^\top = P_g^{-1}\f$, where
  * \f[
- *   P_g = R + D_g I_g D_g, \qquad (D_g)_{ii} = \left(\frac{\partial z_i}{\partial b_i}(\hat b_{g,i})\right)^{-1},
+ *   P_g = D_g (I_g + H_g) D_g, \qquad (D_g)_{ii} = \left(\frac{\partial z_i}{\partial b_i}(\hat b_{g,i})\right)^{-1},
  * \f]
- * \f$R = S^{-1}\f$ is the precision of the normal scores and \f$I_g\f$ is the row information on the replicate's
- * coordinates (observed or expected). With product Gauss-Hermite points \f$X_k\f$, weights \f$\Omega_k\f$ summing to
+ * \f$I_g\f$ is the observed row information and \f$H_g\f$ the second derivative of the penalty, both in the effects \f$b\f$
+ * of the replicate at the mode. \f$P_g\f$ is then minus the second derivative at the mode, in \f$z\f$, of what is integrated,
+ * and is positive definite where the mode is a proper one. With the expected information \f$P_g = S^{-1} + D_g I_g D_g\f$,
+ * where \f$S^{-1}\f$ is the precision of the normal scores. With product Gauss-Hermite points \f$X_k\f$, weights \f$\Omega_k\f$ summing to
  * \f$1\f$, \f$s_k = \tfrac12 \lVert X_k \rVert^2\f$, \f$z_{gk} = m_g + C_g X_k\f$, \f$b_{gk} = z^{-1}(z_{gk}; \theta)\f$,
  * and \f$E_{gk} = \log \Omega_k + L_{gk} - P(b_{gk}; \theta) + s_k\f$, the criterion is
  * \f[
@@ -242,6 +244,57 @@ class quadrature_criterion : public laplace_marginal_criterion<List> {
       for (int b = 0; b < A; ++b) H(a, b) = std::isfinite(V_) ? hess_[a + A * b] : nan;
     }
     return V_;
+  }
+
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief Groups whose points stand around a mode that is not their highest, at the last evaluation.
+   *
+   * The rows and the density of the normal scores are read on a grid of the scores, from -6 to 6: by 1/4 with one effect a
+   * group, by 1 with two. A group with a point of the grid above its mode is counted, and `point`, when given, receives the
+   * coordinates with the effects of these groups at their best point of the grid, from which an inner fit reaches the higher
+   * mode. A higher mode narrower than the grid can be missed.
+   * \param point Coordinate vector to fill, or null.
+   * \return The number of these groups; 0 when no evaluation by points is held.
+   */
+  int groups_at_a_lower_mode(std::vector<double>* point = nullptr) {
+    if (points_ == 0 || !has_point()) return 0;
+    const auto& xhat = base_type::inner_point();
+    const auto& pen = base_type::inner().penalties();
+    const auto& reps = pen.terms()[0].replicates;
+    const auto& theta = pen.theta(0);
+    auto& pe = pen.evaluator(0);
+    std::vector<double> best(static_cast<std::size_t>(G_)), xk = xhat, top = xhat;
+    std::vector<vec2> b(static_cast<std::size_t>(G_));
+    const auto log_joint = [&](std::vector<double>& L) {
+      ++qcounts_.point_passes;
+      const unit_law_values uv = row_model_unit_law_values<List>(*model_, xk);
+      L.assign(static_cast<std::size_t>(G_), 0.0);
+      for (int u = 0; u < uv.n_units; ++u)
+        if (unit_rep_[u] >= 0) L[unit_rep_[u]] += unit_weight_[u] * uv.log_density[u];
+      for (int g = 0; g < G_; ++g) L[g] -= pe.value(b[g].data());
+    };
+    for (int g = 0; g < G_; ++g) b[g] = effects_at_mode(g);
+    log_joint(best);
+    std::vector<double> L;
+    std::vector<char> higher(static_cast<std::size_t>(G_), 0);
+    const int side = q_ == 1 ? 49 : 13;
+    const double step = 12.0 / (side - 1);
+    for (int k = 0; k < (q_ == 1 ? side : side * side); ++k) {
+      const double z[2] = {-6.0 + step * (k % side), -6.0 + step * (k / side)};
+      for (int g = 0; g < G_; ++g)
+        for (int i = 0; i < q_; ++i)
+          xk[reps[g][i]] = b[g][i] = effects_.law[i]->quantile(theta.data() + effects_.theta_begin[i], z[i]);
+      log_joint(L);
+      for (int g = 0; g < G_; ++g)
+        if (std::isfinite(L[g]) && L[g] > best[g] + 1e-6) {
+          best[g] = L[g], higher[g] = 1;
+          for (int i = 0; i < q_; ++i) top[reps[g][i]] = b[g][i];
+        }
+    }
+    const int count = static_cast<int>(std::count(higher.begin(), higher.end(), char(1)));
+    if (count > 0 && point != nullptr) *point = std::move(top);
+    return count;
   }
 
  private:
@@ -523,8 +576,15 @@ class quadrature_criterion : public laplace_marginal_criterion<List> {
     const auto& reps = pen.terms()[0].replicates;
     const auto& theta = pen.theta(0);
 
-    mat2 R = {{{1.0, 0.0}, {0.0, 1.0}}};
-    if (q_ == 2 && effects_.correlation >= 0) {
+    // The observed information takes the curvature of the penalty in b, which has that of the map from z to b; the
+    // expected one takes the precision of the normal scores alone.
+    const bool exact = information_ == marginal_determinant_information::observed;
+    auto& pe = pen.evaluator(0);
+    std::vector<double> buf(static_cast<std::size_t>(std::max(pe.tensor_size(2), 1)));
+
+    mat2 R = {};
+    if (!exact) R[0][0] = R[1][1] = 1.0;
+    if (!exact && q_ == 2 && effects_.correlation >= 0) {
       const double a = theta[effects_.correlation];
       R[0][0] = R[1][1] = 0.5 * (1.0 + std::cosh(2.0 * a));
       R[0][1] = R[1][0] = -0.5 * std::sinh(2.0 * a);
@@ -550,6 +610,12 @@ class quadrature_criterion : public laplace_marginal_criterion<List> {
           const int pos = info_pos_[g][i][j];
           I_g_[g][i][j] = pos >= 0 ? as.information[pos] : 0.0;
         }
+      if (exact) {
+        vec2 bg = {0.0, 0.0};
+        for (int i = 0; i < q_; ++i) bg[i] = xhat[rep[i]];
+        if (pe.derivative(2, 0, nullptr, bg.data(), buf.data()))
+          for_each_penalty_entry(pe, 2, buf.data(), [&](const int* c, double v) { I_g_[g][c[0]][c[1]] += v; });
+      }
       for (int i = 0; i < q_; ++i)
         for (int j = 0; j < q_; ++j) P_g_[g][i][j] = R[i][j] + D_g_[g][i] * I_g_[g][i][j] * D_g_[g][j];
 
@@ -721,7 +787,10 @@ class quadrature_criterion : public laplace_marginal_criterion<List> {
 
     mf.R1 = {};
     mf.R2 = {};
-    if (q_ == 2 && effects_.correlation >= 0) {
+    const bool exact = information_ == marginal_determinant_information::observed;
+    auto& pe = pen.evaluator(0);
+    std::vector<double> buf(static_cast<std::size_t>(std::max({pe.tensor_size(3), pe.tensor_size(2), 1})));
+    if (!exact && q_ == 2 && effects_.correlation >= 0) {
       const double a = theta[effects_.correlation];
       mf.R1[0][0] = mf.R1[1][1] = std::sinh(2.0 * a);
       mf.R1[0][1] = mf.R1[1][0] = -std::cosh(2.0 * a);
@@ -757,6 +826,10 @@ class quadrature_criterion : public laplace_marginal_criterion<List> {
             mf.I_a[ga][i][j] = pos >= 0 ? Ta[pos] : 0.0;
           }
         }
+      }
+      if (exact) add_penalty_curvature_first(pe, g, dt, mf, buf);
+      for (int a = 0; a < A; ++a) {
+        const std::size_t ga = static_cast<std::size_t>(g) * A + a;
         const double aa = (q_ == 2 && effects_.correlation >= 0)
                               ? dt[static_cast<std::size_t>(effects_.correlation) * A + a]
                               : 0.0;
@@ -791,6 +864,78 @@ class quadrature_criterion : public laplace_marginal_criterion<List> {
     }
   }
 
+  // I_a += the first derivatives of the curvature of the penalty in b, along b_a and theta_a.
+  void add_penalty_curvature_first(penalty_evaluator& pe, int g, const std::vector<double>& dt, mode_first_data& mf,
+                                   std::vector<double>& buf) const {
+    const int A = base_type::n_outer();
+    const auto& term = base_type::inner().penalties().terms()[0];
+    const vec2 bg = effects_at_mode(g);
+    if (pe.derivative(3, 0, nullptr, bg.data(), buf.data()))
+      for_each_penalty_entry(pe, 3, buf.data(), [&](const int* c, double v) {
+        for (int a = 0; a < A; ++a) {
+          const std::size_t ga = static_cast<std::size_t>(g) * A + a;
+          mf.I_a[ga][c[0]][c[1]] += v * mf.b_a[ga][c[2]];
+        }
+      });
+    for (int j = 0; j < static_cast<int>(term.theta_source.size()); ++j) {
+      const int a = term.theta_source[j];
+      if (a < 0 || !pe.derivative(2, 1, &j, bg.data(), buf.data())) continue;
+      const double t = dt[static_cast<std::size_t>(j) * A + a];
+      for_each_penalty_entry(pe, 2, buf.data(), [&](const int* c, double v) {
+        mf.I_a[static_cast<std::size_t>(g) * A + a][c[0]][c[1]] += v * t;
+      });
+    }
+  }
+
+  // The second derivatives of the curvature of the penalty in b, without the term in b_ab: one matrix per pair.
+  void penalty_curvature_second(penalty_evaluator& pe, int g, const std::vector<double>& dt,
+                                const std::vector<double>& d2t, const mode_first_data& mf, std::vector<double>& buf,
+                                std::vector<mat2>& H_ab) const {
+    const int A = base_type::n_outer();
+    const auto& src = base_type::inner().penalties().terms()[0].theta_source;
+    const int h = static_cast<int>(src.size());
+    const vec2 bg = effects_at_mode(g);
+    const vec2* ba = mf.b_a.data() + static_cast<std::size_t>(g) * A;
+    std::fill(H_ab.begin(), H_ab.end(), mat2{});
+    if (pe.derivative(4, 0, nullptr, bg.data(), buf.data()))
+      for_each_penalty_entry(pe, 4, buf.data(), [&](const int* c, double v) {
+        for (int a = 0, ab = 0; a < A; ++a)
+          for (int b = a; b < A; ++b, ++ab) H_ab[ab][c[0]][c[1]] += v * ba[a][c[2]] * ba[b][c[3]];
+      });
+    for (int j = 0; j < h; ++j) {
+      if (src[j] < 0) continue;
+      const double* tj = dt.data() + static_cast<std::size_t>(j) * A;
+      if (pe.derivative(3, 1, &j, bg.data(), buf.data()))
+        for_each_penalty_entry(pe, 3, buf.data(), [&](const int* c, double v) {
+          for (int a = 0, ab = 0; a < A; ++a)
+            for (int b = a; b < A; ++b, ++ab)
+              H_ab[ab][c[0]][c[1]] += v * (ba[a][c[2]] * tj[b] + ba[b][c[2]] * tj[a]);
+        });
+      if (pe.derivative(2, 1, &j, bg.data(), buf.data())) {
+        const double t2 = d2t[static_cast<std::size_t>(j) * A + src[j]];
+        const int ab = pair_index(src[j], src[j], A);
+        for_each_penalty_entry(pe, 2, buf.data(), [&](const int* c, double v) { H_ab[ab][c[0]][c[1]] += v * t2; });
+      }
+      for (int l = j; l < h; ++l) {
+        const int idx[2] = {j, l};
+        if (src[l] < 0 || !pe.derivative(2, 2, idx, bg.data(), buf.data())) continue;
+        const double* tl = dt.data() + static_cast<std::size_t>(l) * A;
+        for_each_penalty_entry(pe, 2, buf.data(), [&](const int* c, double v) {
+          for (int a = 0, ab = 0; a < A; ++a)
+            for (int b = a; b < A; ++b, ++ab)
+              H_ab[ab][c[0]][c[1]] += v * (l == j ? tj[a] * tj[b] : tj[a] * tl[b] + tl[a] * tj[b]);
+        });
+      }
+    }
+  }
+
+  vec2 effects_at_mode(int g) const {
+    const auto& rep = base_type::inner().penalties().terms()[0].replicates[g];
+    vec2 b = {0.0, 0.0};
+    for (int i = 0; i < q_; ++i) b[i] = base_type::inner_point()[rep[i]];
+    return b;
+  }
+
   // Second derivatives at the mode without b_ab: m_ab°, P_ab°, Nq_ab.
   struct mode_second_data {
     std::vector<vec2> m_ab;   // G * n_pairs
@@ -807,7 +952,14 @@ class quadrature_criterion : public laplace_marginal_criterion<List> {
     ms.P_ab.assign(GP, {});
     ms.Nq_ab.assign(GP, {});
 
+    const bool exact = information_ == marginal_determinant_information::observed;
+    auto& pe = base_type::inner().penalties().evaluator(0);
+    std::vector<double> buf(
+        static_cast<std::size_t>(std::max({pe.tensor_size(4), pe.tensor_size(3), pe.tensor_size(2), 1})));
+    std::vector<mat2> H_ab(static_cast<std::size_t>(npairs));
+
     for (int g = 0; g < G_; ++g) {
+      if (exact) penalty_curvature_second(pe, g, dt, d2t, mf, buf, H_ab);
       const mat2& I = I_g_[g];
       const vec2& D = D_g_[g];
       for (int a = 0, ab = 0; a < A; ++a)
@@ -841,7 +993,7 @@ class quadrature_criterion : public laplace_marginal_criterion<List> {
           }
 
           mat2 R_ab = {};
-          if (q_ == 2 && effects_.correlation >= 0) {
+          if (!exact && q_ == 2 && effects_.correlation >= 0) {
             const int c = effects_.correlation;
             const double aa = dt[static_cast<std::size_t>(c) * A + a];
             const double ab_t = dt[static_cast<std::size_t>(c) * A + b];
@@ -853,7 +1005,7 @@ class quadrature_criterion : public laplace_marginal_criterion<List> {
           for (int i = 0; i < q_; ++i)
             for (int j = 0; j < q_; ++j)
               ms.P_ab[gab][i][j] =
-                  R_ab[i][j] + D_ab[i] * I[i][j] * D[j] + D[i] * I[i][j] * D_ab[j] +
+                  R_ab[i][j] + D[i] * H_ab[ab][i][j] * D[j] + D_ab[i] * I[i][j] * D[j] + D[i] * I[i][j] * D_ab[j] +
                   mf.D_a[ga][i] * I[i][j] * mf.D_a[gb][j] + mf.D_a[gb][i] * I[i][j] * mf.D_a[ga][j] +
                   mf.D_a[ga][i] * mf.I_a[gb][i][j] * D[j] + mf.D_a[gb][i] * mf.I_a[ga][i][j] * D[j] +
                   D[i] * mf.I_a[gb][i][j] * mf.D_a[ga][j] + D[i] * mf.I_a[ga][i][j] * mf.D_a[gb][j];
@@ -1117,6 +1269,12 @@ class quadrature_criterion : public laplace_marginal_criterion<List> {
         cv[i] = tau[rep[i]] - pd.r_g[g][i] * mode_ord_[g][i].z[1] -
                 2.0 * D_g_[g][i] * D_g_[g][i] * mode_ord_[g][i].z[2] * wid;
       }
+
+      if (information_ == marginal_determinant_information::observed &&
+          pe.derivative(3, 0, nullptr, b_mode.data(), buf.data()))
+        for_each_penalty_entry(pe, 3, buf.data(), [&](const int* c, double w) {
+          cv[c[2]] += w * D_g_[g][c[0]] * W_g[g][c[0]][c[1]] * D_g_[g][c[1]];
+        });
 
       mat2 H = {};
       for (int i = 0; i < q_; ++i)

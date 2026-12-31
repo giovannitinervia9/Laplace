@@ -36,6 +36,20 @@ TEST_CASE("engine quadrature: scale_two_gaussian_coupling_4") {
                          {-0.90, -1.20, 0.35, 0.25, 0.10});
 }
 
+// Rows of negative information at the mode of two groups, and a map from the normal score to the effect that is not linear.
+// The gradient changes by 961 for each unit of the mode of the first group, 0.68: ten roundings of it are 4.4e-13 of the gradient.
+TEST_CASE("engine quadrature: cauchit_student_9") {
+  run_case<general_list>("cauchit_student_9", one_predictor_spec(0, cauchit_link(), 1, same_data(), default_x()),
+                         {margin_law::student}, coupling_kind::separate, 9, {-0.50, 1.30, -3.00, 0.45},
+                         le::marginal_determinant_information::observed, 5e-12);
+}
+
+TEST_CASE("engine quadrature: scale_two_student_coupling_3") {
+  run_case<general_list>("scale_two_student_coupling_3", location_scale_spec(away_data()),
+                         {margin_law::gaussian, margin_law::student}, coupling_kind::student, 3,
+                         {-1.50, -0.60, 1.70, -0.30, 1.40, 0.25, 0.10});
+}
+
 TEST_CASE("engine quadrature: refusals") {
   const auto spec1 = cloglog_spec(binary_data(), default_x());
   const auto model1 = le::build_row_model(spec1, 1, 7);

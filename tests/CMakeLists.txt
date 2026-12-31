@@ -430,7 +430,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_normal_score_criterion_gamma.cpp
   engine/test_normal_score_criterion_student.cpp
   engine/test_quadrature_poisson.cpp
-  engine/test_quadrature_general.cpp engine/test_quadrature_far_points.cpp
+  engine/test_quadrature_general.cpp engine/test_quadrature_lower_mode.cpp engine/test_quadrature_far_points.cpp
   engine/test_coded_normal_score_criterion.cpp
   engine/test_student_score_criterion.cpp
   engine/test_student_score_limit.cpp
@@ -1204,7 +1204,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     model/test_save_tables.cpp model/test_save_structures.cpp model/test_save_damaged.cpp model/test_save_files.cpp
     model/test_save_effect_laws.cpp
     model/test_fit_plateau.cpp model/test_fit_vanishing_mode.cpp model/test_fit_units.cpp model/test_fit_shared_coefficients.cpp
-    model/test_fit_student_effects.cpp model/test_fit_quadrature.cpp model/test_fit_quadrature_two.cpp model/test_fit_coupled_effects.cpp model/test_fit_student_coupling.cpp model/test_fit_coupled_kinds.cpp model/test_after_fit_coupled_effects.cpp
+    model/test_fit_student_effects.cpp model/test_fit_quadrature.cpp model/test_fit_quadrature_two.cpp model/test_fit_quadrature_modes.cpp model/test_fit_coupled_effects.cpp model/test_fit_student_coupling.cpp model/test_fit_coupled_kinds.cpp model/test_after_fit_coupled_effects.cpp
     model/test_gamma_effects_fit.cpp model/test_gamma_effects_equation.cpp model/test_gamma_effects_draws.cpp
     model/test_fit_known_precision.cpp model/test_gamma_effects_links.cpp
     model/test_fit_flat_matrix.cpp)

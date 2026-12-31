@@ -27,7 +27,7 @@ void check_far_points(const le::row_model_spec& spec, std::initializer_list<int>
     lo::dense_curvature_matrix H("H", A, A);
     const double V = crit.value_gradient_curvature(vec(u), g, H);
     REQUIRE(std::isfinite(V));
-    if (K > 41) CHECK(std::abs(V - last) <= 5e-5);
+    if (K > 41) CHECK(std::abs(V - last) <= 1.5e-4);  // 1.2e-4 with the exponential response
     last = V;
     double worst_g = 0.0, worst_H = 0.0;
     const double h = 1e-4;

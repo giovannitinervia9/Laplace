@@ -4,9 +4,13 @@ Usage (from the repository root):  python -I tools/reference/engine_quadrature_c
 
 Writes tests/data/reference/engine_quadrature_criterion.csv: case, quantity (value, gradient, hessian, integral), i, j, value (hi, lo),
 hex doubles. The value comes from its definition alone, with mpmath at 60 digits: the mode of the rows and the density of
-the normal scores z, the width P = S^-1 + D I D, the Cholesky factor of P^-1 that starts from the first effect, the sum
+the normal scores z, the width P, the Cholesky factor of P^-1 that starts from the first effect, the sum
 over the points. Gradient and Hessian are central differences of that value. `integral` is minus the log-likelihood with the
-integral of each group computed by mpmath (one effect only).
+integral of each group computed by mpmath (one effect only, not with the cauchit link, whose rows have no fast end).
+
+The width P is minus the second derivative of the rows and the density of z, in z at the mode, when the information is the
+observed one: D (I + H) D with H minus the second derivative of the density of z in b. With the expected information it is
+S^-1 + D I D.
 
 Rows: x = (-0.5, 0.3, 1.0) in each group. Outer coordinates: log of the scale and of the degrees of freedom of each law that has
 them, atanh of the correlation, log of the degrees of freedom of the coupling, then the coefficients.
@@ -22,6 +26,8 @@ X = [mpf(-1) / 2, mpf(3) / 10, mpf(1)]
 HALF_L2PI = log(2 * pi) / 2
 COUNTS = [[2, 0, 3], [0, 1, 1], [4, 2, 7]]
 BINARY = [[1, 0, 1], [0, 0, 1], [1, 1, 0]]
+SAME = [[1, 1, 1], [0, 0, 1], [0, 0, 0]]
+AWAY = [[mpf(1) / 2, mpf(-1), mpf(2)], [mpf(5) / 2, mpf(3), mpf(11) / 4], [mpf(1), mpf(5) / 4, mpf(-1) / 4]]
 REAL = [[mpf(1) / 2, mpf(-1), mpf(2)], [mpf(-3) / 4, mpf(1) / 4, mpf(3) / 2], [mpf(1), mpf(5) / 4, mpf(-1) / 4]]
 
 
@@ -100,17 +106,21 @@ class Case:
             e = beta[0] + b[0] + (beta[1] + (b[1] if self.q == 2 else 0)) * x
             if self.response == "poisson":
                 out.append(yi * e - exp(e) - loggamma(mpf(yi) + 1))
+            elif self.response == "cauchit":
+                out.append(log(mpf(1) / 2 + (1 if yi else -1) * mp.atan(e) / pi))
             else:  # Bernoulli, complementary log-log link
                 out.append(log(-expm1(-exp(e))) if yi else -exp(e))
         return fsum(out)
 
-    def info(self, y, b, beta):
-        if self.information == "observed":
-            if self.q == 1:
-                return matrix([[-diff(lambda t: self.rows(y, [t], beta), b[0], 2)]])
-            f = lambda s, t: self.rows(y, [s, t], beta)
-            h = [-diff(f, (b[0], b[1]), n) for n in ((2, 0), (1, 1), (0, 2))]
-            return matrix([[h[0], h[1]], [h[1], h[2]]])
+    def curvature(self, y, b, laws, a, nu, beta):
+        """minus the second derivatives in the effects of the rows and the density of the normal scores"""
+        f = lambda *t: self.log_joint(y, t, laws, a, nu, beta)
+        if self.q == 1:
+            return matrix([[-diff(f, b[0], 2)]])
+        h = [-diff(f, (b[0], b[1]), n) for n in ((2, 0), (1, 1), (0, 2))]
+        return matrix([[h[0], h[1]], [h[1], h[2]]])
+
+    def info(self, b, beta):
         if self.response == "location_scale":
             return matrix([[len(X) * exp(-2 * (beta[1] + b[1])), 0], [0, 2 * len(X)]])
         e = [beta[0] + b[0] + beta[1] * x for x in X]
@@ -148,7 +158,7 @@ class Case:
         f = lambda *t: self.log_joint(y, t, laws, a, nu, beta)
         for _ in range(200):
             if self.q == 1:
-                step = [diff(f, b[0]) / diff(f, b[0], 2)]
+                step = [-diff(f, b[0]) / abs(diff(f, b[0], 2))]  # uphill where the curvature has the wrong sign
             else:
                 gr = matrix([diff(f, tuple(b), n) for n in ((1, 0), (0, 1))])
                 h = [diff(f, tuple(b), n) for n in ((2, 0), (1, 1), (0, 2))]
@@ -168,14 +178,17 @@ class Case:
             b = self.mode(g, laws, a, nu, beta)
             m = [self.score(w, v) for w, v in zip(laws, b)]
             D = [1 / self.slope(w, v) for w, v in zip(laws, b)]
-            info = self.info(y, b, beta)
+            if self.information == "observed":
+                info, prior = self.curvature(y, b, laws, a, nu, beta), [0, 0]
+            else:
+                info, r = self.info(b, beta), tanh(a) if a is not None else mpf(0)
+                prior = [1 / (1 - r * r), -r / (1 - r * r)]
             if self.q == 1:
-                P = 1 + D[0] ** 2 * info[0, 0]
+                P = prior[0] + D[0] ** 2 * info[0, 0]
                 det, C = P, [[1 / sqrt(P)]]
             else:
-                r = tanh(a) if a is not None else mpf(0)
-                d = 1 - r * r
-                p11, p12, p22 = 1 / d + D[0] ** 2 * info[0, 0], -r / d + D[0] * D[1] * info[0, 1], 1 / d + D[1] ** 2 * info[1, 1]
+                p11, p22 = [prior[0] + D[i] ** 2 * info[i, i] for i in range(2)]
+                p12 = prior[1] + D[0] * D[1] * info[0, 1]
                 det = p11 * p22 - p12 ** 2
                 C = [[sqrt(p22 / det), 0], [-p12 / det / sqrt(p22 / det), 1 / sqrt(p22)]]
             terms = []
@@ -209,6 +222,9 @@ CASES = [  # the outer points are in hundredths
     ("poisson_two_separate_3", "poisson", "observed", ["gaussian1", "gaussian1"], None, 3, [-35, -70, 20, -40], COUNTS),
     ("scale_two_student_coupling_3_expected", "location_scale", "expected", ["gaussian1", "student_t1"], "student", 3, [-20, -60, 170, -30, 140, 25, 10], REAL),
     ("scale_two_gaussian_coupling_4", "location_scale", "observed", ["gaussian1", "gaussian1"], "gaussian", 4, [-90, -120, 35, 25, 10], REAL),
+    # rows of negative information at the mode of some group, and maps from z to b that are not linear
+    ("cauchit_student_9", "cauchit", "observed", ["student_t1"], None, 9, [-50, 130, -300, 45], SAME),
+    ("scale_two_student_coupling_3", "location_scale", "observed", ["gaussian1", "student_t1"], "student", 3, [-150, -60, 170, -30, 140, 25, 10], AWAY),
 ]
 
 
@@ -233,7 +249,7 @@ if __name__ == "__main__":
         unit = lambda *s: tuple(sum(v for j, v in s if j == k) for k in range(A))
         shifts = [unit()] + [unit((a, s)) for a in range(A) for s in (-1, 1)]
         shifts += [unit((a, s), (b, t)) for a in range(A) for b in range(a) for s in (-1, 1) for t in (-1, 1)]
-        jobs += [(i, s) for s in shifts] + ([(i, "integral")] if len(case[3]) == 1 else [])
+        jobs += [(i, s) for s in shifts] + ([(i, "integral")] if len(case[3]) == 1 and case[1] != "cauchit" else [])
     with Pool(int(sys.argv[1]) if len(sys.argv) > 1 else 4) as pool:
         V = {}
         for n, (job, v) in enumerate(pool.imap_unordered(work, jobs)):

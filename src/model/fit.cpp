@@ -488,6 +488,30 @@ free_directions free_at_every_point(const fit_setup& s, const std::vector<engine
   }
 }
 
+// Where a fit by points begins: the estimates by the Laplace approximation, and their mode. By points a group keeps the mode
+// that its inner fit follows also when it is no longer the highest, and the criterion then has minima that the integral has
+// not. They are not a start when that search did not converge, or ended where the criterion is flat along a hyperparameter;
+// then they are only compared with the end of the search by points.
+struct laplace_end {
+  numbers u, mode;
+  bool determined = true;
+};
+laplace_end laplace_estimates(const fit_setup& s, const std::vector<int>& fixed, const model_plan& plan, const fit_options& options,
+                              const optimizers::newton_optimizer<>& inner, const optimizers::newton_optimizer<>& outer, const numbers& u0,
+                              const numbers& x0) {
+  held_criterion c(s.model, make_lowered_penalty_terms(s.penalties, 0), lowered_outer_hyperparameters(s.penalties), s.on_criterion,
+                   fixed, x0, inner);
+  if (options.iteration_budget) c.set_inner_iteration_budget(*options.iteration_budget);
+  set_criterion_options(c, plan.options);
+  if (!s.counted.empty()) c.count_held_coordinates(s.counted);
+  const engine::marginal_fit_report r = engine::fit_marginal(c, host_copy(u0), outer);
+  laplace_end end{.u = to_numbers(r.optimizer.point), .mode = r.inner_point_at_optimum.empty() ? c.inner_point() : r.inner_point_at_optimum};
+  end.determined = optimizers::optimizer_succeeded(r.optimizer.status) && r.outer_hessian_available;
+  for (std::size_t a = 0; end.determined && a < s.penalties.coordinates.size(); ++a)
+    end.determined = r.outer_hessian[a * (u0.size() + 1)] > flat_curvature_multiple * outer.stop_rule.tolerance;
+  return end;
+}
+
 fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, const model_plan& plan, const fit_options& options,
                             planned_options& used, progress_caller& progress) {
   fit_outcome o;
@@ -506,12 +530,16 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
   inner.trace = progress.trace(fit_phase::coefficient_search);
   outer.trace = watch.around(progress.trace(fit_phase::criterion_search));
   const std::vector<engine::penalty_term> terms = by_points ? by_points->terms : make_lowered_penalty_terms(s.penalties, 0);
-  held_criterion c(s.model, terms, hyper, s.on_criterion, fixed,
-                          s.starts.front(), inner);
-  if (options.iteration_budget) c.set_inner_iteration_budget(*options.iteration_budget);
-  set_criterion_options(c, plan.options);
-  if (!s.counted.empty()) c.count_held_coordinates(s.counted);
-  if (by_points) c.integrate_by_points(by_points->effects, points);
+  std::optional<held_criterion> criterion;
+  const auto build = [&](const numbers& start) {
+    criterion.emplace(s.model, terms, hyper, s.on_criterion, fixed, start, inner);
+    if (options.iteration_budget) criterion->set_inner_iteration_budget(*options.iteration_budget);
+    set_criterion_options(*criterion, plan.options);
+    if (!s.counted.empty()) criterion->count_held_coordinates(s.counted);
+    if (by_points) criterion->integrate_by_points(by_points->effects, points);
+  };
+  build(s.starts.front());
+  held_criterion& c = *criterion;
   const bool kinked = std::ranges::any_of(terms, [](const engine::penalty_term& t) {
     return t.penalty->kinks() != penalty::penalty_kink_geometry::none;
   });
@@ -543,6 +571,7 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
     }
   }
   engine::marginal_fit_report r;
+  std::optional<laplace_end> laplace;  // when the search by points did not start there
   if (progress.stopped()) {  // while the starts were compared: the best of them so far, and no search from it
     r.optimizer.status = optimizers::optimizer_status::stopped_by_request;
     r.optimizer.point = host_copy(u0);
@@ -555,6 +584,15 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
     r.optimizer.status = optimizers::optimizer_status::converged;
     r.criterion_at_optimum = true;
   } else {
+    if (by_points) {
+      laplace = laplace_estimates(s, fixed, plan, options, inner, outer, u0, x0);
+      if (laplace->determined && options.starts.empty()) {  // starts given by the user are where the search begins
+        const double at_start = c.value(host_copy(u0));
+        build(laplace->mode);
+        if (c.value(host_copy(laplace->u)) < at_start) u0 = laplace->u, x0 = laplace->mode, laplace.reset();
+        else build(x0);
+      }
+    }
     r = engine::fit_marginal(c, host_copy(u0), outer);
   }
   if (r.optimizer.status == optimizers::optimizer_status::start_not_admissible && !s.second_hyper_start.empty()) {
@@ -562,6 +600,45 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
     r = engine::fit_marginal(c, host_copy(u0), outer);
     ++o.starts_tried;
     o.second_start = true;
+  }
+  if (by_points && !u0.empty() && !progress.stopped()) {
+    // A group whose points stand around a lower mode misses most of its integral: the search goes on with the higher one.
+    const auto from_higher_modes = [&] {
+      for (int round = 0;; ++round) {
+        if (!r.criterion_at_optimum && !r.inner_point_at_optimum.empty()) {
+          (void)c.value_at_mode(r.optimizer.point, r.inner_point_at_optimum);
+          (void)c.value(r.optimizer.point);
+        }
+        numbers higher;
+        o.lower_modes = c.groups_at_a_lower_mode(&higher);
+        if (o.lower_modes == 0 || round == 3 || progress.stopped()) return;
+        build(higher);
+        engine::marginal_fit_report again = engine::fit_marginal(c, r.optimizer.point, outer);
+        ++o.starts_tried;
+        if (!optimizers::optimizer_succeeded(again.optimizer.status) && !(again.optimizer.value < r.optimizer.value)) {
+          r.criterion_at_optimum = false;
+          return;
+        }
+        r = std::move(again);
+      }
+    };
+    from_higher_modes();
+    if (laplace && !progress.stopped()) {
+      build(laplace->mode);
+      if (c.value(host_copy(laplace->u)) < r.optimizer.value - outer.stop_rule.tolerance) {
+        engine::marginal_fit_report again = engine::fit_marginal(c, host_copy(laplace->u), outer);
+        ++o.starts_tried;
+        // a lower value where the search then stops without converging can be an error of the sum: it does not replace a minimum
+        if (again.optimizer.value < r.optimizer.value &&
+            (optimizers::optimizer_succeeded(again.optimizer.status) || !optimizers::optimizer_succeeded(r.optimizer.status)))
+          r = std::move(again);
+        else
+          r.criterion_at_optimum = false;
+        from_higher_modes();
+      } else {
+        r.criterion_at_optimum = false;
+      }
+    }
   }
   search_without_vanished(s, c, outer, u0, o, r, progress);
   const numbers hyper_unit = units_of_hyperparameters(s.penalties);

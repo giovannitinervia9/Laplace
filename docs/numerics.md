@@ -26853,3 +26853,51 @@ The quantile is within 1.5 ulp of max(1, |b|), the mean and the variance within 
 The node adds to a predictor the terms x e^b, or x e^m (e^b - 1) in the centred form, and its program and derivatives to order 5 are written directly, so that a library without SymEngine has it. Every derivative is one of the terms already computed: e^b and its multiples do not change under differentiation. Against the program that `compile_formula` makes from the text of the same sum, 7 combinations of effects, 200 points, orders 0 to 5: the same nonzero derivatives, values within 2.0e-14 relative. The marginal criterion, its gradient and its Hessian agree within 2.5e-15, also when another formula reads the node and with or without substitution of one formula in the other.
 
 **Plain and centred are one model, by restricted likelihood too.** With the constant integrated the two forms give the same criterion within 3.9e-16, gradient and Hessian within 1.7e-14, and the same estimates within 5.9e-13.
+
+## Searches with the effects integrated by points that ended at a false minimum (2026-12-31)
+
+Some fits of models with an effect inside a formula, or with a Student t response, were declared converged at a point where the likelihood has no maximum. Two causes, in `quadrature_criterion` and in the search of `fit()`:
+
+- **The width of the points.** It came from P = 1 + D I D, with I the information of the rows at the mode in the effect b and D the derivative of b in its normal score z. When the map from z to b is not linear, the second derivative of the penalty in b has a term more, which was left out. P could then be near 0 at an ordinary mode, and the criterion, which has half the logarithm of P, went far below the integral. Now P = D (I + H) D with H the second derivative of the penalty in b: minus the second derivative in z of what is integrated. The derivatives of P stay exact. With normal effects, and with the expected information, nothing changes: the reference values of those cases are the same.
+- **The mode of a group.** Where the likelihood of a group has two modes in its effect, the points can stand around the lower one and miss most of the integral.
+
+The search now starts from the estimates by the Laplace approximation. After it, each group is read on a grid of its normal scores and the search goes on from the higher modes that the grid shows. The end is compared with the Laplace estimates if the search did not start there. In this comparison an end that did not converge never replaces one that did. After a move to a higher mode a lower end is kept also when the search did not converge, because the end before it stood around a lower mode. The event `points_at_a_lower_mode` says that groups were left at a lower mode.
+
+**550 samples with a positive effect in a formula.** Gaussian rows with mean c + x / 2 + u, u a gamma effect, 11 designs of 50 samples, 15 points, one thread, gcc. "Above" is a fit declared converged whose criterion is more than 0.01 above the best value known for its sample.
+
+| model | not converged, before | after | converged and above, before | after |
+|---|---:|---:|---:|---:|
+| `exp(b)`, with the constant in the equation of b | 31 | 27 | 7 | 0 |
+| `exp(m) * expm1(b)` | 38 | 1 | 18 | 1 |
+| four other models of the same samples, 2200 fits | 2 | 0 | 5 | 0 |
+
+The one that is left is 0.11 above, at 234.195, with no event that says so. The integral at its estimates is 234.120 and has its minimum at 234.105, in a direction where it is nearly flat: the sum of 15 points has two minima there. The four other models are a normal effect in a linear predictor, and the formula without the constant of the mean, with the mean of the effect held, and with both.
+
+Single samples, with the seed of the generator less 7000. The minimum is that of the integral on a fine grid.
+
+| sample | before | after | minimum |
+|---|---:|---:|---:|
+| seed 1, mean 3, dispersion 0.5, c = 0, `exp(b)` | 541.413, converged | 332.714 | 332.714 |
+| seed 7, mean 0.3, dispersion 0.5, c = 1, `exp(m) * expm1(b)` | 195.744, not converged | 212.186 | 212.199 |
+| seed 32, mean 1, dispersion 0.1, c = 1, `exp(m) * expm1(b)` | 222.581, not converged | 227.898 | 227.898 |
+
+**Student t rows, a linear predictor and a normal effect.** 240 fits, 60 groups of 3 or 5 rows, 1.5, 2 or 4 degrees of freedom, held or estimated, 15 and 41 points. One converged fit with 15 points was 8.3 above that with 41 (1.5 degrees of freedom, 5 rows, estimated, seed 9014: 585.418 against 577.120); it is now 577.128. One fit with 15 points does not converge, as before. No converged fit is more than 0.1 below its value with 41 points. With 1.5 degrees of freedom and 3 rows 15 points are too few: 28 of 40 fits are more than 0.1 above. At the Laplace estimates of five of these samples the sum of 41 points is 1.7 to 2.6 below the integral, and a search from there does not converge: this is why such an end does not replace the other, which is the minimum of the integral within 0.011 in each of the five.
+
+**What it costs.** With effects of few degrees of freedom the new width needs more points. Error of the criterion against the integral, Student t effects, 9 rows in 3 groups, fixed parameters, by an independent program:
+
+| response, degrees of freedom | width | 9 points | 15 | 31 | 41 | 61 |
+|---|---|---:|---:|---:|---:|---:|
+| exponential, 2.5 | before | 7.1e-3 | 1.2e-3 | 3.3e-5 | 6.7e-6 | 5.7e-6 |
+| | now | 1.2e-3 | 2.4e-3 | 3.7e-4 | 1.0e-4 | 1.3e-5 |
+| exponential, 10 | before | 2.5e-4 | 3.2e-5 | 3.4e-7 | 3.6e-8 | 5.3e-10 |
+| | now | 8.0e-5 | 4.1e-5 | 4.8e-7 | 3.5e-8 | 2.9e-9 |
+| Poisson, 2.5 | before | 1.2e-3 | 6.3e-5 | 5.3e-6 | 6.8e-7 | 1.9e-8 |
+| | now | 1.6e-3 | 1.3e-4 | 5.3e-6 | 1.1e-6 | 1.9e-8 |
+
+For this reason three bounds are wider: the difference between 41 and 51 points in the test of the far points with a positive response (measured 1.2e-4, bound from 5e-5 to 1.5e-4), and the error of two fits with a Student t copula and 15 points (5.6e-4, bound from 5e-4 to 7e-4; 5.0e-6, from 3e-6 to 1e-5).
+
+**References.** Two cases more, both with negative information of the rows at a mode: 0/1 responses with the cauchit link and a Student t effect, and a Student t copula of two effects on the mean and on the logarithm of the standard deviation. In the cauchit case the relative error of the gradient is 4.4e-13 and that of the Hessian 5.9e-14. The mode of one group, 0.68, is off by 2.15e-15, about ten roundings, and the gradient changes by 961 for each unit of it; all four components give the same 2.15e-15, and the tolerance of the inner fit does not change it from 1e-15 to 1e-30. That case has a bound of 5e-12. The others stay within the errors of the entry "Effects of the groups integrated by Gauss-Hermite points".
+
+**Time.** Median of a fit with 15 points over that of the Laplace fit of the same sample, on a busy machine at different hours, so rough: `exp(b)` 16 before and 6 now, `exp(m) * expm1(b)` 10 and 8, a normal effect in a linear predictor 13 and 5. The fit by the Laplace approximation is included.
+
+**Limits.** A higher mode narrower than the step of the grid is not seen. When the second search, from the Laplace estimates, is refused, the steps held for the check of the estimates that go to infinity are those of that search and not of the one kept, so this check can be left out or made in vain. No fit of these samples ended with the event `points_at_a_lower_mode`; the count behind it is tested on a group held at its lower mode. CUDA was not run.

@@ -392,6 +392,10 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
                             "estimates " +
                             (std::isfinite(o.integral->change) ? "changes by " + number_text(o.integral->change) : "has no value") + ": " +
                             std::to_string(o.integral->points) + " points are too few. Fit again with more points."});
+  if (o.lower_modes > 0)
+    c.events.push_back({certificate_event_kind::inexact_integral, "points_at_a_lower_mode", o.lower_modes,
+                        "In " + std::to_string(o.lower_modes) + " of the levels the points stand around a value of the effects that is not "
+                            "the most likely one, and the logarithm of the likelihood can be much too low. Fit again from other starts."});
   if (o.left_out > 0)
     c.events.push_back({certificate_event_kind::fallback, left_out_directions, o.left_out,
                         "Directions that neither the data nor the penalties determine, left out of the criterion."});

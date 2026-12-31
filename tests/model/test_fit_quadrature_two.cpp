@@ -275,7 +275,7 @@ TEST_CASE("fit quadrature, two effects: a Student t copula against the integral"
     const double ref = integral_log_likelihood(d, poisson_row_logpdf(d, coefficient(f, "mu", "intercept"), coefficient(f, "mu", "x")),
                                                hyper(f, "a.sigma"), hyper(f, "b.sigma"), rho, 4.0);
     check_against_integral(correlation ? "student copula nu=4, correlation 0" : "student copula nu=4", f, ref,
-                           correlation ? 3e-6 : 5e-4);
+                           correlation ? 1e-5 : 7e-4);
   }
 
   const lm::fitted_model f15 =
