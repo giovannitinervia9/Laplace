@@ -24,8 +24,9 @@ inline bool is_flat(const coefficient_block& b) { return b.law && b.law->name ==
 
 // The links other than the logit that the probability of one point of mass can have. The law reads the log-odds of the probability, and
 // log_odds_map() is the map from these to the value of the equation, which detail_lowering::engine_map() knows by its name.
+// It is inline because link_value.cpp, which the law kit holds without shared_rules.cpp, calls it.
 bool is_mass_link(const map_description& link);
-map_description log_odds_map(const map_description& link);
+inline map_description log_odds_map(const map_description& link) { return {link.name + "_log_odds", {}}; }
 std::string refused_mass_link(const map_description& link);  // the reason, for a link that is none of them
 
 // The number of observations of an information criterion, asked of the table or of the rule that chooses among candidates.

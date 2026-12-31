@@ -137,7 +137,6 @@ hyper_settings curve_settings(hyper_settings said, const std::vector<std::string
 bool is_mass_link(const map_description& link) {
   return link.name == "probit" || link.name == "cauchit" || link.name == "cloglog" || link.name == "loglog";
 }
-map_description log_odds_map(const map_description& link) { return {link.name + "_log_odds", {}}; }
 std::string refused_mass_link(const map_description& link) {
   return "the link of the probability of a point of mass is `logit`, `probit`, `cauchit`, `cloglog` or `loglog`, and not " +
          detail_names::quoted(link.name);
