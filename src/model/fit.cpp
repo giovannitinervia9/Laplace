@@ -652,6 +652,14 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
         return 0;
       return direction;
     };
+    // The side to which the search went along `unit`, `way` units of it, when they are more than ten and V fell on the way; else
+    // 0. So far out V and its derivatives are constant to rounding, and only the way tells an end from a direction without effect.
+    const auto side_of_way = [&](const std::vector<std::size_t>& moved, const numbers& unit, double way) -> int {
+      if (!(std::abs(way) > 10.0)) return 0;
+      numbers back = o.u;
+      for (std::size_t k = 0; k < moved.size(); ++k) back[moved[k]] -= way * unit[k];
+      return c.value(host_copy(back)) > o.value + 10.0 * tolerance ? (way > 0.0 ? 1 : -1) : 0;
+    };
     for (std::size_t a = 0; a < o.u.size(); ++a) {
       if (a < s.penalties.coordinates.size() && s.penalties.coordinates[a].coefficient) continue;
       const double g = o.criterion_gradient[a], curvature = o.criterion_hessian[a * (o.u.size() + 1)];
@@ -660,13 +668,15 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
       // V is read so far away that its rise around a minimum with this second derivative is seen: 5 times what is allowed below.
       const bool coefficient = a >= s.penalties.coordinates.size();
       const bool candidate = curvature < flat_curvature_multiple * tolerance || (coefficient && curvature * o.u[a] * o.u[a] < small_beside_error);
-      if (!candidate || g == 0.0) continue;
+      if (!candidate) continue;
+      const int way = g == 0.0 && !coefficient ? side_of_way({a}, {1.0}, o.u[a] - u0[a]) : 0;
+      if (g == 0.0 && way == 0) continue;
       double unit = 1.0;
       if (coefficient && curvature > 0.0) {
         const double allowed = std::max(10.0 * tolerance, different_values_multiple * criterion_rounding(c, o.u, o.value, {a}, {1.0 / std::sqrt(curvature)}));
         if (std::isfinite(allowed)) unit = 0.5 * std::sqrt(10.0 * allowed / curvature);
       }
-      const int direction = end_along({a}, {unit});
+      const int direction = end_along({a}, {unit}, way);
       if (direction == 0) continue;
       o.boundary.push_back({.direction = direction});
       o.boundary_index.push_back(static_cast<int>(a));
@@ -698,8 +708,6 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
           for (std::size_t i = 0; i < p; ++i)
             for (std::size_t j = 0; j < p; ++j) h[i * p + j] = o.criterion_hessian[at[j] * n + at[i]];
           std::vector<numbers> D = flat_directions_of_equation(rows, p, h, flat_curvature_multiple * tolerance);
-          // The side to which the search went along d, when it went more than ten units and V fell on the way; else 0. So far
-          // out V and its derivatives are constant to rounding, and only the way tells an end from a direction without effect.
           const auto way_of_search = [&](const numbers& d) -> int {
             double both = 0.0, own = 0.0;
             for (std::size_t g = 0; g < levels; ++g) {
@@ -707,11 +715,7 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
               for (std::size_t i = 0; i < p; ++i) wd += rows[g * p + i] * d[i], moved += rows[g * p + i] * (o.u[at[i]] - u0[at[i]]);
               both += wd * moved, own += wd * wd;
             }
-            const double way = both / own;
-            if (!(std::abs(way) > 10.0)) return 0;
-            numbers back = o.u;
-            for (std::size_t i = 0; i < p; ++i) back[at[i]] -= way * d[i];
-            return c.value(host_copy(back)) > o.value + 10.0 * tolerance ? (way > 0.0 ? 1 : -1) : 0;
+            return side_of_way(at, d, both / own);
           };
           std::erase_if(D, [&](const numbers& d) {
             double slope = 0.0;

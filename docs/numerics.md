@@ -26629,3 +26629,18 @@ No weak table of the device has two contents in the objects of the last three pr
 **What has not run on the card.** The commits after 3d83fc1 up to 13cb362a (160, those of the R package apart) have been there only through the 101 cases above. Those after 13cb362a, from 99c18ccb on, have not been there at all, except 781a4efc. The benchmarks were not built.
 
 **Time.** 1006 units took 69 hours of nvcc, with up to 6 at a time and other builds beside. 40 of them took more than 10 minutes, the longest 84 (a hidden chain against its list), and most have been split since. In the later programs, three at a time, four test units were still above 10 minutes: the window forms of the Gaussian laws (1664 s), the hidden chain against its list (928 s, and 410 s when it was compiled again), and the passes of the two multivariate Gaussian laws (737 s) and of the multivariate Student t with the multinomial (640 s). The last two had taken 583 and 483 s in the build of 3d83fc1, so the time of one unit changes by a third or more with what runs beside it.
+## A standard deviation without an equation far beyond the end of its domain (2026-12-31)
+
+A search can move the logarithm of a standard deviation to -16 or less in one step. The slope of the criterion is exactly 0 there, and such a number was not examined as an end of the domain: the table gave it as an estimate with a standard error near 1e7. It is now examined with the rule that the equations of hyperparameters have, by the way of the search: more than 10 units from the start, and a criterion at the start of that number higher by more than 10 times the tolerance. Without these two conditions a number that the criterion does not read would be an end too.
+
+The count: 2400 fits of 10 or 20 subjects of 6 rows in two groups, a standard deviation for each group, of 0 or of 0.05 and 0.09, with residuals of 0.5; default tolerances, 500 samples with `gaussian1` and 100 with `student_t1` for each design.
+
+| | before | after |
+|---|---|---|
+| estimates below e^-8 given as ends of the domain | 3455 | 3459 |
+| the same given as estimates, fits that converged | 4 | 0 |
+| fits that did not converge | 1 | 1 |
+
+1200 fits with one standard deviation, or with two correlated effects, had none of these before. A small standard deviation where the criterion has a minimum stays an estimate: in the sample of the test it is e^-4.2 with a standard error of 53 on the logarithm, and the criterion at 0 is higher by 4.5e-5. The fit that does not converge, with `student_t1`, ends as `stalled` after 198 steps, and is not explained here.
+
+**Limits.** With a start of the user less than 10 units from where the search ends the rule does not apply. CUDA was not run.

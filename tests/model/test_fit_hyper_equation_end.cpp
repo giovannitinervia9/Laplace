@@ -261,3 +261,46 @@ TEST_CASE("equation of a hyperparameter: a search that lands far beyond the end"
     CHECK(f.certificate().boundary.size() == 1);
   }
 }
+
+// One standard deviation for each group, without an equation. In the first samples the search goes to e^-16 or less in one
+// step, where the slope of the criterion is exactly 0: an end of the domain, which was given as an estimate with a standard
+// error of 1e7. In the last one the criterion has a minimum at a small standard deviation, with a standard error of about 50.
+TEST_CASE("a standard deviation without an equation: far beyond the end, and small with a minimum") {
+  const auto model = [](bool held) {
+    lm::model_description m;
+    auto a = m.effects("a", {.by = "g", .size = 1});
+    auto b = m.effects("b", {.by = "g", .size = 1});
+    if (held) a.hyper("sd") = lm::hold_value(1e-8);
+    m.response("y", lm::named_distrib("gaussian1"));
+    m.parameter("mu") =
+        lm::intercept_term() + lm::linear_term("x") + a[1] * lm::column("in_A") + b[1] * lm::column("in_B");
+    return m;
+  };
+  const std::pair<std::uint64_t, int> samples[] = {{20076, 5}, {20204, 10}, {20234, 5}, {20282, 10}};
+  for (const auto& [seed, subjects] : samples) {
+    CAPTURE(seed);
+    const grouped_subjects d(seed, {0.05, 0.09}, subjects, 6, 0.5);
+    const lm::fitted_model f = lm::fit(model(false), d.table);
+    print_fit("no equation, seed " + std::to_string(seed), f);
+    CHECK(f.certificate().state == lm::certificate_state::boundary);
+    const lm::result_table& h = f.hyper_table();
+    int far = 0;
+    for (std::size_t i = 0; i < h.row_count(); ++i)
+      if (h.numbers("free_estimate")[i] < -8.0) {
+        ++far;
+        CHECK(h.text("state")[i] == "boundary");
+        CHECK(std::isnan(h.numbers("free_standard_error")[i]));
+      }
+    CHECK(far >= 1);
+  }
+  const grouped_subjects d(20277, {0.05, 0.09}, 10, 6, 0.5);
+  const lm::fitted_model f = lm::fit(model(false), d.table);
+  const lm::result_table& h = f.hyper_table();
+  const std::size_t a = row_of(h, {{"term", "a"}});
+  CHECK(h.text("state")[a] == "estimated");
+  CHECK(h.numbers("free_estimate")[a] < -3.0);
+  CHECK(std::isfinite(h.numbers("free_standard_error")[a]));
+  const double rise = lm::fit(model(true), d.table).criterion().value - f.criterion().value;
+  if (std::getenv("LAPLACE_PRINT_ERRORS") != nullptr) std::printf("the criterion at 0 above that minimum: %.3g\n", rise);
+  CHECK(rise > 0.0);
+}
