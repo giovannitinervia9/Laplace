@@ -296,7 +296,23 @@ std::vector<spread_row> spread_rows(const fitted_model_data& f, covariance_kind 
 
     if (want_corr) {
       const std::size_t n_pairs = d * (d - 1) / 2;
-      const texts corr_states = pair_states(table, free, states);
+      // a joined effect whose scale is at its end has no correlations; those left at 0 say nothing of the other pairs
+      std::vector<char> gone(d, 0);
+      if (joined)
+        for (std::size_t k = 0; k < b.sources.size(); ++k) {
+          const int law = b.table.hyperparameters[k].law, a = b.sources[k].coordinate;
+          if (law < 0 || a < 0 || (k > 0 && b.table.hyperparameters[k - 1].law == law)) continue;  // the scale is the first
+          if (f.criterion_covariance.empty() || f.criterion_covariance[static_cast<std::size_t>(a) * (n + 1)] != 0.0) continue;
+          gone[static_cast<std::size_t>(law)] = 1;
+          for (const int q : detail_fit::correlations_of_effect(b.table, law)) {
+            const std::size_t at = static_cast<std::size_t>(q) + nh - b.sources.size();
+            if (free[at] == 0.0) states[at] = "held";
+          }
+        }
+      texts corr_states = pair_states(table, free, states);
+      for (std::size_t i = 1, pair = 0; i < d; ++i)
+        for (std::size_t j = 0; j < i; ++j, ++pair)
+          if (gone[i] || gone[j]) corr_states[pair] = "boundary";
       numbers se(n_pairs, nan);
       if (can_error && std::ranges::any_of(corr_states, has_error)) {
         std::vector<numbers> deriv(nh);
@@ -325,6 +341,22 @@ std::vector<spread_row> spread_rows(const fitted_model_data& f, covariance_kind 
 }  // namespace
 
 namespace detail_fit {
+
+std::vector<int> correlations_of_effect(const block_law_table& table, int effect) {
+  std::vector<int> out;
+  if (!table.score_correlation) return out;
+  const int d = static_cast<int>(table.coordinates.size()), size = static_cast<int>(table.hyperparameters.size());
+  int q = 0;
+  while (q < size && table.hyperparameters[static_cast<std::size_t>(q)].law >= 0) ++q;
+  if (d == 2) {
+    for (; q < size; ++q) out.push_back(q);
+  } else if (table.score_correlation->name == "unstructured_correlation") {
+    for (int i = 1; i < d; ++i)
+      for (int j = 0; j < i; ++j, ++q)
+        if (i == effect || j == effect) out.push_back(q);
+  }
+  return out;
+}
 
 bool has_correlations(const block_law_table& table) {
   if (table.coordinates.size() < 2 || table.laws.size() != 1 || table.laws.front().form != block_law_form::elliptical)

@@ -163,6 +163,7 @@ struct fit_outcome {
   numbers criterion_hessian, criterion_gradient;
   std::vector<boundary_coordinate> boundary;  // `value` is not filled in
   std::vector<int> boundary_index;            // in u
+  std::vector<int> without_effect;            // in u: the correlations held at 0 because a scale went to 0
   numbers variance;                           // the diagonal of the inverse curvature; NaN where it says nothing
   std::vector<int> undetermined;              // coordinates that data and penalties leave free
   int left_out = 0;                           // free directions that the criterion does not integrate over: free_at_every_point()
@@ -191,6 +192,15 @@ struct criterion_covariance {
   numbers entries;
 };
 criterion_covariance invert_criterion_hessian(const fit_outcome& o);
+
+// The scale of a joined effect that has gone to 0 at u.
+struct vanished_scale {
+  std::size_t coordinate = 0;    // in u
+  int block = 0, law = 0;        // its block, and its number in it
+  double value = nan;            // on the natural scale
+  std::vector<int> correlations; // in u: those of this effect alone, when the structure has them
+};
+std::vector<vanished_scale> vanished_scales(const fit_setup& s, const numbers& u);
 
 fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const criterion_covariance& w);
 void describe_boundary(const fit_setup& s, fit_outcome& o);

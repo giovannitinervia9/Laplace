@@ -230,7 +230,8 @@ int flat_side(engine::law_criterion& c, const numbers& u, double value, std::siz
 // to five times. Where the derivatives are rounding already before the tolerance is reached every one of these searches
 // stalls, and a sixth one has ten times the tolerance. The search ends by its own rule or the stall stays. Returns the
 // tolerance with which it ended; empty: `r` is as it was.
-std::optional<double> move_back_from_plateau(engine::law_criterion& c, optimizers::newton_optimizer<> outer, const numbers& start,
+template <class Criterion>
+std::optional<double> move_back_from_plateau(Criterion& c, optimizers::newton_optimizer<> outer, const numbers& start,
                                              engine::marginal_fit_report& r) {
   using enum optimizers::optimizer_status;
   c.limit_component_steps(1.0);
@@ -348,6 +349,76 @@ std::optional<vanishing_mode> find_vanishing_mode(const fit_setup& setup, std::v
   return v;
 }
 
+// The criterion with some of its coordinates held: they have no slope, and a search leaves them where they are.
+struct held_criterion : engine::law_criterion {
+  using engine::law_criterion::law_criterion;
+  std::vector<int> held;
+
+  double value_gradient(const optimizer_point& u, const optimizer_vector& g) {
+    const double v = engine::law_criterion::value_gradient(u, g);
+    for (const int a : held) g(a) = 0.0;
+    return v;
+  }
+  template <class Matrix>
+  double value_gradient_curvature(const optimizer_point& u, const optimizer_vector& g, Matrix& H) {
+    const double v = engine::law_criterion::value_gradient_curvature(u, g, H);
+    for (const int a : held) {
+      g(a) = 0.0;
+      for (int b = 0; b < static_cast<int>(u.extent(0)); ++b) H(a, b) = H(b, a) = a == b ? 1.0 : 0.0;
+    }
+    return v;
+  }
+};
+
+// Where the scale of a joined effect goes to 0 its correlations have nothing to determine them, but on the scale of the
+// effects the approximation has an error that changes with them, and the search follows it. They are held at 0, and the
+// search goes on as that of a separate law; it is kept when the scale goes to 0 again. A small scale where the criterion
+// has a minimum is an estimate like another, before and after.
+void search_without_vanished(const fit_setup& s, held_criterion& c, const optimizers::newton_optimizer<>& outer, numbers& start,
+                             fit_outcome& o, engine::marginal_fit_report& r, const progress_caller& progress) {
+  const auto determined = [&](const engine::marginal_fit_report& f, std::size_t a) {
+    const std::size_t n = f.optimizer.point.extent(0);
+    return optimizers::optimizer_succeeded(f.optimizer.status) && f.outer_hessian_available &&
+           f.outer_hessian[a * (n + 1)] >= flat_curvature_multiple * outer.stop_rule.tolerance;
+  };
+  while (!progress.stopped()) {
+    numbers u = to_numbers(r.optimizer.point);
+    std::vector<int> held = c.held;
+    for (const vanished_scale& v : vanished_scales(s, u)) {
+      if (v.correlations.empty() || determined(r, v.coordinate)) continue;
+      if (std::ranges::find(held, v.correlations.front()) != held.end()) continue;
+      held.insert(held.end(), v.correlations.begin(), v.correlations.end());
+      for (std::size_t a = 0; a < s.penalties.coordinates.size(); ++a) {  // the parameters of its law, again from their start
+        const penalty_coordinate& h = s.penalties.coordinates[a];
+        if (h.block == v.block && !h.coefficient &&
+            s.penalties.blocks[static_cast<std::size_t>(h.block)].table.hyperparameters[static_cast<std::size_t>(h.hyperparameter)].law == v.law)
+          u[a] = s.hyper_start[a];
+      }
+    }
+    std::ranges::sort(held);
+    held.erase(std::ranges::unique(held).begin(), held.end());
+    if (held.size() == c.held.size()) return;
+    for (const int a : held) u[static_cast<std::size_t>(a)] = 0.0;
+    const std::vector<int> before = std::exchange(c.held, held);
+    engine::marginal_fit_report again = engine::fit_marginal(c, host_copy(u), outer);
+    std::vector<int> still;
+    for (const vanished_scale& v : vanished_scales(s, to_numbers(again.optimizer.point)))
+      if (!determined(again, v.coordinate)) still.insert(still.end(), v.correlations.begin(), v.correlations.end());
+    if (std::ranges::any_of(held, [&](int a) { return std::ranges::find(still, a) == still.end(); })) {
+      c.held = before;
+      r.criterion_at_optimum = false;
+      return;
+    }
+    again.optimizer.iterations += r.optimizer.iterations;
+    again.optimizer.value_evaluations += r.optimizer.value_evaluations;
+    again.optimizer.gradient_evaluations += r.optimizer.gradient_evaluations;
+    again.optimizer.curvature_evaluations += r.optimizer.curvature_evaluations;
+    r = std::move(again);
+    for (const int a : held) start[static_cast<std::size_t>(a)] = 0.0;  // of the others the start stays: later checks read it
+    o.without_effect = held;
+  }
+}
+
 // The directions that neither the data nor a held penalty determine, whatever the numbers on the criterion are: such as the
 // constant beside effects whose standard deviation is held at a very large value. `moved` has the coordinates that they move,
 // `left_out` one for each direction. A direction under a penalty with an estimated number is not one of them: that of a smooth
@@ -410,7 +481,7 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
   inner.trace = progress.trace(fit_phase::coefficient_search);
   outer.trace = watch.around(progress.trace(fit_phase::criterion_search));
   const std::vector<engine::penalty_term> terms = make_lowered_penalty_terms(s.penalties, 0);
-  engine::law_criterion c(s.model, terms, hyper, s.on_criterion, fixed,
+  held_criterion c(s.model, terms, hyper, s.on_criterion, fixed,
                           s.starts.front(), inner);
   if (options.iteration_budget) c.set_inner_iteration_budget(*options.iteration_budget);
   set_criterion_options(c, plan.options);
@@ -466,6 +537,7 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
     ++o.starts_tried;
     o.second_start = true;
   }
+  search_without_vanished(s, c, outer, u0, o, r, progress);
   o.moved_search_tolerance = move_back_from_plateau(c, outer, u0, r);
   if (!r.criterion_at_optimum && !progress.stopped()) (void)c.value(r.optimizer.point);
 
@@ -551,6 +623,7 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
       o.boundary.push_back({.direction = direction});
       o.boundary_index.push_back(static_cast<int>(a));
     }
+    for (const int a : o.without_effect) o.boundary.push_back({.direction = 0}), o.boundary_index.push_back(a);
   }
   std::vector<infinite_estimate> found;
   const std::size_t hypers = s.penalties.coordinates.size();
@@ -599,6 +672,7 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
   // a start of the user from which the search has nothing to follow
   for (const int a : s.user_hyper_start) {
     if (progress.stopped()) break;
+    if (std::ranges::find(o.without_effect, a) != o.without_effect.end()) continue;
     const auto k = static_cast<std::size_t>(a);
     const double v = c.value(host_copy(u0));
     const double same = std::max(o.outer_tolerance, different_values_multiple * criterion_rounding(c, u0, v, {k}));

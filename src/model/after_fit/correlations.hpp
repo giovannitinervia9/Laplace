@@ -15,6 +15,10 @@ namespace laplace::model::detail_fit {
 
 // Whether the matrix of a law has correlations: at least two coordinates, and a structure other than `diagonal` and `scaled_identity`.
 bool has_correlations(const block_law_table& table);
+
+// Of effects joined by a coupling, the places in the table of the correlations of the effect with the given number, when no
+// other pair reads them: with two effects, or with an unstructured correlation, by rows below the diagonal. Else none.
+std::vector<int> correlations_of_effect(const block_law_table& table, int effect);
 // The matrix of the law of a response as the law of a block, whose hyperparameters are the parameters of the matrix, in their
 // order and by the names that the law gives them; none if the law has no matrix with correlations.
 std::optional<block_law_table> response_matrix(const distrib_description& law, const std::vector<std::string>& columns);

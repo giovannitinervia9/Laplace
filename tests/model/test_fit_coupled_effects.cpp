@@ -31,14 +31,15 @@ lm::fitted_model at_values(const lm::data_table& data, bool joined, lm::distrib_
 }
 
 lm::model_description three_joined(lm::distrib_description law_a, lm::distrib_description law_b,
-                                   lm::distrib_description law_s) {
+                                   lm::distrib_description law_s,
+                                   lm::structure_description correlation = lm::unstructured_correlation()) {
   lm::model_description m;
   m.response("y", lm::named_distrib("gaussian1"));
   auto u = m.effects("u", {.by = "g"});
   u.coordinate("a", std::move(law_a));
   u.coordinate("b", std::move(law_b));
   u.coordinate("s", std::move(law_s));
-  u.joined_by(lm::gaussian_coupling(lm::unstructured_correlation()));
+  u.joined_by(lm::gaussian_coupling(std::move(correlation)));
   m.parameter("mu") = lm::intercept_term() + lm::linear_term("x") + u["a"] + u["b"] * lm::column("x");
   m.parameter("sigma") = lm::intercept_term() + u["s"];
   return m;
@@ -324,12 +325,62 @@ TEST_CASE("fit: three effects, one on another parameter") {
   for (std::size_t i = 0; i < 3; ++i) CHECK(std::isfinite(corr_mix.numbers("standard_error")[i]));
 }
 
-TEST_CASE("fit: joined effects that go to 0 are named") {
+TEST_CASE("fit: a joined effect whose scale goes to 0 leaves the fit without it") {
   const student_data d;
   const lm::fitted_model f = lm::fit(
-      three_joined(lm::named_distrib("student_t1"), lm::named_distrib("gaussian1"), lm::named_distrib("logistic")),
-      d.table, lm::fit_options{.iteration_budget = 60});
-  CHECK(f.certificate().state == lm::certificate_state::not_converged);
+      three_joined(lm::named_distrib("student_t1"), lm::named_distrib("gaussian1"), lm::named_distrib("logistic")), d.table);
+  REQUIRE(f.certificate().state == lm::certificate_state::boundary);
   CHECK(f.certificate().reason.find("`s.sigma`") != std::string::npos);
-  CHECK(f.certificate().reason.find("go to 0") != std::string::npos);
+  CHECK(f.certificate().reason.find("left at 0") != std::string::npos);
+  CHECK(f.certificate().criterion_search->iterations < 200);
+  CHECK(hyper(f, "s.sigma") < 1e-3);
+
+  lm::model_description m;
+  m.response("y", lm::named_distrib("gaussian1"));
+  auto u = m.effects("u", {.by = "g"});
+  u.coordinate("a", lm::named_distrib("student_t1"));
+  u.coordinate("b", lm::named_distrib("gaussian1"));
+  u.joined_by(lm::gaussian_coupling(lm::unstructured_correlation()));
+  m.parameter("mu") = lm::intercept_term() + lm::linear_term("x") + u["a"] + u["b"] * lm::column("x");
+  m.parameter("sigma") = lm::intercept_term();
+  const lm::fitted_model without = lm::fit(m, d.table);
+  REQUIRE(without.certificate().state == lm::certificate_state::converged);
+  // the approximation of a logistic law alone has an error, the same for each of the 40 groups when its scale goes to 0
+  const double error = std::log(4.0) - 0.5 * std::log(2.0 * std::acos(-1.0)) - 0.5 * std::log(2.0);
+  check_close("criterion", f.criterion().value, without.criterion().value + 40.0 * error, 1e-7);
+  for (const std::string& name : {"a.sigma", "a.nu", "b.sigma"}) {
+    CHECK(std::fabs(hyper(f, name) / hyper(without, name) - 1.0) < 1e-3);
+    CHECK(std::fabs(hyper(f, name, "standard_error") / hyper(without, name, "standard_error") - 1.0) < 1e-2);
+  }
+
+  const lm::result_table c = f.correlation_table(), alone = without.correlation_table();
+  REQUIRE(c.row_count() == 3);
+  CHECK(c.text("state") == std::vector<std::string>{"estimated", "boundary", "boundary"});
+  CHECK(std::fabs(c.numbers("estimate")[0] - alone.numbers("estimate")[0]) < 1e-3);
+  CHECK(std::fabs(c.numbers("standard_error")[0] - alone.numbers("standard_error")[0]) < 1e-3);
+  for (const std::size_t i : {1, 2}) {
+    CHECK(c.numbers("estimate")[i] == 0.0);
+    CHECK(std::isnan(c.numbers("standard_error")[i]));
+  }
+}
+
+TEST_CASE("fit: a joined gamma effect goes to 0 under a correlation that all pairs share") {
+  const student_data d;
+  const lm::model_description m =
+      three_joined(lm::named_distrib("student_t1"), lm::named_distrib("gaussian1"),
+                   lm::named_distrib("gamma1").transformed(lm::log_map()), lm::compound_symmetry_correlation());
+  const lm::fitted_model f = lm::fit(m, d.table);
+  REQUIRE(f.certificate().state == lm::certificate_state::boundary);
+  CHECK(f.certificate().reason.find("`s.phi`") != std::string::npos);
+  CHECK(hyper(f, "s.phi") < 1e-6);
+  const lm::result_table c = f.correlation_table();
+  CHECK(c.text("state") == std::vector<std::string>{"estimated", "boundary", "boundary"});
+  CHECK(std::isfinite(c.numbers("standard_error")[0]));
+  CHECK(std::isnan(c.numbers("standard_error")[1]));
+
+  // a search that stops on its way names the scale
+  const lm::fitted_model stopped = lm::fit(m, d.table, lm::fit_options{.iteration_budget = 12});
+  CHECK(stopped.certificate().state == lm::certificate_state::not_converged);
+  CHECK(stopped.certificate().reason.find("`s.phi` of the") != std::string::npos);
+  CHECK(stopped.certificate().reason.find("go to 0") != std::string::npos);
 }

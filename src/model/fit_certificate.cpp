@@ -1,6 +1,8 @@
 // What a fit reached, from what the engine left.
 #include "fit_setup.hpp"
 
+#include "after_fit/correlations.hpp"
+
 #include "name_list.hpp"
 
 #include <laplace/dense/dense.hpp>
@@ -154,32 +156,50 @@ std::string vanishing_text(const fit_setup& s, const vanishing_mode& v) {
   return text;
 }
 
-// The sentence on the scales of joined effects that go to 0 in a search that did not end well. Without an effect its
-// correlations and its shape have nothing to determine them, and the search follows the error of the approximation in them.
+// The sentence on the scales of joined effects that go to 0 in a search that did not end well.
 std::string scale_to_zero_text(const fit_setup& s, const fit_outcome& o) {
-  constexpr double gone = 1e-3;  // of the start, which has the size of the data
   std::string text;
-  for (std::size_t a = 0; a < s.penalties.coordinates.size() && a < s.hyper_start.size() && a < o.u.size(); ++a) {
-    const penalty_coordinate& c = s.penalties.coordinates[a];
-    const penalized_block& block = s.penalties.blocks[static_cast<std::size_t>(c.block)];
-    if (c.coefficient || !block.table.score_correlation) continue;
-    const auto k = static_cast<std::size_t>(c.hyperparameter);
-    const block_hyperparameter& h = block.table.hyperparameters[k];
-    if (h.law < 0 || (k > 0 && block.table.hyperparameters[k - 1].law == h.law)) continue;  // the scale is the first of its law
-    const double value = hyperparameter_natural_value(h, o.u[a]);
-    double ratio = value / hyperparameter_natural_value(h, s.hyper_start[a]);
-    const std::string& law = block.table.laws[static_cast<std::size_t>(h.law)].law;
-    if (law == "gaussian2" || law == "log_gamma1") ratio = std::sqrt(ratio);  // a variance, or near 0 about one
-    if (law == "gaussian3") ratio = 1.0 / std::sqrt(ratio);  // a precision
-    if (!(ratio < gone)) continue;
+  for (const vanished_scale& v : vanished_scales(s, o.u)) {
+    const penalized_block& block = s.penalties.blocks[static_cast<std::size_t>(v.block)];
+    const auto k = static_cast<std::size_t>(s.penalties.coordinates[v.coordinate].hyperparameter);
     text += ". The effects whose law has the parameter " + quoted(hyperparameter_label(block, k)) + " of the " +
-            owner_text(block.equation, block.term) + " go to 0 (it is " + number_text(value) +
+            owner_text(block.equation, block.term) + " go to 0 (it is " + number_text(v.value) +
             "), and then nothing determines their correlations with the others. Fit the model without these effects";
   }
   return text;
 }
 
 }  // namespace
+
+std::vector<vanished_scale> vanished_scales(const fit_setup& s, const numbers& u) {
+  constexpr double gone = 1e-2;  // of the start, which has the size of the data
+  std::vector<vanished_scale> out;
+  for (std::size_t a = 0; a < s.penalties.coordinates.size() && a < s.hyper_start.size() && a < u.size(); ++a) {
+    const penalty_coordinate& c = s.penalties.coordinates[a];
+    const penalized_block& block = s.penalties.blocks[static_cast<std::size_t>(c.block)];
+    if (c.coefficient || !block.table.score_correlation) continue;
+    const auto k = static_cast<std::size_t>(c.hyperparameter);
+    const std::vector<block_hyperparameter>& all = block.table.hyperparameters;
+    const int law = all[k].law;
+    if (law < 0 || (k > 0 && all[k - 1].law == law)) continue;  // the scale is the first of its law
+    const double value = hyperparameter_natural_value(all[k], u[a]);
+    double ratio = value / hyperparameter_natural_value(all[k], s.hyper_start[a]);
+    const std::string& name = block.table.laws[static_cast<std::size_t>(law)].law;
+    if (name == "gaussian2" || name == "log_gamma1") ratio = std::sqrt(ratio);  // a variance, or near 0 about one
+    if (name == "gaussian3") ratio = 1.0 / std::sqrt(ratio);                    // a precision
+    if (!(ratio < gone)) continue;
+    vanished_scale v{.coordinate = a, .block = c.block, .law = law, .value = value};
+    for (const int q : correlations_of_effect(block.table, law)) {
+      const hyperparameter_source& h = block.sources[static_cast<std::size_t>(q)];
+      const auto readers = std::ranges::count_if(s.penalties.blocks, [&](const penalized_block& b) {
+        return std::ranges::any_of(b.sources, [&](const hyperparameter_source& o) { return o.coordinate == h.coordinate; });
+      });
+      if (h.coordinate >= 0 && readers == 1) v.correlations.push_back(h.coordinate);
+    }
+    out.push_back(std::move(v));
+  }
+  return out;
+}
 
 criterion_covariance invert_criterion_hessian(const fit_outcome& o) {
   criterion_covariance w;
@@ -335,8 +355,11 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
                                           (o.vanishing ? vanishing_text(s, *o.vanishing) : ""));
   } else if (!hyper_boundary.empty()) {
     std::vector<std::string> names;
-    for (const boundary_coordinate& b : hyper_boundary) names.push_back(b.owner + ", " + quoted(b.name));
-    say(boundary, "at_boundary", "The criterion no longer changes along: " + listed(names));
+    for (const boundary_coordinate& b : hyper_boundary)
+      if (b.direction != 0 || o.without_effect.empty()) names.push_back(b.owner + ", " + quoted(b.name));
+    say(boundary, "at_boundary",
+        "The criterion no longer changes along: " + listed(names) +
+            (o.without_effect.empty() ? "" : ". Some joined effects are 0: nothing determines their correlations, which are left at 0"));
   } else if (!o.curvature_has_factor_by_design) {
     say(converged, "converged_with_kinks",
         "The search over the coefficients converged. A penalty has kinks at which the curvature does not exist, "

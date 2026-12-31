@@ -78,7 +78,7 @@ struct boundary_coordinate {
   std::string owner;                                        ///< the equation and the term, or the block, or the component
   std::string name;                                         ///< the hyperparameter, or the label of the coefficient
   double value = std::numeric_limits<double>::quiet_NaN();  ///< where the search stopped, on the natural scale
-  /// 1 or -1: where the criterion no longer changes, on the free scale; 0: not known, with a break-point term.
+  /// 1 or -1: where the criterion no longer changes, on the free scale; 0: not known (break-points), or left at 0 beside an effect that is 0.
   int direction = 0;
 };
 
