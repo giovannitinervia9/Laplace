@@ -15,9 +15,12 @@
 #' available, the figure is their \code{\link{simulation_plot}}. When each row of a
 #' \code{\link{multinomial_distrib}} is one choice, the figure is their \code{\link{response_plot}}.
 #'
+#' For a model with \code{\link{gas}} or \code{\link{hidden_markov_distrib}}, the figure also has
+#' \code{\link{autocorrelation_plot}}, which shows whether the residuals still depend on the earlier ones.
+#'
 #' A plot that is not available for the model is left out. A line below the figure names it. When none of these plots is
 #' available, the curves of one or two variables are drawn as in \code{\link{curve_plot}}, or the random effects of the
-#' model as in \code{\link{effects_plot}}.
+#' model as in \code{\link{random_effects_plot}}.
 #'
 #' @return A `laplace_plot` specification.
 #' @seealso \code{\link{plot.laplace_fit}}, \code{\link{simulation_plot}}, \code{\link{response_plot}},
@@ -58,6 +61,7 @@ draw_diagnostics <- function(f, level) {
   # response_plot() has as many panels as categories without one: only when it is asked for
   # and the median of a mixture lies between its components, where there can be no response
   if (law == "ordinal" || f@data$model@distrib@name == "mixture") drawn <- drawn[-2L]
+  if (!is.null(own_series(f))) drawn <- c(drawn, `autocorrelation_plot()` = function() draw_autocorrelation(f, FALSE, FALSE, level))
   drawn <- lapply(drawn, function(draw) tryCatch(draw(), laplace_error = identity))
   refused <- vapply(drawn, inherits, TRUE, what = "laplace_error")
   if (all(refused)) return(NULL)
@@ -178,12 +182,17 @@ residual_fitted_plot <- function() {
 #'
 #' Requests a plot of the autocorrelations of the quantile residuals in `what` of \code{\link{plot.laplace_fit}}.
 #'
-#' Let \eqn{e_t} be the quantile residual at time \eqn{t} of a series (or its square when `squared = TRUE`), and let
-#' \eqn{r_t = e_t - \bar{e}}, where \eqn{\bar{e}} is the mean of \eqn{e_t} over all rows. The autocorrelation at lag
+#' Let \eqn{e_t} be the quantile residual at time \eqn{t} of a series, or its square when `squared = TRUE`. Let
+#' \eqn{\bar{e}} be the mean of \eqn{e_t} over all rows, and let \eqn{r_t = e_t - \bar{e}}. The autocorrelation at lag
 #' \eqn{h} is \eqn{\sum r_t r_{t + h} / \sum r_t^2}, where the sums run over all series and no product joins two series.
-#' Partial autocorrelations are computed from these autocorrelations by the Durbin-Levinson recursion. The dotted lines
-#' lie at \eqn{\pm z_{(1 + \mathrm{level}) / 2} / \sqrt{n}}, where \eqn{n} is the number of residuals and \eqn{z_p} is the
-#' \eqn{p}-quantile of the standard Gaussian distribution for `level` in \code{\link{plot.laplace_fit}}.
+#' Partial autocorrelations are computed from these autocorrelations by the Durbin-Levinson recursion.
+#'
+#' If the model describes the series, the residuals are independent, and all the autocorrelations together lie inside the
+#' grey band with probability about `level` from \code{\link{plot.laplace_fit}}. A bar outside the band shows a dependence
+#' on the earlier values that the model does not describe. Let \eqn{n} be the number of residuals and \eqn{m} the number of
+#' lags in the plot. Let \eqn{z_p} be the \eqn{p}-quantile of the standard Gaussian distribution, and let
+#' \eqn{c = z_{(1 + \mathrm{level}^{1 / m}) / 2} / \sqrt{n}}. The band goes from \eqn{-c} to \eqn{c}. With short series,
+#' the band is wider than necessary at the long lags.
 #'
 #' The row order and the series are defined by `time` and `by` in \code{\link{gas}} or
 #' \code{\link{hidden_markov_distrib}}. In a model without them, all rows form a single series in the order of the data.
@@ -638,7 +647,7 @@ draw_residuals <- function(f, against, difference, level) {
     )
   }
   known <- names(f@data$learned$variables)
-  x <- columns_of_rows(f)[[against]]
+  x <- variable_of_rows(f, against)
   if (is.null(x) || is.matrix(x)) {
     near <- did_you_mean(against, known)
     stop_laplace(
@@ -648,7 +657,7 @@ draw_residuals <- function(f, against, difference, level) {
   }
   numbers <- stats::setNames(data.frame(x, r), c(against, "residual"))
   p <- ggplot2::ggplot(numbers, ggplot2::aes(x = .data[[against]], y = .data$residual))
-  p <- p + if (is.numeric(x)) ggplot2::geom_point(colour = draw_blue, size = 1) else ggplot2::geom_boxplot(colour = draw_blue)
+  p <- p + if (!is.factor(x)) ggplot2::geom_point(colour = draw_blue, size = 1) else ggplot2::geom_boxplot(colour = draw_blue)
   p + ggplot2::geom_hline(yintercept = 0, linetype = "dotted") + ggplot2::labs(x = against, y = "quantile residual") + draw_theme()
 }
 
@@ -731,6 +740,13 @@ columns_of_rows <- function(f) {
   f@data$columns
 }
 
+# A variable of the model as it was given, or a column of the table by its name; TRUE and FALSE become the levels of a factor.
+variable_of_rows <- function(f, name) {
+  x <- columns_of_rows(f)[[name]]
+  x <- f@data$variables[[name]] %||% x
+  if (is.logical(x)) factor(x, levels = c(FALSE, TRUE)) else x
+}
+
 draw_autocorrelation <- function(f, partial, squared, level) {
   one_response_only(f, "autocorrelation_plot()")
   r <- residuals(f)$residual
@@ -743,11 +759,12 @@ draw_autocorrelation <- function(f, partial, squared, level) {
     sum(vapply(values, function(v) if (length(v) > h) sum(v[seq_len(length(v) - h)] * v[-seq_len(h)]) else 0, 1))
   }, 1) / sum(unlist(values)^2)
   if (partial) rho <- partial_of(rho)
-  z <- stats::qnorm((1 + level) / 2) / sqrt(n)
+  # one band for all the lags together
+  end <- stats::qnorm((1 + level^(1 / length(lags))) / 2) / sqrt(n)
   ggplot2::ggplot(data.frame(lag = lags, autocorrelation = rho), ggplot2::aes(x = .data$lag, y = .data$autocorrelation)) +
-    ggplot2::geom_hline(yintercept = c(-z, z), linetype = "dotted") + ggplot2::geom_hline(yintercept = 0) +
+    ggplot2::annotate("rect", xmin = -Inf, xmax = Inf, ymin = -end, ymax = end, fill = "grey50", alpha = 0.2) + ggplot2::geom_hline(yintercept = 0) +
     ggplot2::geom_segment(ggplot2::aes(xend = .data$lag, yend = 0), colour = draw_blue, linewidth = 0.9) +
-    ggplot2::labs(x = "lag", y = paste0(if (partial) "partial ", "autocorrelation of the ", if (squared) "squared ", "residuals")) + draw_theme()
+    ggplot2::labs(x = "lag", y = paste0(if (partial) "partial ", "autocorrelation", if (squared) " of squares")) + draw_theme()
 }
 
 # Durbin and Levinson: the last coefficient of each autoregression with these autocorrelations.

@@ -8,15 +8,14 @@
 
 \item{...}{Additional arguments, which are not used. An argument here is an error.}
 
-\item{what}{Result of \code{\link{diagnostic_plot}}, \code{\link{curve_plot}}, \code{\link{effects_plot}},
+\item{what}{Result of \code{\link{diagnostic_plot}}, \code{\link{curve_plot}}, \code{\link{random_effects_plot}},
 \code{\link{prediction_plot}}, \code{\link{residual_plot}}, \code{\link{residual_fitted_plot}},
 \code{\link{autocorrelation_plot}}, \code{\link{response_plot}}, \code{\link{roc_plot}}, or
-\code{\link{simulation_plot}}. \code{curve_plot()} requires a curve of one or two variables. \code{effects_plot()} requires a
+\code{\link{simulation_plot}}. \code{curve_plot()} requires a curve of one or two variables. \code{random_effects_plot()} requires a
 \code{random()} term.}
 
-\item{level}{Probability level of the confidence intervals, of the bands in \code{\link{residual_plot}} and
-\code{\link{residual_fitted_plot}}, and of the
-dotted lines in \code{\link{autocorrelation_plot}}, strictly between \code{0} and \code{1}.}
+\item{level}{Probability level of the confidence intervals, and of the bands in \code{\link{residual_plot}},
+\code{\link{residual_fitted_plot}} and \code{\link{autocorrelation_plot}}, strictly between \code{0} and \code{1}.}
 }
 \value{
 The ggplot2 plot object, returned invisibly.
@@ -31,8 +30,9 @@ model.
 
 \itemize{
 \item \code{\link{curve_plot}} draws the smooth and break-point curves.
-\item \code{\link{effects_plot}} draws group random effects.
+\item \code{\link{random_effects_plot}} draws group random effects.
 \item \code{\link{prediction_plot}} draws predicted parameters along one explanatory variable.
+\item \code{\link{series_plot}} draws a series with the predictions of \code{gas()} or the hidden states.
 \item \code{\link{residual_plot}} draws quantile residuals.
 \item \code{\link{residual_fitted_plot}} draws the quantile residuals against the fitted value.
 \item \code{\link{autocorrelation_plot}} draws residual autocorrelations.
@@ -59,12 +59,12 @@ m <- laplace_model(
 )
 f <- laplace(model = m, data = ChickWeight)
 plot(x = f)
-plot(x = f, what = effects_plot())
+plot(x = f, what = random_effects_plot())
 p <- plot(x = f, what = prediction_plot(over = "Time"))
 p + ggplot2::theme_minimal()
 }
 }
 \seealso{
-\code{\link{diagnostic_plot}}, \code{\link{curve_plot}}, \code{\link{effects_plot}},
+\code{\link{diagnostic_plot}}, \code{\link{curve_plot}}, \code{\link{random_effects_plot}},
 \code{\link{prediction_plot}}
 }

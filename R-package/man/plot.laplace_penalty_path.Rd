@@ -8,25 +8,35 @@
 
 \item{...}{Additional arguments, which are not used. An argument here is an error.}
 
-\item{along}{Name of the penalty rate on the horizontal axis, or \code{NULL}, which uses the first rate in \code{x@strengths}.
-Names outside \code{x@strengths} are refused.}
+\item{along}{Name of one rate in \code{x@strengths}, which draws only the term of that rate, or \code{NULL} (the default), which
+draws all the terms. Names outside \code{x@strengths} are refused.}
 }
 \value{
 The ggplot2 plot object, returned invisibly.
 }
 \description{
-Draws the penalized coefficient paths and the selection criterion curve along one penalty rate from a
-\code{\link{penalty_path}} object using ggplot2, and returns the plot invisibly.
+Draws the coefficients of each penalized term and the selection criterion along the rate of its penalty, from a
+\code{\link{penalty_path}} object, using ggplot2. It returns the plot invisibly.
 }
 \details{
-The left panel plots the estimated penalized coefficients and the right panel plots the selection criterion along the
-regularization path (Friedman, Hastie and Tibshirani, 2010).
-When several penalty rates were chosen together, the other rates are held at their chosen values.
-A dashed vertical line marks the chosen value.
-When \code{cv()} was used, vertical bars show the criterion value plus and minus one cross-validation standard error.
-The horizontal axis uses a logarithmic scale when all plotted rates are positive and their maximum exceeds ten times
-their minimum.
-A legend is shown when at most ten coefficients are plotted.
+Each term has one row of two plots, along its rate \eqn{\lambda} (Friedman, Hastie and Tibshirani, 2010). The rates of the
+other terms are held at their chosen values.
+
+The left plot has the coefficients and a vertical line at the chosen \eqn{\lambda}. The coefficients that are not \code{0}
+there are coloured and have their names. When they are more than six, the six largest in absolute value are coloured.
+The names of the others are below the plot. The coefficients that are \code{0} at the chosen \eqn{\lambda} are grey.
+
+The right plot has the criterion, and a larger point at the chosen value.
+When the term chose a second rate too, such as \code{alpha} of \code{\link{enet}}, the left plot holds it at its chosen
+value. The right plot has one line for each of its values, with a colour from green for the smallest to violet for the
+largest. The line of the chosen value is black.
+With \code{\link{cv}}, a grey band shows the criterion plus and minus one cross-validation standard error, for the line of
+the chosen value.
+The vertical axis ends a little above the criterion at the strongest penalty. When some values are above this end, a note
+below the plot says so. A fit that did not converge has no value of the criterion: its line has a gap there, and a note gives
+the number of these fits.
+
+The horizontal axis is logarithmic when the largest value of the rate is more than ten times the smallest.
 }
 \section{Usage}{
 

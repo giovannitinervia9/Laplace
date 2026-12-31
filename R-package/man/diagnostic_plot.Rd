@@ -24,9 +24,12 @@ responses the figure is one plot, the \code{\link{residual_plot}} of all of them
 available, the figure is their \code{\link{simulation_plot}}. When each row of a
 \code{\link{multinomial_distrib}} is one choice, the figure is their \code{\link{response_plot}}.
 
+For a model with \code{\link{gas}} or \code{\link{hidden_markov_distrib}}, the figure also has
+\code{\link{autocorrelation_plot}}, which shows whether the residuals still depend on the earlier ones.
+
 A plot that is not available for the model is left out. A line below the figure names it. When none of these plots is
 available, the curves of one or two variables are drawn as in \code{\link{curve_plot}}, or the random effects of the
-model as in \code{\link{effects_plot}}.
+model as in \code{\link{random_effects_plot}}.
 }
 \examples{
 diagnostic_plot()

@@ -144,6 +144,7 @@ without_rows <- function(d) {
     if (is.factor(x)) factor(character(0), levels = levels(x)) else if (length(dim(x)) == 2L) x[0L, , drop = FALSE] else range(x)
   })
   d$weights <- NULL
+  d$variables <- NULL
   d$without_rows <- TRUE
   d
 }

@@ -41,6 +41,6 @@ random_effects(object = f)
 }
 }
 \seealso{
-\code{\link{coef.laplace_fit}}, \code{\link{vcov.laplace_fit}}, \code{\link{effects_plot}},
+\code{\link{coef.laplace_fit}}, \code{\link{vcov.laplace_fit}}, \code{\link{random_effects_plot}},
 \code{\link{predict.laplace_fit}}, \code{\link{laplace}}
 }

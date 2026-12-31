@@ -17,9 +17,13 @@ Draws the profile log-likelihood curve, the estimate, and the likelihood ratio c
 }
 \details{
 Points whose estimation state is \code{"not converged"} are omitted from the plotted curve.
-The plot includes a solid vertical line at the estimate, dashed vertical lines at finite interval endpoints, and a
-dotted horizontal line at \eqn{\max \ell_p - \chi^2_{1,\,\mathrm{level}} / 2}, taken over plotted points whose state is
-not \code{"not converged"} (Venzon and Moolgavkar, 1988; Chen and Jennrich, 1996).
+The vertical axis is the profile log-likelihood minus its maximum over the plotted points, so the curve has its top at
+\code{0}.
+The orange point is the estimate. The orange bar is the confidence interval. With \code{level} the confidence level in
+\code{x@level}, let \eqn{\chi^2_{1,\,\mathrm{level}}} be the quantile at \code{level} of the chi-squared distribution with one
+degree of freedom (Venzon and Moolgavkar, 1988; Chen and Jennrich, 1996). The bar is at the height
+\eqn{-\chi^2_{1,\,\mathrm{level}} / 2}. The interval has the values whose log-likelihood is above this height.
+When an end of the interval is not finite, the bar stops at the last plotted value on that side.
 }
 \section{Usage}{
 

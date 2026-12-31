@@ -4,11 +4,18 @@
 \alias{curve_plot}
 \title{Select curve plots for a fitted model}
 \usage{
-curve_plot(term = NULL)
+curve_plot(term = NULL, separate_panels = FALSE, partial_residuals = FALSE)
 }
 \arguments{
 \item{term}{Character vector of curve term names, such as \code{"mu:s(age)"}, or \code{NULL}, which draws every curve of the
 model. Curves of more than two variables are refused when \code{\link{plot.laplace_fit}} draws the plot.}
+
+\item{separate_panels}{If \code{TRUE}, draws the curves of a factor \code{by} in one panel for each level. If \code{FALSE} (the
+default), draws them together. A surface of two variables always has one panel for each level.}
+
+\item{partial_residuals}{If \code{TRUE}, adds the partial residuals as points. They are available for a curve of one variable in
+the equation of \code{mu} with \code{\link{identity_link}}, one response that is not censored, and \code{keep_data = TRUE}. Curves
+without them are drawn without points. The plot is refused when no curve has them.}
 }
 \value{
 A plot specification of class \code{laplace_plot}.
@@ -18,17 +25,38 @@ Builds a plot specification that draws smooth and break-point curves when passed
 \code{\link{plot.laplace_fit}}.
 }
 \details{
-Using values from \code{\link{term_curve}}, each one-variable \code{s()}, \code{te()}, \code{seg()}, \code{jump()}, or \code{jseg()} term is
-drawn as a line with a dotted line at \code{0}, a rug of observed values (when \code{keep_data = TRUE}), and a confidence band
-(omitted when \code{se} is \code{NA}).
-Each two-variable curve is drawn as a raster map with contour lines.
-A factor \code{by} produces one panel per level.
+Values come from \code{\link{term_curve}}. Each one-variable \code{s()}, \code{te()}, \code{seg()}, \code{jump()}, or \code{jseg()} term is
+drawn as a line with a dotted line at \code{0}. The plot adds a rug of observed values when \code{keep_data = TRUE}. It adds a
+confidence band, which is omitted when \code{se} is \code{NA}.
+The vertical axis names what the curve is added to, which is the parameter on the scale of its link. For example, a curve
+of \code{sigma} with \code{\link{log_link}} has the axis \verb{effect on log(sigma)}.
+
+For \code{seg()}, \code{jump()} and \code{jseg()}, an orange point at the bottom of the plot marks the estimated position of each
+break-point. The orange bar through it is the confidence interval of that position, from
+\code{\link{confint.laplace_fit}}.
+At the position of a jump the line has a gap. The points and the bars need \code{keep_data = TRUE}. They are left out when the
+positions depend on other variables.
+
+Each two-variable curve is drawn as a map of colours with contour lines. The observed pairs of values are small points
+when \code{keep_data = TRUE}. The map covers the whole rectangle between the smallest and the largest values, also where there
+are no observations.
+
+With a factor \code{by} and \code{separate_panels = FALSE}, the curves of all the levels are in one plot, each with its colour.
+With \code{separate_panels = TRUE}, they are in one panel for each level. When \code{keep_data = TRUE}, the curve of a level goes
+from the smallest to the largest value of the variable that the level has in the data. Each of these curves is centered by
+itself, so the vertical distance between two of them is not the difference between the two levels.
+\code{\link{prediction_plot}} compares the levels.
+
+With \code{partial_residuals = TRUE}, let \eqn{x_i} be the value in row \eqn{i}, \eqn{\hat{f}(x_i)} the curve at \eqn{x_i},
+\eqn{y_i} the response, and \eqn{\hat{\mu}_i} the fitted \code{mu}. The plot has one point for each row, at the height
+\eqn{\hat{f}(x_i) + y_i - \hat{\mu}_i}. When the shape of the curve is right, the points lie evenly around it.
 }
 \examples{
 curve_plot()
 curve_plot(term = "mu:s(age)")
+curve_plot(separate_panels = TRUE)
 }
 \seealso{
-\code{\link{plot.laplace_fit}}, \code{\link{term_curve}}, \code{\link{effects_plot}},
+\code{\link{plot.laplace_fit}}, \code{\link{term_curve}}, \code{\link{random_effects_plot}},
 \code{\link{prediction_plot}}
 }

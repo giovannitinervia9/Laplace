@@ -286,14 +286,18 @@ test_that("plot() draws the curves and the effects, and gives their numbers", {
   p <- plot(f, what = curve_plot())
   expect_s3_class(p, "patchwork")
   curves <- term_curve(f)
-  expect_identical(p[[1L]]$data, curves[curves$term == "mu:s(z, by = sex)", ])
+  curves <- curves[curves$term == "mu:s(z, by = sex)", ]
+  # the curve of a level goes from its smallest to its largest value
+  seen <- lapply(split(d$z, d$sex), range)[as.character(curves$sex)]
+  curves <- curves[curves$z >= vapply(seen, min, 1) & curves$z <= vapply(seen, max, 1), ]
+  expect_equal(p[[1L]]$data[c("z", "sex", "estimate", "se")], curves[c("z", "sex", "estimate", "se")], ignore_attr = TRUE)
   expect_s3_class(plot(f, what = curve_plot(term = "mu:s(z, by = sex)")), "ggplot")
-  e <- plot(f, what = effects_plot(), level = 0.9)$data
+  e <- plot(f, what = random_effects_plot(), level = 0.9)$data
   e <- e[order(as.integer(row.names(e))), ]
   expect_equal(e$upper - e$estimate, qnorm(0.95) * random_effects(f)$se)
   expect_error(plot(f, what = "curves"), "`what` must be", fixed = TRUE)
   g <- laplace(model = laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + random(1 | id))), data = d)
-  expect_error(plot(g, what = curve_plot()), "effects_plot()", fixed = TRUE)
+  expect_error(plot(g, what = curve_plot()), "random_effects_plot()", fixed = TRUE)
 })
 
 test_that("confint() inverts the four tests", {
@@ -469,7 +473,11 @@ test_that("profile() follows the likelihood", {
   expect_error(profile(r, parameter = "mu:(Intercept)"), "outer_criterion = ml()", fixed = TRUE, class = "laplace_error_not_applicable")
   grDevices::pdf(NULL)
   on.exit(grDevices::dev.off())
-  expect_identical(plot(p)$data, p@points)
+  # the curve goes through the points, and the bar is the interval
+  drawn <- plot(p)
+  expect_equal(stats::approx(drawn$data$x, drawn$data$y, p@points$value)$y, p@points$log_likelihood - max(p@points$log_likelihood), tolerance = 1e-2)
+  bar <- ggplot2::layer_data(drawn, 2L)
+  expect_equal(c(bar$x, bar$xend, bar$y), c(p@interval$lower, p@interval$upper, -stats::qchisq(p@level, 1) / 2))
 })
 
 test_that("prediction_plot() draws predict()", {
@@ -482,7 +490,10 @@ test_that("prediction_plot() draws predict()", {
   on.exit(grDevices::dev.off())
   t <- plot(f, what = prediction_plot(over = "z", at = list(sex = c("F", "M"))))$data
   t <- t[t$parameter == "mu", ]
-  expect_identical(nrow(t), 200L)
+  # the 100 values of the axis, for each sex those inside its own range
+  axis <- seq(min(d$z), max(d$z), length.out = 100L)
+  inside <- function(sex) sum(axis >= min(d$z[d$sex == sex]) & axis <= max(d$z[d$sex == sex]))
+  expect_identical(as.vector(table(t$sex)), c(inside("F"), inside("M")))
   expect_identical(unique(t$x), sort(d$x)[100L])
   expect_equal(t$value, predict(f, newdata = t[c("z", "sex", "x", "id")], effects = zero_effects())$mu)
   t <- plot(f, what = prediction_plot(over = "id", parameters = parameter_values(names = "mu")))$data
@@ -552,11 +563,11 @@ test_that("penalty_path() gives the fits along the path", {
   expect_error(penalty_path(held), "no term that chooses its penalty on a path", fixed = TRUE, class = "laplace_error_not_applicable")
   grDevices::pdf(NULL)
   on.exit(grDevices::dev.off())
-  expect_identical(nrow(plot(path)$data), 0L + nrow(path@coefficients))
+  expect_identical(nrow(plot(path)[[1L]]$data), 0L + nrow(path@coefficients))
   # two strengths: one moves, the other is the one that was chosen
   f <- laplace(model = model(list(mu ~ 1 + lasso(X), sigma ~ 1 + lasso(z))), data = e, sparse_criterion = cv(nfolds = 3), seed = 1)
   path <- penalty_path(f)
-  t <- plot(path, along = "sigma:lasso(z):lambda")$data
+  t <- plot(path, along = "sigma:lasso(z):lambda")[[1L]]$data
   own <- path@points[["mu:lasso(X):lambda"]] == path@points[["mu:lasso(X):lambda"]][path@points$chosen]
   expect_setequal(t$at, path@points[["sigma:lasso(z):lambda"]][own])
   expect_error(plot(path, along = "lambda"), "must be one of", fixed = TRUE)

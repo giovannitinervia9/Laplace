@@ -126,9 +126,13 @@ S7::method(print, profile_class) <- function(x, ...) {
 #' \code{\link{profile.laplace_fit}} object using ggplot2, and returns the plot invisibly.
 #'
 #' Points whose estimation state is `"not converged"` are omitted from the plotted curve.
-#' The plot includes a solid vertical line at the estimate, dashed vertical lines at finite interval endpoints, and a
-#' dotted horizontal line at \eqn{\max \ell_p - \chi^2_{1,\,\mathrm{level}} / 2}, taken over plotted points whose state is
-#' not `"not converged"` (Venzon and Moolgavkar, 1988; Chen and Jennrich, 1996).
+#' The vertical axis is the profile log-likelihood minus its maximum over the plotted points, so the curve has its top at
+#' `0`.
+#' The orange point is the estimate. The orange bar is the confidence interval. With `level` the confidence level in
+#' `x@level`, let \eqn{\chi^2_{1,\,\mathrm{level}}} be the quantile at `level` of the chi-squared distribution with one
+#' degree of freedom (Venzon and Moolgavkar, 1988; Chen and Jennrich, 1996). The bar is at the height
+#' \eqn{-\chi^2_{1,\,\mathrm{level}} / 2}. The interval has the values whose log-likelihood is above this height.
+#' When an end of the interval is not finite, the bar stops at the last plotted value on that side.
 #'
 #' @section Usage:
 #' ```r
@@ -162,13 +166,18 @@ S7::method(print, profile_class) <- function(x, ...) {
 S7::method(plot, profile_class) <- function(x, y, ...) {
   refuse_dots("plot()", ...)
   p <- x@points[x@points$state != "not converged", ]
+  top <- max(p$log_likelihood)
+  line <- if (nrow(p) > 3L) stats::spline(p$value, p$log_likelihood - top, n = 300L) else list(x = p$value, y = p$log_likelihood - top)
   ends <- unlist(x@interval[c("lower", "upper")])
+  open <- !is.finite(ends)
+  ends[open] <- range(p$value)[open]
+  drop <- -stats::qchisq(x@level, 1) / 2
   show_plot(
-    ggplot2::ggplot(p, ggplot2::aes(x = .data$value, y = .data$log_likelihood)) +
-      ggplot2::geom_hline(yintercept = max(p$log_likelihood) - stats::qchisq(x@level, 1) / 2, linetype = "dotted") +
-      ggplot2::geom_vline(xintercept = ends[is.finite(ends)], linetype = "dashed") +
-      ggplot2::geom_vline(xintercept = x@interval$estimate) +
-      ggplot2::geom_line(colour = draw_blue, linewidth = 0.9) +
-      ggplot2::labs(x = x@parameter, y = "profile log-likelihood") + draw_theme()
+    ggplot2::ggplot(data.frame(x = line$x, y = line$y), ggplot2::aes(x = .data$x, y = .data$y)) +
+      ggplot2::geom_line(colour = draw_blue, linewidth = 0.9) + draw_interval(ends[1L], x@interval$estimate, ends[2L], drop) +
+      ggplot2::labs(x = own_name(x@parameter), y = "log-likelihood - maximum", title = x@parameter) + draw_theme()
   )
 }
+
+# The name of a parameter without its equation and its term: "sigma" for `mu:random(1 | g):sigma`.
+own_name <- function(parameter) ifelse(grepl("):", parameter, fixed = TRUE), sub("^.*\\):", "", parameter), sub("^[^:]*:", "", parameter))

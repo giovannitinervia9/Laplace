@@ -620,7 +620,7 @@ free_lines <- function(f) {
 #'   The `state` column takes `"estimated"`, `"held"`, `"at_kink"` (when a sparse penalty sets the effect to 0),
 #'   `"boundary"`, `"left_out"`, `"to_plus_infinity"`, or `"to_minus_infinity"`, which are explained in
 #'   \code{\link{summary.laplace_fit}}.
-#' @seealso \code{\link{coef.laplace_fit}}, \code{\link{vcov.laplace_fit}}, \code{\link{effects_plot}},
+#' @seealso \code{\link{coef.laplace_fit}}, \code{\link{vcov.laplace_fit}}, \code{\link{random_effects_plot}},
 #'   \code{\link{predict.laplace_fit}}, \code{\link{laplace}}
 #' @examples
 #' \dontrun{

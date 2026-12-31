@@ -19,12 +19,17 @@ A \code{laplace_plot} specification.
 Requests a plot of the autocorrelations of the quantile residuals in \code{what} of \code{\link{plot.laplace_fit}}.
 }
 \details{
-Let \eqn{e_t} be the quantile residual at time \eqn{t} of a series (or its square when \code{squared = TRUE}), and let
-\eqn{r_t = e_t - \bar{e}}, where \eqn{\bar{e}} is the mean of \eqn{e_t} over all rows. The autocorrelation at lag
+Let \eqn{e_t} be the quantile residual at time \eqn{t} of a series, or its square when \code{squared = TRUE}. Let
+\eqn{\bar{e}} be the mean of \eqn{e_t} over all rows, and let \eqn{r_t = e_t - \bar{e}}. The autocorrelation at lag
 \eqn{h} is \eqn{\sum r_t r_{t + h} / \sum r_t^2}, where the sums run over all series and no product joins two series.
-Partial autocorrelations are computed from these autocorrelations by the Durbin-Levinson recursion. The dotted lines
-lie at \eqn{\pm z_{(1 + \mathrm{level}) / 2} / \sqrt{n}}, where \eqn{n} is the number of residuals and \eqn{z_p} is the
-\eqn{p}-quantile of the standard Gaussian distribution for \code{level} in \code{\link{plot.laplace_fit}}.
+Partial autocorrelations are computed from these autocorrelations by the Durbin-Levinson recursion.
+
+If the model describes the series, the residuals are independent, and all the autocorrelations together lie inside the
+grey band with probability about \code{level} from \code{\link{plot.laplace_fit}}. A bar outside the band shows a dependence
+on the earlier values that the model does not describe. Let \eqn{n} be the number of residuals and \eqn{m} the number of
+lags in the plot. Let \eqn{z_p} be the \eqn{p}-quantile of the standard Gaussian distribution, and let
+\eqn{c = z_{(1 + \mathrm{level}^{1 / m}) / 2} / \sqrt{n}}. The band goes from \eqn{-c} to \eqn{c}. With short series,
+the band is wider than necessary at the long lags.
 
 The row order and the series are defined by \code{time} and \code{by} in \code{\link{gas}} or
 \code{\link{hidden_markov_distrib}}. In a model without them, all rows form a single series in the order of the data.

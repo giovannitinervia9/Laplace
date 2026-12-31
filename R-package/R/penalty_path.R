@@ -106,17 +106,27 @@ S7::method(print, path_class) <- function(x, ...) {
 
 #' Plot a penalty path
 #'
-#' Draws the penalized coefficient paths and the selection criterion curve along one penalty rate from a
-#' \code{\link{penalty_path}} object using ggplot2, and returns the plot invisibly.
+#' Draws the coefficients of each penalized term and the selection criterion along the rate of its penalty, from a
+#' \code{\link{penalty_path}} object, using ggplot2. It returns the plot invisibly.
 #'
-#' The left panel plots the estimated penalized coefficients and the right panel plots the selection criterion along the
-#' regularization path (Friedman, Hastie and Tibshirani, 2010).
-#' When several penalty rates were chosen together, the other rates are held at their chosen values.
-#' A dashed vertical line marks the chosen value.
-#' When `cv()` was used, vertical bars show the criterion value plus and minus one cross-validation standard error.
-#' The horizontal axis uses a logarithmic scale when all plotted rates are positive and their maximum exceeds ten times
-#' their minimum.
-#' A legend is shown when at most ten coefficients are plotted.
+#' Each term has one row of two plots, along its rate \eqn{\lambda} (Friedman, Hastie and Tibshirani, 2010). The rates of the
+#' other terms are held at their chosen values.
+#'
+#' The left plot has the coefficients and a vertical line at the chosen \eqn{\lambda}. The coefficients that are not `0`
+#' there are coloured and have their names. When they are more than six, the six largest in absolute value are coloured.
+#' The names of the others are below the plot. The coefficients that are `0` at the chosen \eqn{\lambda} are grey.
+#'
+#' The right plot has the criterion, and a larger point at the chosen value.
+#' When the term chose a second rate too, such as `alpha` of \code{\link{enet}}, the left plot holds it at its chosen
+#' value. The right plot has one line for each of its values, with a colour from green for the smallest to violet for the
+#' largest. The line of the chosen value is black.
+#' With \code{\link{cv}}, a grey band shows the criterion plus and minus one cross-validation standard error, for the line of
+#' the chosen value.
+#' The vertical axis ends a little above the criterion at the strongest penalty. When some values are above this end, a note
+#' below the plot says so. A fit that did not converge has no value of the criterion: its line has a gap there, and a note gives
+#' the number of these fits.
+#'
+#' The horizontal axis is logarithmic when the largest value of the rate is more than ten times the smallest.
 #'
 #' @section Usage:
 #' ```r
@@ -125,8 +135,8 @@ S7::method(print, path_class) <- function(x, ...) {
 #'
 #' @param x A penalty path returned by \code{\link{penalty_path}}.
 #' @param ... Additional arguments, which are not used. An argument here is an error.
-#' @param along Name of the penalty rate on the horizontal axis, or `NULL`, which uses the first rate in `x@strengths`.
-#'   Names outside `x@strengths` are refused.
+#' @param along Name of one rate in `x@strengths`, which draws only the term of that rate, or `NULL` (the default), which
+#'   draws all the terms. Names outside `x@strengths` are refused.
 #'
 #' @return The ggplot2 plot object, returned invisibly.
 #' @references
@@ -149,28 +159,107 @@ S7::method(print, path_class) <- function(x, ...) {
 #' @name plot.laplace_penalty_path
 S7::method(plot, path_class) <- function(x, y, ..., along = NULL) {
   refuse_dots("plot()", ...)
-  along <- along %||% x@strengths[1L]
-  if (!is.character(along) || length(along) != 1L || !(along %in% x@strengths)) {
+  if (!is.null(along) && (!is.character(along) || length(along) != 1L || !(along %in% x@strengths))) {
     stop_laplace("unknown_name", paste0("`along` must be one of ", quoted(x@strengths), "."), where = "`plot()`", argument = "along")
   }
+  terms <- sub(":[^:]*$", "", x@strengths)
+  # in the order of the model
+  each <- unique(terms)
+  each <- each[order(vapply(each, function(term) match(TRUE, startsWith(x@coefficients$name, paste0(term, ":"))), 1L))]
+  drawn <- lapply(if (is.null(along)) each else terms[x@strengths == along], function(term) {
+    own <- x@strengths[terms == term]
+    # lambda is on the axis and the other rate, alpha of `enet()`, makes the lines
+    rate <- own[order(own_name(own) != "lambda")][1L]
+    draw_path(x, term, rate, setdiff(own, rate), others = unique(terms[terms != term]))
+  })
+  show_plot(if (length(drawn) == 1L) drawn[[1L]] else patchwork::wrap_plots(drawn, ncol = 1L))
+}
+
+# One term of a penalty path: its coefficients and the criterion along one rate, with the rates of the other terms at the chosen values.
+draw_path <- function(x, term, along, second, others) {
   p <- x@points
-  chosen <- p[p$chosen, ]
-  # the others at the value that was chosen, which is one of those of the path
-  keep <- Reduce(`&`, lapply(setdiff(x@strengths, along), function(nm) p[[nm]] == chosen[[nm]]), rep(TRUE, nrow(p)))
-  rows <- which(keep)[order(p[[along]][keep])]
-  panels <- c("coefficients", paste0(x@criterion, "()"))
-  in_panel <- function(i, d) cbind(d, panel = factor(panels[i], levels = panels))
-  b <- x@coefficients[x@coefficients$point %in% rows, ]
-  b <- in_panel(1L, data.frame(at = p[[along]][b$point], value = b$estimate, name = factor(b$name, levels = unique(b$name))))
-  rule <- in_panel(2L, data.frame(at = p[[along]][rows], value = p[[x@criterion]][rows], se = if (is.null(p$se)) 0 else p$se[rows]))
-  at <- rule$at
-  out <- ggplot2::ggplot(b, ggplot2::aes(x = .data$at, y = .data$value)) +
-    ggplot2::geom_line(ggplot2::aes(colour = .data$name), show.legend = nlevels(b$name) <= 10L) +
-    ggplot2::geom_linerange(ggplot2::aes(ymin = .data$value - .data$se, ymax = .data$value + .data$se), data = rule, colour = draw_blue) +
-    ggplot2::geom_point(data = rule, colour = draw_blue) +
-    ggplot2::geom_vline(xintercept = chosen[[along]], linetype = "dashed") +
-    ggplot2::facet_wrap(ggplot2::vars(.data$panel), nrow = 1L, scales = "free_y") +
-    ggplot2::labs(x = along, y = NULL, colour = NULL) + draw_theme()
-  if (all(at > 0) && max(at) / min(at) > 10) out <- out + ggplot2::scale_x_log10()
-  show_plot(out)
+  chosen <- p[p$chosen, ][1L, ]
+  keep <- Reduce(`&`, lapply(setdiff(x@strengths, c(along, second)), function(nm) p[[nm]] == chosen[[nm]]), rep(TRUE, nrow(p)))
+  line <- if (length(second) > 0L) p[[second[1L]]] else rep(1, nrow(p))
+  on_line <- line == (if (length(second) > 0L) chosen[[second[1L]]] else 1)
+
+  b <- x@coefficients[x@coefficients$point %in% which(keep & on_line), ]
+  own <- startsWith(b$name, paste0(term, ":"))
+  # a rate shared by several terms has a name of its own: its coefficients are those of no other term
+  if (!any(own)) own <- !Reduce(`|`, lapply(others, function(nm) startsWith(b$name, paste0(nm, ":"))), rep(FALSE, nrow(b)))
+  b <- b[own, ]
+  b$at <- p[[along]][b$point]
+  inside <- b[p$chosen[b$point] & b$estimate != 0, ]
+  inside <- inside$name[order(-abs(inside$estimate))]
+  coloured <- utils::head(inside, 6L)
+  first <- b[b$at == min(b$at) & b$name %in% coloured, ]
+  first$place <- spread(first$estimate, 0.075 * diff(range(b$estimate)))
+  short <- function(name) if (all(startsWith(name, paste0(term, ":")))) substring(name, nchar(term) + 2L) else name
+  below <- if (length(inside) == 0L) {
+    "no coefficient of this term is in the model"
+  } else if (length(inside) > 6L) {
+    paste(strwrap(paste("also in the model:", paste(short(inside[-(1:6)]), collapse = ", ")), width = 70L), collapse = "\n")
+  }
+
+  symbol <- function(name) if (own_name(name) %in% c("lambda", "alpha", "gamma", "sigma")) str2lang(own_name(name)) else own_name(name)
+  at <- p[[along]][keep]
+  far <- all(at > 0) && max(at) / min(at) > 10
+  axis <- function(left) {
+    room <- ggplot2::expansion(mult = c(left, 0.03))
+    if (far) ggplot2::scale_x_log10(expand = room, labels = plain_number) else ggplot2::scale_x_continuous(expand = room)
+  }
+  coefficients <- ggplot2::ggplot(b, ggplot2::aes(x = .data$at, y = .data$estimate, group = .data$name)) +
+    ggplot2::geom_vline(xintercept = chosen[[along]], colour = "grey25") + ggplot2::geom_hline(yintercept = 0, linetype = "dotted") +
+    ggplot2::geom_line(data = b[!(b$name %in% coloured), ], colour = "grey70", linewidth = 0.4) +
+    ggplot2::geom_line(ggplot2::aes(colour = .data$name), data = b[b$name %in% coloured, ], linewidth = 0.9, show.legend = FALSE) +
+    ggplot2::geom_text(ggplot2::aes(y = .data$place, label = short(.data$name)), data = first, hjust = 1.15, size = 3.2, colour = "grey20") +
+    (if (length(coloured) > 0L) ggplot2::scale_colour_manual(values = colours_of(coloured))) + axis(0.14) +
+    ggplot2::labs(
+      x = symbol(along), y = "coefficient", title = term, caption = below,
+      subtitle = if (length(second) > 0L) bquote(.(symbol(second[1L])) == .(signif(chosen[[second[1L]]], 3L)))
+    ) + draw_theme()
+
+  r <- data.frame(at = p[[along]], value = p[[x@criterion]], se = if (is.null(p$se)) NA_real_ else p$se, line = line)[keep, ]
+  r <- r[order(r$line, r$at), ]
+  own_line <- r[r$line == line[p$chosen][1L], ]
+  # one line far above the others would press them together: the plot ends a little above the strongest penalty
+  low <- min(r$value, own_line$value - own_line$se, na.rm = TRUE)
+  high <- max(own_line$value, r$value[r$at == max(r$at)], na.rm = TRUE)
+  high <- min(max(r$value, na.rm = TRUE), high + 0.1 * (high - low))
+  ink <- if (length(second) > 0L) "black" else draw_blue
+  notes <- c(
+    if (any(r$value > high, na.rm = TRUE)) paste("some values of", x@criterion, "are above the plot"),
+    if (anyNA(r$value)) paste(sum(is.na(r$value)), "of", nrow(r), "fits did not converge")
+  )
+  criterion <- ggplot2::ggplot(r, ggplot2::aes(x = .data$at, y = .data$value, group = .data$line)) +
+    (if (!all(is.na(own_line$se))) {
+      ggplot2::geom_ribbon(ggplot2::aes(ymin = .data$value - .data$se, ymax = .data$value + .data$se), data = own_line, fill = "grey75", alpha = 0.45, na.rm = TRUE)
+    }) +
+    (if (length(second) > 0L) list(
+      ggplot2::geom_line(ggplot2::aes(colour = .data$line), linewidth = 0.5, na.rm = TRUE),
+      ggplot2::scale_colour_gradient(low = "#7fd0a0", high = "#7b3fb5"),
+      ggplot2::labs(colour = symbol(second[1L]))
+    ) else ggplot2::geom_vline(xintercept = chosen[[along]], colour = "grey25")) +
+    ggplot2::geom_line(data = own_line, colour = ink, linewidth = if (length(second) > 0L) 1.1 else 0.5, na.rm = TRUE) +
+    (if (length(second) == 0L) ggplot2::geom_point(colour = ink, size = 1.1, na.rm = TRUE)) +
+    ggplot2::annotate("point", x = chosen[[along]], y = chosen[[x@criterion]], colour = ink, size = 2.6) +
+    ggplot2::coord_cartesian(ylim = c(low, high)) + axis(0.03) +
+    ggplot2::labs(
+      x = symbol(along), y = x@criterion,
+      caption = if (length(notes) > 0L) paste(notes, collapse = "\n")
+    ) + draw_theme() + (if (length(second) > 0L) wide_legend())
+  coefficients + criterion
+}
+
+# Moves values apart until two neighbours are at least `gap` from each other, so that their names do not cover each other.
+spread <- function(y, gap) {
+  o <- order(y)
+  z <- y[o]
+  for (turn in 1:200) {
+    close <- which(diff(z) < gap * 0.999)
+    if (length(close) == 0L) break
+    for (i in close) z[c(i, i + 1L)] <- mean(z[c(i, i + 1L)]) + c(-0.5, 0.5) * gap
+  }
+  y[o] <- z
+  y
 }

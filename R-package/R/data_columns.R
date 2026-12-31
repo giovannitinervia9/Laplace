@@ -11,6 +11,7 @@
 #   weights, by  the names in the table of two columns that are not of the model: the weights of the rows, and the factor
 #             whose levels a cross-validation keeps together
 #   learned   what makes the same columns for new rows, see new_rows()
+#   variables the variables of the model as they were given, for the plots
 #   notes     lines for the user on what was done to the data
 model_data <- function(m, data, where, weights = NULL, by = NULL) {
   book <- new_book(data, where)
@@ -67,7 +68,7 @@ model_data <- function(m, data, where, weights = NULL, by = NULL) {
   check_names_with_data(equations, linear, where)
   list(
     rows = book$rows, columns = book$columns, matrices = book$matrices, model = m, linear = linear,
-    weights = weights, by = by, learned = learned_from(book),
+    weights = weights, by = by, learned = learned_from(book), variables = book$read,
     notes = unique(c(level_notes(book), book$notes))
   )
 }

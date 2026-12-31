@@ -4,7 +4,12 @@
 \alias{prediction_plot}
 \title{Select prediction plots for a fitted model}
 \usage{
-prediction_plot(over, parameters = parameter_values(), at = list())
+prediction_plot(
+  over,
+  parameters = parameter_values(),
+  at = list(),
+  observed = FALSE
+)
 }
 \arguments{
 \item{over}{Name of the explanatory variable on the horizontal axis, such as \code{"age"}.}
@@ -13,8 +18,13 @@ prediction_plot(over, parameters = parameter_values(), at = list())
 equation scale, or of \code{\link{moment_values}} or \code{\link{quantile_values}}. Quantiles are drawn without an
 interval.}
 
-\item{at}{Named list of fixed values for other explanatory variables, such as \code{list(sex = c("F", "M"), dose = 2)},
-where variables with multiple values produce separate lines. Including \code{over} in \code{at} is refused.}
+\item{at}{Named list of fixed values for other explanatory variables, such as \code{list(sex = c("F", "M"), dose = 2)}.
+Variables with multiple values produce separate lines, each with its colour. Including \code{over} in \code{at} is refused.}
+
+\item{observed}{If \code{TRUE}, draws the observed responses as points. With factors in \code{at}, only the rows with those levels
+are drawn. The predictions must be values that the response can be compared with: \code{mu} on its own scale, of a distrib
+whose \code{mu} is on the scale of the response, or the mean or the quantiles. The other parameters are refused, and so are
+fits with \code{keep_data = FALSE}.}
 }
 \value{
 A plot specification of class \code{laplace_plot}.
@@ -28,6 +38,9 @@ Variables not in \code{over} or \code{at} are held at their lower median (numeri
 (logical variables), as shown in the plot subtitle, using \code{\link{predict.laplace_fit}}.
 Along \code{over}, numeric variables use \code{100} evenly spaced points from minimum to maximum, factors use all levels, and
 logical variables use \code{FALSE} and \code{TRUE}.
+When \code{at} has the levels of a factor and \code{over} is numeric, the line of a level goes from the smallest to the
+largest value of \code{over} that the level has in the data. This needs \code{keep_data = TRUE}.
+A parameter that is the same for all the lines has one dark grey line.
 Random effects of a grouping are set to \code{0} unless that grouping appears in \code{over} or \code{at}.
 Matrix explanatory variables cannot be used in \code{over} or held at a typical value and are refused when
 \code{\link{plot.laplace_fit}} draws the plot.
@@ -42,5 +55,5 @@ prediction_plot(
 }
 \seealso{
 \code{\link{plot.laplace_fit}}, \code{\link{parameter_values}}, \code{\link{predict.laplace_fit}},
-\code{\link{curve_plot}}, \code{\link{effects_plot}}
+\code{\link{curve_plot}}, \code{\link{random_effects_plot}}
 }

@@ -371,8 +371,15 @@ test_that("the autocorrelation follows the series and the time of `gas()`", {
   grDevices::pdf(NULL)
   on.exit(grDevices::dev.off())
   set.seed(9)
-  a <- plot(f, what = autocorrelation_plot())$data
+  p <- plot(f, what = autocorrelation_plot())
+  a <- p$data
   expect_equal(a$autocorrelation[1L], sum(r[-c(60, 120)] * r[-c(1, 61)]) / sum(r^2), tolerance = 1e-12)
+  # one band for all the lags together
+  expect_equal(ggplot2::layer_data(p, 1L)$ymax, stats::qnorm((1 + 0.95^(1 / nrow(a))) / 2) / sqrt(120))
+  # the figure of a model for a series has it, the figure of another model does not
+  names_of <- function(p) vapply(seq_along(p), function(i) p[[i]]$labels$y, "")
+  expect_true("autocorrelation" %in% names_of(plot(f)))
+  expect_false("autocorrelation" %in% names_of(plot(plain)))
 })
 
 test_that("simulated responses of a model that is not fitted", {
@@ -1345,6 +1352,46 @@ test_that("response_plot() of one choice in each row compares the numbers of eac
   # without explanatory variables there is one group, and the model gives its numbers
   f <- laplace(laplace_model(response = c(a, b), distrib = multinomial_distrib(), formula = list(mu ~ 1)), data = data.frame(a = rep(0:1, 30), b = rep(1:0, 30)))
   expect_equal(plot(f)$data$difference, c(0, 0), tolerance = 1e-5)
+})
+
+test_that("the axis of a curve names the parameter on the scale of its link", {
+  set.seed(1)
+  e <- data.frame(x = runif(200), k = runif(200), y = rnorm(200), o = factor(rep(1:3, length.out = 200), ordered = TRUE))
+  e[c("a", "b")] <- t(stats::rmultinom(200, 5, c(1, 2)))
+  axis_of <- function(name, ...) {
+    p <- plot(laplace(model = laplace_model(...), data = e), what = curve_plot(term = name))
+    expect_identical(p$labels$title, name)
+    p$labels$y
+  }
+  two <- list(mu ~ 1 + s(x), sigma ~ 1 + s(x))
+  expect_identical(axis_of("mu:s(x)", response = y, distrib = gaussian1_distrib(), formula = two), "effect on mu")
+  expect_identical(axis_of("sigma:s(x)", response = y, distrib = gaussian1_distrib(), formula = two), "effect on log(sigma)")
+  expect_identical(
+    axis_of("mu:s(x)", response = o, distrib = ordinal_distrib(), formula = list(mu ~ 1 + s(x))), "effect on logit(P(Y <= k))"
+  )
+  expect_identical(
+    axis_of("mu[a]:s(x)", response = c(a, b), distrib = multinomial_distrib(), formula = list(mu ~ 1 + s(x))), "effect on log ratio to b"
+  )
+})
+
+test_that("the curves of the groups are together or in panels, each where its group has values", {
+  set.seed(2)
+  e <- data.frame(x = c(runif(80), runif(80, 0.4, 1)), g = gl(2, 80, labels = c("a", "b")), y = rnorm(160))
+  f <- laplace(model = laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + g + s(x, by = g))), data = e)
+  p <- plot(f, what = curve_plot())
+  expect_s3_class(p$facet, "FacetNull")
+  expect_length(unique(ggplot2::layer_data(p, 3L)$colour), 2L)
+  for (own in levels(e$g)) {
+    drawn <- p$data$x[p$data$g == own]
+    expect_true(min(drawn) >= min(e$x[e$g == own]) && max(drawn) <= max(e$x[e$g == own]))
+  }
+  # the values of the curve are those of term_curve()
+  numbers <- term_curve(f)
+  expect_equal(p$data$estimate, numbers$estimate[match(paste(p$data$g, p$data$x), paste(numbers$g, numbers$x))])
+  apart <- plot(f, what = curve_plot(separate_panels = TRUE))
+  expect_s3_class(apart$facet, "FacetWrap")
+  expect_equal(apart$data, p$data)
+  expect_error(curve_plot(separate_panels = NA), class = "laplace_error")
 })
 
 test_that("a square root axis has at least three values", {
