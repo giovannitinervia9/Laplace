@@ -1,36 +1,119 @@
 # The plots that need the residuals of a fit or responses drawn from it.
 
+#' Plot the diagnostics of a fitted model
+#'
+#' Requests in `what` of \code{\link{plot.laplace_fit}} the figure that `plot()` draws by default. The figure shows how well
+#' the fitted model describes the response.
+#'
+#' The figure has four plots: \code{\link{simulation_plot}} and \code{\link{response_plot}} for the response, and
+#' \code{\link{residual_plot}} and \code{\link{residual_fitted_plot}} for the quantile residuals. Each of them can be drawn by
+#' itself with its own arguments. For a response of 0 and 1, the figure has \code{\link{simulation_plot}} and
+#' \code{\link{roc_plot}}.
+#'
+#' A plot that is not available for the model is left out. A line below the figure names it. When none of them is available,
+#' the curves of one or two variables are drawn as in \code{\link{curve_plot}}, or its random effects as in \code{\link{effects_plot}}.
+#'
+#' @return A `laplace_plot` specification.
+#' @seealso \code{\link{plot.laplace_fit}}, \code{\link{simulation_plot}}, \code{\link{response_plot}},
+#'   \code{\link{residual_plot}}, \code{\link{residual_fitted_plot}}
+#' @examples
+#' diagnostic_plot()
+#' @export
+diagnostic_plot <- function() {
+  exact_arguments("diagnostic_plot")
+  plot_class(name = "diagnostic_plot", values = list())
+}
+
+# The figure, or `NULL` when none of its plots is available.
+draw_diagnostics <- function(f, level) {
+  drawn <- list(
+    `simulation_plot()` = function() draw_simulations(f, NULL, FALSE), `response_plot()` = function() draw_response(f, FALSE),
+    `residual_plot()` = function() draw_residuals(f, NULL, TRUE, level), `residual_fitted_plot()` = function() draw_residuals_fitted(f, level)
+  )
+  # the residuals of a response of 0 and 1 are mostly random numbers
+  if (base_law(f@data$model@distrib)@name == "bernoulli") drawn <- c(drawn[1L], `roc_plot()` = function() draw_roc(f, 20))
+  drawn <- lapply(drawn, function(draw) tryCatch(draw(), laplace_error = identity))
+  refused <- vapply(drawn, inherits, TRUE, what = "laplace_error")
+  if (all(refused)) return(NULL)
+  p <- join_plots(unname(drawn[!refused]))
+  left <- if (any(refused)) paste("not available for this model:", paste(names(drawn)[refused], collapse = ", "))
+  if (is.null(left)) p else if (sum(!refused) == 1L) p + ggplot2::labs(caption = left) else p + patchwork::plot_annotation(caption = left)
+}
+
 #' Plot the residuals
 #'
 #' Requests a plot of the quantile residuals in `what` of \code{\link{plot.laplace_fit}}.
 #'
-#' Without `against`, the plot is a normal quantile-quantile plot of the residuals from \code{\link{quantile_residuals}}.
+#' Without `against`, the plot is a worm plot of the residuals from \code{\link{quantile_residuals}}. The residuals are sorted,
+#' and each point is the difference between a residual and the standard Gaussian quantile that it should be close to. When the
+#' model is right, the points lie around `0`, most of them in the band.
+#' \itemize{
+#'   \item Points that are all above or all below `0` show a wrong location.
+#'   \item A sloping line shows a wrong spread.
+#'   \item A U shape shows a wrong skewness.
+#'   \item An S shape shows tails that are too light or too heavy.
+#' }
+#' With `difference = FALSE`, the plot is the normal quantile-quantile plot of the same residuals.
+#'
+#' With random effects and very few observations in each level, the residuals spread a little less than a standard Gaussian
+#' also when the model is right. More points then lie outside the band.
+#'
 #' The shaded band has pointwise coverage probability `level` from \code{\link{plot.laplace_fit}} when the model is
-#' correctly specified and the estimates are close to the true values: for the \eqn{i}-th smallest of \eqn{n} residuals,
-#' the endpoints are \eqn{\Phi^{-1}\bigl(q_{(1 - \mathrm{level}) / 2}\bigr)} and
-#' \eqn{\Phi^{-1}\bigl(q_{(1 + \mathrm{level}) / 2}\bigr)}, where \eqn{\Phi} is the standard Gaussian distribution function
-#' and \eqn{q_p} is the \eqn{p}-quantile of the beta distribution with parameters \eqn{i} and \eqn{n + 1 - i}.
+#' correctly specified and the estimates are close to the true values. Consider the \eqn{i}-th smallest of \eqn{n} residuals.
+#' Let \eqn{\Phi} be the standard Gaussian distribution function, and let \eqn{q_p} be the \eqn{p}-quantile of the beta
+#' distribution with parameters \eqn{i} and \eqn{n + 1 - i}. The endpoints for the residual are
+#' \eqn{\Phi^{-1}\bigl(q_{(1 - \mathrm{level}) / 2}\bigr)} and \eqn{\Phi^{-1}\bigl(q_{(1 + \mathrm{level}) / 2}\bigr)}.
+#'
 #' With `against`, the residuals are plotted against one variable of the model, where they should have mean `0` and
 #' constant spread.
 #'
 #' @param against The name of a variable of the model in quotes, such as `"age"`, or `NULL`. If `NULL` (the default), a
-#'   normal quantile-quantile plot is drawn. Matrix variables are refused when \code{\link{plot.laplace_fit}} draws
+#'   worm plot is drawn. Matrix variables are refused when \code{\link{plot.laplace_fit}} draws
 #'   the plot.
+#' @param difference If `TRUE` (the default), the vertical axis of the plot without `against` is the difference between the
+#'   residual and the Gaussian quantile. If `FALSE`, it is the residual itself. With `against` it has no effect.
 #'
 #' @return A `laplace_plot` specification.
-#' @seealso \code{\link{plot.laplace_fit}}, \code{\link{residuals.laplace_fit}}, \code{\link{autocorrelation_plot}},
-#'   \code{\link{simulation_plot}}
+#' @seealso \code{\link{plot.laplace_fit}}, \code{\link{residuals.laplace_fit}}, \code{\link{residual_fitted_plot}},
+#'   \code{\link{autocorrelation_plot}}, \code{\link{simulation_plot}}
 #' @examples
+#' residual_plot()
+#' residual_plot(difference = FALSE)
 #' residual_plot(against = "Time")
 #' @export
-residual_plot <- function(against = NULL) {
+residual_plot <- function(against = NULL, difference = TRUE) {
   exact_arguments("residual_plot")
   if (!is.null(against) && (!is.character(against) || length(against) != 1L || is.na(against))) {
     stop_laplace(
       "invalid_value", "`against` must be the name of one variable, such as `\"age\"`.", where = "`residual_plot()`", argument = "against"
     )
   }
-  plot_class(name = "residual_plot", values = list(against = against))
+  plot_class(name = "residual_plot", values = list(against = against, difference = check_flag(difference, "difference", "`residual_plot()`")))
+}
+
+#' Plot the residuals against the fitted value
+#'
+#' Requests a plot in `what` of \code{\link{plot.laplace_fit}} that shows at which fitted values the model fails to describe
+#' the response.
+#'
+#' Each point is the quantile residual of one observation against its fitted value, which is the one of
+#' \code{\link{response_plot}}. The observations are divided into ten groups of similar size in the order of the fitted value.
+#' Three lines join the 5, 50 and 95 per cent quantiles of the residuals of the groups. There are fewer groups when there are
+#' fewer than 100 observations. With fewer than 40 observations, only the points are drawn.
+#'
+#' Each line has a grey band. When the model is right, the line lies in its band at each group with probability `level` from
+#' \code{\link{plot.laplace_fit}}. The middle line outside its band shows a wrong location at those fitted values. The outer
+#' lines too close to each other or too far apart show a wrong spread. Only one outer line outside its band shows a wrong
+#' skewness.
+#'
+#' @return A `laplace_plot` specification.
+#' @seealso \code{\link{plot.laplace_fit}}, \code{\link{residual_plot}}, \code{\link{response_plot}}
+#' @examples
+#' residual_fitted_plot()
+#' @export
+residual_fitted_plot <- function() {
+  exact_arguments("residual_fitted_plot")
+  plot_class(name = "residual_fitted_plot", values = list())
 }
 
 #' Plot the autocorrelation of the residuals
@@ -72,20 +155,20 @@ autocorrelation_plot <- function(partial = FALSE, squared = FALSE) {
 #'
 #' For a continuous response, the plot draws the density of the observed response over the density of each simulated response.
 #'
-#' For a response of whole numbers or ordered categories, each point is the number of observations that have one value of the
-#' response. The grey column behind the point is the distribution of the same number in the simulated responses. It is darkest
-#' at the number that occurs most often, so shades are compared within one column. When the response has more than 30 values,
-#' neighbouring values are joined.
+#' For a response of whole numbers or ordered categories, each point is the number of observations that have one value of
+#' the response. The grey column behind the point is the distribution of the same number in the simulated responses. It is
+#' darkest at the number that occurs most often, so shades are compared within one column. When the response has more than
+#' 30 values, neighbouring values are joined.
 #'
 #' For a response of 0 and 1, the observations are divided into at most ten groups of similar size, in the order of their
 #' fitted probability of 1. Each point is the proportion of 1 in one group, at the mean fitted probability of the group. The
-#' grey column is the distribution of the same proportion in the simulated responses. Both axes use the scale
-#' \eqn{\arcsin(\sqrt{p})} of the probability \eqn{p}, which spreads out the values near `0` and `1`.
+#' grey column is the distribution of the same proportion in the simulated responses. For a probability \eqn{p}, both axes use
+#' the scale \eqn{\arcsin(\sqrt{p})}, which spreads out the values near `0` and `1`.
 #'
-#' The simulated responses have new random effects, as with \code{\link{simulated_effects}}. The fitted probabilities of a model
-#' with random effects are then averages over the distribution of the random effects. In a model for a response of 0 and 1 with
-#' \code{\link{gas}} or \code{\link{hidden_markov_distrib}}, each observation is drawn given the earlier observations of its
-#' series and the estimated random effects.
+#' The simulated responses have new random effects, as with \code{\link{simulated_effects}}. The fitted probabilities of a
+#' model with random effects are then averages over the distribution of the random effects. In a model for a response of 0
+#' and 1 with \code{\link{gas}} or \code{\link{hidden_markov_distrib}}, each observation is drawn given the earlier
+#' observations of its series and the estimated random effects.
 #'
 #' A point or a curve outside the simulated ones shows where the model fails to describe the response. Responses with several
 #' columns, censored responses, and \code{\link{box_cox_response}} or \code{\link{yeo_johnson_response}} are refused when
@@ -93,10 +176,11 @@ autocorrelation_plot <- function(partial = FALSE, squared = FALSE) {
 #'
 #' @param nsim A whole number of at least `1` for the number of simulated responses, or `NULL`. If `NULL` (the default), a
 #'   continuous response has `20`. The other responses have `1000` with up to 2000 observations, and fewer with more
-#'   observations, but at least `20`.
-#' @param difference If `TRUE`, the vertical axis is the difference from the mean of the simulated responses: the mean density at
-#'   each value, the mean number of observations, or the mean proportion of 1. With many observations the differences show what the
-#'   values hide. If `FALSE` (the default), the vertical axis is the density, the number or the proportion itself.
+#'   observations, but at least `20`. With \code{\link{inflated_distrib}} and \code{\link{adjusted_distrib}} they are at
+#'   most `100`, since these draws take longer.
+#' @param difference If `TRUE`, the vertical axis is the difference from the mean of the simulated responses: the mean density
+#'   at each value, the mean number of observations, or the mean proportion of 1. With many observations the differences show
+#'   what the values hide. If `FALSE` (the default), the vertical axis is the density, the number or the proportion itself.
 #'
 #' @return A `laplace_plot` specification.
 #' @seealso \code{\link{plot.laplace_fit}}, \code{\link{simulate.laplace_fit}}, \code{\link{residual_plot}}
@@ -112,7 +196,168 @@ simulation_plot <- function(nsim = NULL, difference = FALSE) {
   ))
 }
 
-draw_residuals <- function(f, against, level) {
+#' Plot the response against its fitted value
+#'
+#' Requests a plot in `what` of \code{\link{plot.laplace_fit}} that compares each observed response with the value that the
+#' fitted model gives to the same observation.
+#'
+#' The fitted value is the estimated median of the response for a continuous response and the estimated mean for a response of
+#' whole numbers, both given the random effects at their estimates. Each point is one observation. The dotted line marks equal
+#' values. With `swap_axes = FALSE`, a point above the line has a response larger than its fitted value. For whole numbers both
+#' axes use a square root scale, which spreads out the small values.
+#'
+#' For a response of 0 and 1, the plot is the one of \code{\link{simulation_plot}}: the proportion of 1 in groups of observations
+#' against their fitted probability.
+#'
+#' When the model is right, the points at each fitted value lie on both sides of the line. This does not hold at each
+#' observed value, because the largest responses are partly large by chance. Most of them are larger than their fitted values
+#' also when the model is right. With `swap_axes = TRUE` these responses are at the right end of the plot and below the line.
+#'
+#' Responses with several columns, censored responses and ordinal responses are refused when \code{\link{plot.laplace_fit}}
+#' draws the plot.
+#'
+#' @param swap_axes If `FALSE` (the default), the observed response is on the vertical axis. If `TRUE`, it is on the horizontal
+#'   axis, and a point above the line has a fitted value larger than its response.
+#'
+#' @return A `laplace_plot` specification.
+#' @seealso \code{\link{plot.laplace_fit}}, \code{\link{fitted.laplace_fit}}, \code{\link{simulation_plot}},
+#'   \code{\link{residual_plot}}
+#' @examples
+#' response_plot()
+#' response_plot(swap_axes = TRUE)
+#' @export
+response_plot <- function(swap_axes = FALSE) {
+  exact_arguments("response_plot")
+  plot_class(name = "response_plot", values = list(swap_axes = check_flag(swap_axes, "swap_axes", "`response_plot()`")))
+}
+
+#' Plot the ROC curve of a response of 0 and 1
+#'
+#' Requests a plot in `what` of \code{\link{plot.laplace_fit}} that shows how well the fitted probabilities separate the
+#' observations with response 1 from those with response 0.
+#'
+#' Each point of a curve belongs to one threshold for the fitted probability. The true positive rate is the proportion of the
+#' observations with response 1 whose probability is at least the threshold. The false positive rate is the same proportion
+#' among the observations with response 0. The farther the curve lies above the dotted diagonal, the better the model
+#' separates the two values. On the diagonal the probabilities say nothing about the response.
+#'
+#' The simulated curves use responses drawn from the fitted model with the same probabilities. When the observed curve lies
+#' outside them, the model separates the two values worse or better than its own probabilities say, and something in it is
+#' wrong.
+#'
+#' In a model with random effects, the probabilities have random effects `0` and the simulated responses have new random
+#' effects, as in \code{\link{simulation_plot}}. The curve is then the one of new groups, while estimated effects, which come
+#' from the same responses, would give a curve that is too good.
+#'
+#' The plot is refused for other responses when \code{\link{plot.laplace_fit}} draws it.
+#'
+#' @param nsim A whole number of at least `1` for the number of simulated responses.
+#'
+#' @return A `laplace_plot` specification.
+#' @seealso \code{\link{plot.laplace_fit}}, \code{\link{simulation_plot}}, \code{\link{bernoulli_distrib}}
+#' @examples
+#' roc_plot()
+#' @export
+roc_plot <- function(nsim = 20) {
+  exact_arguments("roc_plot")
+  plot_class(name = "roc_plot", values = list(nsim = check_number(nsim, "nsim", "`roc_plot()`", lower = 1, whole = TRUE)))
+}
+
+draw_roc <- function(f, nsim) {
+  y <- unlist(response_roles(f@data$model@response))
+  if (length(y) != 1L || base_law(f@data$model@distrib)@name != "bernoulli") {
+    stop_laplace("not_available", "`roc_plot()` draws a response of 0 and 1 in one column.", where = "`plot()`")
+  }
+  made <- probabilities_of(f, as.numeric(columns_of_rows(f)[[y]]))
+  if (length(unique(made$observed)) < 2L) {
+    stop_laplace("not_available", paste0("`", y, "` has only one value, and a ROC curve needs both 0 and 1."), where = "`plot()`")
+  }
+  from_high <- order(made$p, decreasing = TRUE)
+  p <- signif(made$p[from_high], 10L)
+  # one point for each distinct probability, the last row that has it, and not more than a plot can show
+  last <- which(c(p[-1L] != p[-length(p)], TRUE))
+  if (length(last) > 1000L) last <- last[unique(round(seq(1, length(last), length.out = 1000L)))]
+  curve <- function(v, draw) {
+    v <- v[from_high]
+    data.frame(false = c(0, cumsum(v == 0)[last] / sum(v == 0)), true = c(0, cumsum(v == 1)[last] / sum(v == 1)), draw = draw)
+  }
+  simulated <- lapply(seq_len(nsim), function(k) curve(made$draw(1L)[, 1L], k))
+  # a draw with one value has no curve
+  simulated <- do.call(rbind, Filter(function(d) !anyNA(d$false) && !anyNA(d$true), simulated)) %||% curve(made$observed, 0L)[0L, ]
+  ggplot2::ggplot(simulated, ggplot2::aes(x = .data$false, y = .data$true)) + ggplot2::geom_abline(linetype = "dotted") +
+    ggplot2::geom_path(ggplot2::aes(group = .data$draw, colour = "simulated"), linewidth = 0.3) +
+    ggplot2::geom_path(ggplot2::aes(colour = "observed"), data = curve(made$observed, 0L), linewidth = 0.9) +
+    ggplot2::scale_colour_manual(values = c(observed = draw_blue, simulated = "grey60"), name = NULL) +
+    ggplot2::coord_equal(xlim = c(0, 1), ylim = c(0, 1)) +
+    ggplot2::labs(x = "false positive rate", y = "true positive rate") + draw_theme()
+}
+
+draw_response <- function(f, swap_axes) {
+  y <- unlist(response_roles(f@data$model@response))
+  law <- base_law(f@data$model@distrib)@name
+  if (length(y) != 1L || law == "ordinal") {
+    stop_laplace("not_available", "`response_plot()` draws a response of one column, without censoring or ordered categories.", where = "`plot()`")
+  }
+  observed <- as.numeric(columns_of_rows(f)[[y]])
+  # coord_flip() exchanges the axes of everything that is drawn
+  swap <- if (swap_axes) ggplot2::coord_flip()
+  if (law == "bernoulli") return(draw_simulated_shares(f, NULL, FALSE, observed, y) + swap)
+  discrete <- univariate_laws[[law]]$discrete
+  scale <- list(transform = "sqrt", breaks = square_root_breaks, minor_breaks = NULL)
+  ggplot2::ggplot(data.frame(fitted = fitted_value(f, discrete), observed = observed), ggplot2::aes(x = .data$fitted, y = .data$observed)) +
+    ggplot2::geom_abline(linetype = "dotted") +
+    ggplot2::geom_point(colour = draw_blue, size = 1, alpha = min(0.6, max(0.1, 600 / length(observed)))) +
+    (if (discrete) list(do.call(ggplot2::scale_x_continuous, scale), do.call(ggplot2::scale_y_continuous, scale))) +
+    ggplot2::labs(x = if (discrete) "fitted mean" else "fitted median", y = y) + draw_theme() + swap
+}
+
+# The mean of whole numbers, whose median would put the points on a few values, else the median, which every distrib has.
+fitted_value <- function(f, discrete) {
+  if (discrete) fitted(f, what = moment_values())$mean else fitted(f, what = quantile_values(probabilities = 0.5))[[1L]]
+}
+
+draw_residuals_fitted <- function(f, level) {
+  law <- base_law(f@data$model@distrib)@name
+  r <- residuals(f)$residual
+  if (law == "ordinal") {
+    stop_laplace("not_available", "`residual_fitted_plot()` needs a response with a median or a mean, which ordered categories do not have.", where = "`plot()`")
+  }
+  discrete <- univariate_laws[[law]]$discrete
+  points <- data.frame(fitted = fitted_value(f, discrete), residual = r)
+  p <- ggplot2::ggplot(points, ggplot2::aes(x = .data$fitted, y = .data$residual)) + ggplot2::labs(
+    x = if (discrete) "fitted mean" else "fitted median", y = "quantile residual"
+  ) + draw_theme() + if (discrete) ggplot2::scale_x_continuous(transform = "sqrt", breaks = square_root_breaks, minor_breaks = NULL)
+  dots <- ggplot2::geom_point(colour = draw_blue, size = 1, alpha = min(0.35, max(0.05, 350 / length(r))))
+  points <- points[!is.na(points$fitted) & !is.na(points$residual), ]
+  n <- nrow(points)
+  if (n < 40L) return(p + dots)
+  k <- min(10L, n %/% 10L)
+  group <- ceiling(rank(points$fitted, ties.method = "first") * k / n)
+  q <- c(0.05, 0.5, 0.95)
+  lines <- data.frame(
+    fitted = rep(as.vector(tapply(points$fitted, group, stats::median)), 3L),
+    residual = as.vector(t(vapply(split(points$residual, group), stats::quantile, numeric(3L), probs = q))), quantile = rep(q, each = k)
+  )
+  # the quantile of a group of `size` residuals has about the distribution of one of its order statistics
+  size <- n / k
+  end <- function(at) stats::qnorm(stats::qbeta(at, q * (size - 1) + 1, (1 - q) * (size - 1) + 1))
+  bands <- data.frame(lower = end((1 - level) / 2), upper = end((1 + level) / 2))
+  p + ggplot2::geom_rect(
+    ggplot2::aes(ymin = .data$lower, ymax = .data$upper), data = bands, xmin = -Inf, xmax = Inf, fill = "grey50", alpha = 0.2, inherit.aes = FALSE
+  ) + dots + ggplot2::geom_line(ggplot2::aes(group = .data$quantile), data = lines, colour = draw_blue, linewidth = 0.9)
+}
+
+# 0, 1, 2, 5, 10, 20, ... without those that would be written over each other.
+square_root_breaks <- function(range) {
+  top <- max(range)
+  at <- c(outer(c(1, 2, 5), 10^(0:max(0, ceiling(log10(max(top, 1)))))), 0)
+  at <- sort(at[at <= top], decreasing = TRUE)
+  kept <- numeric(0)
+  for (a in at) if (length(kept) == 0L || sqrt(min(kept)) - sqrt(a) > 0.035 * sqrt(top)) kept <- c(kept, a)
+  rev(kept)
+}
+
+draw_residuals <- function(f, against, difference, level) {
   r <- residuals(f)$residual
   if (is.null(against)) {
     numbers <- data.frame(residual = sort(r))
@@ -121,11 +366,13 @@ draw_residuals <- function(f, against, level) {
     numbers$expected <- stats::qnorm(stats::ppoints(n, a = 0.5))
     numbers$lower <- stats::qnorm(stats::qbeta((1 - level) / 2, i, n + 1 - i))
     numbers$upper <- stats::qnorm(stats::qbeta((1 + level) / 2, i, n + 1 - i))
+    if (difference) numbers[c("residual", "lower", "upper")] <- numbers[c("residual", "lower", "upper")] - numbers$expected
     return(
       ggplot2::ggplot(numbers, ggplot2::aes(x = .data$expected, y = .data$residual)) +
         ggplot2::geom_ribbon(ggplot2::aes(ymin = .data$lower, ymax = .data$upper), fill = "grey50", alpha = 0.2) +
-        ggplot2::geom_abline(linetype = "dotted") + ggplot2::geom_point(colour = draw_blue, size = 1) +
-        ggplot2::labs(x = "standard Gaussian quantile", y = "quantile residual") + draw_theme()
+        ggplot2::geom_abline(slope = if (difference) 0 else 1, intercept = 0, linetype = "dotted") +
+        ggplot2::geom_point(colour = draw_blue, size = 1) +
+        ggplot2::labs(x = "Gaussian quantile", y = if (difference) "deviation" else "quantile residual") + draw_theme()
     )
   }
   known <- names(f@data$learned$variables)
@@ -227,14 +474,15 @@ draw_simulations <- function(f, nsim, difference) {
     ggplot2::labs(x = y, y = simulated_label("density", difference)) + draw_theme()
 }
 
-simulated_label <- function(name, difference) if (difference) paste0(name, ",\ndifference from the simulated mean") else name
+simulated_label <- function(name, difference) if (difference) "observed - simulated" else name
 
 # Fewer draws for many rows, where each draw takes longer.
 number_of_draws <- function(nsim, rows) nsim %||% min(1000, max(20, floor(2e6 / rows)))
 
 # How many observations have each value of the response, in the data and in the simulated responses.
 draw_simulated_counts <- function(f, nsim, difference, observed, y) {
-  nsim <- number_of_draws(nsim, length(observed))
+  # the library draws from these distribs hundreds of times more slowly than from the distrib inside them
+  nsim <- nsim %||% min(number_of_draws(NULL, length(observed)), if (f@data$model@distrib@name %in% c("inflated", "adjusted")) 100)
   drawn <- draws_of(f)
   part <- drawn(min(nsim, 100))
   ends <- range(observed, stats::quantile(part, c(0.005, 0.995), na.rm = TRUE, type = 1L))
@@ -265,16 +513,27 @@ count_draws <- function(drawn, nsim, counted, rows, part = drawn(min(nsim, 100))
   counts
 }
 
-# A response of 0 and 1: the proportion of 1 in groups of observations with similar fitted probabilities. With random effects the
-# groups follow the probabilities at effects 0 and the draws have new effects: groups made with the estimated effects, which come
-# from the same responses, put a quarter of the points outside the simulated ones when the model is right.
-draw_simulated_shares <- function(f, nsim, difference, observed, y) {
-  nsim <- number_of_draws(nsim, length(observed))
+# The probabilities of a response of 0 and 1, the responses, and a function that draws `k` of them, for the rows that have both. With
+# random effects the probabilities are at effects 0 and the draws have new effects: groups made with the estimated effects, which
+# come from the same responses, put a quarter of the points outside the simulated ones when the model is right.
+probabilities_of <- function(f, observed) {
   effects <- length(f@names$effects) > 0L && is.null(own_series(f))
   p <- if (effects) predict(f, what = moment_values(), effects = zero_effects())$mean else fitted(f, what = moment_values())$mean
   known <- !is.na(p) & !is.na(observed)
   p <- p[known]
-  observed <- observed[known]
+  list(p = p, observed = observed[known], effects = effects, draw = if (effects) {
+    function(k) draws_of(f)(k)[known, , drop = FALSE]
+  } else {
+    function(k) matrix(as.integer(stats::runif(length(p) * k) < p), ncol = k)
+  })
+}
+
+# A response of 0 and 1: the proportion of 1 in groups of observations with similar fitted probabilities.
+draw_simulated_shares <- function(f, nsim, difference, observed, y) {
+  nsim <- number_of_draws(nsim, length(observed))
+  made <- probabilities_of(f, observed)
+  p <- made$p
+  observed <- made$observed
   distinct <- signif(p, 10L)
   group <- if (length(unique(distinct)) <= 10L) {
     match(distinct, sort(unique(distinct)))
@@ -284,12 +543,8 @@ draw_simulated_shares <- function(f, nsim, difference, observed, y) {
   }
   size <- tabulate(group)
   ones <- function(v) tabulate(group[v == 1], length(size))
-  counts <- if (effects) {
-    count_draws(function(k) draws_of(f)(k)[known, , drop = FALSE], nsim, ones, length(size))
-  } else {
-    matrix(vapply(seq_len(nsim), function(k) ones(stats::runif(length(p)) < p), integer(length(size))), nrow = length(size))
-  }
-  points <- data.frame(x = if (effects) rowMeans(counts) / size else as.vector(tapply(p, group, mean)), observed = as.vector(tapply(observed, group, mean)))
+  counts <- count_draws(made$draw, nsim, ones, length(size))
+  points <- data.frame(x = if (made$effects) rowMeans(counts) / size else as.vector(tapply(p, group, mean)), observed = as.vector(tapply(observed, group, mean)))
   # columns of one width on the scale of the axis
   at <- asin(sqrt(points$x))
   half <- 0.45 * min(0.04, max(0.01, min(diff(sort(at)), 0.04)))

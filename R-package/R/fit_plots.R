@@ -95,31 +95,45 @@ prediction_plot <- function(over, parameters = parameter_values(), at = list()) 
 
 #' Plot a fitted model
 #'
-#' Draws curves, random effects, or predicted parameters of a model fitted by \code{\link{laplace}} using ggplot2, and
-#' returns the plot invisibly.
+#' Draws the diagnostics, curves, random effects, or predicted parameters of a model fitted by \code{\link{laplace}} using
+#' ggplot2. It returns the plot invisibly.
 #'
-#' By default (`what = curve_plot()`), `plot()` draws the smooth and break-point curves of the model.
-#' Pass \code{\link{effects_plot}} to plot group random effects, \code{\link{prediction_plot}} to plot predicted
-#' parameters along one explanatory variable, \code{\link{residual_plot}} for quantile residuals,
-#' \code{\link{autocorrelation_plot}} for residual autocorrelations, or \code{\link{simulation_plot}} to compare observed
-#' and simulated responses, and keep the returned ggplot2 object to adjust its appearance.
+#' By default (`what = diagnostic_plot()`), `plot()` draws the diagnostics of the fit, which compare the response with the
+#' model.
+#'
+#' \itemize{
+#'   \item \code{\link{curve_plot}} draws the smooth and break-point curves.
+#'   \item \code{\link{effects_plot}} draws group random effects.
+#'   \item \code{\link{prediction_plot}} draws predicted parameters along one explanatory variable.
+#'   \item \code{\link{residual_plot}} draws quantile residuals.
+#'   \item \code{\link{residual_fitted_plot}} draws the quantile residuals against the fitted value.
+#'   \item \code{\link{autocorrelation_plot}} draws residual autocorrelations.
+#'   \item \code{\link{response_plot}} draws the response against its fitted value.
+#'   \item \code{\link{roc_plot}} draws the ROC curve of a response of 0 and 1.
+#'   \item \code{\link{simulation_plot}} compares observed and simulated responses.
+#' }
+#'
+#' Keep the returned ggplot2 object to adjust its appearance.
 #'
 #' @section Usage:
 #' ```r
-#' plot(x, ..., what = curve_plot(), level = 0.95)
+#' plot(x, ..., what = diagnostic_plot(), level = 0.95)
 #' ```
 #'
 #' @param x A model fitted by \code{\link{laplace}}.
 #' @param ... Additional arguments, which are not used. An argument here is an error.
-#' @param what Result of \code{\link{curve_plot}}, \code{\link{effects_plot}}, \code{\link{prediction_plot}},
-#'   \code{\link{residual_plot}}, \code{\link{autocorrelation_plot}}, or \code{\link{simulation_plot}}.
-#'   `curve_plot()` requires a curve of one or two variables, and `effects_plot()` requires a `random()` term.
-#' @param level Probability level of the confidence intervals, of the band in \code{\link{residual_plot}}, and of the
+#' @param what Result of \code{\link{diagnostic_plot}}, \code{\link{curve_plot}}, \code{\link{effects_plot}},
+#'   \code{\link{prediction_plot}}, \code{\link{residual_plot}}, \code{\link{residual_fitted_plot}},
+#'   \code{\link{autocorrelation_plot}}, \code{\link{response_plot}}, \code{\link{roc_plot}}, or
+#'   \code{\link{simulation_plot}}. `curve_plot()` requires a curve of one or two variables. `effects_plot()` requires a
+#'   `random()` term.
+#' @param level Probability level of the confidence intervals, of the bands in \code{\link{residual_plot}} and
+#'   \code{\link{residual_fitted_plot}}, and of the
 #'   dotted lines in \code{\link{autocorrelation_plot}}, strictly between `0` and `1`.
 #'
 #' @return The ggplot2 plot object, returned invisibly.
-#' @seealso \code{\link{curve_plot}}, \code{\link{effects_plot}}, \code{\link{prediction_plot}}, \code{\link{term_curve}},
-#'   \code{\link{random_effects}}
+#' @seealso \code{\link{diagnostic_plot}}, \code{\link{curve_plot}}, \code{\link{effects_plot}},
+#'   \code{\link{prediction_plot}}
 #' @examples
 #' \dontrun{
 #' m <- laplace_model(
@@ -128,17 +142,28 @@ prediction_plot <- function(over, parameters = parameter_values(), at = list()) 
 #'   formula = list(mu ~ 1 + Time + random(1 | Chick))
 #' )
 #' f <- laplace(model = m, data = ChickWeight)
+#' plot(x = f)
 #' plot(x = f, what = effects_plot())
 #' p <- plot(x = f, what = prediction_plot(over = "Time"))
 #' p + ggplot2::theme_minimal()
 #' }
 #' @importFrom ggplot2 .data
 #' @name plot.laplace_fit
-S7::method(plot, fit_class) <- function(x, y, ..., what = curve_plot(), level = 0.95) {
+S7::method(plot, fit_class) <- function(x, y, ..., what = diagnostic_plot(), level = 0.95) {
   refuse_dots("plot()", ...)
-  check_object(what, plot_class, "what", "`plot()`", "curve_plot()")
+  check_object(what, plot_class, "what", "`plot()`", "diagnostic_plot()")
   check_number(level, "level", "`plot()`", lower = 0, upper = 1, closed = FALSE)
-  if (what@name == "curve_plot") {
+  if (what@name == "diagnostic_plot") {
+    made <- draw_diagnostics(x, level)
+    if (!is.null(made)) return(show_plot(made))
+    small <- names(Filter(function(curve) length(curve$variables) <= 2L, c(x@names$smooths, x@names$bends)))
+    if (length(small) > 0L) return(plot(x, what = curve_plot(term = small), level = level))
+    if (length(x@names$effects) > 0L) return(plot(x, what = effects_plot(), level = level))
+    stop_laplace(
+      "not_available", "this version has no diagnostic plot for this model, and the model has no curve and no random effects to draw.",
+      "`plot(f, what = prediction_plot(over = \"x\"))` draws its predictions along a variable `x`.", "`plot()`"
+    )
+  } else if (what@name == "curve_plot") {
     curves <- c(x@names$smooths, x@names$bends)
     if (is.null(what@values$term) && length(curves) == 0L) {
       stop_laplace(
@@ -163,9 +188,15 @@ S7::method(plot, fit_class) <- function(x, y, ..., what = curve_plot(), level = 
   } else if (what@name == "prediction_plot") {
     show_plot(draw_predictions(predictions_along(x, what@values, level), what@values$over))
   } else if (what@name == "residual_plot") {
-    show_plot(draw_residuals(x, what@values$against, level))
+    show_plot(draw_residuals(x, what@values$against, what@values$difference, level))
+  } else if (what@name == "residual_fitted_plot") {
+    show_plot(draw_residuals_fitted(x, level))
   } else if (what@name == "autocorrelation_plot") {
     show_plot(draw_autocorrelation(x, what@values$partial, what@values$squared, level))
+  } else if (what@name == "response_plot") {
+    show_plot(draw_response(x, what@values$swap_axes))
+  } else if (what@name == "roc_plot") {
+    show_plot(draw_roc(x, what@values$nsim))
   } else if (what@name == "simulation_plot") {
     show_plot(draw_simulations(x, what@values$nsim, what@values$difference))
   } else {

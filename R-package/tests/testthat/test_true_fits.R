@@ -283,7 +283,7 @@ test_that("plot() draws the curves and the effects, and gives their numbers", {
   f <- laplace(model = m, data = d, outer_criterion = reml())
   grDevices::pdf(NULL)
   on.exit(grDevices::dev.off())
-  p <- plot(f)
+  p <- plot(f, what = curve_plot())
   expect_s3_class(p, "patchwork")
   curves <- term_curve(f)
   expect_identical(p[[1L]]$data, curves[curves$term == "mu:s(z, by = sex)", ])
@@ -293,7 +293,7 @@ test_that("plot() draws the curves and the effects, and gives their numbers", {
   expect_equal(e$upper - e$estimate, qnorm(0.95) * random_effects(f)$se)
   expect_error(plot(f, what = "curves"), "`what` must be", fixed = TRUE)
   g <- laplace(model = laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + random(1 | id))), data = d)
-  expect_error(plot(g), "effects_plot()", fixed = TRUE)
+  expect_error(plot(g, what = curve_plot()), "effects_plot()", fixed = TRUE)
 })
 
 test_that("confint() inverts the four tests", {

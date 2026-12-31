@@ -8,31 +8,45 @@
 
 \item{...}{Additional arguments, which are not used. An argument here is an error.}
 
-\item{what}{Result of \code{\link{curve_plot}}, \code{\link{effects_plot}}, \code{\link{prediction_plot}},
-\code{\link{residual_plot}}, \code{\link{autocorrelation_plot}}, or \code{\link{simulation_plot}}.
-\code{curve_plot()} requires a curve of one or two variables, and \code{effects_plot()} requires a \code{random()} term.}
+\item{what}{Result of \code{\link{diagnostic_plot}}, \code{\link{curve_plot}}, \code{\link{effects_plot}},
+\code{\link{prediction_plot}}, \code{\link{residual_plot}}, \code{\link{residual_fitted_plot}},
+\code{\link{autocorrelation_plot}}, \code{\link{response_plot}}, \code{\link{roc_plot}}, or
+\code{\link{simulation_plot}}. \code{curve_plot()} requires a curve of one or two variables. \code{effects_plot()} requires a
+\code{random()} term.}
 
-\item{level}{Probability level of the confidence intervals, of the band in \code{\link{residual_plot}}, and of the
+\item{level}{Probability level of the confidence intervals, of the bands in \code{\link{residual_plot}} and
+\code{\link{residual_fitted_plot}}, and of the
 dotted lines in \code{\link{autocorrelation_plot}}, strictly between \code{0} and \code{1}.}
 }
 \value{
 The ggplot2 plot object, returned invisibly.
 }
 \description{
-Draws curves, random effects, or predicted parameters of a model fitted by \code{\link{laplace}} using ggplot2, and
-returns the plot invisibly.
+Draws the diagnostics, curves, random effects, or predicted parameters of a model fitted by \code{\link{laplace}} using
+ggplot2. It returns the plot invisibly.
 }
 \details{
-By default (\code{what = curve_plot()}), \code{plot()} draws the smooth and break-point curves of the model.
-Pass \code{\link{effects_plot}} to plot group random effects, \code{\link{prediction_plot}} to plot predicted
-parameters along one explanatory variable, \code{\link{residual_plot}} for quantile residuals,
-\code{\link{autocorrelation_plot}} for residual autocorrelations, or \code{\link{simulation_plot}} to compare observed
-and simulated responses, and keep the returned ggplot2 object to adjust its appearance.
+By default (\code{what = diagnostic_plot()}), \code{plot()} draws the diagnostics of the fit, which compare the response with the
+model.
+
+\itemize{
+\item \code{\link{curve_plot}} draws the smooth and break-point curves.
+\item \code{\link{effects_plot}} draws group random effects.
+\item \code{\link{prediction_plot}} draws predicted parameters along one explanatory variable.
+\item \code{\link{residual_plot}} draws quantile residuals.
+\item \code{\link{residual_fitted_plot}} draws the quantile residuals against the fitted value.
+\item \code{\link{autocorrelation_plot}} draws residual autocorrelations.
+\item \code{\link{response_plot}} draws the response against its fitted value.
+\item \code{\link{roc_plot}} draws the ROC curve of a response of 0 and 1.
+\item \code{\link{simulation_plot}} compares observed and simulated responses.
+}
+
+Keep the returned ggplot2 object to adjust its appearance.
 }
 \section{Usage}{
 
 
-\if{html}{\out{<div class="sourceCode r">}}\preformatted{plot(x, ..., what = curve_plot(), level = 0.95)
+\if{html}{\out{<div class="sourceCode r">}}\preformatted{plot(x, ..., what = diagnostic_plot(), level = 0.95)
 }\if{html}{\out{</div>}}
 }
 
@@ -44,12 +58,13 @@ m <- laplace_model(
   formula = list(mu ~ 1 + Time + random(1 | Chick))
 )
 f <- laplace(model = m, data = ChickWeight)
+plot(x = f)
 plot(x = f, what = effects_plot())
 p <- plot(x = f, what = prediction_plot(over = "Time"))
 p + ggplot2::theme_minimal()
 }
 }
 \seealso{
-\code{\link{curve_plot}}, \code{\link{effects_plot}}, \code{\link{prediction_plot}}, \code{\link{term_curve}},
-\code{\link{random_effects}}
+\code{\link{diagnostic_plot}}, \code{\link{curve_plot}}, \code{\link{effects_plot}},
+\code{\link{prediction_plot}}
 }

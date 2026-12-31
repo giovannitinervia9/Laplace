@@ -4,12 +4,15 @@
 \alias{residual_plot}
 \title{Plot the residuals}
 \usage{
-residual_plot(against = NULL)
+residual_plot(against = NULL, difference = TRUE)
 }
 \arguments{
 \item{against}{The name of a variable of the model in quotes, such as \code{"age"}, or \code{NULL}. If \code{NULL} (the default), a
-normal quantile-quantile plot is drawn. Matrix variables are refused when \code{\link{plot.laplace_fit}} draws
+worm plot is drawn. Matrix variables are refused when \code{\link{plot.laplace_fit}} draws
 the plot.}
+
+\item{difference}{If \code{TRUE} (the default), the vertical axis of the plot without \code{against} is the difference between the
+residual and the Gaussian quantile. If \code{FALSE}, it is the residual itself. With \code{against} it has no effect.}
 }
 \value{
 A \code{laplace_plot} specification.
@@ -18,19 +21,35 @@ A \code{laplace_plot} specification.
 Requests a plot of the quantile residuals in \code{what} of \code{\link{plot.laplace_fit}}.
 }
 \details{
-Without \code{against}, the plot is a normal quantile-quantile plot of the residuals from \code{\link{quantile_residuals}}.
+Without \code{against}, the plot is a worm plot of the residuals from \code{\link{quantile_residuals}}. The residuals are sorted,
+and each point is the difference between a residual and the standard Gaussian quantile that it should be close to. When the
+model is right, the points lie around \code{0}, most of them in the band.
+\itemize{
+\item Points that are all above or all below \code{0} show a wrong location.
+\item A sloping line shows a wrong spread.
+\item A U shape shows a wrong skewness.
+\item An S shape shows tails that are too light or too heavy.
+}
+With \code{difference = FALSE}, the plot is the normal quantile-quantile plot of the same residuals.
+
+With random effects and very few observations in each level, the residuals spread a little less than a standard Gaussian
+also when the model is right. More points then lie outside the band.
+
 The shaded band has pointwise coverage probability \code{level} from \code{\link{plot.laplace_fit}} when the model is
-correctly specified and the estimates are close to the true values: for the \eqn{i}-th smallest of \eqn{n} residuals,
-the endpoints are \eqn{\Phi^{-1}\bigl(q_{(1 - \mathrm{level}) / 2}\bigr)} and
-\eqn{\Phi^{-1}\bigl(q_{(1 + \mathrm{level}) / 2}\bigr)}, where \eqn{\Phi} is the standard Gaussian distribution function
-and \eqn{q_p} is the \eqn{p}-quantile of the beta distribution with parameters \eqn{i} and \eqn{n + 1 - i}.
+correctly specified and the estimates are close to the true values. Consider the \eqn{i}-th smallest of \eqn{n} residuals.
+Let \eqn{\Phi} be the standard Gaussian distribution function, and let \eqn{q_p} be the \eqn{p}-quantile of the beta
+distribution with parameters \eqn{i} and \eqn{n + 1 - i}. The endpoints for the residual are
+\eqn{\Phi^{-1}\bigl(q_{(1 - \mathrm{level}) / 2}\bigr)} and \eqn{\Phi^{-1}\bigl(q_{(1 + \mathrm{level}) / 2}\bigr)}.
+
 With \code{against}, the residuals are plotted against one variable of the model, where they should have mean \code{0} and
 constant spread.
 }
 \examples{
+residual_plot()
+residual_plot(difference = FALSE)
 residual_plot(against = "Time")
 }
 \seealso{
-\code{\link{plot.laplace_fit}}, \code{\link{residuals.laplace_fit}}, \code{\link{autocorrelation_plot}},
-\code{\link{simulation_plot}}
+\code{\link{plot.laplace_fit}}, \code{\link{residuals.laplace_fit}}, \code{\link{residual_fitted_plot}},
+\code{\link{autocorrelation_plot}}, \code{\link{simulation_plot}}
 }

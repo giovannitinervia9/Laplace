@@ -123,9 +123,12 @@ test_that("break-points of each subject by restricted likelihood", {
 test_that("the plots of the residuals and of the simulated responses", {
   grDevices::pdf(NULL)
   on.exit(grDevices::dev.off())
-  q <- plot(plain, what = residual_plot(), level = 0.9)$data
+  q <- plot(plain, what = residual_plot(difference = FALSE), level = 0.9)$data
   expect_equal(q$residual, sort(residuals(plain)$residual))
   expect_equal(mean(stats::rbeta(1e5, 3, n - 2) < pnorm(q$upper[3L])), 0.95, tolerance = 0.01)
+  # the worm plot is the same plot less the Gaussian quantiles
+  w <- plot(plain, what = residual_plot(), level = 0.9)$data
+  expect_equal(w[c("residual", "lower", "upper")], q[c("residual", "lower", "upper")] - qnorm(ppoints(n, a = 0.5)))
   expect_identical(names(plot(plain, what = residual_plot(against = "x"))$data), c("x", "residual"))
   expect_no_error(plot(counts, what = residual_plot(against = "g")))
   expect_error(plot(plain, what = residual_plot(against = "w")), "no variable `w`", class = "laplace_error_unknown_name")
@@ -146,6 +149,99 @@ test_that("the plots of the residuals and of the simulated responses", {
   expect_identical(levels(v$parameter), c("quantile(0.1)", "quantile(0.9)"))
 })
 
+test_that("the response against its fitted value, with either axis", {
+  skip_without_library()
+  grDevices::pdf(NULL)
+  on.exit(grDevices::dev.off())
+  p <- plot(plain, what = response_plot())
+  expect_equal(p$data$fitted, fitted(plain, what = quantile_values(probabilities = 0.5))[[1L]])
+  expect_equal(p$data$observed, plain@data$columns[[1L]])
+  expect_identical(p$labels$x, "fitted median")
+  p <- plot(counts, what = response_plot())
+  expect_equal(p$data$fitted, fitted(counts, what = moment_values())$mean)
+  # the scale is the square root, also with the axes exchanged
+  drawn <- function(p) ggplot2::layer_data(p, 2L)
+  expect_equal(drawn(p)$x, sqrt(p$data$fitted))
+  expect_s3_class(plot(counts, what = response_plot(swap_axes = TRUE))$coordinates, "CoordFlip")
+  expect_identical(square_root_breaks(c(0, 110)), c(0, 1, 2, 5, 10, 20, 50, 100))
+  expect_identical(square_root_breaks(c(0.3, 0.8)), 0)
+  d <- transform(MASS::bacteria, one = as.integer(y == "y"))
+  f <- laplace(model = of(one, bernoulli_distrib(), mu ~ 1 + trt), data = d)
+  expect_equal(plot(f, what = response_plot())$data, plot(f, what = simulation_plot())$data)
+  d$level <- factor(d$one, ordered = TRUE)
+  f <- laplace(model = of(level, ordinal_distrib(), mu ~ 1 + trt), data = d)
+  expect_error(plot(f, what = response_plot()), "ordered categories", class = "laplace_error_not_available")
+})
+
+test_that("plot() draws the diagnostics, and leaves out what the model does not have", {
+  skip_without_library()
+  grDevices::pdf(NULL)
+  on.exit(grDevices::dev.off())
+  p <- plot(plain)
+  axes <- function(p) vapply(seq_along(p), function(i) p[[i]]$labels$y, "")
+  expect_identical(axes(p), c("density", "y", "deviation", "quantile residual"))
+  expect_null(p$patches$annotation$caption)
+  f <- laplace(model = of(one, bernoulli_distrib(), mu ~ 1 + trt), data = transform(MASS::bacteria, one = as.integer(y == "y")))
+  p <- plot(f)
+  expect_identical(axes(p), c("proportion of one = 1", "true positive rate"))
+  # without the data only the residuals are left
+  d <- data.frame(g = gl(20, 5), x = rnorm(100))
+  d$y <- d$x + rnorm(20)[d$g] + rnorm(100)
+  d$z <- d$y + rnorm(100)
+  f <- laplace(model = of(y, gaussian1_distrib(), mu ~ 1 + x), data = d, control = laplace_control(keep_data = FALSE))
+  p <- plot(f)
+  expect_identical(axes(p), c("deviation", "quantile residual"))
+  expect_identical(p$patches$annotation$caption, "not available for this model: simulation_plot(), response_plot()")
+  # two columns have none of them: the effects, or a refusal
+  both <- function(...) laplace(model = laplace_model(response = c(y, z), distrib = mvgaussian1_distrib(), formula = list(...)), data = d)
+  expect_identical(nrow(plot(both(mu[y] ~ 1 + x + random(1 | g), mu[z] ~ 1 + x))$data), 20L)
+  expect_error(plot(both(mu[y] ~ 1 + x, mu[z] ~ 1 + x)), "prediction_plot", fixed = TRUE, class = "laplace_error_not_available")
+})
+
+test_that("the ROC curve is that of the thresholds, also with equal probabilities and random effects", {
+  skip_without_library()
+  grDevices::pdf(NULL)
+  on.exit(grDevices::dev.off())
+  d <- transform(MASS::bacteria, one = as.integer(y == "y"))
+  by_threshold <- function(p, y) {
+    at <- sort(unique(signif(p, 10)), decreasing = TRUE)
+    rate <- function(value) c(0, vapply(at, function(a) mean(signif(p, 10)[y == value] >= a), 1))
+    data.frame(x = rate(0), y = rate(1))
+  }
+  # three probabilities, one for each treatment
+  f <- laplace(model = of(one, bernoulli_distrib(), mu ~ 1 + trt), data = d)
+  p <- plot(f, what = roc_plot(nsim = 3))
+  expect_equal(ggplot2::layer_data(p, 3L)[c("x", "y")], by_threshold(fitted(f)$mu, d$one))
+  expect_identical(nrow(p$data), 12L)
+  f <- laplace(model = of(one, bernoulli_distrib(), mu ~ 1 + trt + week + random(1 | ID)), data = d)
+  p <- plot(f, what = roc_plot(nsim = 3))
+  expect_equal(ggplot2::layer_data(p, 3L)[c("x", "y")], by_threshold(predict(f, effects = zero_effects())$mu, d$one))
+  expect_error(plot(plain, what = roc_plot()), "0 and 1", class = "laplace_error_not_available")
+})
+
+test_that("the residuals against the fitted value, with their quantiles in groups", {
+  skip_without_library()
+  grDevices::pdf(NULL)
+  on.exit(grDevices::dev.off())
+  p <- plot(plain, what = residual_fitted_plot())
+  expect_equal(p$data$fitted, fitted(plain, what = quantile_values(probabilities = 0.5))[[1L]])
+  expect_equal(p$data$residual, residuals(plain)$residual)
+  line <- ggplot2::layer_data(p, 3L)
+  k <- min(10, n %/% 10)
+  expect_identical(nrow(line), as.integer(3 * k))
+  first <- order(p$data$fitted)[seq_len(floor(n / k))]
+  expect_equal(line$y[line$x == min(line$x)], unname(quantile(p$data$residual[first], c(0.05, 0.5, 0.95))))
+  # how often a quantile of the residuals of one group is in its band
+  size <- n / k
+  band <- ggplot2::layer_data(p, 1L)
+  set.seed(4)
+  drawn <- replicate(4000, quantile(rnorm(round(size)), c(0.05, 0.5, 0.95)))
+  expect_equal(unname(rowMeans(drawn > band$ymin & drawn < band$ymax)), rep(0.95, 3), tolerance = 0.02)
+  few <- laplace(model = of(y, gaussian1_distrib(), mu ~ 1 + x), data = data.frame(x = 1:30, y = sin(1:30)))
+  expect_length(plot(few, what = residual_fitted_plot())$layers, 1L)
+  expect_identical(plot(counts, what = residual_fitted_plot())$labels$x, "fitted mean")
+})
+
 test_that("the simulated numbers of observations and proportions of 1 are those of simulate()", {
   skip_without_library()
   grDevices::pdf(NULL)
@@ -161,7 +257,7 @@ test_that("the simulated numbers of observations and proportions of 1 are those 
   expect_lt(max(abs(mode - expected)), 1.6)
   apart <- plot(f, what = simulation_plot(nsim = 250, difference = TRUE))
   expect_equal(apart$data$observed, p$data$observed - expected, tolerance = 0.2)
-  expect_match(apart$labels$y, "difference from the simulated mean")
+  expect_identical(apart$labels$y, "observed - simulated")
   # more than 30 values are joined, and no observation is lost
   f <- laplace(model = of(Days, negbin2_distrib(), mu ~ 1 + Age), data = MASS::quine)
   p <- plot(f, what = simulation_plot(nsim = 50))
@@ -913,7 +1009,7 @@ test_that("the curve of a smooth of another parameter adds up to the value of th
   expect_true(all(at$se > 0))
   grid <- term_curve(f)
   expect_equal(range(grid[["predictor_of(mu)"]]), range(p[[1L]]))
-  expect_s3_class(plot(f), "ggplot")
+  expect_s3_class(plot(f, what = curve_plot()), "ggplot")
   expect_error(term_curve(f, newdata = d), "must have a column `predictor_of(mu)` of finite numbers", fixed = TRUE)
 
   h <- of(sigma ~ 1 + z + s(value_of(mu), by = z, smoother = over))

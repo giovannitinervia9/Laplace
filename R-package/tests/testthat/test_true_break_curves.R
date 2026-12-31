@@ -34,7 +34,7 @@ test_that("the curve of a term with break-points, on average and for a subject",
   expect_equal(
     predict(f, newdata = new, effects = estimated_effects(new_levels = TRUE))$mu, b[["mu:(Intercept)"]] + added(new$t), tolerance = 1e-8
   )
-  expect_s3_class(suppressWarnings(plot(f)), "ggplot")
+  expect_s3_class(suppressWarnings(plot(f, what = curve_plot())), "ggplot")
   expect_true(is.finite(AIC(f)))
   v <- vcov(f)
   expect_identical(rownames(v), names(b))
