@@ -497,9 +497,13 @@ with_correlations <- function(table, pair, f) {
   for (owner in unique(key(table)[pair])) {
     to <- which(pair & key(table) == owner)
     number <- as.integer(gsub("[^0-9]", "", table$name[to]))
-    lags <- grepl(":cor\\[lag [0-9]+\\]$", hyperparameter_paths(table[to, ], f@names)$path)
+    path <- hyperparameter_paths(table[to, ], f@names)$path
+    lags <- grepl(":cor\\[lag [0-9]+\\]$", path)
+    of <- t[key(t) == owner, ]
+    pairs <- effect_pairs(sub(":cor\\[.*$", "", path[1L]), f@names)
+    own <- match(path, pairs$path[match(paste0("correlation(", of$first, ", ", of$second, ")"), pairs$library)])
     # the distance `k` is that of the first column and of the column `k + 1`
-    of <- t[key(t) == owner, ][ifelse(lags, choose(number, 2) + 1, number), ]
+    of <- of[ifelse(lags, choose(number, 2) + 1, own), ]
     # a pair with the first column has a number of its own, whose standard error exists also at an end of the others
     own <- is.na(of$standard_error) & of$first == of$first[1L] & (!lags | number == 1L)
     slope <- 1 - of$estimate^2

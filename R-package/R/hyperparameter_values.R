@@ -92,7 +92,14 @@ names_of_values <- function(t, book) {
       of <- if (kind == "correlation") grep(":(cor|covariance)\\[[^]]*, ", all, value = TRUE) else grep(":covariance\\[[^],]*\\]$", all, value = TRUE)
       if (any(grepl(":cor[", all, fixed = TRUE)) && kind == "correlation") of <- grep(":cor[", all, fixed = TRUE, value = TRUE)
       of <- sub(":covariance[", if (kind == "correlation") ":cor[" else ":sd[", of, fixed = TRUE)
-      out[at] <- of[match(t$name[at], unique(t$name[at]))]
+      if (kind == "correlation" && !any(grepl(":cor[lag ", of, fixed = TRUE))) {
+        # a graph has no name for the pairs without an edge
+        pairs <- effect_pairs(t$term[match(owner, key)], book)
+        path <- pairs$path[match(t$name[at], pairs$library)]
+        out[at] <- ifelse(path %in% of, path, NA_character_)
+      } else {
+        out[at] <- of[match(t$name[at], unique(t$name[at]))]
+      }
     }
   }
   out

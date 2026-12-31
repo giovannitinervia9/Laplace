@@ -136,6 +136,18 @@ paths_of_effects <- function(label, effects, in_block) {
 
 # By row of the table of the hyperparameters of the library: the path in R, whether it has an equation, and whether R has
 # the precision where the library has the standard deviation. The tables leave out the rows with `equation`.
+# The correlations of all the pairs of effects of a term or of a block: `library` as in its tables, `path` in R.
+effect_pairs <- function(owner, book) {
+  e <- book$effects[[owner]]
+  if (length(e$coordinates) < 2L) return(data.frame(library = character(0), path = character(0)))
+  ours <- if (all(startsWith(e$paths, paste0(owner, ":")))) substring(e$paths, nchar(owner) + 2L) else e$coordinates
+  pairs <- column_pairs(ours)
+  data.frame(
+    library = vapply(pairs, function(p) paste0("correlation(", e$coordinates[p[1L]], ", ", e$coordinates[p[2L]], ")"), ""),
+    path = paste0(owner, ":", pair_names(ours))
+  )
+}
+
 hyperparameter_paths <- function(table, book) {
   owner <- ifelse(nzchar(table$equation), book$terms[term_key(table$equation, table$term)], table$term)
   out <- data.frame(
@@ -172,16 +184,18 @@ hyperparameter_paths <- function(table, book) {
     }
   }
   # Where a number of a matrix has an equation, the matrix is not one, and the others keep the meaning of the numbers of the
-  # library: a correlation given the first columns, or a number of the Cholesky factor of a covariance matrix.
+  # library: a correlation given the first columns, or a number of the Cholesky factor of a covariance matrix or of a graph.
   indexed <- sub("^(correlation|covariance)\\[[0-9]+\\]$", "\\1", table$name)
   key <- paste(owner, table$part, indexed, sep = "\r")
   apart <- indexed != table$name & !out$coefficient & !out$equation & key %in% key[out$coefficient | out$equation]
+  cholesky <- logical(nrow(table))
   for (i in which(apart)) {
     link <- with(book$hyper_names[[owner[i]]], link[match(out$path[i], path)])
-    out$path[i] <- paste0(sub(", .*$", "", equation_title(gsub(", ", "\r", out$path[i], fixed = TRUE), link)), if (indexed[i] == "covariance") " (Cholesky scale)")
+    cholesky[i] <- indexed[i] == "covariance" || startsWith(link, "Cholesky scale")
+    out$path[i] <- paste0(sub(", .*$", "", equation_title(gsub(", ", "\r", out$path[i], fixed = TRUE), link)), if (cholesky[i]) " (Cholesky scale)")
     out$path[i] <- gsub("\r", ", ", out$path[i], fixed = TRUE)
   }
-  out$partial <- apart & indexed == "correlation"
+  out$partial <- apart & !cholesky
   # one of the correlations of a pair among several, which the library estimates through other numbers
   out$covariance <- grepl("^covariance\\[[0-9]+\\]$", table$name) & !out$coefficient & !apart
   out$pair <- grepl("^correlation\\[[0-9]+\\]$", table$name) & !out$coefficient & !apart

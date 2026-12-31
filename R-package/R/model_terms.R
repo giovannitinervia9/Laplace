@@ -1573,7 +1573,7 @@ NULL
 #' A model with `gas()` can have at most four equations, counting those of the parameters of the distrib and those of the
 #' coefficients `kappa[...]` and `xi[...]` with a subformula. When one own `xi[j]` of a term with `q > 1` has a
 #' subformula, every own `xi[j]` of that term counts.
-#' If the own `xi[j]` of a term with `q > 1` change from row to row, nothing ensures that the level stays bounded.
+#' If the own `xi[j]` of a term with `q > 1` change from row to row, the level can grow without bound.
 #' With `q > 1` the likelihood can also have several maxima: compare the log-likelihood of fits from different `start`
 #' values.
 #' The dynamic level \eqn{h_{t+1}} at step \eqn{t + 1} follows

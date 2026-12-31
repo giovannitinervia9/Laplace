@@ -70,7 +70,7 @@ When a coefficient has a subformula, lag \eqn{j} uses the coefficient evaluated 
 A model with \code{gas()} can have at most four equations, counting those of the parameters of the distrib and those of the
 coefficients \code{kappa[...]} and \code{xi[...]} with a subformula. When one own \code{xi[j]} of a term with \code{q > 1} has a
 subformula, every own \code{xi[j]} of that term counts.
-If the own \code{xi[j]} of a term with \code{q > 1} change from row to row, nothing ensures that the level stays bounded.
+If the own \code{xi[j]} of a term with \code{q > 1} change from row to row, the level can grow without bound.
 With \code{q > 1} the likelihood can also have several maxima: compare the log-likelihood of fits from different \code{start}
 values.
 The dynamic level \eqn{h_{t+1}} at step \eqn{t + 1} follows

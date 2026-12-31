@@ -1154,6 +1154,16 @@ test_that("a copula of effects with zeros in its correlations", {
   expect_lt(as.numeric(logLik(one)), as.numeric(logLik(free)) + 1e-6)
   two <- values(fit(pairs[2:1]))
   expect_identical(names(two), cor[1:2])
+  # each pair of the graph has its own estimate, also when the pair before it has no edge
+  for (use in list(1:2, c(1L, 3L), 2:3)) {
+    f <- fit(pairs[use])
+    t <- ask_fit(f, "correlations")$correlations
+    t <- t[t$state != "held", ]
+    expect_equal(unname(values(f)), t$estimate, tolerance = 1e-12)
+    expect_identical(names(values(f)), sprintf("u:cor[%s, %s]", t$first, t$second))
+    i <- confint(f, parm = cor[use])
+    expect_equal(i$estimate, t$estimate, tolerance = 1e-12)
+  }
   expect_error(fit(list(c("mu:(Intercept)", "x"))), "there is no `x` here", fixed = TRUE)
 })
 
