@@ -142,12 +142,20 @@ TEST_CASE("fit comparison: two independent effects of a level written as one ter
   const lm::fitted_model two = fitted(re({"1"}) + re({"x"}), d);
   const lm::fitted_model diag = fitted(re({"1", "x"}, diagonal()), d);
   const lm::fitted_model free = fitted(re({"1", "x"}), d);
-  const test_row same = test_of(two, diag);
-  CHECK(std::isnan(same.p));
-  CHECK(same.reference.empty());
-  CHECK(same.reason == "the two models estimate the same numbers");
-  CHECK(std::fabs(same.statistic) <= 1e-6);
+  for (const test_row& same : {test_of(two, diag), test_of(diag, two)}) {
+    CHECK(std::isnan(same.p));
+    CHECK(same.reference.empty());
+    CHECK(same.reason == "the two models estimate the same numbers");
+    CHECK(std::fabs(same.statistic) <= 1e-6);
+  }
   check_close("two terms in free vs diagonal in free", test_of(two, free).statistic, test_of(diag, free).statistic, 1e-6);
+  // the two effects in two terms of a larger model
+  const lm::fitted_model more = fitted(re({"1", "z"}) + re({"x"}), d), three = fitted(re({"1", "x", "z"}, diagonal()), d);
+  const test_row split = test_of(diag, more), joined = test_of(two, more);
+  CHECK(split.hyperparameters == 2.0);
+  CHECK(split.p == joined.p);
+  CHECK(split.reference == joined.reference);
+  refused("one effect of three", three, two, "which the larger one does not have");
 }
 
 TEST_CASE("fit comparison: effects of a level that are not nested") {

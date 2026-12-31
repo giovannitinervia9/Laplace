@@ -762,7 +762,8 @@ struct structure_comparison {
 
 // Gaussian effects of one grouping whose covariance matrix in the smaller model is a special case of that in the larger one, where
 // the effects that the smaller model does not have are zero. Effects of several laws of the smaller model that are in one law of the
-// larger one are independent. Whatever is written in the same way in both models is left to the comparison of terms and of blocks.
+// larger one are independent, and so are those of a diagonal matrix of the smaller model that are in several laws of the larger
+// one. Whatever is written in the same way in both models is left to the comparison of terms and of blocks.
 structure_comparison compare_structures(const fitted_model_data& s, const fitted_model_data& l, std::vector<const law_of_effects*> smaller,
                                         std::vector<const law_of_effects*> larger, const std::vector<int>& s_counts,
                                         const std::vector<int>& l_counts) {
@@ -783,12 +784,25 @@ structure_comparison compare_structures(const fitted_model_data& s, const fitted
     larger.erase(b), a = smaller.erase(a);
   }
 
+  const auto is_in = [](const law_of_effects& a, const law_of_effects& b) {
+    return a.factor == b.factor && std::ranges::all_of(a.read, [&](const auto& c) { return std::ranges::find(b.read, c) != b.read.end(); });
+  };
+  // what is looked for in the laws of the larger model, with the law that it is a part of
+  std::vector<std::pair<law_of_effects, const law_of_effects*>> parts;
+  for (const law_of_effects* a : smaller) {
+    const bool split = a->read.size() > 1 && covariance_of(*a->block, s_counts) == diagonal &&
+                       std::ranges::none_of(larger, [&](const law_of_effects* e) { return is_in(*a, *e); });
+    if (!split) parts.emplace_back(*a, a);
+    else
+      for (const auto& effect : a->read) parts.emplace_back(*a, a), parts.back().first.read = {effect};
+  }
+
   structure_comparison out;
+  std::set<const law_of_effects*> found;
   for (const law_of_effects* e : larger) {
     std::vector<const law_of_effects*> inside;
-    for (const law_of_effects* a : smaller)
-      if (a->factor == e->factor && std::ranges::all_of(a->read, [&](const auto& c) { return std::ranges::find(e->read, c) != e->read.end(); }))
-        inside.push_back(a);
+    for (const auto& [part, whole] : parts)
+      if (!found.contains(&part) && is_in(part, *e)) inside.push_back(&part);
     if (inside.empty()) continue;
     const auto kind = covariance_of(*e->block, l_counts);
     const auto parameters = [](covariance_kind_of_effects k, std::size_t p) {
@@ -828,8 +842,10 @@ structure_comparison compare_structures(const fitted_model_data& s, const fitted
       out.added.unknown = "the effects " + law_text(*e) + " of the smaller model have a variance at zero or a correlation at an end of its "
                           "domain, where the statistic has no known law";
     out.larger.push_back(e);
-    for (const law_of_effects* a : inside) out.smaller.push_back(a), std::erase(smaller, a);
+    found.insert(inside.begin(), inside.end());
   }
+  for (const law_of_effects* a : smaller)  // of one that is found in part the comparison of terms or of blocks says that it is not there
+    if (std::ranges::all_of(parts, [&](const auto& p) { return p.second != a || found.contains(&p.first); })) out.smaller.push_back(a);
   return out;
 }
 
