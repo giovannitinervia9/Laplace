@@ -24,7 +24,7 @@ ended <- function(state = "converged", reason = "", stopped = 0) {
       search = c("criterion", "coefficients"), status = "converged", value = 1, decrement = c(1e-9, 2e-14), tolerance = 1e-8,
       iterations = c(6, 9)
     ),
-    curvatures = data.frame(), boundary = data.frame(), at_kink = data.frame(coefficient = character(0)),
+    curvatures = data.frame(matrix = c("coefficients", "criterion"), positive_definite = c(0, 1)), boundary = data.frame(), at_kink = data.frame(coefficient = character(0)),
     events = data.frame(text = character(0))
   )
 }
@@ -168,8 +168,14 @@ test_that("convergence()", {
   expect_identical(k@state, "converged")
   expect_identical(utils::capture.output(print(k)), c(
     "converged: yes",
-    "maximization of the marginal likelihood: 6 steps, gain expected from another step 1e-09 (limit 1e-08)",
-    "maximization of the likelihood over the coefficients: 9 steps, gain expected from another step 2e-14 (limit 1e-08)",
+    "",
+    "                       steps  gain left  limit  maximum",
+    "  marginal likelihood      6      1e-09  1e-08      yes",
+    "  coefficients             9      2e-14  1e-08       no",
+    "",
+    "                          estimate     state",
+    "  mu:random(1 | g):sigma    0.4123  boundary",
+    "",
     "elapsed time: 500 ms"
   ))
   stopped <- mixed_answers
@@ -177,6 +183,7 @@ test_that("convergence()", {
   k <- convergence(fit_with(mixed, stopped))
   expect_true(k@stopped)
   expect_match(k@reason, "`progress`", fixed = TRUE)
+  expect_identical(utils::capture.output(print(k))[1L], "converged: no, stopped by `progress`")
   expect_error(convergence(1), class = "laplace_error_invalid_value")
 })
 

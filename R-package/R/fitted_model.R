@@ -309,9 +309,12 @@ refuse_dots <- function(fn, ...) {
 #' The slot `@reason` describes the outcome in words.
 #' The slot `@searches` has one row for the search over the coefficients and, when there is one, a row for the search
 #' over the hyperparameters and any unpenalized coefficients estimated together with them.
-#' Printing shows the convergence state, `@reason`, and for each search (labeled `"maximization of the marginal likelihood"`
-#' or `"maximization of the likelihood over the coefficients"`) the number of steps and the gain expected from another
-#' step alongside its tolerance limit. The number of steps is left out when it is 0: the search started at the estimates.
+#'
+#' Printing shows whether the fit converged and a table with one row for each search, `marginal likelihood` and
+#' `coefficients`. Its columns are `steps`, empty when the search started at the estimates; `gain left`, the increase of the
+#' log-likelihood expected from another step; `limit`, the tolerance below which that gain ends the search; and `maximum`,
+#' which says whether the second derivatives confirm a maximum. A second table, when there is something to say, has the rows
+#' of `@estimates`. Of the events only those that change how the estimates are read are printed.
 #'
 #' @param object A model fitted by \code{\link{laplace}}.
 #'
@@ -323,7 +326,9 @@ refuse_dots <- function(fn, ...) {
 #'   of second derivatives is positive definite); `@boundary` (data frame of parameters at a domain boundary or mixture
 #'   components to which almost no row belongs); `@at_kink` (character vector of coefficients, or sums of coefficients, that a sparse penalty
 #'   sets to 0); and `@events` (data frame of the events of the fit, such as an integral that was approximated or a
-#'   chosen rate at the end of its candidate values).
+#'   chosen rate at the end of its candidate values); `@code` (a short name of the outcome); and `@estimates` (data frame
+#'   with `name`, `estimate`, and `state` of the estimates that are at the end of their domain, go to infinity, or are not
+#'   determined by the data, of the correlation matrices that are singular, and of the components or states without rows).
 #' @seealso \code{\link{laplace}}, \code{\link{laplace_control}}, \code{\link{summary.laplace_fit}},
 #'   \code{\link{vcov.laplace_fit}}
 #' @examples
@@ -346,12 +351,52 @@ convergence <- function(object) {
   value <- function(name) value_of_row(t$summary, name)
   reason <- name_singular_matrices(names_of_model(value("reason"), object, where), object, where)
   stopped <- value("stopped_by_request") == 1
+  code <- as.character(value("reason_code"))
   convergence_class(
     state = value("state"),
     reason = if (stopped) "The function given in `progress` stopped it." else reason,
     stopped = stopped, seconds = value("elapsed_seconds"), starts = value("starts_tried"), searches = t$searches,
-    curvatures = t$curvatures, boundary = t$boundary, at_kink = t$at_kink$coefficient, events = events_of(t$events, object, where)
+    curvatures = t$curvatures, boundary = t$boundary, at_kink = t$at_kink$coefficient, events = events_of(t$events, object, where),
+    code = code, estimates = estimates_to_look_at(object, t$boundary, if (code %in% "estimates_not_determined") reason)
   )
+}
+
+# The estimates that are no ordinary maximum: `name`, `estimate`, `state`. `not_determined` is the sentence that names the
+# coefficients that the data do not determine.
+estimates_to_look_at <- function(f, boundary, not_determined = NULL) {
+  rows <- function(name, estimate, state) {
+    data.frame(name = name, estimate = as.numeric(estimate), state = rep_len(state, length(name)))
+  }
+  of <- coefficient_rows(f)
+  hyper <- fitted_hyperparameters(f)
+  far <- of$state %in% c("to_plus_infinity", "to_minus_infinity")
+  out <- rows(of$name[far], of$estimate[far], ifelse(of$state[far] == "to_plus_infinity", "to infinity", "to -infinity"))
+  own <- of$state == "boundary"
+  end <- hyper$state %in% c("boundary", "infinite")
+  # a matrix has one row, and not one for each of its correlations
+  own_table <- ask_fit(f, "hyperparameters")$hyperparameters
+  paths <- hyperparameter_paths(own_table, f@names)
+  entry <- paths$pair | paths$covariance
+  matrix <- unique(sub("^(.*:(cor|covariance))\\[.*$", "\\1", paths$path[entry & own_table$state == "boundary"]))
+  one <- end & !(hyper$name %in% paths$path[entry])
+  out <- rbind(
+    rows(of$name[own], of$estimate[own], "boundary"), rows(hyper$name[one], hyper$estimate[one], "boundary"),
+    rows(matrix, rep(NA, length(matrix)), "singular matrix"), out
+  )
+  if (length(not_determined) > 0L) {
+    said <- gsub("`", "", regmatches(not_determined, gregexpr("`[^`]+`", not_determined))[[1L]], fixed = TRUE)
+    more <- regmatches(not_determined, regexpr("and [0-9]+ more", not_determined))
+    known <- c(stats::setNames(of$estimate, of$name), stats::setNames(hyper$estimate, hyper$name))
+    out <- rbind(out, rows(c(said, more), known[c(said, more)], "not determined"))
+  }
+  # a break-point at the last place that it may reach
+  place <- boundary[boundary$name %in% "position", ]
+  place$owner <- gsub("`", "", vapply(place$owner, names_of_model, "", f = f, where = "`convergence()`"), fixed = TRUE)
+  out <- rbind(out, rows(place$owner, place$value, "end of its range"))
+  # a component of a mixture, a hidden state, a move between two states
+  closed <- boundary[boundary$name %in% c("expected_units", "spread", "probability"), ]
+  is <- c(expected_units = "almost no row", spread = "closed on one value", probability = "never happens")
+  rbind(out, rows(closed$owner, ifelse(closed$name == "probability", closed$value, NA), unname(is[closed$name])))
 }
 
 events_of <- function(events, f, where) {
@@ -423,22 +468,72 @@ state_words <- c(
   converged = "yes", boundary = "yes", not_converged = "no", unknown = "not known"
 )
 
+# Why a fit is not said to have converged, by the code of the library, and how a search stopped, by its status.
+code_words <- c(
+  value_not_finite = "the likelihood is not finite at the estimates", decrement_not_computed = "gain left not computed",
+  coefficient_curvature_not_positive_definite = "no maximum at the estimates",
+  criterion_curvature_not_positive_definite = "no maximum at the estimates",
+  criterion_curvature_not_computed = "maximum not checked", estimates_not_determined = "coefficients not determined",
+  component_unbounded = "a component closed on one value", stopped_by_request = "stopped by `progress`"
+)
+status_words <- c(
+  iteration_budget = "`max_iterations` reached", evaluation_budget = "limit of evaluations reached", stalled = "search stalled",
+  line_search_failed = "search stalled", start_not_admissible = "no likelihood at the starting values"
+)
+
+# The events that change how the estimates are read. The others say how the search went, and stay in `@events`.
+useful_events <- c(
+  "few_effective_points", "standard_errors_depend_on_points", "restricted_likelihood_inexact",
+  "restricted_likelihood_not_computed", "strongest_candidate", "weakest_candidate", "flat_start", "thresholds_meet"
+)
+
+# After "converged: no" and "converged: not known": some words, or NULL when the library has only a sentence.
+stop_words <- function(x) {
+  if (x@stopped) return(code_words[["stopped_by_request"]])
+  if (x@code %in% names(code_words)) return(code_words[[x@code]])
+  status <- intersect(x@searches$status, names(status_words))
+  if (x@code %in% c("criterion_search_not_converged", "coefficient_search_not_converged") && length(status) > 0L) status_words[[status[1L]]]
+}
+
+# Columns with their names above: the first on the left, the others on the right.
+text_table <- function(cells) {
+  first <- c("", cells[[1L]])
+  others <- Map(function(name, text) format(c(name, text), justify = "right"), names(cells)[-1L], cells[-1L])
+  sub(" +$", "", do.call(paste, c(list(paste0("  ", format(first))), unname(others), sep = "  ")))
+}
+
+# "converged: no, search stalled", or the sentence of the library below when there are no words for it.
+state_lines <- function(x) {
+  fine <- x@state %in% c("converged", "boundary")
+  why <- if (!fine) stop_words(x)
+  c(
+    paste(c(paste0("converged: ", state_words[[x@state]]), why), collapse = ", "),
+    if (!fine && is.null(why)) strwrap(x@reason, width = 80L, indent = 2L, exdent = 2L)
+  )
+}
+
 S7::method(print, convergence_class) <- function(x, ...) {
-  lines <- paste0("converged: ", state_words[[x@state]])
-  if (nzchar(x@reason)) lines <- c(lines, strwrap(x@reason, width = 80L, indent = 2L, exdent = 2L))
+  lines <- state_lines(x)
   s <- x@searches
-  for (i in seq_len(nrow(s))) {
-    lines <- c(lines, paste0(
-      "maximization of the ", if (s$search[i] == "criterion") "marginal likelihood" else "likelihood over the coefficients", ": ",
-      paste(c(if (s$iterations[i] > 0 || is.na(s$decrement[i])) counted(s$iterations[i], "step"), if (!is.na(s$decrement[i])) {
-        paste0("gain expected from another step ", format(s$decrement[i], digits = 2L), " (limit ", format(s$tolerance[i], digits = 2L), ")")
-      }), collapse = ", ")
-    ))
+  short <- function(v) ifelse(is.na(v), "", vapply(v, format, "", digits = 2L))
+  # a penalty that sets coefficients to 0 has no second derivatives to look at
+  at <- match(s$search, if (!identical(x@code, "converged_with_kinks")) x@curvatures$matrix)
+  lines <- c(lines, "", text_table(list(
+    name = ifelse(s$search == "criterion", "marginal likelihood", "coefficients"),
+    # 0 when the search started at the estimates
+    steps = ifelse(s$iterations > 0 | is.na(s$decrement), format(s$iterations, trim = TRUE), ""),
+    `gain left` = short(s$decrement), limit = short(s$tolerance),
+    maximum = ifelse(is.na(at), "", ifelse(x@curvatures$positive_definite[at] == 1, "yes", "no"))
+  )))
+  e <- x@estimates
+  if (nrow(e) > 0L) {
+    number <- decimals(e$estimate, 4L)
+    number[is.na(e$estimate)] <- ""
+    lines <- c(lines, "", text_table(list(name = e$name, estimate = number, state = e$state)))
   }
-  if (x@starts > 1) lines <- c(lines, paste("starts tried:", x@starts))
-  events <- x@events$text[nzchar(x@events$text)]
-  lines <- c(lines, unlist(lapply(events, strwrap, width = 80L, exdent = 2L)), paste("elapsed time:", seconds_text(x@seconds)))
-  cat(lines, sep = "\n")
+  notes <- x@events$text[x@events$name %in% useful_events]
+  if (length(notes) > 0L) lines <- c(lines, "", unlist(lapply(notes, strwrap, width = 80L, exdent = 2L)))
+  cat(c(lines, "", if (x@starts > 1) paste("starts tried:", x@starts), paste("elapsed time:", seconds_text(x@seconds))), sep = "\n")
   invisible(x)
 }
 
@@ -869,15 +964,15 @@ ruled <- function(title) trimws(paste("---", gsub(" +", " ", title)))
 
 fit_head <- function(f, ended) {
   # a hyperparameter at the end of its domain shows by its value; a coefficient does not
-  silent <- ended@state == "converged" || (ended@state == "boundary" && !any(coefficient_rows(f)$state == "boundary"))
+  said <- ended@state == "boundary" && any(coefficient_rows(f)$state == "boundary")
   c(
     model_title(f@model, "Laplace fit of "),
     paste0(
       "observations: ", f@data$rows, if (!is.null(f@data$censoring)) paste0(" (", f@data$censoring, ")"),
       if (!is.null(f@data$weighted_by)) paste0(", weights = `", f@data$weighted_by, "`")
     ),
-    paste0("converged: ", state_words[[ended@state]]),
-    if (!silent && nzchar(ended@reason)) strwrap(ended@reason, width = 80L, indent = 2L, exdent = 2L),
+    state_lines(ended),
+    if (said && nzchar(ended@reason)) strwrap(ended@reason, width = 80L, indent = 2L, exdent = 2L),
     if (!is.null(f@options$outer_criterion)) paste("outer criterion:", option_text(f@options$outer_criterion)),
     if (!is.null(f@options$sparse_criterion)) paste("sparse criterion:", option_text(f@options$sparse_criterion))
   )

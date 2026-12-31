@@ -189,7 +189,8 @@ convergence_class <- S7::new_class(
   properties = list(
     state = S7::class_character, reason = S7::class_character, stopped = S7::class_logical, seconds = S7::class_numeric,
     starts = S7::class_numeric, searches = S7::class_data.frame, curvatures = S7::class_data.frame,
-    boundary = S7::class_data.frame, at_kink = S7::class_character, events = S7::class_data.frame
+    boundary = S7::class_data.frame, at_kink = S7::class_character, events = S7::class_data.frame,
+    code = S7::class_character, estimates = S7::class_data.frame
   )
 )
 

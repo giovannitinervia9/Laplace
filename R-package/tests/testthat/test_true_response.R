@@ -643,6 +643,11 @@ test_that("a fit without a covariance has NA for it, and its reason names the co
   expect_error(vcov(f), class = "laplace_error_not_applicable")
   expect_identical(covariance_if_any(f, full_covariance(), "mu:(Intercept)"), matrix(NA_real_, 1L, 1L))
   expect_match(convergence(f)@reason, "`mu:(Intercept)`; `mu:penalized(0 + x + g):ga`", fixed = TRUE)
+  k <- convergence(f)
+  expect_identical(utils::capture.output(print(k))[1L], "converged: not known, coefficients not determined")
+  expect_identical(k@estimates$name[1:2], c("mu:(Intercept)", "mu:penalized(0 + x + g):ga"))
+  expect_equal(k@estimates$estimate[1L], coef(f)[["mu:(Intercept)"]])
+  expect_identical(unique(k@estimates$state), "not determined")
   expect_no_error(summary(f))
 })
 

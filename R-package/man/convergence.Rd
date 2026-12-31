@@ -18,7 +18,9 @@ of starting points tried); \verb{@searches} (data frame with \code{search}, \cod
 of second derivatives is positive definite); \verb{@boundary} (data frame of parameters at a domain boundary or mixture
 components to which almost no row belongs); \verb{@at_kink} (character vector of coefficients, or sums of coefficients, that a sparse penalty
 sets to 0); and \verb{@events} (data frame of the events of the fit, such as an integral that was approximated or a
-chosen rate at the end of its candidate values).
+chosen rate at the end of its candidate values); \verb{@code} (a short name of the outcome); and \verb{@estimates} (data frame
+with \code{name}, \code{estimate}, and \code{state} of the estimates that are at the end of their domain, go to infinity, or are not
+determined by the data, of the correlation matrices that are singular, and of the components or states without rows).
 }
 \description{
 Reports whether the optimization of a model fitted by \code{\link{laplace}} reached a minimum.
@@ -41,9 +43,12 @@ do not determine some coefficients.
 The slot \verb{@reason} describes the outcome in words.
 The slot \verb{@searches} has one row for the search over the coefficients and, when there is one, a row for the search
 over the hyperparameters and any unpenalized coefficients estimated together with them.
-Printing shows the convergence state, \verb{@reason}, and for each search (labeled \code{"maximization of the marginal likelihood"}
-or \code{"maximization of the likelihood over the coefficients"}) the number of steps and the gain expected from another
-step alongside its tolerance limit. The number of steps is left out when it is 0: the search started at the estimates.
+
+Printing shows whether the fit converged and a table with one row for each search, \verb{marginal likelihood} and
+\code{coefficients}. Its columns are \code{steps}, empty when the search started at the estimates; \verb{gain left}, the increase of the
+log-likelihood expected from another step; \code{limit}, the tolerance below which that gain ends the search; and \code{maximum},
+which says whether the second derivatives confirm a maximum. A second table, when there is something to say, has the rows
+of \verb{@estimates}. Of the events only those that change how the estimates are read are printed.
 }
 \examples{
 \dontrun{

@@ -678,6 +678,11 @@ test_that("convergence() names the estimates at the end of their domain, and sum
   m <- laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + s(x) + random(1 | g)))
   f <- laplace(model = m, data = e)
   expect_identical(convergence(f)@reason, "Boundary estimates: `mu:s(x):lambda`; `mu:random(1 | g):sigma`.")
+  expect_identical(convergence(f)@estimates$name, c("mu:s(x):lambda", "mu:random(1 | g):sigma"))
+  # a search that ends at the limit of its steps, and coefficients that the data do not determine
+  short <- suppressWarnings(laplace(model = m, data = e, control = laplace_control(max_iterations = 2)))
+  expect_identical(utils::capture.output(print(convergence(short)))[1L], "converged: no, `max_iterations` reached")
+  expect_identical(summary(short)@lines[4:5], c("converged: no, `max_iterations` reached", "outer criterion: ml()"))
   expect_identical(summary(f)@lines[3:6], c("observations: 200", "converged: yes", "outer criterion: ml()", ""))
 })
 
@@ -689,6 +694,7 @@ test_that("a singular matrix of correlations is said of the matrix, and the pair
   )
   f <- laplace(model = m, data = ChickWeight)
   expect_match(convergence(f)@reason, "^Boundary estimates: correlation matrix of `u`[.]$")
+  expect_identical(unlist(convergence(f)@estimates[c("name", "state")], use.names = FALSE), c("u:cor", "singular matrix"))
   h <- summary(f)@hyperparameters[4:6, ]
   expect_equal(h$estimate, ask_fit(f, "correlations")$correlations$estimate)
   expect_true(all(h$se > 0 & h$lower < h$estimate & h$estimate < h$upper))
@@ -1087,10 +1093,10 @@ test_that("a Student t copula joins random effects: the Gaussian one for a large
   expect_lt(abs(log(t$estimate[t$name == "nu"] / 4)), 2 * t$standard_error[t$name == "nu"] / t$estimate[t$name == "nu"])
   expect_equal(attr(logLik(f), "df"), attr(logLik(gaussian), "df") + 1)
   expect_lt(AIC(f), AIC(gaussian))
-  # the note is in convergence() and not in the other prints
+  # the note is in the events of convergence() and in no print
   note <- "With fewer than 40, `nu` of `student_t_copula()` can be estimated much too large"
   expect_match(convergence(f)@events$text, note, fixed = TRUE, all = FALSE)
-  expect_false(any(grepl("fewer than", utils::capture.output(print(f), print(summary(f))))))
+  expect_false(any(grepl("fewer than", utils::capture.output(print(f), print(summary(f)), print(convergence(f))))))
   expect_error(anova(gaussian, f), "different blocks of random effects", fixed = TRUE)
 })
 

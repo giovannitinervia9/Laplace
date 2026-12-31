@@ -122,7 +122,8 @@ test_that("effects that vanish in one group of levels leave the standard deviati
   t <- hyperparameter_values(object = f, newdata = data.frame(treated = c("no", "yes")))
   expect_identical(t$state, c("boundary", "estimated"))
   expect_true(is.na(t$se[1L]) && t$se[2L] > 0)
-  expect_output(print(convergence(f)), "`mu:random(1 | g):sigma` for the levels `1`, `2`, `3` and", fixed = TRUE)
+  expect_match(convergence(f)@reason, "`mu:random(1 | g):sigma` for the levels `1`, `2`, `3` and", fixed = TRUE)
+  expect_identical(convergence(f)@estimates$state, c("to -infinity", "to infinity"))
 })
 
 test_that("an equation of one correlation among three effects", {
