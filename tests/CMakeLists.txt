@@ -1311,6 +1311,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     list(APPEND laplace_tests_fit_sources model/test_fit_box_cox.cpp model/test_yeo_johnson_after_fit.cpp)
   endif()
   list(APPEND laplace_tests_fit_sources model/test_fit_points_of_mass.cpp model/test_inference_shares.cpp)
+  list(APPEND laplace_tests_fit_sources model/test_fit_graph_effects.cpp)
   foreach(unit IN ITEMS poisson-inflated2 poisson-adjusted2 beta-adjusted2 gamma1-adjusted6
       poisson-mixture2 poisson-mixture3)  # those not in the set
     if(NOT unit IN_LIST LAPLACE_LAW_UNIT_NAMES)

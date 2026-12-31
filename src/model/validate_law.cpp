@@ -35,6 +35,18 @@ bool is_circular(const distrib_catalogue_entry& e) {
   return std::ranges::any_of(e.parameters, [](const distrib_parameter& p) { return p.circular; });
 }
 
+// The structure of a response with the same parameters and limits: the laws of coefficients take some that those of a
+// response do not, and describe_block_law() refuses what does not suit them.
+structure_description as_of_response(structure_description s) {
+  if (s.name == "matrix_log") return unstructured_structure();
+  if (s.name == "matrix_log_correlation") return unstructured_correlation();
+  if (s.correlation.size() != 1) return s;
+  structure_description inner = as_of_response(std::move(s.correlation.front()));
+  if (s.name == "correlation_inverse") return inner;
+  s.correlation.front() = std::move(inner);
+  return s;
+}
+
 }  // namespace
 
 bool value_interval::contains(double v) const {
@@ -166,8 +178,9 @@ void model_check::check_block_law(const distrib_description& law, const check_pl
 }
 
 // The matrix of the coordinates of a level: the catalogue refuses what does not suit it.
-void model_check::check_structure(const structure_description& s, const std::vector<std::string>& coordinates,
+void model_check::check_structure(const structure_description& of_block, const std::vector<std::string>& coordinates,
                                   const check_place& at) {
+  const structure_description s = as_of_response(of_block);
   const structure_description& correlation = s.correlation.empty() ? s : s.correlation.front();
   if (correlation.name == "graph_correlation" && coordinates.size() > graph_limit)
     refuse(model_error_code::capacity_exceeded, at,
