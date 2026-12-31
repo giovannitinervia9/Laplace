@@ -16,7 +16,7 @@ namespace laplace::engine::detail_recursion {
 // the number of states K (2 to 4) of a regime chain over D: the mixture's components, 0 when D is not a finite
 // mixture of 2 to 4 components (the outer passes compile the regime terms only for K > 0)
 template <class D>
-constexpr int regime_mixture_states() {
+LAPLACE_HD constexpr int regime_mixture_states() {
   if constexpr (has_mixture_components<D>) return D::n_components >= 2 && D::n_components <= 4 ? D::n_components : 0;
   else return 0;
 }
