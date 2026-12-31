@@ -164,7 +164,7 @@ test_that("the response against its fitted value, with either axis", {
   expect_equal(drawn(p)$x, sqrt(p$data$fitted))
   expect_s3_class(plot(counts, what = response_plot(swap_axes = TRUE))$coordinates, "CoordFlip")
   expect_identical(square_root_breaks(c(0, 110)), c(0, 1, 2, 5, 10, 20, 50, 100))
-  expect_identical(square_root_breaks(c(0.3, 0.8)), 0)
+  expect_gte(length(square_root_breaks(c(0.3, 0.8))), 3L)
   d <- transform(MASS::bacteria, one = as.integer(y == "y"))
   f <- laplace(model = of(one, bernoulli_distrib(), mu ~ 1 + trt), data = d)
   expect_equal(plot(f, what = response_plot())$data, plot(f, what = simulation_plot())$data)
@@ -623,7 +623,7 @@ test_that("a response of any sign takes the Yeo-Johnson transform, with its expo
   expect_equal(unname(coef(as_it_is)[1:2]), unname(coef(lm(y ~ x, d))), tolerance = 1e-6)
   expect_error(simulate(f), "`yeo_johnson_response()` is not simulated", fixed = TRUE)
   expect_error(predict(f, interval = prediction_interval()), "`yeo_johnson_response()` has no `prediction_interval()`", fixed = TRUE)
-  expect_error(plot(f, what = simulation_plot()), "without censoring or a transform")
+  expect_error(plot(f, what = simulation_plot()), "one response, without a transform")
 })
 
 test_that("the start of `gas()` can change with the explanatory variables of a series", {
@@ -1040,6 +1040,163 @@ test_that("the probability of one point takes the links of a probability", {
     expect_equal(unname(coef(f)[names]), unname(stats::coef(g)), tolerance = 1e-5)
     expect_equal(fitted(f, what = parameter_values(names = "mass"))[["mass[0]"]], unname(stats::fitted(g)), tolerance = 1e-5)
   }
+})
+
+test_that("the distribution of a censored response is estimated from what is known of each row", {
+  estimate <- function(from, to, t, discrete = FALSE) {
+    probability_above(distribution_of_intervals(from, to, discrete), t, discrete)
+  }
+  # right censoring, by hand: 5 values, those of 2 and 4 censored
+  expect_equal(estimate(c(1, 2, 3, 4, 5), c(1, Inf, 3, Inf, 5), c(0, 1, 2.5, 3, 4.5, 5)), c(5, 4, 4, 8 / 3, 8 / 3, 0) / 5, tolerance = 1e-5)
+  # nothing is known after the last limit
+  expect_equal(estimate(c(1, 2, 3), c(1, 2, Inf), c(1, 2.5, 3, 4)), c(2 / 3, 1 / 3, 1 / 3, NA))
+  # left censoring is right censoring with the signs changed
+  y <- c(3.1, 4, 5.2, 6, 7.3)
+  seen <- c(TRUE, FALSE, TRUE, FALSE, TRUE)
+  t <- c(3.5, 4.5, 6.5)
+  left <- estimate(ifelse(seen, y, -Inf), y, t)
+  expect_equal(left, 1 - estimate(-y, ifelse(seen, -y, Inf), -t))
+  # intervals side by side: their proportions, spread evenly inside them
+  expect_equal(estimate(c(0, 0, 0, 1), c(1, 1, 1, 3), c(0, 0.5, 1, 2, 3)), c(1, 0.625, 0.25, 0.125, 0))
+  # counts known two by two: 0 or 1 in three rows, 2 or 3 in one
+  expect_equal(estimate(c(-1, -1, -1, 1), c(1, 1, 1, 3), 0:3, TRUE), c(0.625, 0.25, 0.125, 0))
+  # no likelihood is higher near the estimate, with every kind of row at once
+  set.seed(1)
+  y <- rnorm(60)
+  kind <- rep(1:4, 15)
+  from <- ifelse(kind == 1, y, ifelse(kind == 2, y - 0.4, ifelse(kind == 3, -Inf, floor(2 * y) / 2)))
+  to <- ifelse(kind == 1, y, ifelse(kind == 2, Inf, ifelse(kind == 3, y + 0.3, floor(2 * y) / 2 + 0.5)))
+  known <- distribution_of_intervals(from, to, FALSE)
+  exact <- from == to
+  inside <- outer(seq_along(y), seq_along(known$p), function(i, k) {
+    ifelse(exact[i], known$lower[k] == from[i] & known$upper[k] == from[i],
+           known$upper[k] <= to[i] & ifelse(known$lower[k] == known$upper[k], known$lower[k] > from[i], known$lower[k] >= from[i]))
+  })
+  # at the maximum each derivative is at most the number of rows, and equal to it where there is probability
+  slope <- colSums(inside / as.vector(inside %*% known$p))
+  expect_lt(max(slope), 60 * 1.001)
+  expect_lt(max(abs(slope[known$p > 1e-3] - 60)), 0.06)
+  # with many ends they are moved to 500 of them: the curve stays the same to a few thousandths
+  set.seed(2)
+  from <- rexp(3000)
+  width <- runif(3000)
+  many <- estimate(from, from + width, c(0.5, 1, 2))
+  expect_equal(many, vapply(c(0.5, 1, 2), function(t) mean(pmin(pmax((from + width - t) / width, 0), 1)), numeric(1L)), tolerance = 0.2)
+})
+
+test_that("simulation_plot() of a censored response draws P(Y > t)", {
+  set.seed(5)
+  d <- data.frame(x = runif(300))
+  d$y <- exp(1 + d$x) * stats::rweibull(300, 1.5)
+  d$limit <- runif(300, 1, 12)
+  d$time <- pmin(d$y, d$limit)
+  d$seen <- d$y <= d$limit
+  f <- laplace(
+    laplace_model(response = right_censored_response(time = time, event = seen), distrib = weibull_distrib(), formula = list(m ~ 1 + x)),
+    data = d
+  )
+  p <- plot(f, what = simulation_plot(nsim = 5))
+  expect_identical(c(p$labels$x, p$labels$y), c("t", "P(Y > t)"))
+  own <- ggplot2::layer_data(p, 2)
+  # Kaplan-Meier, multiplied over the events
+  u <- sort(d$time[d$seen])
+  steps <- cumprod(1 - 1 / vapply(u, function(v) sum(d$time >= v), numeric(1L)))
+  expect_equal(own$y, c(1, steps)[findInterval(own$x, u) + 1L], tolerance = 1e-5)
+  # the simulated responses are not censored
+  set.seed(1)
+  p <- plot(f, what = simulation_plot(nsim = 1))
+  set.seed(1)
+  drawn <- simulate(f, nsim = 1)[[1L]]
+  s <- ggplot2::layer_data(p, 1)
+  expect_equal(s$y, vapply(s$x, function(t) mean(drawn > t), numeric(1L)))
+  apart <- plot(f, what = simulation_plot(nsim = 5, difference = TRUE))
+  expect_identical(apart$labels$y, "observed - simulated")
+  expect_equal(sum(ggplot2::layer_data(apart, 1)$y), 0, tolerance = 1e-8)
+  # limits on the left: the curve starts at the lowest value that is seen
+  d$time <- pmax(d$y, 2)
+  d$seen <- d$y > 2
+  f <- laplace(
+    laplace_model(response = left_censored_response(time = time, event = seen), distrib = weibull_distrib(), formula = list(m ~ 1 + x)),
+    data = d
+  )
+  own <- ggplot2::layer_data(plot(f, what = simulation_plot(nsim = 2)), 2)
+  expect_gte(min(own$x), 1.9)
+  expect_equal(own$y[1L], mean(d$seen), tolerance = 0.02)
+  # counts, known two by two
+  d$z <- rpois(300, 4)
+  d$from <- d$z - d$z %% 2
+  d$to <- d$from + 1
+  f <- laplace(
+    laplace_model(response = interval_censored_response(lower = from, upper = to), distrib = poisson_distrib(), formula = list(mu ~ 1)),
+    data = d
+  )
+  own <- ggplot2::layer_data(plot(f, what = simulation_plot(nsim = 2)), 2)
+  odd <- own$x %% 2 == 1
+  expect_equal(own$y[odd], vapply(own$x[odd], function(t) mean(d$z > t), numeric(1L)), tolerance = 1e-5)
+})
+
+test_that("a square root axis has at least three values", {
+  expect_identical(square_root_breaks(c(0, 100)), c(0, 1, 2, 5, 10, 20, 50, 100))
+  expect_gte(sum(square_root_breaks(c(2.7, 7.4)) >= 2.7), 3L)
+})
+
+test_that("response_plot() draws what is known of a censored response", {
+  set.seed(7)
+  d <- data.frame(x = runif(200))
+  d$y <- 1 + d$x + rnorm(200)
+  d$low <- ifelse(d$y > 2.5, 2.5, ifelse(d$y < 0.5, -Inf, d$y - (d$x > 0.5) * 0.2))
+  d$high <- ifelse(d$y > 2.5, Inf, ifelse(d$y < 0.5, 0.5, d$y + (d$x > 0.5) * 0.3))
+  f <- laplace(
+    laplace_model(response = interval_censored_response(lower = low, upper = high), distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x)),
+    data = d
+  )
+  p <- plot(f, what = response_plot())
+  expect_identical(c(p$labels$x, p$labels$y), c("fitted median", "Y"))
+  median <- fitted(f, what = quantile_values(probabilities = 0.5))[[1L]]
+  both <- is.finite(d$low) & is.finite(d$high)
+  segments <- ggplot2::layer_data(p, 2)
+  own <- both & d$low < d$high
+  expect_equal(segments[c("x", "y", "yend")], data.frame(x = median[own], y = d$low[own], yend = d$high[own]), ignore_attr = TRUE)
+  points <- ggplot2::layer_data(p, 3)
+  # an exact value, a triangle up at the limit on the right, a triangle down at the limit on the left
+  expect_equal(points$shape, ifelse(both, 16, ifelse(is.infinite(d$high), 2, 6))[!own])
+  expect_equal(points$y, ifelse(is.finite(d$low), d$low, d$high)[!own])
+  expect_equal(unique(ggplot2::layer_data(plot(f, what = response_plot(swap_axes = TRUE)), 3)$shape), unique(c(16, 62, 60)[match(points$shape, c(16, 2, 6))]))
+  d$time <- pmin(d$y, 2)
+  d$seen <- d$y <= 2
+  f <- laplace(
+    laplace_model(response = right_censored_response(time = time, event = seen), distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x)),
+    data = d
+  )
+  p <- plot(f, what = response_plot())
+  expect_identical(p$labels$y, "time")
+  expect_equal(ggplot2::layer_data(p, 2)$shape, ifelse(d$seen, 16, 2))
+  # every graph of the diagnostics is there
+  expect_null(plot(f)$patches$annotation$caption)
+})
+
+test_that("a response with `entry` and `exit` is simulated between them", {
+  set.seed(6)
+  d <- data.frame(x = runif(600), g = gl(30, 20))
+  d$y <- exp(1 + d$x) * stats::rweibull(600, 1.5)
+  d$from <- runif(600, 0, 3)
+  d$to <- d$from + 4
+  d <- d[d$y > d$from & d$y <= d$to, ]
+  fit <- function(equation) {
+    laplace(laplace_model(response = exact_response(y = y, entry = from, exit = to), distrib = weibull_distrib(), formula = list(equation)), data = d)
+  }
+  f <- fit(m ~ 1 + x)
+  drawn <- draws_of(f)(20)
+  expect_false(anyNA(drawn))
+  expect_true(all(drawn > d$from & drawn <= d$to))
+  # the distribution of the distrib between the two, from its values at the fit
+  m <- predict(f, what = parameter_values(names = "m"))[[1L]]
+  k <- predict(f, what = parameter_values(names = "sigma"))[[1L]]
+  P <- function(q) stats::pweibull(q, shape = k, scale = m)
+  middle <- (d$from + d$to) / 2
+  expect_equal(mean(drawn <= middle), mean((P(middle) - P(d$from)) / (P(d$to) - P(d$from))), tolerance = 0.02)
+  expect_s3_class(plot(f, what = simulation_plot(nsim = 2)), "ggplot")
+  expect_error(plot(fit(m ~ 1 + x + random(1 | g)), what = simulation_plot()), "random effects")
 })
 
 test_that("several responses have a graph, with zeros in the matrix or in its inverse", {

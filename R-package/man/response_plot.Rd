@@ -30,8 +30,21 @@ When the model is right, the points at each fitted value lie on both sides of th
 observed value, because the largest responses are partly large by chance. Most of them are larger than their fitted values
 also when the model is right. With \code{swap_axes = TRUE} these responses are at the right end of the plot and below the line.
 
-Responses with several columns, censored responses and ordinal responses are refused when \code{\link{plot.laplace_fit}}
-draws the plot.
+For a censored response the plot shows what is known of each observation:
+\itemize{
+\item a point is an exact value;
+\item a triangle that points up is a right-censored response, larger than the drawn value;
+\item a triangle that points down is a left-censored response, smaller than the drawn value;
+\item a vertical segment is an interval-censored response, from the lower to the upper end of its interval.
+}
+With \code{swap_axes = TRUE} the signs \code{>} and \code{<} take the place of the two triangles, and the segments are
+horizontal. The fitted value is that of the response before censoring. A triangle above the line that points down, a triangle
+below it that points up and a segment that crosses it do not say on which side the response is. With many censored responses
+the two sides of the line can therefore have different numbers of observations when the model is right.
+\code{\link{simulation_plot}} and \code{\link{residual_plot}} take the censoring into account.
+
+Responses with several columns, ordinal responses, and responses with \code{entry} or \code{exit} are refused when
+\code{\link{plot.laplace_fit}} draws the plot.
 }
 \examples{
 response_plot()

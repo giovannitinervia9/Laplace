@@ -170,19 +170,34 @@ autocorrelation_plot <- function(partial = FALSE, squared = FALSE) {
 #' and 1 with \code{\link{gas}} or \code{\link{hidden_markov_distrib}}, each observation is drawn given the earlier
 #' observations of its series and the estimated random effects.
 #'
+#' For a censored response, let \eqn{Y} be the response before censoring. For a value \eqn{t}, the plot draws \eqn{P(Y > t)}
+#' against \eqn{t}. The observed curve is the estimate of Turnbull (1976) from what is known of each observation: its
+#' value, a limit on one side, or an interval, each with its own limits. When all limits are on the right, it is the
+#' Kaplan-Meier estimate. The curve is not drawn where the data say nothing, such as below all limits on the left. The
+#' simulated curves are the proportions of simulated responses larger than \eqn{t}, without censoring. When the limits
+#' depend on explanatory variables that also change the response, the observed curve can leave the simulated ones although
+#' the model is right.
+#'
+#' With `entry` or `exit`, the simulated response of each observation lies between them, as the observed one does. Such a
+#' response is refused in a model with random effects.
+#'
 #' A point or a curve outside the simulated ones shows where the model fails to describe the response. Responses with several
-#' columns, censored responses, and \code{\link{box_cox_response}} or \code{\link{yeo_johnson_response}} are refused when
+#' columns, and \code{\link{box_cox_response}} or \code{\link{yeo_johnson_response}} are refused when
 #' \code{\link{plot.laplace_fit}} draws the plot.
 #'
 #' @param nsim A whole number of at least `1` for the number of simulated responses, or `NULL`. If `NULL` (the default), a
 #'   continuous response has `20`. The other responses have `1000` with up to 2000 observations, and fewer with more
-#'   observations, but at least `20`. With \code{\link{inflated_distrib}} and \code{\link{adjusted_distrib}} they are at
+#'   observations, but at least `20`. With \code{\link{inflated_distrib}} and \code{\link{adjusted_distrib}} there are at
 #'   most `100`, since these draws take longer.
 #' @param difference If `TRUE`, the vertical axis is the difference from the mean of the simulated responses: the mean density
 #'   at each value, the mean number of observations, or the mean proportion of 1. With many observations the differences show
 #'   what the values hide. If `FALSE` (the default), the vertical axis is the density, the number or the proportion itself.
 #'
 #' @return A `laplace_plot` specification.
+#' @references
+#' Turnbull, B. W. (1976). The empirical distribution function with arbitrarily grouped, censored and truncated data.
+#' *Journal of the Royal Statistical Society Series B: Statistical Methodology*, 38(3), 290--295.
+#' \doi{10.1111/j.2517-6161.1976.tb01597.x}
 #' @seealso \code{\link{plot.laplace_fit}}, \code{\link{simulate.laplace_fit}}, \code{\link{residual_plot}}
 #' @examples
 #' simulation_plot(nsim = 50)
@@ -213,8 +228,21 @@ simulation_plot <- function(nsim = NULL, difference = FALSE) {
 #' observed value, because the largest responses are partly large by chance. Most of them are larger than their fitted values
 #' also when the model is right. With `swap_axes = TRUE` these responses are at the right end of the plot and below the line.
 #'
-#' Responses with several columns, censored responses and ordinal responses are refused when \code{\link{plot.laplace_fit}}
-#' draws the plot.
+#' For a censored response the plot shows what is known of each observation:
+#' \itemize{
+#'   \item a point is an exact value;
+#'   \item a triangle that points up is a right-censored response, larger than the drawn value;
+#'   \item a triangle that points down is a left-censored response, smaller than the drawn value;
+#'   \item a vertical segment is an interval-censored response, from the lower to the upper end of its interval.
+#' }
+#' With `swap_axes = TRUE` the signs \code{>} and \code{<} take the place of the two triangles, and the segments are
+#' horizontal. The fitted value is that of the response before censoring. A triangle above the line that points down, a triangle
+#' below it that points up and a segment that crosses it do not say on which side the response is. With many censored responses
+#' the two sides of the line can therefore have different numbers of observations when the model is right.
+#' \code{\link{simulation_plot}} and \code{\link{residual_plot}} take the censoring into account.
+#'
+#' Responses with several columns, ordinal responses, and responses with `entry` or `exit` are refused when
+#' \code{\link{plot.laplace_fit}} draws the plot.
 #'
 #' @param swap_axes If `FALSE` (the default), the observed response is on the vertical axis. If `TRUE`, it is on the horizontal
 #'   axis, and a point above the line has a fitted value larger than its response.
@@ -293,11 +321,15 @@ draw_roc <- function(f, nsim) {
 }
 
 draw_response <- function(f, swap_axes) {
-  y <- unlist(response_roles(f@data$model@response))
+  roles <- response_roles(f@data$model@response)
+  y <- roles$y
   law <- base_law(f@data$model@distrib)@name
-  if (length(y) != 1L || law == "ordinal") {
-    stop_laplace("not_available", "`response_plot()` draws a response of one column, without censoring or ordered categories.", where = "`plot()`")
+  if (sum(names(roles) == "y") > 1L || law == "ordinal" || any(c("entry", "exit") %in% names(roles))) {
+    stop_laplace(
+      "not_available", "`response_plot()` draws one response, without ordered categories and without `entry` or `exit`.", where = "`plot()`"
+    )
   }
+  if (is.null(y)) return(draw_censored_response(f, roles, swap_axes))
   observed <- as.numeric(columns_of_rows(f)[[y]])
   # coord_flip() exchanges the axes of everything that is drawn
   swap <- if (swap_axes) ggplot2::coord_flip()
@@ -309,6 +341,55 @@ draw_response <- function(f, swap_axes) {
     ggplot2::geom_point(colour = draw_blue, size = 1, alpha = min(0.6, max(0.1, 600 / length(observed)))) +
     (if (discrete) list(do.call(ggplot2::scale_x_continuous, scale), do.call(ggplot2::scale_y_continuous, scale))) +
     ggplot2::labs(x = if (discrete) "fitted mean" else "fitted median", y = y) + draw_theme() + swap
+}
+
+# A censored response: a point for an exact value, a triangle that points to where the response is for one limit, a segment for two.
+draw_censored_response <- function(f, roles, swap_axes) {
+  known <- known_values(f, roles)
+  law <- base_law(f@data$model@distrib)@name
+  discrete <- univariate_laws[[law]]$discrete
+  kinds <- c("exact", "right censored", "left censored", "interval censored")
+  kind <- ifelse(known$lower == known$upper, 1L, ifelse(is.infinite(known$upper), 2L, ifelse(is.infinite(known$lower), 3L, 4L)))
+  rows <- data.frame(
+    fitted = fitted_value(f, discrete), lower = known$lower, upper = known$upper, kind = factor(kinds[kind], levels = kinds),
+    observed = ifelse(kind == 3L, known$upper, known$lower)
+  )
+  points <- rows[kind != 4L, ]
+  segments <- rows[kind == 4L, ]
+  # with the axes exchanged a larger response is on the right: > and <
+  shapes <- if (swap_axes) c(16, 62, 60) else c(16, 2, 6)
+  censored <- if (swap_axes) 3.5 else 1.7
+  alpha <- min(0.6, max(0.1, 600 / nrow(rows)))
+  scale <- list(transform = "sqrt", breaks = square_root_breaks, minor_breaks = NULL)
+  ggplot2::ggplot(rows, ggplot2::aes(x = .data$fitted, y = .data$observed)) +
+    ggplot2::geom_abline(linetype = "dotted") +
+    (if (nrow(segments) > 0L) list(
+      ggplot2::geom_segment(
+        ggplot2::aes(xend = .data$fitted, y = .data$lower, yend = .data$upper, linetype = .data$kind), data = segments, colour = draw_blue,
+        linewidth = 0.4, alpha = alpha, key_glyph = if (swap_axes) "path" else "vline"
+      ),
+      ggplot2::scale_linetype_manual(values = stats::setNames("solid", kinds[4L]), name = NULL),
+      ggplot2::guides(linetype = ggplot2::guide_legend(order = 2, override.aes = list(alpha = 1)))
+    )) +
+    (if (nrow(points) > 0L) list(
+      ggplot2::geom_point(
+        ggplot2::aes(shape = .data$kind), data = points, colour = draw_blue, size = ifelse(points$kind == "exact", 1, censored), alpha = alpha
+      ),
+      ggplot2::scale_shape_manual(values = stats::setNames(shapes, kinds[1:3]), name = NULL),
+      ggplot2::guides(shape = ggplot2::guide_legend(order = 1, override.aes = list(size = censored, alpha = 1)))
+    )) +
+    (if (discrete) list(do.call(ggplot2::scale_x_continuous, scale), do.call(ggplot2::scale_y_continuous, scale))) +
+    ggplot2::labs(x = if (discrete) "fitted mean" else "fitted median", y = roles$time %||% "Y") + draw_theme() +
+    if (swap_axes) ggplot2::coord_flip()
+}
+
+# What is known of a censored response in each row: between `lower` and `upper`, which are equal for an exact value.
+known_values <- function(f, roles) {
+  columns <- lapply(roles, function(name) as.numeric(columns_of_rows(f)[[name]]))
+  if (is.null(columns$time)) return(columns[c("lower", "upper")])
+  seen <- columns$event == 1
+  right <- f@data$model@response@name == "right_censored_response"
+  list(lower = ifelse(seen | right, columns$time, -Inf), upper = ifelse(seen | !right, columns$time, Inf))
 }
 
 # The mean of whole numbers, whose median would put the points on a few values, else the median, which every distrib has.
@@ -354,7 +435,8 @@ square_root_breaks <- function(range) {
   at <- sort(at[at <= top], decreasing = TRUE)
   kept <- numeric(0)
   for (a in at) if (length(kept) == 0L || sqrt(min(kept)) - sqrt(a) > 0.035 * sqrt(top)) kept <- c(kept, a)
-  rev(kept)
+  # a short range has too few of them
+  if (sum(kept >= min(range)) < 3L) pretty(range, n = 4L) else rev(kept)
 }
 
 draw_residuals <- function(f, against, difference, level) {
@@ -452,26 +534,130 @@ series_of_rows <- function(f) {
 }
 
 draw_simulations <- function(f, nsim, difference) {
-  y <- unlist(response_roles(f@data$model@response))
-  if (length(y) != 1L || f@data$model@response@name %in% transformed_responses) {
-    stop_laplace("not_available", "`simulation_plot()` draws a response of one column, without censoring or a transform.", where = "`plot()`")
+  roles <- response_roles(f@data$model@response)
+  if (sum(names(roles) == "y") > 1L || f@data$model@response@name %in% transformed_responses) {
+    stop_laplace("not_available", "`simulation_plot()` draws one response, without a transform.", where = "`plot()`")
   }
+  if (is.null(roles$y)) return(draw_censored(f, roles, nsim %||% 20, difference))
+  y <- roles$y
   observed <- as.numeric(columns_of_rows(f)[[y]])
   law <- base_law(f@data$model@distrib)@name
   if (law == "bernoulli") return(draw_simulated_shares(f, nsim, difference, observed, y))
   if (law == "ordinal" || univariate_laws[[law]]$discrete) return(draw_simulated_counts(f, nsim, difference, observed, y))
-  drawn <- simulate(f, nsim = nsim %||% 20)
-  ends <- range(observed, unlist(drawn), na.rm = TRUE)
+  drawn <- draws_of(f)(nsim %||% 20)
+  ends <- range(observed, drawn, na.rm = TRUE)
   curve <- function(v) stats::density(v[!is.na(v)], from = ends[1L], to = ends[2L], n = 512L)$y
-  heights <- vapply(drawn, curve, numeric(512L))
+  heights <- apply(drawn, 2L, curve)
   middle <- if (difference) rowMeans(heights) else 0
   x <- seq(ends[1L], ends[2L], length.out = 512L)
-  long <- data.frame(x = x, density = as.vector(heights - middle), draw = rep(names(drawn), each = 512L))
+  long <- data.frame(x = x, density = as.vector(heights - middle), draw = rep(seq_len(ncol(drawn)), each = 512L))
   ggplot2::ggplot(long, ggplot2::aes(x = .data$x, y = .data$density)) +
     ggplot2::geom_line(ggplot2::aes(group = .data$draw, colour = "simulated"), linewidth = 0.3) +
     ggplot2::geom_line(ggplot2::aes(colour = "observed"), data = data.frame(x = x, density = curve(observed) - middle), linewidth = 0.9) +
     ggplot2::scale_colour_manual(values = c(observed = draw_blue, simulated = "grey60"), name = NULL) +
     ggplot2::labs(x = y, y = simulated_label("density", difference)) + draw_theme()
+}
+
+# A censored response: the probability that the response before censoring is larger than t, estimated from what is known of each
+# row, over the same proportion in the simulated responses, which have no censoring.
+draw_censored <- function(f, roles, nsim, difference) {
+  law <- base_law(f@data$model@distrib)@name
+  discrete <- law == "ordinal" || univariate_laws[[law]]$discrete
+  # each response is known to be in (from, to], or is `from` when they are equal
+  known <- known_values(f, roles)
+  from <- known$lower
+  to <- known$upper
+  if (discrete && is.null(roles$time)) from <- from - (from < to)
+  if (discrete && f@data$model@response@name == "left_censored_response") to <- to - (from < to)
+  known <- distribution_of_intervals(from, to, discrete)
+  drawn <- draws_of(f)(nsim)
+  finite <- c(known$lower, known$upper)
+  finite <- finite[is.finite(finite)]
+  ends <- c(min(finite, stats::quantile(drawn, 0.005, na.rm = TRUE)), max(finite))
+  t <- if (discrete && diff(ends) < 1000) seq(floor(ends[1L]), ends[2L]) else seq(ends[1L], ends[2L], length.out = 512L)
+  above <- function(v) 1 - findInterval(t, sort(v)) / sum(!is.na(v))
+  heights <- apply(drawn, 2L, above)
+  middle <- if (difference) rowMeans(heights) else 0
+  long <- data.frame(t = t, probability = as.vector(heights - middle), draw = rep(seq_len(nsim), each = length(t)))
+  own <- data.frame(t = t, probability = probability_above(known, t, discrete) - middle)
+  line <- if (discrete) ggplot2::geom_step else ggplot2::geom_line
+  ggplot2::ggplot(long, ggplot2::aes(x = .data$t, y = .data$probability)) +
+    line(ggplot2::aes(group = .data$draw, colour = "simulated"), linewidth = 0.3) +
+    line(ggplot2::aes(colour = "observed"), data = own[!is.na(own$probability), ], linewidth = 0.9) +
+    ggplot2::scale_colour_manual(values = c(observed = draw_blue, simulated = "grey60"), name = NULL) +
+    ggplot2::labs(x = "t", y = simulated_label("P(Y > t)", difference)) + draw_theme()
+}
+
+# Turnbull's estimate of a distribution from intervals (from, to], where equal ends are an exact value: the probability `p` of
+# each innermost interval (lower, upper]. With right censoring only it is the Kaplan-Meier estimate.
+distribution_of_intervals <- function(from, to, discrete) {
+  # The steps below are slow with many intervals: more than 1000 ends are moved to the nearest of 500 quantiles of them.
+  between <- from < to & is.finite(to)
+  if (any(between) && length(unique(c(from, to))) > 1000L) {
+    ends <- c(from, to)
+    grid <- unique(stats::quantile(ends[is.finite(ends)], seq(0, 1, length.out = 500L), type = 1L, names = FALSE))
+    nearest <- function(v) ifelse(is.finite(v), grid[findInterval(v, (grid[-1L] + grid[-length(grid)]) / 2) + 1L], v)
+    from <- nearest(from)
+    to <- nearest(to)
+  }
+  # places on the line: 2k - 1 is the k-th end, 2k the gap after it; whole numbers have no gaps
+  ends <- sort(unique(c(from, to)))
+  start <- 2 * match(from, ends) - ifelse(from == to, 1, 0)
+  end <- 2 * match(to, ends) - 1
+  # an interval is innermost when an end follows its start before another start does
+  starts <- sort(unique(start))
+  stops <- sort(unique(end))
+  stop_after <- stops[findInterval(starts, stops, left.open = TRUE) + 1L]
+  inner <- stop_after < c(starts[-1L], Inf)
+  starts <- starts[inner]
+  stops <- stop_after[inner]
+  # the innermost intervals that each row contains, equal rows once
+  first <- findInterval(start, starts, left.open = TRUE) + 1L
+  last <- findInterval(end, stops)
+  m <- length(starts)
+  pair <- first + (last - 1) * (m + 1)
+  rows <- !duplicated(pair)
+  times <- tabulate(match(pair, pair[rows]))
+  first <- first[rows]
+  last <- last[rows]
+  sums <- function(at) {
+    order <- order(at)
+    upto <- findInterval(seq_len(m + 1L), at[order])
+    function(w) diff(c(0, c(0, cumsum(w[order]))[upto + 1L]))
+  }
+  opened <- sums(first)
+  closed <- sums(last + 1L)
+  p <- rep(1 / m, m)
+  for (step in seq_len(5000L)) {
+    below <- c(0, cumsum(p))
+    w <- times / (below[last + 1L] - below[first])
+    new <- p * cumsum(opened(w) - closed(w))[seq_len(m)] / length(from)
+    change <- max(abs(cumsum(new - p)))
+    p <- new
+    if (change < 1e-6) break
+  }
+  lower <- ends[ceiling(starts / 2)]
+  upper <- ends[(stops + 1) / 2]
+  # a whole number above `lower` and up to `upper`
+  if (discrete) lower <- ifelse(lower < upper & is.finite(lower), lower + 1, lower)
+  list(p = p / sum(p), lower = lower, upper = upper)
+}
+
+# P(Y > t), with the probability of an interval spread evenly inside it, and `NA` where the data say nothing: in an interval without
+# an end.
+probability_above <- function(known, t, discrete) {
+  p <- known$p
+  at <- findInterval(t, known$lower)
+  inside <- pmax(at, 1L)
+  lower <- known$lower[inside]
+  upper <- known$upper[inside]
+  part <- ifelse(at == 0L, 0, ifelse(t >= upper, 1, (t - lower + discrete) / (upper - lower + discrete)))
+  part[at > 0L & t > lower - discrete & t < upper & (is.infinite(lower) | is.infinite(upper))] <- NA
+  above <- 1 - c(0, cumsum(p))[inside] - p[inside] * part
+  # an open interval with no probability leaves the curve as it is
+  open <- is.na(above) & p[inside] < 1e-6
+  above[open] <- 1 - c(0, cumsum(p))[inside][open]
+  pmin(pmax(above, 0), 1)
 }
 
 simulated_label <- function(name, difference) if (difference) "observed - simulated" else name
@@ -503,8 +689,35 @@ draw_simulated_counts <- function(f, nsim, difference, observed, y) {
     ggplot2::labs(x = y, y = simulated_label("number of observations", difference))
 }
 
-# A function that draws responses as a matrix with one column for each.
-draws_of <- function(f) function(k) matrix(unlist(lapply(simulate(f, nsim = k), as.numeric), use.names = FALSE), ncol = k)
+# A function that draws responses as a matrix with one column for each. A row with `entry` or `exit` is in the data only because its
+# response is between them, so its draws are too: `simulate()` draws again until each row has `k` of them, at most 20 times, and what
+# is still missing is `NA`.
+draws_of <- function(f) {
+  drawn <- function(k) matrix(unlist(lapply(simulate(f, nsim = k), as.numeric), use.names = FALSE), ncol = k)
+  window <- response_roles(f@data$model@response)[c("entry", "exit")]
+  window <- lapply(Filter(Negate(is.null), window), function(name) as.numeric(columns_of_rows(f)[[name]]))
+  if (length(window) == 0L) return(drawn)
+  if (length(f@names$effects) > 0L) {
+    stop_laplace(
+      "not_available", "a response with `entry` or `exit` cannot be simulated with random effects in this version.", where = "`plot()`"
+    )
+  }
+  function(k) {
+    out <- matrix(NA_real_, f@data$rows, k)
+    found <- integer(f@data$rows)
+    for (again in seq_len(20L)) {
+      y <- drawn(k)
+      inside <- y > (window$entry %||% -Inf) & y <= (window$exit %||% Inf)
+      for (j in seq_len(k)) {
+        rows <- which(inside[, j] & found < k)
+        found[rows] <- found[rows] + 1L
+        out[cbind(rows, found[rows])] <- y[rows, j]
+      }
+      if (all(found == k)) break
+    }
+    out
+  }
+}
 
 # `counted()` of each of `nsim` draws, 100 at a time, so that never all of them are in memory; `part`, the first ones.
 count_draws <- function(drawn, nsim, counted, rows, part = drawn(min(nsim, 100))) {

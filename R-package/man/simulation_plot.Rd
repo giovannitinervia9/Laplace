@@ -9,7 +9,7 @@ simulation_plot(nsim = NULL, difference = FALSE)
 \arguments{
 \item{nsim}{A whole number of at least \code{1} for the number of simulated responses, or \code{NULL}. If \code{NULL} (the default), a
 continuous response has \code{20}. The other responses have \code{1000} with up to 2000 observations, and fewer with more
-observations, but at least \code{20}. With \code{\link{inflated_distrib}} and \code{\link{adjusted_distrib}} they are at
+observations, but at least \code{20}. With \code{\link{inflated_distrib}} and \code{\link{adjusted_distrib}} there are at
 most \code{100}, since these draws take longer.}
 
 \item{difference}{If \code{TRUE}, the vertical axis is the difference from the mean of the simulated responses: the mean density
@@ -41,13 +41,29 @@ model with random effects are then averages over the distribution of the random 
 and 1 with \code{\link{gas}} or \code{\link{hidden_markov_distrib}}, each observation is drawn given the earlier
 observations of its series and the estimated random effects.
 
+For a censored response, let \eqn{Y} be the response before censoring. For a value \eqn{t}, the plot draws \eqn{P(Y > t)}
+against \eqn{t}. The observed curve is the estimate of Turnbull (1976) from what is known of each observation: its
+value, a limit on one side, or an interval, each with its own limits. When all limits are on the right, it is the
+Kaplan-Meier estimate. The curve is not drawn where the data say nothing, such as below all limits on the left. The
+simulated curves are the proportions of simulated responses larger than \eqn{t}, without censoring. When the limits
+depend on explanatory variables that also change the response, the observed curve can leave the simulated ones although
+the model is right.
+
+With \code{entry} or \code{exit}, the simulated response of each observation lies between them, as the observed one does. Such a
+response is refused in a model with random effects.
+
 A point or a curve outside the simulated ones shows where the model fails to describe the response. Responses with several
-columns, censored responses, and \code{\link{box_cox_response}} or \code{\link{yeo_johnson_response}} are refused when
+columns, and \code{\link{box_cox_response}} or \code{\link{yeo_johnson_response}} are refused when
 \code{\link{plot.laplace_fit}} draws the plot.
 }
 \examples{
 simulation_plot(nsim = 50)
 simulation_plot(difference = TRUE)
+}
+\references{
+Turnbull, B. W. (1976). The empirical distribution function with arbitrarily grouped, censored and truncated data.
+\emph{Journal of the Royal Statistical Society Series B: Statistical Methodology}, 38(3), 290--295.
+\doi{10.1111/j.2517-6161.1976.tb01597.x}
 }
 \seealso{
 \code{\link{plot.laplace_fit}}, \code{\link{simulate.laplace_fit}}, \code{\link{residual_plot}}
