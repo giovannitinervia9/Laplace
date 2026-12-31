@@ -155,6 +155,7 @@ option_class <- S7::new_class(
 
 outer_criterion_class <- S7::new_class("laplace_outer_criterion", parent = option_class, package = NULL)
 information_class <- S7::new_class("laplace_information", parent = option_class, package = NULL)
+integral_class <- S7::new_class("laplace_integral", parent = option_class, package = NULL)
 sparse_criterion_class <- S7::new_class("laplace_sparse_criterion", parent = option_class, package = NULL)
 # What laplace() gives. `data` is what model_data() made; `names` what library_names.R reads; `handle` an environment with
 # the fitted model of the library, or its bytes after readRDS().
@@ -190,7 +191,8 @@ convergence_class <- S7::new_class(
     state = S7::class_character, reason = S7::class_character, stopped = S7::class_logical, seconds = S7::class_numeric,
     starts = S7::class_numeric, searches = S7::class_data.frame, curvatures = S7::class_data.frame,
     boundary = S7::class_data.frame, at_kink = S7::class_character, events = S7::class_data.frame,
-    code = S7::class_character, estimates = S7::class_data.frame
+    code = S7::class_character, estimates = S7::class_data.frame,
+    integral = S7::class_any
   )
 )
 

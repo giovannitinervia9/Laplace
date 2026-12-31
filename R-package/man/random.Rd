@@ -19,7 +19,7 @@ are multiple columns and neither \code{block} nor \code{correlated = FALSE} is g
 \item discrete distribs, copulas, \code{\link{chisq_distrib}}, \code{\link{beta_distrib}}, and
 \code{\link{vonmises_distrib}};
 \item vector distribs other than \code{\link{mvgaussian1_distrib}} and \code{\link{mvstudent_t1_distrib}};
-\item \code{\link{factor_matrix}}, \code{\link{graph_matrix}}, and lists of links;
+\item \code{\link{factor_matrix}} and lists of links;
 \item distribs on \eqn{(0, \infty)}, such as \code{\link{gamma1_distrib}} by itself, with which every effect would be
 positive;
 \item every other transformed distrib.
@@ -88,12 +88,12 @@ With \code{sigma ~ 1 + teaching} in \code{subformulas}, the standard deviation o
 teaching hospitals and in the others; \code{\link{summary.laplace_fit}} shows the coefficients of these equations, and
 \code{\link{hyperparameter_values}} gives the standard deviations and correlations that follow from them.
 
-With \code{transformed_distrib(distrib = gamma1_distrib(), transformer = log_transform())}, the effect \eqn{u_g} is the
-logarithm of a gamma variable, so \eqn{\exp(u_g)} has the distrib \code{\link{gamma1_distrib}}.
+With \code{transformed_distrib(distrib = fixed_distrib(distrib = gamma1_distrib(), values = c(mu = 1)), transformer = log_transform())}, the effect \eqn{u_g} is the logarithm of a gamma variable, so \eqn{\exp(u_g)} has the distrib
+\code{\link{gamma1_distrib}}.
 In an equation with a \code{\link{log_link}}, \eqn{\exp(u_g)} multiplies the parameter; other links are refused in this
 version.
-The mean \code{mu} of \eqn{\exp(u_g)} is fixed at \code{1} unless held with \code{\link{fixed_distrib}}, and its variance is then
-\code{phi}.
+The mean \code{mu} of \eqn{\exp(u_g)} must be given with \code{\link{fixed_distrib}}, because this version cannot estimate it.
+With mean \code{1} the variance of \eqn{\exp(u_g)} is \code{phi}.
 This is the only transformed distrib that can be fitted for effects.
 With few events for each level, as in Poisson counts with a small mean, the estimate of \code{phi} is too small, because
 the marginal likelihood is approximated.

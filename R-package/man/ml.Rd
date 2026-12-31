@@ -4,13 +4,17 @@
 \alias{ml}
 \title{Maximum likelihood criterion}
 \usage{
-ml(information = observed_info())
+ml(information = observed_info(), integral = laplace_approximation())
 }
 \arguments{
 \item{information}{Either \code{\link{observed_info}} or \code{\link{expected_info}}, which chooses the matrix in
 the term \eqn{\frac{1}{2}\log|H|}: the observed second derivatives or the expected information \eqn{I_E}. It does
 not change the search over the coefficients, which has its own option, \code{inner_information} of
 \code{\link{laplace_control}}. \code{\link{auto_info}} is refused.}
+
+\item{integral}{How the random effects are integrated out: \code{\link{laplace_approximation}} (the default), which is
+the formula above, or \code{\link{adaptive_quadrature}}, which is slower and more accurate with few rows for each
+level. With \code{adaptive_quadrature()}, \code{information} must be \code{observed_info()}.}
 }
 \value{
 A \code{laplace_outer_criterion} object.
@@ -42,6 +46,7 @@ can separate the two parts in another way, and then give a slightly different lo
 \examples{
 ml(information = observed_info())
 ml(information = expected_info())
+ml(integral = adaptive_quadrature(points = 15))
 }
 \references{
 Tierney, L. and Kadane, J. B. (1986). Accurate approximations for posterior moments and marginal densities. \emph{Journal of
@@ -55,6 +60,6 @@ Kristensen, K., Nielsen, A., Berg, C. W., Skaug, H. and Bell, B. M. (2016). TMB:
 Laplace approximation. \emph{Journal of Statistical Software}, 70(5), 1--21. \doi{10.18637/jss.v070.i05}
 }
 \seealso{
-\code{\link{reml}}, \code{\link{observed_info}}, \code{\link{expected_info}}, \code{\link{laplace}},
-\code{\link{check_model}}
+\code{\link{reml}}, \code{\link{observed_info}}, \code{\link{expected_info}},
+\code{\link{adaptive_quadrature}}, \code{\link{laplace}}, \code{\link{check_model}}
 }

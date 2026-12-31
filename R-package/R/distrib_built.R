@@ -128,8 +128,8 @@ truncated_distrib <- function(distrib, lower = NULL, upper = NULL) {
 #' \end{cases}}
 #' For each point in `at`, the result adds a parameter named `mass[<point>]`, where `<point>` is the name of the
 #' element if `at` is named, or the numeric value if `at` is unnamed.
-#' With one point (\eqn{m = 1}), the equation of `mass[<point>]` gives the logit of its probability,
-#' \eqn{\log\{\pi_1 / (1 - \pi_1)\}}. With two to six points, it gives
+#' With one point (\eqn{m = 1}), the equation of `mass[<point>]` gives `link_mass` of its probability, with the
+#' default link \eqn{\log\{\pi_1 / (1 - \pi_1)\}}. With two to six points, it gives
 #' \eqn{u_j = \log(\pi_j / \pi_0)}, the logarithm of the ratio of the probability of the point to the probability left to
 #' `distrib`, so \eqn{\pi_j = \exp(u_j) / \bigl(1 + \sum_{r=1}^m \exp(u_r)\bigr)}.
 #' A second point therefore changes the meaning of the coefficients of the first one. With several points,
@@ -148,8 +148,8 @@ truncated_distrib <- function(distrib, lower = NULL, upper = NULL) {
 #'   must be either all unnamed or all named with unique non-empty names. The default is `0`. The points must be whole
 #'   numbers in the support of `distrib` (between `lower` and `upper` when truncated).
 #' @param link_mass Link that maps the added probability `mass` in \eqn{(0, 1)} to the real line when `at` has one
-#'   point. The default, and the only one accepted, is the logit link, built by \code{\link{logit_link}}. The argument is
-#'   refused when `at` has more than one point.
+#'   point: \code{\link{logit_link}} (the default), \code{\link{probit_link}}, \code{\link{cauchit_link}},
+#'   \code{\link{cloglog_link}} or \code{\link{loglog_link}}. The argument is refused when `at` has more than one point.
 #'
 #' @return A `laplace_distrib` distrib.
 #' @references
@@ -197,8 +197,8 @@ inflated_distrib <- function(distrib, at = 0, link_mass = logit_link()) {
 #' \deqn{f_{\text{adj}}(y; \theta, \pi) = \frac{\pi_0\, f(y; \theta)}{R(\theta)}.}
 #' For each point in `at`, the result adds a parameter named `mass[<point>]`, where `<point>` is the name of the
 #' element if `at` is named, or the numeric value if `at` is unnamed.
-#' With one point (\eqn{m = 1}), the equation of `mass[<point>]` gives the logit of its probability,
-#' \eqn{\log\{\pi_1 / (1 - \pi_1)\}}. With two to six points, it gives
+#' With one point (\eqn{m = 1}), the equation of `mass[<point>]` gives `link_mass` of its probability, with the
+#' default link \eqn{\log\{\pi_1 / (1 - \pi_1)\}}. With two to six points, it gives
 #' \eqn{u_j = \log(\pi_j / \pi_0)}, the logarithm of the ratio of the probability of the point to the probability left to
 #' `distrib`, so \eqn{\pi_j = \exp(u_j) / \bigl(1 + \sum_{r=1}^m \exp(u_r)\bigr)}.
 #' A second point therefore changes the meaning of the coefficients of the first one. With several points,
@@ -217,8 +217,8 @@ inflated_distrib <- function(distrib, at = 0, link_mass = logit_link()) {
 #' @param at Numeric vector of 1 to 6 distinct finite numbers for the points set apart from `distrib`. Its elements must
 #'   be either all unnamed or all named with unique non-empty names. The default is `0`.
 #' @param link_mass Link that maps the point probability `mass` in \eqn{(0, 1)} to the real line when `at` has one
-#'   point. The default, and the only one accepted, is the logit link, built by \code{\link{logit_link}}. The argument is
-#'   refused when `at` has more than one point.
+#'   point: \code{\link{logit_link}} (the default), \code{\link{probit_link}}, \code{\link{cauchit_link}},
+#'   \code{\link{cloglog_link}} or \code{\link{loglog_link}}. The argument is refused when `at` has more than one point.
 #'
 #' @return A `laplace_distrib` distrib.
 #' @references
@@ -442,8 +442,10 @@ check_points <- function(distrib, name, at, link_mass, default_link, where) {
       )
     }
     link_mass <- NULL
-  } else if (link_mass@name != "logit") {
-    refuse("not_available", "`link_mass` can be only `logit_link()` in this version of the package.", "link_mass")
+  } else if (!(link_mass@name %in% c("logit", "probit", "cauchit", "cloglog", "loglog"))) {
+    refuse(
+      "invalid_value", "`link_mass` must be `logit_link()`, `probit_link()`, `cauchit_link()`, `cloglog_link()` or `loglog_link()`.", "link_mass"
+    )
   }
   list(distrib = distrib, at = at, link_mass = link_mass)
 }

@@ -36,16 +36,17 @@ Returns the covariance matrix of the estimates produced by \code{\link{coef.lapl
 }
 \details{
 The matrix excludes coefficients that are held or left out.
-It also excludes coefficients of the equations of hyperparameters (smoothing parameters, standard deviations of random
-effects, and other penalty parameters), such as \code{sigma ~ 1 + treated} in the \code{subformulas} of \code{\link{random}}.
-\code{\link{summary.laplace_fit}} shows the standard errors of the coefficients of those equations.
+With \code{\link{full_covariance}} it includes the coefficients of the equations of hyperparameters, such as
+\code{sigma ~ 1 + treated} in the \code{subformulas} of \code{\link{random}}. A hyperparameter without an equation is not in it:
+\code{\link{summary.laplace_fit}} shows its standard error.
 
 Let \eqn{\mathcal{I}} be the observed information of the log-likelihood at the estimates, and let \eqn{H_S} be the
 Hessian of the penalties.
 With \code{\link{conditional_covariance}}, the covariance matrix is \eqn{P = (\mathcal{I} + H_S)^{-1}}.
 It holds estimated hyperparameters and, under \code{\link{ml}}, unpenalized coefficients fixed.
 
-For \code{\link{full_covariance}}, let \eqn{u} be the vector of estimated hyperparameters and, under \code{\link{ml}},
+For \code{\link{full_covariance}}, let \eqn{u} be the vector of estimated hyperparameters or of the coefficients of their
+equations and, under \code{\link{ml}},
 unpenalized coefficients.
 Let \eqn{V(u)} be the negative marginal log-likelihood, \eqn{W = (\nabla^2 V)^{-1}} be its inverse Hessian, and
 \eqn{J = \partial \hat{x} / \partial u} be the derivative of the penalized likelihood mode \eqn{\hat{x}}.

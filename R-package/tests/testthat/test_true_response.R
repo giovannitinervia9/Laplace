@@ -881,3 +881,52 @@ test_that("the curve of a smooth of another parameter adds up to the value of th
   two <- of(sigma ~ 0 + in_a + in_b + s(value_of(mu), by = in_a, smoother = over) + s(value_of(mu), by = in_b, smoother = over))
   expect_identical(nrow(term_curve(two)), 200L)
 })
+
+test_that("the probability of one point takes the links of a probability", {
+  skip_without_library()
+  set.seed(8)
+  n <- 500
+  d <- data.frame(x = stats::rnorm(n))
+  d$y <- ifelse(stats::runif(n) < stats::pnorm(-0.5 + 0.6 * d$x), 0, stats::rgamma(n, shape = 2, rate = 1))
+  for (name in c("probit", "cauchit", "cloglog")) {
+    link <- get(paste0(name, "_link"))()
+    m <- laplace_model(
+      response = y, distrib = adjusted_distrib(distrib = gamma1_distrib(), at = 0, link_mass = link),
+      formula = list(mu ~ 1, phi ~ 1, mass[0] ~ 1 + x)
+    )
+    f <- laplace(model = m, data = d)
+    g <- stats::glm(y == 0 ~ x, family = stats::binomial(link = name), data = d)
+    names <- c("mass[0]:(Intercept)", "mass[0]:x")
+    expect_equal(unname(coef(f)[names]), unname(stats::coef(g)), tolerance = 1e-5)
+    expect_equal(fitted(f, what = parameter_values(names = "mass"))[["mass[0]"]], unname(stats::fitted(g)), tolerance = 1e-5)
+  }
+})
+
+test_that("several responses have a graph, with zeros in the matrix or in its inverse", {
+  e <- stats::setNames(iris[1:3], c("a", "b", "c"))
+  edges <- list(c("a", "b"), c("b", "c"), c("a", "c"))
+  fit <- function(distrib) laplace(laplace_model(response = c(a, b, c), distrib = distrib, formula = list(mu ~ 1)), data = e, compile = FALSE)
+  value <- function(f) as.numeric(logLik(f))
+  graph <- function(edges) graph_matrix(edges = edges, zeros_in_inverse = TRUE)
+  # what the library of this computer does not have is made by compile_distrib()
+  if_compiled <- function(distrib) tryCatch(fit(distrib), laplace_error_not_compiled = function(e) NULL)
+  if (is.null(if_compiled(mvgaussian1_distrib(correlation = graph(edges)))) || is.null(if_compiled(mvgaussian1_distrib(covariance = diagonal_matrix())))) {
+    skip("the library of laws does not have these")
+  }
+  free <- fit(mvgaussian1_distrib())
+  expect_equal(value(fit(mvgaussian1_distrib(correlation = graph(edges)))), value(free), tolerance = 1e-9)
+  # the maximum of a chain has the correlations of the data for its pairs, and their product for the other
+  f <- fit(mvgaussian1_distrib(correlation = graph(edges[1:2])))
+  s <- stats::cor(e)
+  r <- c("cor[a, b]" = s[1, 2], "cor[a, c]" = s[1, 2] * s[2, 3], "cor[b, c]" = s[2, 3])
+  expect_equal(unlist(fitted(f, what = correlation_values())[1L, ]), r, tolerance = 1e-5)
+  n <- nrow(e)
+  expect_equal(value(f), value(fit(mvgaussian1_distrib(covariance = diagonal_matrix()))) - n / 2 * sum(log(1 - s[cbind(1:2, 2:3)]^2)), tolerance = 1e-8)
+  expect_length(grep("^ +cor\\[", summary(f)@lines), 3L)
+  margins <- list(gaussian1_distrib(), gaussian1_distrib(), gaussian1_distrib())
+  for (law in list(mvstudent_t1_distrib, function(correlation) gaussian_copula(margins = margins, correlation = correlation))) {
+    every <- if_compiled(law(correlation = graph(edges)))
+    same <- if_compiled(law(correlation = graph_matrix(edges = edges)))
+    if (!is.null(every) && !is.null(same)) expect_equal(value(every), value(same), tolerance = 1e-7)
+  }
+})

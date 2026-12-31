@@ -1179,7 +1179,7 @@ test_that("the exponential of an effect has a gamma distrib", {
   set.seed(24)
   d <- data.frame(x = stats::runif(600), g = gl(60, 10))
   d$y <- stats::rpois(600, exp(0.5 + d$x) * stats::rgamma(60, shape = 1 / 0.4, scale = 0.4)[d$g])
-  gamma <- transformed_distrib(distrib = gamma1_distrib(), transformer = log_transform())
+  gamma <- transformed_distrib(distrib = fixed_distrib(distrib = gamma1_distrib(), values = c(mu = 1)), transformer = log_transform())
   f <- laplace(
     model = laplace_model(response = y, distrib = poisson_distrib(), formula = list(mu ~ 1 + x + random(1 | g, distrib = gamma))), data = d
   )
@@ -1192,6 +1192,87 @@ test_that("the exponential of an effect has a gamma distrib", {
   mean <- as.numeric(tapply(exp(b[["mu:(Intercept)"]] + b[["mu:x"]] * d$x), d$g, sum))
   counts <- as.numeric(tapply(d$y, d$g, sum))
   expect_equal(exp(random_effects(f)$estimate), (counts + 1 / h$estimate) / (mean + 1 / h$estimate), tolerance = 1e-5)
-  held <- fixed_distrib(distrib = gamma, values = c(mu = 1, phi = h$estimate))
+  held <- fixed_distrib(distrib = gamma, values = c(phi = h$estimate))
   expect_equal(as.numeric(logLik(laplace(model = update(f@model, formula = list(mu ~ 1 + x + random(1 | g, distrib = held))), data = d))), as.numeric(logLik(f)))
+})
+
+test_that("the effects of a term have a graph, with zeros in the matrix or in its inverse", {
+  skip_without_library()
+  set.seed(23)
+  d <- data.frame(x = stats::runif(1600, -1, 1), z = stats::runif(1600, -1, 1), g = gl(80, 20))
+  u <- matrix(stats::rnorm(240), 80)
+  u[, 2L] <- 0.6 * u[, 1L] + 0.8 * u[, 2L]
+  u[, 3L] <- 0.7 * u[, 2L] + sqrt(1 - 0.49) * u[, 3L]
+  d$y <- stats::rnorm(1600, 1 + 2 * d$x + 0.6 * u[d$g, 1L] + 0.5 * u[d$g, 2L] * d$x + 0.4 * u[d$g, 3L] * d$z, 0.4)
+  d$w <- factor(rep(c("a", "b"), each = 40L))[d$g]
+  fit <- function(edges, inverse = TRUE, law = mvgaussian1_distrib, subformulas = NULL, hyper = NULL) {
+    correlation <- if (is.null(edges)) unstructured_matrix() else graph_matrix(edges = edges, zeros_in_inverse = inverse)
+    m <- laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(
+      mu ~ 1 + x + z + random(1 + x + z | g, distrib = law(correlation = correlation), subformulas = subformulas, hyper = hyper)
+    ))
+    laplace(model = m, data = d)
+  }
+  edges <- list(c("(Intercept)", "x"), c("x", "z"), c("(Intercept)", "z"))
+  value <- function(f) as.numeric(logLik(f))
+  rows <- function(f) {
+    h <- summary(f)@lines
+    h <- trimws(grep("^ +cor\\[", h, value = TRUE))
+    stats::setNames(as.numeric(sub("^cor\\[[^]]*\\] +([^ ]+).*$", "\\1", h)), sub("\\].*$", "]", h))
+  }
+  free <- fit(NULL)
+  expect_equal(value(fit(edges)), value(free), tolerance = 1e-9)
+  expect_equal(value(fit(edges, inverse = FALSE)), value(free), tolerance = 1e-9)
+  expect_named(rows(fit(edges[1:2], inverse = FALSE)), c("cor[(Intercept), x]", "cor[x, z]"))
+  # in a chain the correlation of the ends is the product of the other two
+  chain <- fit(edges[1:2])
+  r <- rows(chain)
+  expect_named(r, c("cor[(Intercept), x]", "cor[(Intercept), z]", "cor[x, z]"))
+  expect_equal(r[[2L]], r[[1L]] * r[[3L]], tolerance = 1e-3)
+  expect_lt(value(chain), value(free))
+  path <- "mu:random(1 + x + z | g):precision_correlation[x, z] (Cholesky scale)"
+  expect_identical(confint(chain, parm = path)$parameter, path)
+  t <- fit(edges[1:2], law = mvstudent_t1_distrib)
+  expect_equal(value(t), value(chain), tolerance = 1e-3)
+  expect_named(rows(t), names(r))
+  expect_error(fit(list(c("x", "q"))), "there is no `q` here", fixed = TRUE)
+  expect_error(fit(edges[1L], hyper = c("precision_correlation[(Intercept), x]" = 0.2)), "is one of the numbers of a matrix", fixed = TRUE)
+  # with an equation the correlations are those of each level
+  f <- fit(edges[1:2], subformulas = list(precision_correlation[x, z] ~ 1 + w))
+  expect_gte(value(f), value(chain) - 1e-6)
+  v <- hyperparameter_values(f, newdata = data.frame(w = c("a", "b")))
+  v <- v[grepl(":cor[", v$name, fixed = TRUE), ]
+  expect_identical(nrow(v), 6L)
+  for (level in c("a", "b")) {
+    e <- v$estimate[v$w == level]
+    expect_equal(e[2L], e[1L] * e[3L], tolerance = 1e-8)
+  }
+  # one pair alone has an equation too
+  one <- fit(edges[1L], subformulas = list(precision_correlation ~ 1 + w))
+  expect_gte(value(one), value(fit(edges[1L])) - 1e-6)
+})
+
+test_that("a block has zeros in the inverse in a joint law and in a Gaussian copula of Gaussian effects", {
+  skip_without_library()
+  set.seed(23)
+  d <- data.frame(x = stats::runif(1600, -1, 1), g = gl(80, 20))
+  z <- matrix(stats::rnorm(240), 80)
+  z[, 2L] <- 0.6 * z[, 1L] + 0.8 * z[, 2L]
+  z[, 3L] <- 0.7 * z[, 2L] + sqrt(1 - 0.49) * z[, 3L]
+  d$y <- stats::rnorm(1600, 1 + 2 * d$x + 0.6 * z[d$g, 1L] + 0.5 * z[d$g, 2L] * d$x, exp(-1 + 0.4 * z[d$g, 3L]))
+  chain <- graph_matrix(edges = list(c("mu:(Intercept)", "mu:x"), c("mu:x", "sigma:(Intercept)")), zeros_in_inverse = TRUE)
+  fit <- function(distrib) {
+    m <- laplace_model(
+      response = y, distrib = gaussian1_distrib(),
+      formula = list(mu ~ 1 + x + random(1 + x | g, block = "u"), sigma ~ 1 + random(1 | g, block = "u")),
+      blocks = list(joint_random(block = "u", distrib = distrib))
+    )
+    laplace(model = m, data = d)
+  }
+  joint <- fit(mvgaussian1_distrib(correlation = chain))
+  copula <- fit(gaussian_copula(correlation = chain))
+  expect_equal(as.numeric(logLik(joint)), as.numeric(logLik(copula)), tolerance = 1e-10)
+  r <- ask_fit(joint, "correlations")$correlations$estimate
+  expect_equal(r[2L], r[1L] * r[3L], tolerance = 1e-10)
+  for (f in list(joint, copula)) expect_length(grep("^ +cor\\[mu", summary(f)@lines), 3L)
+  expect_error(fit(student_t_copula(correlation = chain)), "only if it is `gaussian_copula()`", fixed = TRUE)
 })

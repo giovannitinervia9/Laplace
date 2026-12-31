@@ -9,8 +9,7 @@ common_scale_matrix(correlation = unstructured_matrix())
 \arguments{
 \item{correlation}{Correlation structure built by \code{\link{unstructured_matrix}}, \code{\link{ar1_matrix}},
 \code{\link{compound_symmetry_matrix}}, \code{\link{toeplitz_matrix}}, or \code{\link{graph_matrix}}. Other matrix
-structures are refused, and \code{\link{graph_matrix}} is refused when the structure is used in random effects or
-penalties.}
+structures are refused, and \code{\link{graph_matrix}} is refused when the structure is used in penalties.}
 }
 \value{
 A common-scale covariance structure for a vector distrib.

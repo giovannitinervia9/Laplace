@@ -314,6 +314,7 @@ random_with_data <- function(v, label, path, where, contrasts, book) {
     book$coordinates[[v$block]] <- c(book$coordinates[[v$block]], paste0(equation, ":", v$columns))
     book$block_grouping[[v$block]] <- v$grouping
   }
+  if (v$distrib_mode == "vector") check_matrix_columns(v$distrib@matrix[[1L]], v$columns)
   pinfo <- random_effect_parameters(v$distrib_mode, v$distrib, v$columns, FALSE)
   v <- hyper_with_data(v, names(pinfo$links), made$names, path, where, book)
   for (nm in names(v$subformulas)) {
@@ -434,7 +435,7 @@ block_with_data <- function(b, book) {
       stop_laplace("invalid_value", "it has one column only.", where = where)
     }
     b$grouping <- book$block_grouping[[b$block]]
-    if (!b$whole) check_matrix_columns(b$distrib@values$correlation, columns)
+    check_matrix_columns(if (b$whole) b$distrib@matrix[[1L]] else b$distrib@values$correlation, columns)
     pinfo <- random_block_parameters(b$distrib, b$whole, columns, FALSE)
     b$columns <- columns
     b <- with_parameters(hyper_with_data(b, names(pinfo$links), list(), b$block, where, book), pinfo)

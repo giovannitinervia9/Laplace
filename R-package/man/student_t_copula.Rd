@@ -20,7 +20,8 @@ categories, or one built by \code{\link{inflated_distrib}}, \code{\link{adjusted
 are not supported when fitting.}
 
 \item{correlation}{Correlation structure built by \code{\link{unstructured_matrix}}, \code{\link{ar1_matrix}},
-\code{\link{compound_symmetry_matrix}}, or \code{\link{toeplitz_matrix}}.}
+\code{\link{compound_symmetry_matrix}}, \code{\link{toeplitz_matrix}}, or \code{\link{graph_matrix}}. For random
+effects, \code{graph_matrix(zeros_in_inverse = TRUE)} is refused when fitting.}
 
 \item{link_nu}{Link for the degrees of freedom \code{nu} in \eqn{(0, \infty)}. Inside \code{\link{joint_random}}, any link
 other than \code{\link{log_link}} is refused when fitting.}

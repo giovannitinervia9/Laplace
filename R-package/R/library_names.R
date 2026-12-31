@@ -134,8 +134,6 @@ paths_of_effects <- function(label, effects, in_block) {
   out
 }
 
-# By row of the table of the hyperparameters of the library: the path in R, whether it has an equation, and whether R has
-# the precision where the library has the standard deviation. The tables leave out the rows with `equation`.
 # The correlations of all the pairs of effects of a term or of a block: `library` as in its tables, `path` in R.
 effect_pairs <- function(owner, book) {
   e <- book$effects[[owner]]
@@ -148,6 +146,8 @@ effect_pairs <- function(owner, book) {
   )
 }
 
+# By row of the table of the hyperparameters of the library: the path in R, whether it has an equation, and whether R has
+# the precision where the library has the standard deviation. The tables leave out the rows with `equation`.
 hyperparameter_paths <- function(table, book) {
   owner <- ifelse(nzchar(table$equation), book$terms[term_key(table$equation, table$term)], table$term)
   out <- data.frame(
@@ -196,6 +196,9 @@ hyperparameter_paths <- function(table, book) {
     out$path[i] <- gsub("\r", ", ", out$path[i], fixed = TRUE)
   }
   out$partial <- apart & !cholesky
+  # the numbers of a graph with zeros in the inverse are not correlations
+  scale <- !out$equation & !out$coefficient & without_index(table$name) == "precision_correlation"
+  out$path[scale] <- paste(out$path[scale], "(Cholesky scale)")
   # one of the correlations of a pair among several, which the library estimates through other numbers
   out$covariance <- grepl("^covariance\\[[0-9]+\\]$", table$name) & !out$coefficient & !apart
   out$pair <- grepl("^correlation\\[[0-9]+\\]$", table$name) & !out$coefficient & !apart

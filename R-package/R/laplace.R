@@ -438,6 +438,7 @@ fit_request <- function(model, data, weights = NULL, outer_criterion = ml(), spa
       "penalized_likelihood"
     },
     determinant_information = if (expected) "expected",
+    integral = if (has_points(outer_criterion)) list(points = outer_criterion@values$integral@values$points),
     inner_curvature = if (!is.null(v$inner_information)) {
       switch(
         v$inner_information@name,
@@ -474,6 +475,11 @@ fit_request <- function(model, data, weights = NULL, outer_criterion = ml(), spa
     start = start,
     control = control
   )
+}
+
+# A fit saved by a version without the option has no `integral`.
+has_points <- function(criterion) {
+  !is.null(criterion) && !is.null(criterion@values$integral) && criterion@values$integral@name == "adaptive_quadrature"
 }
 
 # What a model has that decides how it is fitted. `effects`: coefficients with a law without a kink, which are integrated.

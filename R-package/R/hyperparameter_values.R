@@ -110,7 +110,7 @@ constant_hyperparameters <- function(f, level) {
 names_of_values <- function(t, book) {
   out <- rep(NA_character_, nrow(t))
   own <- t$quantity == "hyperparameter"
-  of_matrix <- grepl("^(correlation|covariance)\\[[0-9]+\\]$", t$name)
+  of_matrix <- grepl("^((precision_)?correlation|covariance)\\[[0-9]+\\]$", t$name)
   plain <- which(own & !of_matrix)
   rows <- data.frame(equation = t$equation, term = t$term, part = t$part, name = t$name, state = "")
   out[plain] <- hyperparameter_paths(rows[plain, ], book)$path
@@ -126,7 +126,7 @@ names_of_values <- function(t, book) {
         # a graph has no name for the pairs without an edge
         pairs <- effect_pairs(t$term[match(owner, key)], book)
         path <- pairs$path[match(t$name[at], pairs$library)]
-        out[at] <- ifelse(path %in% of, path, NA_character_)
+        out[at] <- ifelse(path %in% of | any(grepl(":precision_correlation", all, fixed = TRUE)), path, NA_character_)
       } else {
         out[at] <- of[match(t$name[at], unique(t$name[at]))]
       }

@@ -80,16 +80,17 @@ conditional_covariance <- function() {
 #' Returns the covariance matrix of the estimates produced by \code{\link{coef.laplace_fit}}.
 #'
 #' The matrix excludes coefficients that are held or left out.
-#' It also excludes coefficients of the equations of hyperparameters (smoothing parameters, standard deviations of random
-#' effects, and other penalty parameters), such as `sigma ~ 1 + treated` in the `subformulas` of \code{\link{random}}.
-#' \code{\link{summary.laplace_fit}} shows the standard errors of the coefficients of those equations.
+#' With \code{\link{full_covariance}} it includes the coefficients of the equations of hyperparameters, such as
+#' `sigma ~ 1 + treated` in the `subformulas` of \code{\link{random}}. A hyperparameter without an equation is not in it:
+#' \code{\link{summary.laplace_fit}} shows its standard error.
 #'
 #' Let \eqn{\mathcal{I}} be the observed information of the log-likelihood at the estimates, and let \eqn{H_S} be the
 #' Hessian of the penalties.
 #' With \code{\link{conditional_covariance}}, the covariance matrix is \eqn{P = (\mathcal{I} + H_S)^{-1}}.
 #' It holds estimated hyperparameters and, under \code{\link{ml}}, unpenalized coefficients fixed.
 #'
-#' For \code{\link{full_covariance}}, let \eqn{u} be the vector of estimated hyperparameters and, under \code{\link{ml}},
+#' For \code{\link{full_covariance}}, let \eqn{u} be the vector of estimated hyperparameters or of the coefficients of their
+#' equations and, under \code{\link{ml}},
 #' unpenalized coefficients.
 #' Let \eqn{V(u)} be the negative marginal log-likelihood, \eqn{W = (\nabla^2 V)^{-1}} be its inverse Hessian, and
 #' \eqn{J = \partial \hat{x} / \partial u} be the derivative of the penalized likelihood mode \eqn{\hat{x}}.
@@ -150,11 +151,16 @@ S7::method(vcov, fit_class) <- function(object, ..., all = FALSE, covariance = f
   check_converged(object, where)
   rows <- coefficient_rows(object)
   if (!all) rows <- rows[!is_smooth_or_effect(rows, object), ]
-  # the library has no covariance between the coefficients of the model and those of the equations of hyperparameters
-  rows <- rows[!(rows$state %in% c("held", "left_out")) & !(rows$of_hyper %in% TRUE), ]
+  rows <- rows[!(rows$state %in% c("held", "left_out")), ]
   full <- covariance@name == "full_covariance"
   if (!full) rows <- rows[rows$role != "on_criterion", ]
   if (nrow(rows) == 0L) return(long_covariance(matrix(numeric(0), 0L, 0L), long))
+  if (any(rows$of_hyper)) {
+    # each coefficient as a combination of itself alone: the question `covariance` would bring all the effects of the term too
+    one <- diag(nrow(rows))
+    dimnames(one) <- list(rows$name, rows$name)
+    return(long_covariance(combination_covariance(object, one, covariance, where), long))
+  }
   # with break-points of each subject the library has the covariance of the numbers on the criterion only, and the
   # coefficients that the subjects share are among them
   t <- if (full && fit_traits(object@data$model)$break_points && all(rows$role == "on_criterion")) {
@@ -532,6 +538,25 @@ check_comparable <- function(fits, names, rows, where) {
   # a fit with nothing to integrate has one likelihood, comparable with the marginal one of another
   if (length(i <- which((kinds == "restricted") != (kinds[1L] == "restricted"))) > 0L) {
     refuse(i[1L], "one likelihood is restricted, by `reml()`, and the other is not", "Fit both with `ml()`.")
+  }
+  # a model with one likelihood has no integral
+  marginal <- which(kinds == "marginal" & !vapply(rows, function(r) r$only_one, TRUE))
+  by_points <- vapply(fits[marginal], function(f) has_points(f@options$outer_criterion), TRUE)
+  if (any(by_points) && !all(by_points)) {
+    stop_laplace(
+      "not_applicable", paste0(
+        "`", names[marginal[by_points]][1L], "` and `", names[marginal[!by_points]][1L],
+        "` cannot be compared: one integrates the random effects with `adaptive_quadrature()` and the other with `laplace_approximation()`."
+      ), "Fit both with `outer_criterion = ml(integral = adaptive_quadrature())`.", where
+    )
+  }
+  for (i in marginal[by_points]) {
+    if ("too_few_points" %in% convergence(fits[[i]])@events$name) {
+      stop_laplace(
+        "not_applicable", paste0("`", names[i], "` cannot be compared: its points are too few for the log-likelihood."),
+        "Fit it again with more `points` in `adaptive_quadrature()`.", where
+      )
+    }
   }
   first <- response_of(fits[[1L]])
   for (i in seq_along(fits)[-1L]) {

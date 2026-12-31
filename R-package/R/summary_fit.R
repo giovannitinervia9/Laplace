@@ -482,8 +482,10 @@ hyper_with_ends <- function(hyper, f, level, ended) {
 }
 
 # The entries of the free covariance matrix of random effects as the square roots of its diagonal, `sd`, and `cor`: rows
-# added below those of the table, for the print alone. With `level`, `rows` have their intervals.
+# added below those of the table, for the print alone. With `level`, `rows` have their intervals. Also the correlations of
+# all the pairs of effects of a graph with zeros in the inverse.
 with_sd_and_cor <- function(rows, f, level = NULL) {
+  rows <- with_pairs_of_inverse(rows, f, level)
   entry <- grepl(":covariance[", rows$name, fixed = TRUE) & !endsWith(rows$name, " (Cholesky scale)")
   if (!any(entry)) return(rows)
   owner <- sub(":covariance\\[.*$", "", rows$name)
@@ -510,6 +512,30 @@ with_sd_and_cor <- function(rows, f, level = NULL) {
     out <- rbind(out, sd, if (is.null(level)) cor else with_intervals(cor, level))
   }
   out
+}
+
+with_pairs_of_inverse <- function(rows, f, level) {
+  inverse <- grepl(":precision_correlation[", rows$name, fixed = TRUE) & endsWith(rows$name, " (Cholesky scale)")
+  if (!any(inverse)) return(rows)
+  t <- ask_fit(f, "correlations")$correlations
+  of <- ifelse(nzchar(t$equation), f@names$terms[term_key(t$equation, t$term)], t$term)
+  owner <- sub(":precision_correlation\\[.*$", "", rows$name)
+  for (o in unique(owner[inverse])) {
+    r <- t[of == o, ]
+    # with an equation on one of them the correlations are not the same at every level
+    if (nrow(r) == 0L) next
+    pairs <- effect_pairs(o, f@names)
+    cor <- rows[rep(which(inverse & owner == o)[1L], nrow(r)), ]
+    path <- pairs$path[match(paste0("correlation(", r$first, ", ", r$second, ")"), pairs$library)]
+    cor$name <- path
+    cor$estimate <- r$estimate
+    cor$se <- r$standard_error
+    cor$free_estimate <- atanh(r$estimate)
+    cor$free_se <- r$standard_error / (1 - r$estimate^2)
+    cor$state <- r$state
+    rows <- rbind(rows, if (is.null(level)) cor else with_intervals(cor, level))
+  }
+  rows
 }
 
 with_tests <- function(rows, f, level) {

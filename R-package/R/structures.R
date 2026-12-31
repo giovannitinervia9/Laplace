@@ -202,8 +202,7 @@ scaled_identity_matrix <- function() {
 #'
 #' @param correlation Correlation structure built by \code{\link{unstructured_matrix}}, \code{\link{ar1_matrix}},
 #'   \code{\link{compound_symmetry_matrix}}, \code{\link{toeplitz_matrix}}, or \code{\link{graph_matrix}}. Other matrix
-#'   structures are refused, and \code{\link{graph_matrix}} is refused when the structure is used in random effects or
-#'   penalties.
+#'   structures are refused, and \code{\link{graph_matrix}} is refused when the structure is used in penalties.
 #'
 #' @return A common-scale covariance structure for a vector distrib.
 #' @seealso \code{\link{scaled_identity_matrix}}, \code{\link{diagonal_matrix}}, \code{\link{unstructured_matrix}},
@@ -363,8 +362,8 @@ factor_matrix <- function(factors) {
 #'
 #' Builds a correlation structure in which zeros are placed in the correlation matrix or in its inverse for every pair of
 #' responses, or of random effects, that is not in `edges`.
-#' It is passed to `correlation` of a vector distrib for a response, or of a \code{\link{gaussian_copula}} in
-#' \code{\link{joint_random}}.
+#' It is passed to `correlation` of \code{\link{gaussian_copula}}, \code{\link{student_t_copula}}, or a vector distrib
+#' such as \code{\link{mvgaussian1_distrib}}, for several responses or for random effects.
 #'
 #' In \eqn{d} dimensions, let \eqn{E} be the set of pairs in `edges`, and let \eqn{R} be the \eqn{d \times d} correlation
 #' matrix with diagonal entries \eqn{R_{jj} = 1}.
@@ -388,18 +387,26 @@ factor_matrix <- function(factors) {
 #' Then \eqn{R = D^{-1} C^{-1} D^{-1}} has unit diagonal, and \eqn{R^{-1} = D C D} satisfies
 #' \deqn{(R^{-1})_{jk} = 0 \quad \text{for } j \ne k \text{ and } (j, k) \notin E,}
 #' so two responses outside `edges` have zero partial correlation given the other responses (Dempster, 1972).
-#' Zero partial correlation is conditional independence only for a multivariate Gaussian law.
-#' The parameters are `precision_correlation[a, b]`, one for each pair in `edges`.
-#' `graph_matrix()` is refused in a copula of responses, in a vector distrib of random effects, and in penalties.
+#' With \code{\link{mvgaussian1_distrib}} and \code{\link{gaussian_copula}} they are then independent given the others.
+#' With a Student t or a power exponential law, and with \code{\link{student_t_copula}}, only the partial correlation is
+#' zero.
+#' In a copula, \eqn{R} is the matrix of the correlations between the scores of the responses.
+#' The parameters are `precision_correlation[a, b]`, one for each pair in `edges`, and their values are the
+#' \eqn{\theta_{(ij)}}, which are not correlations.
+#' `summary()` gives the correlations of all the pairs, and `predict()` gives them with \code{\link{correlation_values}}.
+#'
+#' For random effects, what is said here of the responses holds for the effects of a group.
+#' `graph_matrix()` is refused in penalties.
 #'
 #' @param edges List of character vectors of length `2`, each naming a distinct pair of responses, such as `list(c("a",
-#'   "b"), c("b", "c"))`. For random effects the names are the equation and the column, such as `"mu:(Intercept)"` and
-#'   `"mu:x"`. It has no default. Self-loops, duplicate pairs, and names that are not in the model are refused.
+#'   "b"), c("b", "c"))`. For the effects of one `random()` term the names are its columns, such as `"(Intercept)"` and
+#'   `"x"`. In \code{\link{joint_random}} they are the equation and the column, such as `"mu:(Intercept)"` and `"mu:x"`.
+#'   It has no default. Self-loops, duplicate pairs, and names that are not in the model are refused.
 #' @param zeros_in_inverse If `TRUE`, zeros are placed in the inverse correlation matrix \eqn{R^{-1}}. If `FALSE`,
-#'   zeros are placed in \eqn{R}. `TRUE` is refused when fitting.
+#'   zeros are placed in \eqn{R}. When fitting, `TRUE` is refused in \code{\link{student_t_copula}} of random effects,
+#'   and in \code{\link{gaussian_copula}} of random effects unless all of them have \code{\link{gaussian1_distrib}}.
 #'
-#' @return A graph correlation structure for a vector distrib of responses or a \code{\link{gaussian_copula}} of random
-#'   effects.
+#' @return A graph correlation structure for a copula or a vector distrib.
 #' @references
 #' Dempster, A. P. (1972). Covariance selection. *Biometrics*, 28(1), 157--175. \doi{10.2307/2528966}
 #'

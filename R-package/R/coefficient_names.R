@@ -145,7 +145,7 @@ is_covariance_entry <- function(name) startsWith(name, "covariance[")
 # Why one number of a matrix is not held or shared without the others.
 not_alone <- function(name, done) {
   paste0(
-    if (startsWith(name, "cor")) "is one of the correlations of three columns or more" else "is one number of a matrix",
+    if (startsWith(name, "cor")) "is one of the correlations of three columns or more" else "is one of the numbers of a matrix",
     ", which are estimated together, and it cannot be ", done, " alone."
   )
 }

@@ -218,12 +218,13 @@ NULL
 #' teaching hospitals and in the others; \code{\link{summary.laplace_fit}} shows the coefficients of these equations, and
 #' \code{\link{hyperparameter_values}} gives the standard deviations and correlations that follow from them.
 #'
-#' With `transformed_distrib(distrib = gamma1_distrib(), transformer = log_transform())`, the effect \eqn{u_g} is the
-#' logarithm of a gamma variable, so \eqn{\exp(u_g)} has the distrib \code{\link{gamma1_distrib}}.
+#' With `transformed_distrib(distrib = fixed_distrib(distrib = gamma1_distrib(), values = c(mu = 1)), transformer =
+#' log_transform())`, the effect \eqn{u_g} is the logarithm of a gamma variable, so \eqn{\exp(u_g)} has the distrib
+#' \code{\link{gamma1_distrib}}.
 #' In an equation with a \code{\link{log_link}}, \eqn{\exp(u_g)} multiplies the parameter; other links are refused in this
 #' version.
-#' The mean `mu` of \eqn{\exp(u_g)} is fixed at `1` unless held with \code{\link{fixed_distrib}}, and its variance is then
-#' `phi`.
+#' The mean `mu` of \eqn{\exp(u_g)} must be given with \code{\link{fixed_distrib}}, because this version cannot estimate it.
+#' With mean `1` the variance of \eqn{\exp(u_g)} is `phi`.
 #' This is the only transformed distrib that can be fitted for effects.
 #' With few events for each level, as in Poisson counts with a small mean, the estimate of `phi` is too small, because
 #' the marginal likelihood is approximated.
@@ -248,7 +249,7 @@ NULL
 #'   - discrete distribs, copulas, \code{\link{chisq_distrib}}, \code{\link{beta_distrib}}, and
 #'     \code{\link{vonmises_distrib}};
 #'   - vector distribs other than \code{\link{mvgaussian1_distrib}} and \code{\link{mvstudent_t1_distrib}};
-#'   - \code{\link{factor_matrix}}, \code{\link{graph_matrix}}, and lists of links;
+#'   - \code{\link{factor_matrix}} and lists of links;
 #'   - distribs on \eqn{(0, \infty)}, such as \code{\link{gamma1_distrib}} by itself, with which every effect would be
 #'     positive;
 #'   - every other transformed distrib.
@@ -331,8 +332,9 @@ NULL
 #' A standalone matrix in `x` can be a sparse matrix from the `Matrix` package.
 #' For a distrib on \eqn{(-\infty, \infty)}, the location is fixed at `0` unless held with \code{\link{fixed_distrib}}.
 #' Distribs on \eqn{(0, \infty)}, with which every coefficient would be positive, are refused.
-#' The logarithm of a gamma variable, `transformed_distrib(distrib = gamma1_distrib(), transformer = log_transform())`, is
-#' accepted in an equation with a \code{\link{log_link}}, and its mean `mu` is fixed at `1` unless held.
+#' The logarithm of a gamma variable, `transformed_distrib(distrib = fixed_distrib(distrib = gamma1_distrib(), values =
+#' c(mu = 1)), transformer = log_transform())`, is accepted in an equation with a \code{\link{log_link}}. The mean `mu` must
+#' be given with \code{\link{fixed_distrib}}, because this version cannot estimate it.
 #' When `distrib` is a univariate distrib with a kink (a point where the first derivative of the penalty jumps), all free
 #' hyperparameters must be held in `hyper`.
 #' These distribs are \code{\link{laplace1_distrib}}, \code{\link{laplace2_distrib}}, \code{\link{enet_distrib}},

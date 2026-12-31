@@ -48,10 +48,16 @@ test_that("a standard deviation for each group of levels is that of two separate
   sum <- list(c("mu:random(1 | g):sigma:(Intercept)" = 1, "mu:random(1 | g):sigma:treatedyes" = 1))
   s <- linear_combination(object = g, combinations = sum)@table
   expect_equal(exp(c(s$estimate, s$lower, s$upper)), c(t$estimate[2L], t$lower[2L], t$upper[2L]), tolerance = 1e-6)
-  expect_error(
-    linear_combination(object = g, combinations = list(c("mu:random(1 | g):sigma:treatedyes" = 1, "mu:random(1 | g):(Intercept)[1]" = 1))),
-    class = "laplace_error_not_available"
-  )
+  # with a random effect, and with a coefficient of the mean
+  every <- vcov(g, all = TRUE)
+  expect_equal(every, t(every))
+  names <- c("mu:random(1 | g):sigma:treatedyes", "mu:random(1 | g):(Intercept)[1]")
+  both <- linear_combination(object = g, combinations = list(stats::setNames(c(1, 1), names)))@table
+  expect_equal(both$se, sqrt(sum(every[names, names])), tolerance = 1e-8)
+  expect_equal(vcov(g), every[names(coef(g)), names(coef(g))], tolerance = 1e-8)
+  rows <- summary(g)@coefficients
+  expect_equal(sqrt(diag(vcov(g)))[["mu:random(1 | g):sigma:treatedyes"]], rows$se[rows$name == "mu:random(1 | g):sigma:treatedyes"], tolerance = 1e-8)
+  expect_false(any(grepl("sigma:", rownames(vcov(g, covariance = conditional_covariance())))))
 
   # the test of the equation, against one standard deviation
   one <- fit_groups(mu ~ 1 + x + random(1 | g))
@@ -62,7 +68,6 @@ test_that("a standard deviation for each group of levels is that of two separate
   name <- "mu:random(1 | g):sigma:treated"
   rows <- summary(g)@coefficients
   expect_equal(terms[name, "p"], rows$p[rows$name == paste0(name, "yes")], tolerance = 1e-6)
-  expect_false(any(grepl("sigma:treated", rownames(vcov(g)))))
   # without an equation, one row with the numbers of summary()
   same <- hyperparameter_values(object = one, level = 0.9)
   expect_identical(names(same), names(by_level))

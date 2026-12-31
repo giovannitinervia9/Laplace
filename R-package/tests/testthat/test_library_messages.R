@@ -12,6 +12,7 @@ test_that("a distrib that the library does not have is told by what the model as
   expect_identical(said("beta-plain"), paste0("`beta_distrib()` cannot be fitted", end))
   expect_identical(said("pig-latent3"), paste0("`pig_distrib()` cannot be used in `mixture_distrib(components = 3, by = ...)`", end))
   expect_identical(said("mvstudent-scaled"), paste0("`mvstudent_t1_distrib()` cannot be used with `unstructured_matrix()` for the correlation", end))
+  expect_match(said("mvgaussian2-unstructured"), "used with `precision = unstructured_matrix()`", fixed = TRUE)
   expect_identical(
     said("gaussian_copula-unstructured-gaussian1-weibull"),
     paste0("a copula of `gaussian1_distrib()` and `weibull_distrib()` cannot be fitted", end)
@@ -108,6 +109,20 @@ test_that("a copula of effects that are not normal is refused in plain words", {
   )
 })
 
+test_that("what adaptive_quadrature() refuses is said in plain words", {
+  one <- "the points integrate the effects of one grouping, and "
+  expect_identical(laplace:::plain_words(paste0(one, "the model has 2")), "`adaptive_quadrature()` integrates the effects of one grouping variable, and the model has 2")
+  expect_identical(
+    laplace:::plain_words(paste0(one, "here each level has 2 effects: they take one in this version")),
+    "`adaptive_quadrature()` integrates one effect for each level in this version, and here each level has 2"
+  )
+  expect_identical(laplace:::plain_words(paste0(one, "with a score-driven recursion they are not available")), "`adaptive_quadrature()` is not available with `gas()`")
+  expect_identical(
+    laplace:::plain_words("With 11 points for each effect the logarithm of the likelihood at the estimates changes by 0.36: 5 points are too few. Fit again with more points."),
+    "5 points of `adaptive_quadrature()` are too few: with 11 the log-likelihood changes by 0.36. Fit again with more `points`."
+  )
+})
+
 test_that("what a copula of effects cannot join is said in plain words", {
   expect_identical(
     laplace:::plain_words("a coupling joins at most 16 coordinates, and here there are 18"),
@@ -185,7 +200,27 @@ test_that("effects that cannot be drawn or averaged are said in plain words", {
 
 test_that("zeros in the inverse of a correlation are refused in plain words", {
   expect_identical(
-    laplace:::plain_words("`correlation_inverse` is not a correlation; the correlations are `ar1_correlation`, `graph_correlation`"),
-    "`graph_matrix()` can be used only with `zeros_in_inverse = FALSE` in this version of the package"
+    laplace:::plain_words("a coupling of coefficients takes a correlation, and `correlation_inverse` is not one"),
+    "a copula of random effects can have `graph_matrix(zeros_in_inverse = TRUE)` only if it is `gaussian_copula()` and every effect has `gaussian1_distrib()`"
+  )
+})
+
+test_that("a graph that is not compiled is refused with the function that the user wrote", {
+  said <- function(unit) not_available(list(sentence = "", unit = unit))$sentence
+  inverse <- "with `graph_matrix(zeros_in_inverse = TRUE)`"
+  expect_match(said("mvstudent2-scaledinversegraph"), paste("`mvstudent_t1_distrib()` cannot be used", inverse), fixed = TRUE)
+  expect_match(said("mvgaussian2-scaledinversegraph"), paste("`mvgaussian1_distrib()` cannot be used", inverse), fixed = TRUE)
+  expect_match(
+    said("gaussian_copula-inversegraph-gaussian1-gamma1"),
+    paste("a copula of `gaussian1_distrib()` and `gamma1_distrib()`", inverse, "cannot be fitted"), fixed = TRUE
+  )
+  expect_match(said("student_copula-graph-beta1-gamma1"), "`gamma1_distrib()` with `graph_matrix()` cannot be fitted", fixed = TRUE)
+})
+
+test_that("two gas() that are not compared are told by their arguments", {
+  said <- "the recursions of `mu` in the two models differ in the scaling of the score, the start, so the larger model does not contain the smaller one"
+  expect_identical(
+    laplace:::plain_words(said),
+    "the `gas()` terms of `mu` in the two models differ in `scaling`, `init`, so the larger model does not contain the smaller one"
   )
 })

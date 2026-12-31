@@ -177,6 +177,8 @@ term_tests <- function(f, where) {
   other <- which(is.na(name))
   name[other] <- vapply(other, function(i) term_of_equation(f, t$equation[i], t$term[i]), "")
   use <- which(!is.na(name))
+  # the library says also why a term of the equation of a hyperparameter has no test
+  linear <- linear[!(rownames(linear) %in% name), ]
   of_library <- data.frame(
     statistic = t$statistic[use], df = t$reference_degrees_of_freedom[use], p = t$p_value[use], row.names = name[use]
   )

@@ -7,21 +7,22 @@
 graph_matrix(edges, zeros_in_inverse = FALSE)
 }
 \arguments{
-\item{edges}{List of character vectors of length \code{2}, each naming a distinct pair of responses, such as \code{list(c("a", "b"), c("b", "c"))}. For random effects the names are the equation and the column, such as \code{"mu:(Intercept)"} and
-\code{"mu:x"}. It has no default. Self-loops, duplicate pairs, and names that are not in the model are refused.}
+\item{edges}{List of character vectors of length \code{2}, each naming a distinct pair of responses, such as \code{list(c("a", "b"), c("b", "c"))}. For the effects of one \code{random()} term the names are its columns, such as \code{"(Intercept)"} and
+\code{"x"}. In \code{\link{joint_random}} they are the equation and the column, such as \code{"mu:(Intercept)"} and \code{"mu:x"}.
+It has no default. Self-loops, duplicate pairs, and names that are not in the model are refused.}
 
 \item{zeros_in_inverse}{If \code{TRUE}, zeros are placed in the inverse correlation matrix \eqn{R^{-1}}. If \code{FALSE},
-zeros are placed in \eqn{R}. \code{TRUE} is refused when fitting.}
+zeros are placed in \eqn{R}. When fitting, \code{TRUE} is refused in \code{\link{student_t_copula}} of random effects,
+and in \code{\link{gaussian_copula}} of random effects unless all of them have \code{\link{gaussian1_distrib}}.}
 }
 \value{
-A graph correlation structure for a vector distrib of responses or a \code{\link{gaussian_copula}} of random
-effects.
+A graph correlation structure for a copula or a vector distrib.
 }
 \description{
 Builds a correlation structure in which zeros are placed in the correlation matrix or in its inverse for every pair of
 responses, or of random effects, that is not in \code{edges}.
-It is passed to \code{correlation} of a vector distrib for a response, or of a \code{\link{gaussian_copula}} in
-\code{\link{joint_random}}.
+It is passed to \code{correlation} of \code{\link{gaussian_copula}}, \code{\link{student_t_copula}}, or a vector distrib
+such as \code{\link{mvgaussian1_distrib}}, for several responses or for random effects.
 }
 \details{
 In \eqn{d} dimensions, let \eqn{E} be the set of pairs in \code{edges}, and let \eqn{R} be the \eqn{d \times d} correlation
@@ -46,9 +47,16 @@ When \code{zeros_in_inverse} is \code{TRUE}, let
 Then \eqn{R = D^{-1} C^{-1} D^{-1}} has unit diagonal, and \eqn{R^{-1} = D C D} satisfies
 \deqn{(R^{-1})_{jk} = 0 \quad \text{for } j \ne k \text{ and } (j, k) \notin E,}
 so two responses outside \code{edges} have zero partial correlation given the other responses (Dempster, 1972).
-Zero partial correlation is conditional independence only for a multivariate Gaussian law.
-The parameters are \code{precision_correlation[a, b]}, one for each pair in \code{edges}.
-\code{graph_matrix()} is refused in a copula of responses, in a vector distrib of random effects, and in penalties.
+With \code{\link{mvgaussian1_distrib}} and \code{\link{gaussian_copula}} they are then independent given the others.
+With a Student t or a power exponential law, and with \code{\link{student_t_copula}}, only the partial correlation is
+zero.
+In a copula, \eqn{R} is the matrix of the correlations between the scores of the responses.
+The parameters are \code{precision_correlation[a, b]}, one for each pair in \code{edges}, and their values are the
+\eqn{\theta_{(ij)}}, which are not correlations.
+\code{summary()} gives the correlations of all the pairs, and \code{predict()} gives them with \code{\link{correlation_values}}.
+
+For random effects, what is said here of the responses holds for the effects of a group.
+\code{graph_matrix()} is refused in penalties.
 }
 \examples{
 graph_matrix(edges = list(c("a", "b"), c("b", "c")))

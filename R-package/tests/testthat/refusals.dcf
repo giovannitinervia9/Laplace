@@ -318,6 +318,10 @@ Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(
 Class: not_available
 Words: only with `gamma1_distrib()` and `log_transform()`
 
+Call: laplace_model(response = y, distrib = poisson_distrib(), formula = list(mu ~ random(1 | plate, distrib = transformed_distrib(distrib = gamma1_distrib(), transformer = log_transform()))))
+Class: not_available
+Words: the mean `mu` of `gamma1_distrib()` as the distrib of an effect @@ cannot be estimated @@ values = c(mu = 1)
+
 Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | plate, hyper = c(sd = 1))))
 Class: unknown_name
 Words: `sd` @@ `sigma`
@@ -569,10 +573,6 @@ Words: random_walk_matrix() @@ `correlation`
 Call: gaussian_copula(margins = list(gaussian1_distrib()))
 Class: invalid_value
 Words: `margins` @@ two
-
-Call: gaussian_copula(margins = list(gaussian1_distrib(), gaussian1_distrib()), correlation = graph_matrix(edges = list(c('a', 'b'))))
-Class: not_available
-Words: `graph_matrix()` @@ copula
 
 Call: gaussian_copula(correlation = diagonal_matrix())
 Class: invalid_value
@@ -1182,9 +1182,9 @@ Call: inflated_distrib(distrib = poisson_distrib(), at = stats::setNames(0, ''))
 Class: invalid_value
 Words: `at` @@ name
 
-Call: inflated_distrib(distrib = poisson_distrib(), at = 0, link_mass = probit_link())
-Class: not_available
-Words: `link_mass` @@ `logit_link()`
+Call: inflated_distrib(distrib = poisson_distrib(), at = 0, link_mass = log_link())
+Class: invalid_value
+Words: `link_mass` @@ `probit_link()`
 
 Call: adjusted_distrib(distrib = poisson_distrib(), link_mass = 'logit')
 Class: invalid_value
@@ -1877,3 +1877,19 @@ Words: `progress` @@ function
 Call: laplace_control(inner_information = "auto")
 Class: invalid_value
 Words: `inner_information` @@ `auto_info()`
+
+Call: ml(integral = "points")
+Class: invalid_value
+Words: `integral` @@ adaptive_quadrature()
+
+Call: ml(information = expected_info(), integral = adaptive_quadrature())
+Class: conflict
+Words: `adaptive_quadrature()` @@ `expected_info()`
+
+Call: adaptive_quadrature(points = 2)
+Class: invalid_value
+Words: `points` @@ 3
+
+Call: adaptive_quadrature(points = 7.5)
+Class: invalid_value
+Words: `points` @@ whole number

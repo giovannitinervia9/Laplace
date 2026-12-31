@@ -206,7 +206,7 @@ prepare_effect_univariate <- function(d, where, what = "an effect") {
       code = "not_available",
       sentence = paste0("`", d@name, "_distrib()` as the distrib of ", what, ", which is then always positive, cannot be fitted in this version."),
       remedy = if (d@name == "gamma1") paste0(
-        "For ", what, " whose exponential has this distrib, write `transformed_distrib(distrib = gamma1_distrib(), transformer = log_transform())`."
+        "For ", what, " whose exponential has this distrib, write `", log_of_gamma, "`."
       ),
       where = where,
       argument = "distrib"
@@ -214,6 +214,9 @@ prepare_effect_univariate <- function(d, where, what = "an effect") {
   }
   d
 }
+
+# What the user writes for an effect whose exponential is gamma with mean 1.
+log_of_gamma <- "transformed_distrib(distrib = fixed_distrib(distrib = gamma1_distrib(), values = c(mu = 1)), transformer = log_transform())"
 
 transformed_effect <- function(d, what, where) {
   inner <- d@values$distrib
@@ -225,9 +228,16 @@ transformed_effect <- function(d, what, where) {
       argument = "distrib"
     )
   }
-  # the logarithm of 1 is 0, where the location of the other effects is held
-  held <- c(inner@held, d@held)
-  inner@held <- c(if (!("mu" %in% names(held))) c(mu = 1), held)
+  inner@held <- c(inner@held, d@held)
+  if (!("mu" %in% names(inner@held))) {
+    stop_laplace(
+      code = "not_available",
+      sentence = paste0("the mean `mu` of `gamma1_distrib()` as the distrib of ", what, " cannot be estimated in this version: give its value."),
+      remedy = paste0("With mean 1: `", log_of_gamma, "`."),
+      where = where,
+      argument = "distrib"
+    )
+  }
   inner@values$transformer <- d@values$transformer
   inner
 }
@@ -265,7 +275,7 @@ check_effect_matrix <- function(matrix, what, where) {
   if (struct@name == "common_scale_matrix") {
     struct <- struct@values$correlation
   }
-  of_responses <- struct@name %in% c("factor_matrix", "graph_matrix") ||
+  of_responses <- struct@name == "factor_matrix" || (struct@name == "graph_matrix" && what != "an effect") ||
     (names(matrix) == "precision" && struct@name %in% c("unstructured_matrix", "diagonal_matrix"))
   if (of_responses) {
     not_for_effects(paste0("`", struct@name, "()`"), paste("matrix of the distrib of", what), where)
@@ -410,7 +420,12 @@ random_effect_parameters <- function(mode, distrib, cols, has_non_intercept) {
         domains[[nm]] <- list(lower = 0, upper = Inf)
       } else if (without_index(nm) == "cor") {
         # with three columns or more the correlations are estimated together
-        domains[[nm]] <- list(lower = -1, upper = 1, together = sum(without_index(names(mp)) == "cor") > 1L)
+        # so are those of a graph, also when it is one
+        domains[[nm]] <- list(
+          lower = -1, upper = 1, together = sum(without_index(names(mp)) == "cor") > 1L || startsWith(mp[[nm]], "Cholesky scale")
+        )
+      } else if (without_index(nm) == "precision_correlation") {
+        domains[[nm]] <- list(lower = -Inf, upper = Inf, together = TRUE)
       } else {
         domains[[nm]] <- list(lower = -Inf, upper = Inf)
       }

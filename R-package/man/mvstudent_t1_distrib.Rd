@@ -16,7 +16,7 @@ mvstudent_t1_distrib(
 \item{correlation}{Correlation structure built by \code{\link{unstructured_matrix}}, \code{\link{ar1_matrix}},
 \code{\link{compound_symmetry_matrix}}, \code{\link{toeplitz_matrix}}, or \code{\link{graph_matrix}}, or \code{NULL}.
 If both \code{correlation} and \code{covariance} are \code{NULL}, this defaults to \code{unstructured_matrix()}. Passing both
-\code{correlation} and \code{covariance}, or passing \code{\link{graph_matrix}} in random effects or penalties, is refused.}
+\code{correlation} and \code{covariance}, or passing \code{\link{graph_matrix}} in penalties, is refused.}
 
 \item{covariance}{Covariance structure built by \code{\link{unstructured_matrix}}, \code{\link{diagonal_matrix}},
 \code{\link{common_scale_matrix}}, \code{\link{scaled_identity_matrix}}, or \code{\link{factor_matrix}}, or \code{NULL}.

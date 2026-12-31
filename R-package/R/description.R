@@ -601,8 +601,8 @@ refuse_other_links <- function(d, where) {
 
 held_settings <- function(held) lapply(as.list(held), function(value) list(state = "hold", value = value))
 
-# The law of effects or of coefficients.
-describe_law <- function(d, where) {
+# The law of effects or of coefficients, `columns` being the names of the effects in R.
+describe_law <- function(d, where, columns = NULL) {
   if (!is_vector_distrib(d)) {
     links <- lapply(other_links(d), describe_map)
     return(members(
@@ -613,7 +613,7 @@ describe_law <- function(d, where) {
   refuse_other_links(d, where)
   # the location is 0 also when nothing is said
   members(
-    name = vector_law_name(d), structure = describe_structure(d, NULL, where),
+    name = vector_law_name(d), structure = describe_structure(d, columns, where),
     parameters = held_settings(d@held[names(d@held) != "mu"])
   )
 }
@@ -622,8 +622,14 @@ vector_law_name <- function(d) {
   if (d@matrix[[1L]]@name %in% c("random_walk_matrix", "known_matrix")) {
     return("mvgaussian")  # these structures are precisions by themselves
   }
-  sub("1$", "", sub("_t", "", d@name, fixed = TRUE))
+  name <- sub("_t", "", d@name, fixed = TRUE)
+  s <- d@matrix[[1L]]
+  if (s@name == "common_scale_matrix") s <- s@values$correlation
+  # the library writes with the inverse a law whose zeros are there
+  sub("1$", if (has_zeros_in_inverse(s)) "2" else "", name)
 }
+
+has_zeros_in_inverse <- function(s) s@name == "graph_matrix" && s@values$zeros_in_inverse
 
 describe_correlation <- function(s, columns) {
   described <- list(name = paste0(sub("_matrix$", "", s@name), "_correlation"))
@@ -631,7 +637,7 @@ describe_correlation <- function(s, columns) {
     return(described)
   }
   described$edges <- lapply(s@values$edges, function(e) I(match(e, columns)))
-  if (s@values$zeros_in_inverse) list(name = "correlation_inverse", correlation = described) else described
+  if (has_zeros_in_inverse(s)) list(name = "correlation_inverse", correlation = described) else described
 }
 
 describe_structure <- function(d, columns, where) {
@@ -741,7 +747,7 @@ describe_random_term <- function(tm, name, root, book) {
   if (length(v$subformulas) == 0L) {
     if (v$distrib_mode == "vector") {
       d <- v$distrib
-      law <- describe_law(d, name)
+      law <- describe_law(d, name, v$columns)
       gaussian <- identical(names(law), c("name", "structure")) && law$name == "mvgaussian"
       return(list(c(
         random, if (gaussian) law["structure"] else list(law = law),
@@ -766,7 +772,7 @@ describe_random_term <- function(tm, name, root, book) {
   # an equation of a hyperparameter, or a law for each column, needs a block
   book$blocks[[name]] <- if (v$distrib_mode == "vector") {
     members(
-      by = v$grouping, coordinates = lapply(columns, function(col) list(name = col)), law = describe_law(v$distrib, name),
+      by = v$grouping, coordinates = lapply(columns, function(col) list(name = col)), law = describe_law(v$distrib, name, v$columns),
       hyper = c(hyper_settings(v, name, book, as_library), hyper_equations(v, name, root, book, as_library, name))
     )
   } else if (v$distrib_mode == "univariate" && (length(columns) == 1L || is_plain_gaussian(v$distrib))) {
@@ -812,7 +818,10 @@ coordinate_hyper <- function(tm, name, root, coordinates, book, block, joined = 
 # `block` is the name of the block in the library.
 hyper_equations <- function(v, owner, root, book, rename, block) {
   other <- rename
-  rename <- function(nm) other(correlation_in_library(nm, names(v$params)))
+  rename <- function(nm) {
+    numbered <- without_index(nm) == "covariance" || startsWith(v$params[[nm]], "Cholesky scale")
+    other(correlation_in_library(nm, names(v$params), numbered))
+  }
   out <- lapply(names(v$subformulas), function(nm) {
     book$equations[[paste0(owner, ":", nm)]] <- paste0(block, ".", rename(nm))
     list(terms = describe_equation(v$subformulas[[nm]], paste0(owner, ":", nm), root, book))
@@ -825,7 +834,7 @@ describe_block <- function(b, book) {
   own <- c(hyper_settings(b, b$block, book), hyper_equations(b, b$block, NULL, book, identity, b$block))
   if (b$whole) {
     coordinates <- lapply(unlist(lapply(joined, function(j) j$coordinates)), function(nm) list(name = nm))
-    return(members(by = b$grouping, coordinates = coordinates, law = describe_law(b$distrib, b$block), hyper = own))
+    return(members(by = b$grouping, coordinates = coordinates, law = describe_law(b$distrib, b$block, b$columns), hyper = own))
   }
   d <- b$distrib
   if (!is.null(d@values$link_nu) && !identical(d@values$link_nu, log_link())) {
@@ -844,7 +853,8 @@ describe_block <- function(b, book) {
       by = b$grouping,
       coordinates = lapply(unlist(lapply(joined, function(j) j$coordinates)), function(nm) list(name = nm)),
       law = list(
-        name = "mvgaussian", structure = list(name = "scaled", correlation = describe_correlation(d@values$correlation, b$columns))
+        name = if (has_zeros_in_inverse(d@values$correlation)) "mvgaussian2" else "mvgaussian",
+        structure = list(name = "scaled", correlation = describe_correlation(d@values$correlation, b$columns))
       ),
       hyper = c(unlist(hyper, recursive = FALSE), held_settings(d@held), own)
     ))

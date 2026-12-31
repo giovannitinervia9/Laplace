@@ -158,8 +158,9 @@ test_that("available_distribs() has a row for each distrib and says what is comp
   full <- available_distribs()
   expect_identical(full[names(d)], d)
   forms <- laplace:::library_catalogue()$forms
-  expect_identical(sort(full$distrib[nzchar(full$compiled)]),
-                   sort(unique(sub("^mvgaussian$", "mvgaussian1", sub("^mvstudent$", "mvstudent_t1", forms$law)))))
+  # several laws of the library are one function of the package, and what the user compiled is there too
+  of_one <- function(names) sort(unique(grep("^mv|copula", names, value = TRUE, invert = TRUE)))
+  expect_identical(of_one(full$distrib[nzchar(full$compiled)]), of_one(forms$law))
   expect_match(full$compiled[full$distrib == "gamma1"], "plain", fixed = TRUE)
 })
 

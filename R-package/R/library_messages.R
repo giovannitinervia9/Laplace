@@ -27,7 +27,8 @@ uses_of_forms <- c(
   scaled = "with `unstructured_matrix()` for the correlation", unstructured = "with `covariance = unstructured_matrix()`",
   scaledidentity = "with `scaled_identity_matrix()`", diagonal = "with `diagonal_matrix()`", factor = "with `factor_matrix()`",
   scaledar1 = "with `ar1_matrix()`", scaledcompound = "with `compound_symmetry_matrix()`",
-  scaledtoeplitz = "with `toeplitz_matrix()`", scaledgraph = "with `graph_matrix()`"
+  scaledtoeplitz = "with `toeplitz_matrix()`", scaledgraph = "with `graph_matrix()`",
+  scaledinversegraph = "with `graph_matrix(zeros_in_inverse = TRUE)`"
 )
 
 not_available <- function(e) {
@@ -44,9 +45,11 @@ not_available <- function(e) {
     paste0("`compile_distrib()` can make what is missing on this computer, from the same `model`. ", listed)
   }
   if (startsWith(unit, "gaussian_copula-") || startsWith(unit, "student_copula-")) {
+    parts <- strsplit(unit, "-", fixed = TRUE)[[1L]]
+    matrix <- c(graph = " with `graph_matrix()`", inversegraph = " with `graph_matrix(zeros_in_inverse = TRUE)`")
     e$sentence <- paste0(
-      "a copula of ", sub(", ([^,]*)$", " and \\1", paste0("`", strsplit(unit, "-", fixed = TRUE)[[1L]][-(1:2)], "_distrib()`", collapse = ", ")),
-      " cannot be fitted", version
+      "a copula of ", sub(", ([^,]*)$", " and \\1", paste0("`", parts[-(1:2)], "_distrib()`", collapse = ", ")),
+      if (parts[2L] %in% names(matrix)) matrix[[parts[2L]]], " cannot be fitted", version
     )
     e$remedy <- listed
     return(e)
@@ -69,12 +72,14 @@ not_available <- function(e) {
     return(e)
   }
   law <- substring(unit, 1L, nchar(unit) - nchar(kind) - 1L)
+  of_user <- function(law) function_of_law(if (kind == "scaledinversegraph") sub("2$", "", law) else law)
   use <- sub("%s", count, uses_of_forms[[base]], fixed = TRUE)
+  if (grepl("^mv.*2$", law)) use <- sub("covariance = ", "precision = ", use, fixed = TRUE)
   if (base %in% c("inflated", "adjusted") && nzchar(count)) use <- paste(use, "with", count, "points")
   forms <- tryCatch(library_catalogue()$forms, laplace_error = function(error) NULL)
   forms <- forms[forms$cpu == 1 & nzchar(forms$unit), ]
   others <- setdiff(forms$law[forms$unit == paste0(forms$law, "-", kind)], law)
-  e$sentence <- paste0(function_of_law(law), " cannot be ", if (nzchar(use)) paste("used", use) else "fitted", version)
+  e$sentence <- paste0(of_user(law), " cannot be ", if (nzchar(use)) paste("used", use) else "fitted", version)
   never <- never_fitted(unit)
   # what cannot be is not worth a compilation
   if (never) listed <- "`available_distribs()` lists what each distrib can be used for"
@@ -83,7 +88,7 @@ not_available <- function(e) {
       "The transform of a response can be negative, and this distrib has no negative values. "
     },
     if (nzchar(use) && length(others) > 0L) {
-      paste0("Here you can use ", paste(function_of_law(sort(others, method = "radix")), collapse = ", "), ". ")
+      paste0("Here you can use ", paste(of_user(sort(others, method = "radix")), collapse = ", "), ". ")
     },
     listed
   )
@@ -270,6 +275,33 @@ library_sentences <- c(
   "the two models have different declared values, blocks of coefficients or recursions" =
     "the two models have different blocks of random effects, `gas()` terms or shared curves",
   "Write the effects as terms of the equations, as with random_term" = "Compare them with `AIC()`",
+  "the recursions of (.*) in the two models differ in (.*), so the larger model does not contain the smaller one" =
+    "the `gas()` terms of \\1 in the two models differ in \\2, so the larger model does not contain the smaller one",
+  "(`gas\\(\\)` terms of .* differ in .*)the columns of the order and of the series" = "\\1`time` or `by`",
+  "(`gas\\(\\)` terms of .* differ in .*)the scaling of the score" = "\\1`scaling`",
+  "(`gas\\(\\)` terms of .* differ in .*)the start" = "\\1`init`",
+  "Give the two recursions the same options" = "Give both `gas()` the same arguments, or compare the models with `AIC()`",
+  # adaptive_quadrature()
+  "option `integral`: " = "", "the penalized likelihood has no integral" = "`adaptive_quadrature()` needs random effects, and the model has none",
+  "the points integrate the effects of one grouping, and the model has none" = "`adaptive_quadrature()` needs random effects, and the model has none",
+  "the points integrate the effects of one grouping, and the model has ([0-9]+)" =
+    "`adaptive_quadrature()` integrates the effects of one grouping variable, and the model has \\1",
+  "the points integrate the effects of one grouping, and here each level has ([0-9]+) effects: they take one in this version" =
+    "`adaptive_quadrature()` integrates one effect for each level in this version, and here each level has \\1",
+  "the points integrate the effects of one grouping, and a parameter of their law has an equation" =
+    "`adaptive_quadrature()` is not available when a hyperparameter has an equation",
+  "the points integrate the effects of one grouping, and the coefficients of (.*) have a law too, which joins the groups" =
+    "`adaptive_quadrature()` is not available with other penalized terms, and the model has \\1",
+  "the points integrate the effects of one grouping, and with (.*) they are not available" = "`adaptive_quadrature()` is not available with \\1",
+  "the points integrate the effects of one grouping, and " = "`adaptive_quadrature()` integrates the effects of one grouping variable, and ",
+  "Leave the option out" = "Use `integral = laplace_approximation()`",
+  "with the option `integral`, " = "with `adaptive_quadrature()`, ",
+  "With ([0-9]+) points for each effect the logarithm of the likelihood at the estimates (.*): ([0-9]+) points are too few[.] Fit again with more points[.]" =
+    "\\3 points of `adaptive_quadrature()` are too few: with \\1 the log-likelihood \\2. Fit again with more `points`.",
+  "the ([0-9]+) points of a fit are too few for its likelihood: fit it again with more points" =
+    "the \\1 points of `adaptive_quadrature()` in one of them are too few: fit it again with more `points`",
+  "one fit integrates the effects by points and the other by the Laplace approximation: fit both with `adaptive_quadrature`" =
+    "one integrates the random effects with `adaptive_quadrature()` and the other with `laplace_approximation()`: fit both with `adaptive_quadrature()`",
   "the law of the response has no hidden states" = "the model has no hidden states: its distrib is not a `hidden_markov_distrib()`",
   "the law of the response has no components" = "the model has no components: its distrib is not a `mixture_distrib()`",
   "the components of the response are hidden states" = "the model has hidden states, and not components",
@@ -335,8 +367,8 @@ library_sentences <- c(
   "the model needs ([0-9]+) groupings and the engine holds ([0-9]+)" = "the model has \\1 groupings and can have at most \\2",
   "the margin of `(.*)`, `(.*)`, must be a continuous law of one number, without points of mass or components" =
     "`\\2_distrib()`, given for `\\1`, cannot be in a copula: it must be a continuous distrib for one response, without `inflated_distrib()`, `adjusted_distrib()` or `mixture_distrib()`",
-  "`correlation_inverse` is not a correlation; the correlations are .*" =
-    "`graph_matrix()` can be used only with `zeros_in_inverse = FALSE` in this version of the package",
+  "a coupling of coefficients takes a correlation, and `correlation_inverse` is not one" =
+    "a copula of random effects can have `graph_matrix(zeros_in_inverse = TRUE)` only if it is `gaussian_copula()` and every effect has `gaussian1_distrib()`",
   "`copula`: " = "",
   "cannot be the law of a block: it is not a law on the whole real line; the laws of a block are .*" =
     "cannot be the distrib of an effect: its values do not cover the whole real line",

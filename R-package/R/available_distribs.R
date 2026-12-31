@@ -61,8 +61,12 @@ available_distribs <- function() {
   })
   if (!is.null(forms)) {
     forms <- forms[forms$cpu == 1, ]
+    # the library writes with the inverse a law whose zeros are there; here it is a matrix of the law with a correlation
+    inverse <- endsWith(forms$unit, "-scaledinversegraph")
+    of_library <- forms$law
+    forms$law[inverse] <- sub("2$", "", forms$law[inverse])
     laws <- ifelse(forms$law %in% names(library_law_names), library_law_names[forms$law], forms$law)
-    forms <- vapply(seq_len(nrow(forms)), function(i) name_of_form(forms$law[i], forms$form[i], forms$unit[i]), "")
+    forms <- vapply(seq_len(nrow(forms)), function(i) name_of_form(of_library[i], forms$form[i], forms$unit[i]), "")
     forms <- split(forms, factor(laws, levels = out$distrib))
     out$compiled <- vapply(forms, function(f) paste(union(intersect("plain", f), f), collapse = ", "), "", USE.NAMES = FALSE)
   }
@@ -98,6 +102,7 @@ name_of_form <- function(law, form, unit) {
     scaledar1 = "ar1 correlation",
     scaledcompound = "compound symmetry correlation",
     scaledgraph = "graph correlation",
+    scaledinversegraph = "graph correlation with zeros in the inverse",
     scaledtoeplitz = "toeplitz correlation",
     diagonal = "diagonal covariance",
     factor = "factor covariance",

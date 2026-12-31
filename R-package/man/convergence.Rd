@@ -17,10 +17,12 @@ of starting points tried); \verb{@searches} (data frame with \code{search}, \cod
 \code{iterations}, and evaluation counts); \verb{@curvatures} (data frame that says whether each matrix
 of second derivatives is positive definite); \verb{@boundary} (data frame of parameters at a domain boundary or mixture
 components to which almost no row belongs); \verb{@at_kink} (character vector of coefficients, or sums of coefficients, that a sparse penalty
-sets to 0); and \verb{@events} (data frame of the events of the fit, such as an integral that was approximated or a
-chosen rate at the end of its candidate values); \verb{@code} (a short name of the outcome); and \verb{@estimates} (data frame
+sets to 0); \verb{@events} (data frame of the events of the fit, such as an integral that was approximated or a
+chosen rate at the end of its candidate values); \verb{@code} (a short name of the outcome); \verb{@estimates} (data frame
 with \code{name}, \code{estimate}, and \code{state} of the estimates that are at the end of their domain, go to infinity, or are not
-determined by the data, of the correlation matrices that are singular, and of the components or states without rows).
+determined by the data, of the correlation matrices that are singular, and of the components or states without rows); and
+\verb{@integral} (with \code{\link{adaptive_quadrature}}, data frame with \code{points}, the larger number \code{check_points}, and
+\code{log_likelihood_change}, the change of the log-likelihood with them; otherwise \code{NULL}).
 }
 \description{
 Reports whether the optimization of a model fitted by \code{\link{laplace}} reached a minimum.

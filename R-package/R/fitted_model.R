@@ -325,10 +325,12 @@ refuse_dots <- function(fn, ...) {
 #'   `iterations`, and evaluation counts); `@curvatures` (data frame that says whether each matrix
 #'   of second derivatives is positive definite); `@boundary` (data frame of parameters at a domain boundary or mixture
 #'   components to which almost no row belongs); `@at_kink` (character vector of coefficients, or sums of coefficients, that a sparse penalty
-#'   sets to 0); and `@events` (data frame of the events of the fit, such as an integral that was approximated or a
-#'   chosen rate at the end of its candidate values); `@code` (a short name of the outcome); and `@estimates` (data frame
+#'   sets to 0); `@events` (data frame of the events of the fit, such as an integral that was approximated or a
+#'   chosen rate at the end of its candidate values); `@code` (a short name of the outcome); `@estimates` (data frame
 #'   with `name`, `estimate`, and `state` of the estimates that are at the end of their domain, go to infinity, or are not
-#'   determined by the data, of the correlation matrices that are singular, and of the components or states without rows).
+#'   determined by the data, of the correlation matrices that are singular, and of the components or states without rows); and
+#'   `@integral` (with \code{\link{adaptive_quadrature}}, data frame with `points`, the larger number `check_points`, and
+#'   `log_likelihood_change`, the change of the log-likelihood with them; otherwise `NULL`).
 #' @seealso \code{\link{laplace}}, \code{\link{laplace_control}}, \code{\link{summary.laplace_fit}},
 #'   \code{\link{vcov.laplace_fit}}
 #' @examples
@@ -357,7 +359,8 @@ convergence <- function(object) {
     reason = if (stopped) "The function given in `progress` stopped it." else reason,
     stopped = stopped, seconds = value("elapsed_seconds"), starts = value("starts_tried"), searches = t$searches,
     curvatures = t$curvatures, boundary = t$boundary, at_kink = t$at_kink$coefficient, events = events_of(t$events, object, where),
-    code = code, estimates = estimates_to_look_at(object, t$boundary, if (code %in% "estimates_not_determined") reason)
+    code = code, estimates = estimates_to_look_at(object, t$boundary, if (code %in% "estimates_not_determined") reason),
+    integral = if (!is.null(t$integral)) as.data.frame(as.list(stats::setNames(t$integral$number, t$integral$name)))
   )
 }
 
@@ -453,7 +456,8 @@ name_equations_at_end <- function(sentence, f) {
 name_singular_matrices <- function(sentence, f, where) {
   hyper <- ask_fit(f, "hyperparameters", where = where)$hyperparameters
   paths <- hyperparameter_paths(hyper, f@names)
-  ends <- unique(paths$path[paths$pair & hyper$state == "boundary"])
+  # the correlations of an effect that goes to 0 are 0, and the matrix is not singular
+  ends <- unique(paths$path[paths$pair & hyper$state == "boundary" & hyper$estimate != 0])
   for (owner in unique(sub(":cor\\[.*$", "", ends))) {
     matrix <- paste0("correlation matrix of `", owner, "`")
     for (nm in ends[startsWith(ends, paste0(owner, ":cor["))]) sentence <- sub(paste0("`", nm, "`"), matrix, sentence, fixed = TRUE)
@@ -483,7 +487,7 @@ status_words <- c(
 
 # The events that change how the estimates are read. The others say how the search went, and stay in `@events`.
 useful_events <- c(
-  "few_effective_points", "standard_errors_depend_on_points", "restricted_likelihood_inexact",
+  "few_effective_points", "too_few_points", "standard_errors_depend_on_points", "restricted_likelihood_inexact",
   "restricted_likelihood_not_computed", "strongest_candidate", "weakest_candidate", "flat_start", "thresholds_meet"
 )
 
@@ -530,6 +534,10 @@ S7::method(print, convergence_class) <- function(x, ...) {
     number <- decimals(e$estimate, 4L)
     number[is.na(e$estimate)] <- ""
     lines <- c(lines, "", text_table(list(name = e$name, estimate = number, state = e$state)))
+  }
+  if (!is.null(x@integral)) {
+    change <- stats::setNames(list(short(x@integral$log_likelihood_change)), paste("change with", x@integral$check_points, "points"))
+    lines <- c(lines, "", text_table(c(list(name = "integral of the random effects", points = as.character(x@integral$points)), change)))
   }
   notes <- x@events$text[x@events$name %in% useful_events]
   if (length(notes) > 0L) lines <- c(lines, "", unlist(lapply(notes, strwrap, width = 80L, exdent = 2L)))
@@ -627,6 +635,9 @@ printed_hyper <- function(v, path, values, out) {
     if (nm %in% known || length(other) == 0L) nm else other[1L]
   }, "", USE.NAMES = FALSE)
   entry <- startsWith(written, "covariance") & !endsWith(written, " (Cholesky scale)")
+  inverse <- which(startsWith(written, "precision_correlation"))
+  pairs <- known[startsWith(known, "cor[")]
+  if (length(inverse) > 0L && length(pairs) > 0L) return(append(written[-inverse], pairs, after = inverse[1L] - 1L))
   if (!any(entry)) return(written)
   of <- function(kind) grep(paste0(path, ":", kind, "["), values$hyper$name, fixed = TRUE)
   c(substring(values$hyper$name[c(of("sd"), of("cor"))], nchar(path) + 2L), written[!entry])
@@ -748,10 +759,12 @@ edf_text <- function(tm, path, edf) {
 # Whether the correlation matrix of three effects or more, whose hyperparameters are below `path`, is singular.
 has_singular_matrix <- function(v, path, values) {
   together <- names(Filter(function(d) isTRUE(d$together), v$domains))
-  if (any(values$hyper$state[values$hyper$name %in% paste0(path, ":", together)] == "boundary")) return(TRUE)
+  # the correlations of an effect that goes to 0 are 0, and the matrix is not singular
+  ended <- values$hyper$state == "boundary" & values$hyper$estimate != 0
+  if (any(ended[values$hyper$name %in% paste0(path, ":", together)])) return(TRUE)
   # of a free covariance matrix, by the rows of with_sd_and_cor()
   cor <- startsWith(values$hyper$name, paste0(path, ":cor["))
-  "covariance" %in% without_index(names(v$params)) && sum(cor) > 1L && any(values$hyper$state[cor] == "boundary")
+  "covariance" %in% without_index(names(v$params)) && sum(cor) > 1L && any(ended[cor])
 }
 
 term_print_rows <- function(tm, path, values, indent) {

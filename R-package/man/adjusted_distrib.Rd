@@ -16,8 +16,8 @@ responses or for categories, and distribs built by \code{\link{inflated_distrib}
 be either all unnamed or all named with unique non-empty names. The default is \code{0}.}
 
 \item{link_mass}{Link that maps the point probability \code{mass} in \eqn{(0, 1)} to the real line when \code{at} has one
-point. The default, and the only one accepted, is the logit link, built by \code{\link{logit_link}}. The argument is
-refused when \code{at} has more than one point.}
+point: \code{\link{logit_link}} (the default), \code{\link{probit_link}}, \code{\link{cauchit_link}},
+\code{\link{cloglog_link}} or \code{\link{loglog_link}}. The argument is refused when \code{at} has more than one point.}
 }
 \value{
 A \code{laplace_distrib} distrib.
@@ -43,8 +43,8 @@ Let \eqn{Y} be the response, \eqn{\theta} be the parameters of \code{distrib}, \
 \deqn{f_{\text{adj}}(y; \theta, \pi) = \frac{\pi_0\, f(y; \theta)}{R(\theta)}.}
 For each point in \code{at}, the result adds a parameter named \verb{mass[<point>]}, where \verb{<point>} is the name of the
 element if \code{at} is named, or the numeric value if \code{at} is unnamed.
-With one point (\eqn{m = 1}), the equation of \verb{mass[<point>]} gives the logit of its probability,
-\eqn{\log\{\pi_1 / (1 - \pi_1)\}}. With two to six points, it gives
+With one point (\eqn{m = 1}), the equation of \verb{mass[<point>]} gives \code{link_mass} of its probability, with the
+default link \eqn{\log\{\pi_1 / (1 - \pi_1)\}}. With two to six points, it gives
 \eqn{u_j = \log(\pi_j / \pi_0)}, the logarithm of the ratio of the probability of the point to the probability left to
 \code{distrib}, so \eqn{\pi_j = \exp(u_j) / \bigl(1 + \sum_{r=1}^m \exp(u_r)\bigr)}.
 A second point therefore changes the meaning of the coefficients of the first one. With several points,

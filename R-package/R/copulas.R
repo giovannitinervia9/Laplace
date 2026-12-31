@@ -31,8 +31,9 @@
 #'   \code{\link{mixture_distrib}}, or \code{\link{hidden_markov_distrib}}, and discrete margins or distribs with `size`
 #'   are not supported when fitting.
 #' @param correlation Correlation structure built by \code{\link{unstructured_matrix}}, \code{\link{ar1_matrix}},
-#'   \code{\link{compound_symmetry_matrix}}, or \code{\link{toeplitz_matrix}}, or, for random effects only,
-#'   \code{\link{graph_matrix}}.
+#'   \code{\link{compound_symmetry_matrix}}, \code{\link{toeplitz_matrix}}, or \code{\link{graph_matrix}}. For random
+#'   effects, `graph_matrix(zeros_in_inverse = TRUE)` is refused when fitting unless all the effects have
+#'   \code{\link{gaussian1_distrib}}.
 #' @param subformulas List of two-sided formulas for the correlation parameters of the copula, such as
 #'   `list(cor ~ 1 + x)`, or `NULL`. With `NULL`, each correlation parameter has an intercept only. A formula
 #'   outside a list, or a left side that is not a correlation parameter of the copula, is refused by
@@ -102,7 +103,8 @@ gaussian_copula <- function(margins = NULL, correlation = unstructured_matrix(),
 #'   \code{\link{mixture_distrib}}, or \code{\link{hidden_markov_distrib}}, and discrete margins or distribs with `size`
 #'   are not supported when fitting.
 #' @param correlation Correlation structure built by \code{\link{unstructured_matrix}}, \code{\link{ar1_matrix}},
-#'   \code{\link{compound_symmetry_matrix}}, or \code{\link{toeplitz_matrix}}.
+#'   \code{\link{compound_symmetry_matrix}}, \code{\link{toeplitz_matrix}}, or \code{\link{graph_matrix}}. For random
+#'   effects, `graph_matrix(zeros_in_inverse = TRUE)` is refused when fitting.
 #' @param link_nu Link for the degrees of freedom `nu` in \eqn{(0, \infty)}. Inside \code{\link{joint_random}}, any link
 #'   other than \code{\link{log_link}} is refused when fitting.
 #' @param subformulas List of two-sided formulas for the correlation parameters and `nu`, such as
@@ -135,14 +137,6 @@ make_copula <- function(name, margins, correlation, link_nu, subformulas) {
   where <- paste0("`", name, "()`")
   check_margins(margins, where)
   correlation <- check_structure(correlation, "correlation", where)
-  if (correlation@name == "graph_matrix" && !is.null(margins)) {
-    stop_laplace(
-      code = "not_available",
-      sentence = "`graph_matrix()` is not available for a copula of several responses in this version of the package.",
-      where = where,
-      argument = "correlation"
-    )
-  }
   vals <- c(if (!is.null(margins)) list(margins = margins), list(correlation = correlation))
   if (!is.null(link_nu)) {
     check_object(link_nu, link_class, "link_nu", where, "log_link()")

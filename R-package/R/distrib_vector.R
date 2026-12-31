@@ -69,7 +69,7 @@
 #' @param correlation Correlation structure built by \code{\link{unstructured_matrix}}, \code{\link{ar1_matrix}},
 #'   \code{\link{compound_symmetry_matrix}}, \code{\link{toeplitz_matrix}}, or \code{\link{graph_matrix}}, or `NULL`.
 #'   If both `correlation` and `covariance` are `NULL`, this defaults to `unstructured_matrix()`. Passing both
-#'   `correlation` and `covariance`, or passing \code{\link{graph_matrix}} in random effects or penalties, is refused.
+#'   `correlation` and `covariance`, or passing \code{\link{graph_matrix}} in penalties, is refused.
 #' @param covariance Covariance structure built by \code{\link{unstructured_matrix}}, \code{\link{diagonal_matrix}},
 #'   \code{\link{common_scale_matrix}}, \code{\link{scaled_identity_matrix}}, or \code{\link{factor_matrix}}, or `NULL`.
 #'   Passing both `correlation` and `covariance`, or passing \code{\link{factor_matrix}} in random effects or penalties, is
@@ -220,7 +220,7 @@ mvgaussian2_distrib <- function(precision, link_mu = identity_link()) {
 #' @param correlation Correlation structure built by \code{\link{unstructured_matrix}}, \code{\link{ar1_matrix}},
 #'   \code{\link{compound_symmetry_matrix}}, \code{\link{toeplitz_matrix}}, or \code{\link{graph_matrix}}, or `NULL`.
 #'   If both `correlation` and `covariance` are `NULL`, this defaults to `unstructured_matrix()`. Passing both
-#'   `correlation` and `covariance`, or passing \code{\link{graph_matrix}} in random effects or penalties, is refused.
+#'   `correlation` and `covariance`, or passing \code{\link{graph_matrix}} in penalties, is refused.
 #' @param covariance Covariance structure built by \code{\link{unstructured_matrix}}, \code{\link{diagonal_matrix}},
 #'   \code{\link{common_scale_matrix}}, \code{\link{scaled_identity_matrix}}, or \code{\link{factor_matrix}}, or `NULL`.
 #'   Passing both `correlation` and `covariance`, or passing \code{\link{factor_matrix}} in random effects or penalties, is

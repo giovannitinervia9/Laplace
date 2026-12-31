@@ -49,6 +49,15 @@ test_that("the criterion becomes a method only where nothing has to be integrate
   }
 })
 
+test_that("the points of the integral are sent only when they are asked for", {
+  by_points <- ml(integral = adaptive_quadrature(points = 9))
+  expect_identical(options_of(groups, outer_criterion = by_points), list(integral = list(points = 9L)))
+  expect_identical(options_of(groups, outer_criterion = ml(integral = laplace_approximation())), nothing)
+  expect_identical(option_text(by_points), "ml(integral = adaptive_quadrature(points = 9))")
+  expect_identical(option_text(ml(integral = adaptive_quadrature())), "ml(integral = adaptive_quadrature(points = 15))")
+  expect_identical(option_text(ml()), "ml()")
+})
+
 test_that("the rule of a path is sent only with a path", {
   rule <- function(...) options_of(path, ...)$selection
   expect_identical(rule(), list(kind = "information_criterion", criterion = "conditional_bic"))
@@ -261,7 +270,7 @@ test_that("laplace() reads its arguments as they are written", {
 
 test_that("the options print as they are written", {
   shown <- function(x) capture.output(print(x))
-  expect_identical(shown(ml()), "<ml(information = observed_info())>")
+  expect_identical(shown(ml()), "<ml(information = observed_info(), integral = laplace_approximation())>")
   expect_identical(shown(reml(information = expected_info())), "<reml(information = expected_info())>")
   expect_identical(shown(bic()), "<bic()>")
   expect_identical(shown(aic()), "<aic(k = 2)>")

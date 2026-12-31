@@ -162,6 +162,14 @@ test_that("a block has its title after three dashes, and a time the unit of its 
   )
 })
 
+test_that("convergence() says how well the points integrate", {
+  local_mocked_bindings(ask_fit = answer)
+  k <- convergence(fit_with(mixed, mixed_answers))
+  expect_false(any(grepl("integral", capture.output(print(k)))))
+  k@integral <- data.frame(points = 15, check_points = 31, log_likelihood_change = 0.000214)
+  expect_true(all(c("                                  points  change with 31 points", "  integral of the random effects      15                0.00021") %in% capture.output(print(k))))
+})
+
 test_that("convergence()", {
   local_mocked_bindings(ask_fit = answer)
   k <- convergence(fit_with(mixed, mixed_answers))
@@ -341,4 +349,13 @@ test_that("averages over the effects that are infinite", {
     "infinite or does not exist for `mu` (2 rows).", fixed = TRUE
   )
   expect_silent(warn_infinite_averages(data.frame(mu = 1:3), "`predict()`"))
+})
+
+test_that("correlations that are 0 because an effect goes to 0 are not a singular matrix", {
+  v <- list(params = c("cor[a, b]" = "", "cor[a, c]" = ""), domains = list("cor[a, b]" = list(together = TRUE), "cor[a, c]" = list(together = TRUE)))
+  values <- function(estimate) {
+    list(hyper = data.frame(name = c("u:cor[a, b]", "u:cor[a, c]"), estimate = c(0.3, estimate), state = c("estimated", "boundary")))
+  }
+  expect_false(has_singular_matrix(v, "u", values(0)))
+  expect_true(has_singular_matrix(v, "u", values(0.99)))
 })

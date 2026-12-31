@@ -26,6 +26,9 @@
 #'   the term \eqn{\frac{1}{2}\log|H|}: the observed second derivatives or the expected information \eqn{I_E}. It does
 #'   not change the search over the coefficients, which has its own option, `inner_information` of
 #'   \code{\link{laplace_control}}. \code{\link{auto_info}} is refused.
+#' @param integral How the random effects are integrated out: \code{\link{laplace_approximation}} (the default), which is
+#'   the formula above, or \code{\link{adaptive_quadrature}}, which is slower and more accurate with few rows for each
+#'   level. With `adaptive_quadrature()`, `information` must be `observed_info()`.
 #'
 #' @return A `laplace_outer_criterion` object.
 #' @references
@@ -38,15 +41,119 @@
 #'
 #' Kristensen, K., Nielsen, A., Berg, C. W., Skaug, H. and Bell, B. M. (2016). TMB: automatic differentiation and
 #' Laplace approximation. *Journal of Statistical Software*, 70(5), 1--21. \doi{10.18637/jss.v070.i05}
-#' @seealso \code{\link{reml}}, \code{\link{observed_info}}, \code{\link{expected_info}}, \code{\link{laplace}},
-#'   \code{\link{check_model}}
+#' @seealso \code{\link{reml}}, \code{\link{observed_info}}, \code{\link{expected_info}},
+#'   \code{\link{adaptive_quadrature}}, \code{\link{laplace}}, \code{\link{check_model}}
 #' @examples
 #' ml(information = observed_info())
 #' ml(information = expected_info())
+#' ml(integral = adaptive_quadrature(points = 15))
 #' @export
-ml <- function(information = observed_info()) {
+ml <- function(information = observed_info(), integral = laplace_approximation()) {
   exact_arguments("ml")
-  outer_criterion("ml", information)
+  criterion <- outer_criterion("ml", information)
+  check_object(integral, integral_class, "integral", "`ml()`", "laplace_approximation()` or `adaptive_quadrature()")
+  if (integral@name == "adaptive_quadrature" && information@name == "expected_info") {
+    stop_laplace(
+      "conflict", "`adaptive_quadrature()` does not use `information`, and `expected_info()` is given.",
+      "Leave one of the two out.", "`ml()`", "integral"
+    )
+  }
+  criterion@values$integral <- integral
+  criterion
+}
+
+#' Laplace approximation of the integral over the random effects
+#'
+#' The default of `integral` in \code{\link{ml}}.
+#' The log-likelihood given the effects, plus the log-density of the effects, is replaced by a parabola around its
+#' maximum, and the integral of the exponential of a parabola is known.
+#'
+#' The approximation is exact when the response is Gaussian, the effects are normal and they enter the mean with
+#' \code{\link{identity_link}}.
+#' Otherwise its error is larger when there are few rows for each level.
+#' \code{\link{adaptive_quadrature}} computes the integral more accurately.
+#'
+#' @return A `laplace_integral` object.
+#' @seealso \code{\link{adaptive_quadrature}}, \code{\link{ml}}
+#' @examples
+#' ml(integral = laplace_approximation())
+#' @export
+laplace_approximation <- function() {
+  exact_arguments("laplace_approximation")
+  integral_class(name = "laplace_approximation", values = list())
+}
+
+#' Adaptive Gauss-Hermite quadrature over the random effects
+#'
+#' For `integral` in \code{\link{ml}}: the likelihood of each level is computed as a weighted sum over some values of its
+#' random effect, called points, in place of the Laplace approximation.
+#' It is useful when each level has few rows, for example to compare two distribs of the effects with
+#' \code{\link{AIC.laplace_fit}}.
+#'
+#' Let \eqn{b} be the effect of level \eqn{g}, \eqn{F} the cumulative distribution function of its distrib, and
+#' \eqn{z = \Phi^{-1}\{F(b)\}} its normal score, where \eqn{\Phi} is the standard normal cumulative distribution function.
+#' With \eqn{\ell_g(b)} the log-likelihood of the rows of the level given \eqn{b}, the likelihood of the level is
+#' \deqn{L_g = \int \exp\{\ell_g(b)\}\, \phi(z)\, dz
+#'   \approx \sum_{k = 1}^{K} \omega_k\, w\, \exp\{\ell_g(b_k)\}\, \phi(z_k)\, e^{x_k^2 / 2},
+#'   \qquad z_k = m + w x_k, \quad b_k = F^{-1}\{\Phi(z_k)\},}
+#' where \eqn{\phi} is the standard normal density, \eqn{K} is `points`, \eqn{x_k} and \eqn{\omega_k} are the points and
+#' the weights of the Gauss-Hermite rule for \eqn{e^{-x^2 / 2}}, \eqn{m} is the value of \eqn{z} with the largest
+#' density given the data, and \eqn{w = (1 + I_z)^{-1/2}}, with \eqn{I_z} the information of the rows of the
+#' level about \eqn{z} (Pinheiro and Bates, 1995).
+#'
+#' At the estimates the log-likelihood is computed again with \eqn{2K + 1} points. \code{\link{convergence}} shows how much
+#' it changes, and says when it changes by more than 0.1: more points are needed then.
+#'
+#' With a Student t response with few degrees of freedom, or with \code{\link{nl}} in an equation, the search can end, in
+#' this version, at wrong estimates in a fit that is reported as converged.
+#' Fit the same model with another number of points and with \code{\link{laplace_approximation}} too: when the
+#' log-likelihoods differ by several units, do not use the fit with `adaptive_quadrature()`.
+#' Without `nl()`, this does not concern a Gaussian response with random effects in the mean, a Poisson response with
+#' \code{\link{log_link}}, or a Bernoulli response with \code{\link{logit_link}}.
+#'
+#' \code{\link{AIC.laplace_fit}}, \code{\link{BIC.laplace_fit}} and \code{\link{anova.laplace_fit}} compare fits with
+#' `adaptive_quadrature()` with each other, also when `points` is not the same, but not with fits that use
+#' \code{\link{laplace_approximation}}.
+#'
+#' The model must have one term `random(1 | g)`, or another with one coefficient for each level, and a response of one
+#' variable. Smooths, penalized terms, a second grouping variable, equations of the hyperparameters, `gas()`,
+#' break-points, mixtures, hidden Markov chains, and \code{\link{laplace1_distrib}} for the effects are refused.
+#' \code{\link{reml}} has only the Laplace approximation.
+#'
+#' @param points Number of points for each level, a whole number from 3 to 100. The default is 15. The time of the fit
+#'   grows with it.
+#'
+#' @return A `laplace_integral` object.
+#' @references
+#' Pinheiro, J. C. and Bates, D. M. (1995). Approximations to the log-likelihood function in the nonlinear mixed-effects
+#' model. *Journal of Computational and Graphical Statistics*, 4(1), 12--35. \doi{10.1080/10618600.1995.10474663}
+#' @seealso \code{\link{laplace_approximation}}, \code{\link{ml}}, \code{\link{convergence}}
+#' @examples
+#' adaptive_quadrature(points = 25)
+#'
+#' \dontrun{
+#' # 100 groups of 3 rows with a response 0 or 1
+#' set.seed(1)
+#' d <- data.frame(g = gl(n = 100, k = 3), x = rnorm(n = 300))
+#' d$y <- rbinom(n = 300, size = 1, prob = plogis(d$x + rnorm(n = 100)[d$g]))
+#' m <- laplace_model(
+#'   response = y,
+#'   distrib = bernoulli_distrib(),
+#'   formula = list(mu ~ 1 + x + random(1 | g))
+#' )
+#' f <- laplace(
+#'   model = m,
+#'   data = d,
+#'   outer_criterion = ml(integral = adaptive_quadrature(points = 15))
+#' )
+#' summary(object = f)
+#' convergence(object = f)
+#' }
+#' @export
+adaptive_quadrature <- function(points = 15) {
+  exact_arguments("adaptive_quadrature")
+  points <- check_number(points, "points", "`adaptive_quadrature()`", lower = 3, upper = 100, whole = TRUE)
+  integral_class(name = "adaptive_quadrature", values = list(points = points))
 }
 
 #' Restricted maximum likelihood criterion
