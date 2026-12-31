@@ -192,16 +192,10 @@ void window_form_kernel(int n, const table& in, const table& w, const table& r, 
         const bool is_open = in(i, P + 6) != 0.0;
 
         double fields[Q + 3];
-        if constexpr (Q == 1) {
-          fields[0] = field;
-          fields[1] = after;
-          fields[2] = up_to;
-          fields[3] = y;
-        } else {
-          fields[0] = after;
-          fields[1] = up_to;
-          fields[2] = y;
-        }
+        fields[0] = field;  // overwritten when the law reads no data column (Q = 0)
+        fields[Q] = after;
+        fields[Q + 1] = up_to;
+        fields[Q + 2] = y;
 
         const auto form = ld::distrib_at_unit(proto, theta, fields);
         const D d = ld::distrib_at_unit(base, theta, &field);
