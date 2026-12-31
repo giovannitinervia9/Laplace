@@ -188,6 +188,10 @@ struct geometric_distrib {
     double p = 1.0, mk = 1.0;  // (mu (1 + mu))^K, mu^K
     for (int k = 0; k < K; ++k) p *= m, mk *= mu;
     double d = (y * detail_geometric::s_poly<K>(mu) - mk) / p;
+    if (y == 0.0) {  // -1 / (1 + mu)^K, also where mu^K underflows
+      d = -1.0;
+      for (int k = 0; k < K; ++k) d /= 1.0 + mu;
+    }
     for (int k = 1; k < K; ++k) d *= -k;
     sym_tensor<1, K> t;
     t[0] = d;

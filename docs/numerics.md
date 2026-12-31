@@ -24032,7 +24032,7 @@ Without a floor a variable whose unique variance goes to 0 starts close to that 
 
 **No other number changes.** Old and new values, compared bit by bit at one thread: log p, log F, log(1 - F) and the derivatives of orders 1 and 2 of these laws and of `atom_mixture` over them, at the points of twelve reference files and at random ones, and the log mass of `multinomial` and `ordinal` at 40000 random points, 1144290 pairs in all (`atom_mixture` over the negative binomials at the first points only, because it is slow). Where the old value was finite it is the same, but for three values of log F of a zero-adjusted Poisson at a mean of 1e-306, which were -0 and are now -2.1e-307 or the like, because the masses they sum were -infinity. Some derivatives of order 1 of `negbin1` go from NaN to an infinity.
 
-**Left as they are.** The derivatives at a mean of 0: NaN or infinite, except where they were already finite. Those of `negbin1` are NaN or infinite also at the tiny means above 0 of the table, where the exact ones are finite. `negbin1`, `negbin2` and `pig` return -infinity instead of a very negative finite value at subnormal means. At an infinite mean `poisson`, `negbin1` and `negbin2` are NaN at y > 0, and log F and log(1 - F) of `negbin1` are NaN at a mean of 1e300. The time per call was not measured. CUDA was not run.
+**Left as they are.** The derivatives at a mean of 0: NaN or infinite, except where they were already finite. (Repaired on 2026-12-31, see "The derivatives of the count laws at a mean of 0".) Those of `negbin1` are NaN or infinite also at the tiny means above 0 of the table, where the exact ones are finite. `negbin1`, `negbin2` and `pig` return -infinity instead of a very negative finite value at subnormal means. At an infinite mean `poisson`, `negbin1` and `negbin2` are NaN at y > 0, and log F and log(1 - F) of `negbin1` are NaN at a mean of 1e300. The time per call was not measured. CUDA was not run.
 
 ## Recursions with 5 to 8 linear predictors (2026-12-26)
 
@@ -24332,7 +24332,7 @@ Some single values, scaled the same way:
 **Open.**
 
 - log F there can be had without the cancellation: with F = p(0) Q(mu), Q the sum of p(i) / p(0), a polynomial in mu with positive coefficients, the six derivatives in mu at y = 1 and 2 are within 6.4 units in double precision. The other tail does not help: 7.4e7 units at order 6 even from derivatives of log(1 - F) rounded once.
-- At means of 1e-100 and 1e-300, mixed derivatives of `betabinom` and some derivatives of `pig` at y = 0 are not finite where the exact ones are, at orders where the derivative in the mean alone overflows.
+- At means of 1e-100 and 1e-300, mixed derivatives of `betabinom` and some derivatives of `pig` at y = 0 are not finite where the exact ones are, at orders where the derivative in the mean alone overflows. (Repaired on 2026-12-31.)
 - Subnormal means, and log F and log(1 - F) of `negbin1` at a mean of 1e300.
 ## Search for the places of break-points common to all the rows (2026-12-26)
 
@@ -26503,3 +26503,23 @@ A pair outside a graph correlation has the correlation 0, the state `held` and n
 **Units.** A graph is read when the model is fitted, so one unit serves every graph with the same laws. With gcc and one job, other builds running, each of the seven new ones took 33 to 41 s; the objects are 1.95 to 2.6 MB.
 
 **Limits.** At most 16 coordinates with a graph. The coupling of random effects with different laws takes no inverse. CUDA was not run.
+## The derivatives of the count laws at a mean of 0 (2026-12-31)
+
+**What.** At a mean of 0 and y = 0 the count has probability one and the derivatives of the log mass are finite. Several laws gave NaN there, or beside it, because a term 0 / 0 or 0 times infinity was formed. A sum over far points of a random effect meets these means, and so does a search that goes far.
+
+| law | where | before | now, exact |
+|---|---|---|---|
+| `poisson` | y = 0, mean 0 | NaN | in mu: -1 at order 1, 0 above |
+| `geometric` | y = 0, mean 0; at order K also where mean^K underflows | NaN | in mu: (-1)^K (K - 1)! / (1 + mu)^K |
+| `binomial` | y = 0 at probability 0, y = n at probability 1 | NaN | in mu: -n (K - 1)! and (-1)^(K-1) n (K - 1)! |
+| `pig` | y = 0, mean 0; at higher orders also from about 1e-100 down | NaN | in mu at order 1: -1; in alpha at order 1: 0 |
+| `betabinom` | y = 1, small means (from 1e-310 at order 1, from 1e-100 at order 4), components with sigma | NaN | finite: at mean 1e-310, sigma 0.3, n = 5, order 1 in sigma: -1.818 |
+| `atom_mixture`, a point inflated at 0 | y = 0, where the total mass rounds to one (means below about 1e-16) | 0 in every parameter | in mu at order 1: -(1 - pi), pi the share of the point |
+
+`negbin1`, `negbin2` and `bernoulli` were right. At y = 1 the derivatives in the mean alone are of the size of 1 / mu^K and overflow where that is beyond the range of a double; those in the other parameters are finite. With a point adjusted at 0, the derivatives in the mean at y = 1 are finite but the difference of two terms of the size of 1 / mu^K: below a mean of about 1e-16 their digits are lost, and where both terms overflow they were NaN. There they are now 0, for a count whose mass stays finite (its log mass above -50); a count whose mass goes to 0 keeps the NaN. The error is of the size of the exact value, about 1, and with a log link it enters multiplied by the mean. At a mean of exactly 0 the guard described in "The values of the count laws at a mean of 0" stays.
+
+**The other laws at the ends of the mean.** `bernoulli` gives the exact values at probabilities 0 and 1. `multinomial` has no parameter of this kind: its derivatives are in the logits, and they are the counts less their means. The log density of `exponential` at a mean of 0, of `gamma1` at a mean of 0 or infinity and of `beta` at a mean of 0 or 1 was NaN and is now -infinity, the limit. Their derivatives there are left as they are, infinite or NaN: the density is 0.
+
+**How.** Explicit comparisons: a term with the factor y = 0 (or n - y = 0, or the shift 0 of a sum) is left out instead of multiplied by a power of 1 / mu. In `atom_mixture` the shortcut for a total mass of one is taken only where the derivatives of the part of the parent are all 0.
+
+**Accuracy** against mpmath from the definition (`tools/reference/distrib_count_end_derivatives.py`, 1587 derivatives, orders 1 to 6, 1 to 4 for the inflated `negbin2`; means 0, 1e-310, 1e-200, 1e-100 and 1e-20, y = 0 and 1, probabilities 0 and 1), largest |error| / max(1, |exact|): `poisson` 1.5e-16, `geometric` 1.8e-16, `binomial` 1.5e-16, `pig` 4.6e-16, `negbin1` 6.9e-16, inflated `poisson` 6.7e-16, inflated `negbin2` 1.1e-14, `negbin2` 1.0e-12 and `betabinom` 1.3e-12, the last two at order 6 in the dispersion alone, where larger terms cancel. CUDA was not run.

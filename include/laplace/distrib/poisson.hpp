@@ -104,10 +104,11 @@ struct poisson_distrib {
   LAPLACE_HD sym_tensor<1, K> logpmf_dk(double y) const {
     sym_tensor<1, K> t;
     if constexpr (K == 1) {
-      t[0] = y / mu - 1.0;
+      t[0] = (y == 0.0 ? 0.0 : y / mu) - 1.0;  // at y = 0 also where mu has underflowed to 0
     } else {
       double d = y;  // (-1)^(K-1) (K-1)! y / mu^K
-      for (int k = 1; k <= K; ++k) d /= mu;
+      if (y != 0.0)
+        for (int k = 1; k <= K; ++k) d /= mu;
       for (int k = 1; k < K; ++k) d *= -k;
       t[0] = d;
     }

@@ -288,6 +288,7 @@ struct beta_distrib {
   LAPLACE_HD double logpdf(double y) const {
     if (!(y > 0.0 && y < 1.0)) return -distrib_infinity;
     const double nu = 1.0 - mu;
+    if (mu == 0.0 || nu == 0.0) return -distrib_infinity;  // the limit, for a mean rounded to 0 or to 1
     const double alpha = mu * phi, beta = nu * phi;
     return (math::lgamma(phi) - math::lgamma(alpha) - math::lgamma(beta)) + (alpha - 1.0) * math::log(y) +
            (beta - 1.0) * Kokkos::log1p(-y);

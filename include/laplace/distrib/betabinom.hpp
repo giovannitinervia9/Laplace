@@ -117,10 +117,11 @@ LAPLACE_HD void shift_sums(double mu, double q1, double sigma, double y, double 
     for (int k = 1; k < K; ++k) wck *= wc;  // (i / C)^K
     double ip = 1.0;                        // i^q
     for (int q = 0; q < K; ++q) {
-      acc[q] += (((K - q) & 1) ? minus : plus) * ip;
+      // the shift 0 has no sigma: its powers of 1 / mu can be infinite, and their product with 0 is left out
+      if (ip != 0.0) acc[q] += (((K - q) & 1) ? minus : plus) * ip;
       ip *= i;
     }
-    acc[K] += plus * ip - wck;  // ip is i^K here
+    acc[K] += (ip != 0.0 ? plus * ip : 0.0) - wck;  // ip is i^K here
   }
 }
 

@@ -625,7 +625,19 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
       if constexpr (D::kind == distrib_kind::continuous) pt = parent.template logpdf_dk<K>(y);
       else pt = parent.template logpmf_dk<K>(y);
       if constexpr (!unit_renormalization) {
-        for (int i = 0; i < sym_tensor<Q, K>::size; ++i) pt[i] -= f.rt.v[f.rt.offset(K) + i];
+        bool lost = false;
+        for (int i = 0; i < sym_tensor<Q, K>::size; ++i) {
+          pt[i] -= f.rt.v[f.rt.offset(K) + i];
+          lost = lost || pt[i] != pt[i];
+        }
+        if constexpr (D::kind != distrib_kind::continuous) {
+          // A mean so small that both terms overflow, at a count that keeps its mass as the mean goes to 0 (1, for a
+          // law adjusted at 0): the derivative is finite, its digits are lost, and 0 stands for it. A count whose mass
+          // goes to 0 is below exp(-100) by then and keeps the NaN.
+          if (lost && logpmf(y) > -50.0)
+            for (int i = 0; i < sym_tensor<Q, K>::size; ++i)
+              if (pt[i] != pt[i]) pt[i] = 0.0;
+        }
       }
     }
     int idx[K];
@@ -940,7 +952,11 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
       for (int i = 0; i < sym_tensor<P, K>::size; ++i) t[i] = math::detail::quiet_nan();
       return t;
     }
-    if (lF == 0.0) return t;  // one, every derivative zero
+    if (lF == 0.0) {  // one: every derivative is zero, unless the sum is only rounded to one and g moves
+      bool moves = false;
+      for (const double v : gt.v) moves = moves || v != 0.0;
+      if (!moves) return t;
+    }
     const double g = math::exp(lpi[n_atom_points] + lg - lF);
     const auto& pct = gt;
     const bool* on_side = in_sum;

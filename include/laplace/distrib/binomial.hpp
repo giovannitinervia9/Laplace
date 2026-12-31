@@ -131,10 +131,16 @@ struct binomial_distrib {
     sym_tensor<1, K> t;
     const double q = 1.0 - mu;
     if constexpr (K == 1) {
-      t[0] = Kokkos::fma(-size, mu, y) / (mu * q);
+      // at y = 0 and at y = n one term alone, finite where mu or 1 - mu is 0
+      if (y == 0.0) t[0] = size == 0.0 ? 0.0 : -size / q;
+      else if (y == size) t[0] = size / mu;
+      else t[0] = Kokkos::fma(-size, mu, y) / (mu * q);
     } else {
       double a = y, b = size - y;  // y / mu^K and (n - y) / q^K
-      for (int k = 1; k <= K; ++k) a /= mu, b /= q;
+      for (int k = 1; k <= K; ++k) {
+        if (a != 0.0) a /= mu;
+        if (b != 0.0) b /= q;
+      }
       double f = 1.0;  // (K-1)!
       for (int k = 2; k < K; ++k) f *= k;
       t[0] = f * (((K & 1) ? a : -a) - b);

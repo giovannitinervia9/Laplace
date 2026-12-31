@@ -647,11 +647,13 @@ struct pig_distrib {
       detail_pig::c_partials<N>(mu, alpha, C, Mp);
       using math::detail_chain_pair::pair_index;
       if constexpr (K == 1) {
-        t[0] = (y - mu) * C[0];
+        // where 1 / mu overflows, the score at y = 0 is mu / s - 1
+        t[0] = y == 0.0 && mu < 1e-300 ? Mp[0] - 1.0 : (y - mu) * C[0];
       } else {
         for (int b = 0; b < K; ++b) {
           const int p = K - b, q = b;
-          t[b] = y * C[pair_index(p - 1, q)] + Mp[pair_index(p - 1, q)];
+          const double m_pq = Mp[pair_index(p - 1, q)];
+          t[b] = y == 0.0 ? m_pq : y * C[pair_index(p - 1, q)] + m_pq;
         }
       }
     }

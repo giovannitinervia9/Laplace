@@ -129,6 +129,7 @@ struct gamma1_distrib {
    */
   LAPLACE_HD double logpdf(double y) const {
     if (!(y > 0.0)) return -distrib_infinity;
+    if (mu == 0.0 || mu == distrib_infinity) return -distrib_infinity;  // the limit, for a mean out of the range of a double
     const double s = 1.0 / phi;
     return -s * detail_gamma1::deviance_unit(y, mu) + 0.5 * math::log(s) - math::stirling_error(s) -
            math::log(y) - 0.91893853320467274178;

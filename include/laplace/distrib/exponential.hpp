@@ -161,6 +161,7 @@ struct exponential_distrib {
    */
   LAPLACE_HD double logpdf(double y) const {
     if (!(y > 0.0)) return -distrib_infinity;
+    if (mu == 0.0) return -distrib_infinity;  // the limit; below, infinity minus infinity
     return -math::log(mu) - y / mu;
   }
 
