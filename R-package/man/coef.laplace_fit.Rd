@@ -21,9 +21,10 @@ Coefficient names follow \code{\link{coefficient_names}}.
 A coefficient whose column is a linear combination of earlier columns is left out of the fit and has estimate \code{NA}.
 A coefficient that is shared across parameters appears once under its first name.
 Coefficients of penalized terms, such as \code{mu:lasso(X):X1}, are included by default.
-With \code{all = TRUE}, the returned vector also includes smooth basis coefficients, \code{mu:s(age):unpenalized[1]} for its
-unpenalized part and \code{mu:s(age):basis[1]} for the others, and
-random effects of groups, such as \code{mu:random(1 | id):(Intercept)[a]} for level \code{a}.
+With \code{all = TRUE}, the returned vector also includes smooth basis coefficients, such as \code{mu:s(age):unpenalized[1]}
+for the unpenalized part and \code{mu:s(age):basis[1]} for the others.
+With \code{all = TRUE}, it also includes random effects of groups, such as \code{mu:random(1 | id):(Intercept)[a]} for level
+\code{a}.
 }
 \section{Usage}{
 

@@ -77,16 +77,20 @@ conditional_covariance <- function() {
 
 #' Covariance matrix of the coefficients
 #'
-#' Returns the covariance matrix of the estimates produced by \code{\link{coef.laplace_fit}}, excluding coefficients that
-#' are held or left out.
+#' Returns the covariance matrix of the estimates produced by \code{\link{coef.laplace_fit}}.
 #'
-#' With \code{\link{conditional_covariance}}, the matrix is \eqn{P = (\mathcal{I} + H_S)^{-1}}, where
-#' \eqn{\mathcal{I}} is the observed information of the log-likelihood at the estimates and \eqn{H_S} is the Hessian of
-#' the penalties, holding estimated hyperparameters (and unpenalized coefficients under \code{\link{ml}}) fixed.
-#' With \code{\link{full_covariance}}, the matrix is \eqn{P + J W J^\top}, where \eqn{W = (\nabla^2 V)^{-1}} is the
-#' inverse Hessian of the negative marginal log-likelihood \eqn{V(u)} over the vector \eqn{u} of estimated
-#' hyperparameters and, under \code{\link{ml}}, unpenalized coefficients, and \eqn{J = \partial \hat{x} / \partial u} is
-#' the derivative of the penalized likelihood mode \eqn{\hat{x}} (Kass and Steffey, 1989; Wood, Pya and Säfken, 2016).
+#' The matrix excludes coefficients that are held or left out.
+#'
+#' Let \eqn{\mathcal{I}} be the observed information of the log-likelihood at the estimates, and let \eqn{H_S} be the
+#' Hessian of the penalties.
+#' With \code{\link{conditional_covariance}}, the covariance matrix is \eqn{P = (\mathcal{I} + H_S)^{-1}}.
+#' It holds estimated hyperparameters and, under \code{\link{ml}}, unpenalized coefficients fixed.
+#'
+#' For \code{\link{full_covariance}}, let \eqn{u} be the vector of estimated hyperparameters and, under \code{\link{ml}},
+#' unpenalized coefficients.
+#' Let \eqn{V(u)} be the negative marginal log-likelihood, \eqn{W = (\nabla^2 V)^{-1}} be its inverse Hessian, and
+#' \eqn{J = \partial \hat{x} / \partial u} be the derivative of the penalized likelihood mode \eqn{\hat{x}}.
+#' The covariance matrix is \eqn{P + J W J^\top} (Kass and Steffey, 1989; Wood, Pya and Säfken, 2016).
 #'
 #' @section Usage:
 #' ```r
@@ -102,12 +106,16 @@ conditional_covariance <- function() {
 #'   `full_covariance()`.
 #' @param long If `TRUE`, returns a data frame with one row for each variance and covariance. If `FALSE`, returns a matrix.
 #'
-#' @return A numeric matrix named by the coefficients. Entries are `NA` for coefficients that a sparse penalty sets to
-#'   0, coefficients of a mixture component to which almost no row belongs, coefficients not determined by the data,
-#'   coefficients that go to infinity, coefficients at a boundary of their domain, and positions of a \code{\link{jump}} or
-#'   \code{\link{jseg}}, which have no standard error.
+#' @return When `long = FALSE`, a numeric matrix named by the coefficients.
 #'   When `long = TRUE`, a data frame with columns `parameter_1`, `parameter_2`, and `covariance`, listing the variances
 #'   first and then each covariance once.
+#'   Entries are `NA` for:
+#'   - coefficients that a sparse penalty sets to 0;
+#'   - coefficients of a mixture component to which almost no row belongs;
+#'   - coefficients not determined by the data;
+#'   - coefficients that go to infinity;
+#'   - coefficients at a boundary of their domain;
+#'   - positions of a \code{\link{jump}} or \code{\link{jseg}}, which have no standard error.
 #' @references
 #' Kass, R. E. and Steffey, D. (1989). Approximate Bayesian inference in conditionally independent hierarchical models
 #'   (parametric empirical Bayes models). *Journal of the American Statistical Association*, 84(407), 717--726.
@@ -565,17 +573,19 @@ free_lines <- function(f) {
 #' Returns a table of the estimated random effects for every \code{\link{random}} term in a model fitted by
 #' \code{\link{laplace}}.
 #'
-#' The standard errors are the square roots of the diagonal entries of \eqn{P + J W J^\top} (as in
-#' \code{\link{full_covariance}}), so they include the uncertainty of the estimated hyperparameters and any unpenalized
+#' The standard errors are the square roots of the diagonal entries of the covariance matrix of
+#' \code{\link{full_covariance}}, so they include the uncertainty of the estimated hyperparameters (smoothing parameters,
+#' standard deviations of random effects, and other penalty parameters) and any unpenalized
 #' coefficients estimated by \code{\link{ml}} together with the hyperparameters.
 #' For example, `random(1 + x | id)` in the equation of `mu` produces, for level `a`, one row with column `(Intercept)`
 #' and one row with column `x`.
 #'
 #' @param object A model fitted by \code{\link{laplace}}. Models without a `random()` term are refused.
 #'
-#' @return A data frame with columns `grouping`, `level`, `parameter`, `column`, `estimate`, `se`, and `state`
-#'   (`"estimated"`, `"held"`, `"at_kink"` when a sparse penalty sets the effect to 0, `"boundary"`, `"left_out"`, or
-#'   `"to_plus_infinity"` and `"to_minus_infinity"`, explained in \code{\link{summary.laplace_fit}}).
+#' @return A data frame with columns `grouping`, `level`, `parameter`, `column`, `estimate`, `se`, and `state`.
+#'   The `state` column takes `"estimated"`, `"held"`, `"at_kink"` (when a sparse penalty sets the effect to 0),
+#'   `"boundary"`, `"left_out"`, `"to_plus_infinity"`, or `"to_minus_infinity"`, which are explained in
+#'   \code{\link{summary.laplace_fit}}.
 #' @seealso \code{\link{coef.laplace_fit}}, \code{\link{vcov.laplace_fit}}, \code{\link{effects_plot}},
 #'   \code{\link{predict.laplace_fit}}, \code{\link{laplace}}
 #' @examples
@@ -711,16 +721,24 @@ zero_effects <- function() {
 
 #' Predict by averaging over random effects
 #'
-#' Builds an effects specification that averages each predicted quantity over the estimated Gaussian distribution of the
-#' group random effects in `effects` of \code{\link{predict.laplace_fit}}.
+#' Builds an effects specification that averages each predicted quantity over the estimated distribution of the group
+#' random effects in `effects` of \code{\link{predict.laplace_fit}}.
 #'
 #' The population-averaged mean of a parameter such as `mu` over the groups differs from its value at zero random effects
 #' unless the link function is the identity (Zeger, Liang and Albert, 1988; Skrondal and Rabe-Hesketh, 2009).
 #' When the average is computed by simulation, \code{\link{predict.laplace_fit}} appends a `.simulation_error` column.
 #' With \code{\link{moment_values}} and \code{\link{quantile_values}}, the variance, the standard deviation, and the
-#' quantiles are those of the response of a group taken at random, computed from 4000 simulated responses for each row
-#' (the seed comes from R's random number generator), and each is followed by its Monte Carlo standard error, such as
-#' `quantile(0.95).simulation_error`.
+#' quantiles are those of the response of a group taken at random.
+#' They are computed from 4000 simulated responses for each row, using a seed from R's random number generator.
+#' Each such column is followed by its Monte Carlo standard error, such as `quantile(0.95).simulation_error`.
+#'
+#' An average can be infinite or not exist when the random effects are not normal.
+#' For example, let \eqn{\eta} be the value of the equation.
+#' With a log link and random effects with a Student t or a Cauchy distrib, the average of \eqn{\exp(\eta)} is infinite.
+#' The column is then `Inf`, `-Inf`, or `NaN`, and \code{\link{predict.laplace_fit}} gives a warning.
+#' A finite average whose `.simulation_error` is `Inf` changes much from one seed to another.
+#' Quantiles are always finite.
+#'
 #' With `averaged_effects()`, `newdata` in \code{\link{predict.laplace_fit}} does not need grouping columns unless another
 #' part of the model reads them.
 #'
@@ -943,6 +961,7 @@ S7::method(predict, fit_class) <- function(object, newdata = NULL, ..., what = p
     covariance = if (!is.null(interval) && estimated_errors(interval, effects)) "conditional",
     data = made, where = where
   )$prediction
+  if (length(by_draws) > 0L) by_draws <- without_moments(by_draws, table)
   out <- parameter_columns(c(table, by_draws), what, object, where, interval, averaged = effects@name == "averaged_effects")
   if (!is.null(new_response)) out <- cbind(out, prediction_columns(table, where))
   out <- left_out_rows(out, made$undetermined, object, where)
@@ -1192,9 +1211,12 @@ parameter_columns <- function(table, what, f, where, interval = NULL, averaged =
     part[[paste0(nm, ".simulation_error")]] <- table[[paste0(column, ".simulation_error")]]
     part
   })
+  if (averaged) warn_infinite_averages(out, where)
   # the reason can be that of a prediction interval, which says so itself
   errors <- unlist(lapply(parts, function(part) part[endsWith(names(part), ".se")]), recursive = FALSE)
   lost <- nzchar(table$no_error_because) & Reduce(`|`, lapply(errors, is.na), FALSE)
+  # these rows have the warning above
+  if (averaged) lost <- lost & !Reduce(`|`, lapply(out, function(x) !is.finite(x)), FALSE)
   why <- unique(table$no_error_because[lost])
   if (!is.null(interval) && length(why) > 0L) {
     warning(warningCondition(
@@ -1203,6 +1225,34 @@ parameter_columns <- function(table, what, f, where, interval = NULL, averaged =
     ))
   }
   as.data.frame(do.call(c, parts), optional = TRUE)
+}
+
+# The variances and the standard deviations of 4000 draws are finite also when those of the response are not: they are
+# infinite when the square of the mean has no finite average, and do not exist when the mean itself has none.
+# ponytail: a variance that is infinite through the dispersion alone is not seen; it needs the average of the variance
+without_moments <- function(by_draws, table) {
+  for (nm in grep("^(variance|standard_deviation)", names(by_draws), value = TRUE)) {
+    part <- sub("^(variance|standard_deviation)(.*?)(\\.simulation_error)?$", "mean\\2", nm, perl = TRUE)
+    of_error <- endsWith(nm, ".simulation_error")
+    if (is.null(table[[part]])) next
+    error <- table[[paste0(part, ".simulation_error")]]
+    if (!is.null(error)) by_draws[[nm]][is.finite(table[[part]]) & error %in% Inf] <- if (of_error) NaN else Inf
+    by_draws[[nm]][!is.finite(table[[part]])] <- NaN
+  }
+  by_draws
+}
+
+warn_infinite_averages <- function(out, where) {
+  lost <- vapply(out, function(x) sum(!is.finite(x)), 1)
+  lost <- lost[lost > 0]
+  if (length(lost) == 0L) return(invisible())
+  warning(warningCondition(
+    paste0(
+      where, ": the average over the random effects is infinite or does not exist for ",
+      paste0("`", names(lost), "` (", vapply(lost, counted, "", "row"), ")", collapse = ", "), "."
+    ),
+    class = c("laplace_warning_infinite_average", "laplace_warning"), call = NULL
+  ))
 }
 
 # `cor[a, b]` for `correlation(a, b)` of the library.

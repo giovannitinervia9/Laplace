@@ -19,7 +19,8 @@ categories, or one built by \code{\link{inflated_distrib}}, \code{\link{adjusted
 are not supported when fitting.}
 
 \item{correlation}{Correlation structure built by \code{\link{unstructured_matrix}}, \code{\link{ar1_matrix}},
-\code{\link{compound_symmetry_matrix}}, or \code{\link{toeplitz_matrix}}.}
+\code{\link{compound_symmetry_matrix}}, or \code{\link{toeplitz_matrix}}, or, for random effects only,
+\code{\link{graph_matrix}}.}
 
 \item{subformulas}{List of two-sided formulas for the correlation parameters of the copula, such as
 \code{list(cor ~ 1 + x)}, or \code{NULL}. With \code{NULL}, each correlation parameter has an intercept only. A formula
@@ -35,10 +36,12 @@ In \code{\link{laplace_model}}, it joins the distribs of several responses \code
 \code{\link{joint_random}}, it joins the laws of random effects in a block.
 }
 \details{
-For \eqn{d} continuous margins with cumulative distribution functions \eqn{F_k(\cdot; \theta_k)}, densities
-\eqn{f_k(\cdot; \theta_k)}, normal scores \eqn{z_k = \Phi^{-1}\bigl(F_k(y_k; \theta_k)\bigr)} (where \eqn{\Phi} is
-the standard normal cumulative distribution function), and correlation matrix \eqn{R}, the Gaussian copula joins
-the margins into a joint law (Sklar, 1959; Song, 2000) with log-density
+Let margin \eqn{k = 1, \dots, d} be continuous with parameters \eqn{\theta_k}, cumulative distribution function
+\eqn{F_k(\cdot; \theta_k)} and density \eqn{f_k(\cdot; \theta_k)}, and let \eqn{\Phi} be the standard normal cumulative
+distribution function.
+For an observation \eqn{y = (y_1, \dots, y_d)} with normal scores \eqn{z = (z_1, \dots, z_d)} defined by
+\eqn{z_k = \Phi^{-1}\bigl(F_k(y_k; \theta_k)\bigr)} and correlation matrix \eqn{R}, the Gaussian copula joins the
+margins into a joint law (Sklar, 1959; Song, 2000) with log-density
 \deqn{\ell(y; \theta_1, \dots, \theta_d, R) = \log \mathcal{N}_d(z; 0, R) +
   \sum_{k = 1}^d \biggl[\log f_k(y_k; \theta_k) + \frac{z_k^2}{2} + \frac{\log(2\pi)}{2}\biggr],}
 where \eqn{\mathcal{N}_d(z; 0, R)} is the zero-mean multivariate normal density with covariance \eqn{R}.

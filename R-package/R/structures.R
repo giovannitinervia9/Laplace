@@ -361,41 +361,45 @@ factor_matrix <- function(factors) {
 
 #' Graph correlation structure
 #'
-#' Builds a correlation structure for a response in which zeros are placed in the correlation matrix or in its inverse
-#' for every pair of responses that is not in `edges`.
-#' It is passed to `correlation` of a vector distrib for a response, and is refused in copulas, random effects and
-#' penalties.
+#' Builds a correlation structure in which zeros are placed in the correlation matrix or in its inverse for every pair of
+#' responses, or of random effects, that is not in `edges`.
+#' It is passed to `correlation` of a vector distrib for a response, or of a \code{\link{gaussian_copula}} in
+#' \code{\link{joint_random}}.
 #'
-#' Let \eqn{E} be the set of pairs in `edges`, and let \eqn{R} be the \eqn{d \times d} correlation matrix with diagonal
-#' entries \eqn{R_{jj} = 1}.
-#' The unconstrained edge parameters \eqn{\theta_{(ij)} \in (-\infty, \infty)}, ordered row by row in the strict lower
-#' triangle regardless of the order in `edges`, fill a unit lower-triangular matrix \eqn{T} (\eqn{T_{ii} = 1}) with
-#' \eqn{T_{ij} = \theta_{(ij)}} for \eqn{(i, j) \in E} (\eqn{i > j}) and \eqn{T_{ij} = -\sum_{l < j} T_{il} T_{jl}}
-#' for \eqn{(i, j) \notin E}.
+#' In \eqn{d} dimensions, let \eqn{E} be the set of pairs in `edges`, and let \eqn{R} be the \eqn{d \times d} correlation
+#' matrix with diagonal entries \eqn{R_{jj} = 1}.
+#' Each pair in `edges` has an unconstrained parameter \eqn{\theta_{(ij)} \in (-\infty, \infty)} (\eqn{i > j}), ordered
+#' row by row in the strict lower triangle regardless of the order in `edges`.
+#' These parameters fill a unit lower-triangular matrix \eqn{T} (\eqn{T_{ii} = 1}) with \eqn{T_{ij} = \theta_{(ij)}} for
+#' \eqn{(i, j) \in E} and \eqn{T_{ij} = -\sum_{l < j} T_{il} T_{jl}} for \eqn{(i, j) \notin E} (\eqn{i > j}).
 #' Setting \eqn{L_{ij} = T_{ij} / \sqrt{\sum_{l \le i} T_{il}^2}} gives a correlation matrix \eqn{C = L L^\top} with
 #' zeros off \eqn{E}.
 #' When `zeros_in_inverse` is `FALSE`, \eqn{R = C} satisfies
 #' \deqn{R_{jk} = 0 \quad \text{for } j \ne k \text{ and } (j, k) \notin E,}
-#' so two responses outside `edges` are uncorrelated (Chaudhuri, Drton and Richardson, 2007), and the parameters are
-#' `cor[a, b]`, one for each pair in `edges`. `fitted()` and `predict()` give the correlations under these names, and
+#' so two responses outside `edges` are uncorrelated (Chaudhuri, Drton and Richardson, 2007).
+#' The parameters are `cor[a, b]`, one for each pair in `edges`.
+#' `fitted()` and `predict()` give the correlations under these names.
 #' `summary()` writes `Cholesky scale` beside the name of an equation, whose coefficients are those of
-#' \eqn{\theta_{(ij)}}. This number has the sign of the partial correlation of the pair given the columns before both, and
-#' is zero with it.
+#' \eqn{\theta_{(ij)}}.
+#' \eqn{\theta_{(ij)}} has the sign of the partial correlation of the pair given the columns before both, and is zero
+#' when that partial correlation is zero.
 #' When `zeros_in_inverse` is `TRUE`, let
-#' \eqn{D = \operatorname{diag}\bigl(\sqrt{(C^{-1})_{11}}, \dots, \sqrt{(C^{-1})_{dd}}\bigr)}; then
-#' \eqn{R = D^{-1} C^{-1} D^{-1}} has unit diagonal, and \eqn{R^{-1} = D C D} satisfies
+#' \eqn{D = \operatorname{diag}\bigl(\sqrt{(C^{-1})_{11}}, \dots, \sqrt{(C^{-1})_{dd}}\bigr)}.
+#' Then \eqn{R = D^{-1} C^{-1} D^{-1}} has unit diagonal, and \eqn{R^{-1} = D C D} satisfies
 #' \deqn{(R^{-1})_{jk} = 0 \quad \text{for } j \ne k \text{ and } (j, k) \notin E,}
-#' so two responses outside `edges` have zero partial correlation given the other responses (which equals conditional
-#' independence only for a multivariate Gaussian law) (Dempster, 1972),
-#' and the parameters are `precision_correlation[a, b]`.
+#' so two responses outside `edges` have zero partial correlation given the other responses (Dempster, 1972).
+#' Zero partial correlation is conditional independence only for a multivariate Gaussian law.
+#' The parameters are `precision_correlation[a, b]`, one for each pair in `edges`.
+#' `graph_matrix()` is refused in a copula of responses, in a vector distrib of random effects, and in penalties.
 #'
 #' @param edges List of character vectors of length `2`, each naming a distinct pair of responses, such as `list(c("a",
-#'   "b"), c("b", "c"))`. It has no default. Self-loops, duplicate pairs, and names not in the response of
-#'   \code{\link{laplace_model}} are refused.
+#'   "b"), c("b", "c"))`. For random effects the names are the equation and the column, such as `"mu:(Intercept)"` and
+#'   `"mu:x"`. It has no default. Self-loops, duplicate pairs, and names that are not in the model are refused.
 #' @param zeros_in_inverse If `TRUE`, zeros are placed in the inverse correlation matrix \eqn{R^{-1}}. If `FALSE`,
-#'   zeros are placed in \eqn{R}. In this version of the package a model can be fitted only with `FALSE`.
+#'   zeros are placed in \eqn{R}. `TRUE` is refused when fitting.
 #'
-#' @return A graph correlation structure for a vector distrib.
+#' @return A graph correlation structure for a vector distrib of responses or a \code{\link{gaussian_copula}} of random
+#'   effects.
 #' @references
 #' Dempster, A. P. (1972). Covariance selection. *Biometrics*, 28(1), 157--175. \doi{10.2307/2528966}
 #'
@@ -406,6 +410,20 @@ factor_matrix <- function(factors) {
 #' @examples
 #' graph_matrix(edges = list(c("a", "b"), c("b", "c")))
 #' graph_matrix(edges = list(c("a", "b"), c("b", "c")), zeros_in_inverse = TRUE)
+#'
+#' # the random intercept of `mu` is correlated with the slope of `mu` and with the intercept of `sigma`, which are not
+#' # correlated with each other
+#' joint_random(
+#'   block = "u",
+#'   distrib = gaussian_copula(
+#'     correlation = graph_matrix(
+#'       edges = list(
+#'         c("mu:(Intercept)", "mu:x"),
+#'         c("mu:(Intercept)", "sigma:(Intercept)")
+#'       )
+#'     )
+#'   )
+#' )
 #' @export
 graph_matrix <- function(edges, zeros_in_inverse = FALSE) {
   exact_arguments("graph_matrix")

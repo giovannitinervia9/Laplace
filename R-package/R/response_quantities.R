@@ -64,7 +64,7 @@ quantile_values <- function(probabilities = c(0.05, 0.5, 0.95)) {
 #' Draws new random effects for the groups in each simulated response in `effects` of
 #' \code{\link{simulate.laplace_fit}}.
 #'
-#' The random effects are drawn from their Gaussian distribution at the estimated standard deviations and correlations.
+#' The random effects are drawn from their distribution at the estimated hyperparameters.
 #' The simulated responses therefore vary between groups in the same way as responses from unobserved groups.
 #'
 #' @return A `laplace_effects` specification.

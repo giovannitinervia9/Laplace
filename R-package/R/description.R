@@ -832,7 +832,7 @@ describe_block <- function(b, book) {
       by = b$grouping,
       coordinates = lapply(unlist(lapply(joined, function(j) j$coordinates)), function(nm) list(name = nm)),
       law = list(
-        name = "mvgaussian", structure = list(name = "scaled", correlation = describe_correlation(d@values$correlation, NULL))
+        name = "mvgaussian", structure = list(name = "scaled", correlation = describe_correlation(d@values$correlation, b$columns))
       ),
       hyper = c(unlist(hyper, recursive = FALSE), held_settings(d@held), own)
     ))
@@ -843,7 +843,7 @@ describe_block <- function(b, book) {
       lapply(joined, function(j) coordinates_with_laws(j$term, j$coordinates, j$name)),
       recursive = FALSE
     ),
-    coupling = describe_coupling(d, NULL),
+    coupling = describe_coupling(d, b$columns),
     hyper = c(
       unlist(
         lapply(joined, function(j) coordinate_hyper(j$term, j$name, j$root, j$coordinates, book, b$block)),

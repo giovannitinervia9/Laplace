@@ -1001,3 +1001,137 @@ test_that("the table of nu has the ends of the interval of its link", {
   lines <- format_pair_table(shape_block(f, "nu", "nu", log_link(), NULL, NULL), FALSE)
   expect_identical(lines, c("nu", paste0("  nu  ", format(exp(eta), digits = 4L))))
 })
+
+test_that("effects that are not normal are joined by a Gaussian copula", {
+  skip_without_library()
+  set.seed(21)
+  d <- data.frame(x = stats::runif(1200, -1, 1), g = gl(60, 20))
+  z <- matrix(stats::rnorm(120), 60)
+  z[, 2L] <- 0.6 * z[, 1L] + 0.8 * z[, 2L]
+  u <- 0.6 * stats::qt(stats::pnorm(z[, 1L]), df = 5)
+  d$y <- 1 + 2 * d$x + u[d$g] + 0.5 * z[d$g, 2L] * d$x + stats::rnorm(1200, sd = 0.4)
+  model <- function(first, second) {
+    laplace_model(
+      response = y, distrib = gaussian1_distrib(),
+      formula = list(mu ~ 1 + x + random(1 | g, block = "u", distrib = first) + random(0 + x | g, block = "u", distrib = second)),
+      blocks = list(joint_random(block = "u", distrib = gaussian_copula()))
+    )
+  }
+  t5 <- fixed_distrib(distrib = student_t1_distrib(), values = c(nu = 5))
+  f <- laplace(model = model(t5, gaussian1_distrib()), data = d)
+  expect_identical(convergence(f)@state, "converged")
+  cor <- "u:cor[mu:(Intercept), mu:x]"
+  h <- summary(f)@hyperparameters
+  expect_true(cor %in% h$name)
+  k <- match(cor, h$name)
+  expect_true(h$lower[k] < 0.6 && 0.6 < h$upper[k])
+  both <- laplace(model = model(t5, t5), data = d)
+  expect_true(cor %in% summary(both)@hyperparameters$name)
+  # with many degrees of freedom the Student t effects are normal
+  large <- fixed_distrib(distrib = student_t1_distrib(), values = c(nu = 1e6))
+  limit <- laplace(model = model(large, large), data = d)
+  normal <- laplace(model = model(gaussian1_distrib(), gaussian1_distrib()), data = d)
+  expect_equal(as.numeric(logLik(limit)), as.numeric(logLik(normal)), tolerance = 1e-5)
+  expect_equal(summary(limit)@hyperparameters$estimate, summary(normal)@hyperparameters$estimate, tolerance = 1e-3)
+})
+
+test_that("the average over Student t effects is infinite with a log link and finite with the identity", {
+  skip_without_library()
+  set.seed(22)
+  d <- data.frame(g = gl(60, 15))
+  u <- 0.4 * stats::rt(60, df = 5)
+  d$k <- stats::rpois(900, exp(1 + u[d$g]))
+  d$y <- 1 + u[d$g] + stats::rnorm(900, sd = 0.4)
+  t5 <- fixed_distrib(distrib = student_t1_distrib(), values = c(nu = 5))
+  f <- laplace(
+    model = laplace_model(response = k, distrib = poisson_distrib(), formula = list(mu ~ 1 + random(1 | g, distrib = t5))), data = d
+  )
+  expect_warning(
+    p <- predict(f, newdata = d[1L, ], effects = averaged_effects(), what = list(parameter_values(), moment_values(names = "variance"), quantile_values(probabilities = 0.5))),
+    "is infinite or does not exist for `mu` (1 row)", fixed = TRUE, class = "laplace_warning_infinite_average"
+  )
+  expect_identical(p$mu, Inf)
+  expect_identical(p$variance, NaN)
+  expect_true(is.finite(p[["quantile(0.5)"]]))
+  h <- laplace(
+    model = laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + random(1 | g, distrib = t5))), data = d
+  )
+  expect_silent(p <- predict(h, newdata = d[1L, ], effects = averaged_effects()))
+  expect_equal(p$mu, coef(h)[["mu:(Intercept)"]], tolerance = 0.05)
+  expect_false(anyNA(simulate(h, nsim = 2, seed = 1, effects = simulated_effects())))
+})
+
+test_that("a Student t copula of random effects is refused in plain words", {
+  skip_without_library()
+  d <- data.frame(g = gl(20, 10), x = stats::rnorm(200), y = stats::rnorm(200))
+  m <- laplace_model(
+    response = y, distrib = gaussian1_distrib(),
+    formula = list(mu ~ 1 + random(1 | g, block = "u") + random(0 + x | g, block = "u")),
+    blocks = list(joint_random(block = "u", distrib = student_t_copula()))
+  )
+  expect_error(laplace(model = m, data = d), "`student_t_copula()` cannot join random effects in this version", fixed = TRUE)
+})
+
+test_that("the example of joint_random()", {
+  skip_without_library()
+  t4 <- fixed_distrib(distrib = student_t1_distrib(), values = c(nu = 4))
+  m <- laplace_model(
+    response = weight, distrib = gamma1_distrib(),
+    formula = list(
+      mu ~ 1 + Time + random(1 | Chick, block = "u", distrib = gaussian1_distrib()) + random(0 + Time | Chick, block = "u", distrib = t4)
+    ),
+    blocks = list(joint_random(block = "u", distrib = gaussian_copula()))
+  )
+  f <- laplace(model = m, data = ChickWeight)
+  expect_identical(convergence(f)@state, "converged")
+  expect_identical(
+    summary(f)@hyperparameters$name,
+    c("mu:random(1 | Chick):sigma", "mu:random(0 + Time | Chick):sigma", "u:cor[mu:(Intercept), mu:Time]")
+  )
+  # the separate effects are the copula with correlation 0
+  apart <- laplace(
+    model = laplace_model(
+      response = weight, distrib = gamma1_distrib(), formula = list(mu ~ 1 + Time + random(1 | Chick) + random(0 + Time | Chick, distrib = t4))
+    ),
+    data = ChickWeight
+  )
+  gain <- as.numeric(logLik(f)) - as.numeric(logLik(apart))
+  expect_gt(gain, 0)
+  expect_lt(gain, 5)
+})
+
+test_that("a copula of effects with zeros in its correlations", {
+  skip_without_library()
+  set.seed(23)
+  d <- data.frame(x = stats::runif(1600, -1, 1), g = gl(80, 20))
+  z <- matrix(stats::rnorm(240), 80)
+  z[, 2L] <- 0.6 * z[, 1L] + 0.8 * z[, 2L]
+  d$y <- stats::rnorm(1600, 1 + 2 * d$x + 0.6 * z[d$g, 1L] + 0.5 * z[d$g, 2L] * d$x, exp(-1 + 0.4 * z[d$g, 3L]))
+  fit <- function(edges, distrib = gaussian1_distrib()) {
+    m <- laplace_model(
+      response = y, distrib = gaussian1_distrib(),
+      formula = list(mu ~ 1 + x + random(1 + x | g, block = "u", distrib = distrib), sigma ~ 1 + random(1 | g, block = "u")),
+      blocks = list(joint_random(block = "u", distrib = gaussian_copula(
+        correlation = if (is.null(edges)) unstructured_matrix() else graph_matrix(edges = edges)
+      )))
+    )
+    laplace(model = m, data = d)
+  }
+  pairs <- list(c("mu:(Intercept)", "mu:x"), c("sigma:(Intercept)", "mu:(Intercept)"), c("mu:x", "sigma:(Intercept)"))
+  cor <- c("u:cor[mu:(Intercept), mu:x]", "u:cor[mu:(Intercept), sigma:(Intercept)]", "u:cor[mu:x, sigma:(Intercept)]")
+  values <- function(f) {
+    h <- summary(f)@hyperparameters
+    h <- h[grepl(":cor[", h$name, fixed = TRUE), ]
+    stats::setNames(h$estimate, h$name)
+  }
+  free <- fit(NULL)
+  every <- fit(pairs)
+  expect_equal(as.numeric(logLik(every)), as.numeric(logLik(free)), tolerance = 1e-8)
+  expect_equal(values(every), values(free)[cor], tolerance = 1e-3)
+  one <- fit(pairs[1L])
+  expect_identical(names(values(one)), cor[1L])
+  expect_lt(as.numeric(logLik(one)), as.numeric(logLik(free)) + 1e-6)
+  two <- values(fit(pairs[2:1]))
+  expect_identical(names(two), cor[1:2])
+  expect_error(fit(list(c("mu:(Intercept)", "x"))), "there is no `x` here", fixed = TRUE)
+})

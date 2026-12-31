@@ -13,11 +13,11 @@ compile_distrib(
 )
 }
 \arguments{
-\item{model}{A model built by \code{\link{laplace_model}}. Not given with \code{source}.}
+\item{model}{A model built by \code{\link{laplace_model}}. It is refused when \code{source} is given.}
 
 \item{data}{A data frame, or a named list of columns with the same number of rows, where a column may be a matrix, or
-\code{NULL} (the default). The compilation does not need the data; with them, the model is also checked as
-\code{\link{check_model}} does before anything is compiled. Not given with \code{source}.}
+\code{NULL} (the default). The compilation does not need the data. With \code{data}, the model is also checked as
+\code{\link{check_model}} does before anything is compiled. It is refused when \code{source} is given.}
 
 \item{source}{Path of a C++ file with a distrib that you wrote, or \code{NULL} (the default) to compile what \code{model} needs.
 The compiled file takes the name of the C++ file unless \code{file} is given.}
@@ -45,15 +45,15 @@ After compilation, \code{\link{laplace}} can fit the model.
 The compiled library of the package holds the distribs and forms that \code{\link{available_distribs}} lists.
 When \code{\link{laplace}} or \code{\link{check_model}} reports that a distrib cannot be fitted, or cannot be used in the
 way that the model asks, call \code{compile_distrib()} with the same \code{model}.
-\code{\link{laplace}} compiles what is missing by itself unless \code{compile = FALSE}; call \code{compile_distrib()} to do it
-beforehand, or to write the file elsewhere.
+\code{\link{laplace}} compiles what is missing by itself unless \code{compile = FALSE}. Call \code{compile_distrib()} to do it
+beforehand or to write the file elsewhere.
 It generates the source code for each missing part, compiles it with the compiler \verb{g++}, and loads each compiled
 file into the current R session.
 When no part is missing, nothing is compiled.
 When the model has any other error, \code{compile_distrib()} stops with that error, as \code{\link{check_model}} does.
-Some combinations of uses cannot be compiled together (for example \code{\link{truncated_distrib}} with \code{gas()}), and
-break-points whose positions vary with a grouping are refused for a distrib that does not have them; both fail with an
-error.
+Some combinations of uses cannot be compiled together, for example \code{\link{truncated_distrib}} with \code{gas()}.
+Break-points whose positions vary with a grouping are refused for a distrib that does not have them. Both fail with
+an error.
 
 Compilation takes one to four minutes and up to 2.1 GB of memory for each missing part, and a message reports this
 before the compiler starts. A second message at the end reports the time that it took.
@@ -63,16 +63,16 @@ When \code{file} is \code{NULL}, each compiled file is written in \code{tools::R
 folder from \code{options(laplace.distrib_folder = )}.
 The package loads the compatible files in that folder automatically in every later R session, when the compiled library
 starts at the first call to \code{\link{laplace}} or \code{\link{check_model}}.
-After an update of the package, a file that was compiled for an earlier build may no longer match the library; it is
+After an update of the package, a file that was compiled for an earlier build may no longer match the library. It is
 skipped without loading, and \code{compile_distrib()} compiles it again.
 When \code{file} is given, the compiled file is written at that path so that it can be moved to another computer with the
-same version of the package; load it in later sessions with \code{\link{load_distribs}}.
+same version of the package. Load it in later sessions with \code{\link{load_distribs}}.
 
 With \code{source}, the function compiles a distrib that you wrote in C++, without \code{model} and \code{data}.
-The file includes the headers of Laplace that it needs and registers the distrib with its name; the pages
+The file includes the headers of Laplace that it needs and registers the distrib with its name. The pages
 "Compiled forms of a law" and "Compiled laws from a library" of \url{https://giovannitinervia9.github.io/Laplace/} show how.
-After the compilation, the functions of the distrib are compared with one another at a few values of its parameters: the
-density must integrate to 1, each derivative must agree with differences of the function one order below, and the
+After the compilation, the functions of the distrib are compared with one another at a few values of its parameters.
+The density must integrate to 1, each derivative must agree with differences of the function one order below, and the
 cumulative function, the quantiles, the moments and the random draws must agree with the density.
 The checks run in a separate R process, which is stopped after 10 minutes.
 When a check fails, the error names it and no file is kept.

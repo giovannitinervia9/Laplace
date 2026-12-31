@@ -6,40 +6,44 @@
 #' Let \eqn{\hat{b}} be the vector of coefficient estimates from \code{\link{coef.laplace_fit}} with `all = TRUE`, and let
 #' \eqn{V} be their covariance matrix from \code{\link{vcov.laplace_fit}} for the chosen `covariance`.
 #' Coefficients are on the link scale of their equation.
-#' Coefficients of smooths and random effects of groups can appear in a combination, whereas hyperparameters cannot.
+#' Coefficients of smooths and random effects of groups can appear in a combination, whereas hyperparameters (smoothing
+#' parameters, standard deviations of random effects, and other penalty parameters) cannot.
 #' A coefficient held by `fixed` in \code{\link{laplace_model}} enters with its held value and zero variance and
 #' covariance.
 #' A coefficient left out because its column is a linear combination of earlier columns has no estimate and is refused.
-#' A combination that has a coefficient without a standard error has none either. One that adds coefficients that go to
-#' infinity (state `"to_plus_infinity"` or `"to_minus_infinity"` in \code{\link{summary.laplace_fit}}) has a standard error
-#' only when its sum is finite. For example, if the first level of a factor has only zero counts, the intercept and the
-#' coefficients of the other levels go to infinity, while the intercept plus the coefficient of a level is finite.
+#' A combination that includes a coefficient without a standard error has no standard error either.
+#' A combination that adds coefficients that go to infinity (state `"to_plus_infinity"` or `"to_minus_infinity"` in
+#' \code{\link{summary.laplace_fit}}) has a standard error only when its sum is finite.
+#' For example, if the first level of a factor has only zero counts, the intercept and the coefficients of the other
+#' levels go to infinity, while the intercept plus the coefficient of a level is finite.
 #'
-#' For a combination with weight vector \eqn{w} (where omitted coefficients have weight `0`), the estimate is
-#' \eqn{\hat{\theta} = w^\top \hat{b}} with standard error \eqn{\mathrm{se} = \sqrt{w^\top V w}}.
-#' For testing \eqn{H_0: w^\top b = 0}, the Wald statistic is \eqn{z = \hat{\theta} / \mathrm{se}}, and the two-sided
-#' p-value is \eqn{2 \Phi(-|z|)}, where \eqn{\Phi} is the standard normal cumulative distribution function (Wald, 1943).
-#' The confidence interval is \eqn{\hat{\theta} \pm z_{(1 + \mathrm{level}) / 2}\, \mathrm{se}}, where
-#' \eqn{z_q = \Phi^{-1}(q)} is the standard normal quantile at probability \eqn{q}.
+#' For a combination with weight vector \eqn{w}, where omitted coefficients have weight `0`, the estimate is
+#' \eqn{\hat{\theta} = w^\top \hat{b}} and the standard error is \eqn{\mathrm{se} = \sqrt{w^\top V w}}.
+#' Let \eqn{b} be the true coefficient vector, and let \eqn{\Phi} be the standard normal cumulative distribution function.
+#' For testing \eqn{H_0: w^\top b = 0}, the Wald statistic is \eqn{z = \hat{\theta} / \mathrm{se}} and the two-sided
+#' p-value is \eqn{2 \Phi(-|z|)} (Wald, 1943).
+#' Let \eqn{z_q = \Phi^{-1}(q)} be the standard normal quantile at probability \eqn{q}.
+#' At confidence level `level`, the confidence interval is \eqn{\hat{\theta} \pm z_{(1 + \mathrm{level}) / 2}\, \mathrm{se}}.
 #' When `se` is `0` or `NA`, `wald` and `p` are `NA`.
 #' The p-values of the rows are not adjusted for the number of combinations.
 #'
 #' Let \eqn{W} be the matrix whose rows are the weight vectors of the combinations.
 #' For the joint test of \eqn{H_0: W b = 0}, let \eqn{W_{\mathrm{ind}}} keep a maximal subset of rows of \eqn{W} that are
 #' linearly independent under \eqn{V}, so that \eqn{W_{\mathrm{ind}} V W_{\mathrm{ind}}^\top} is nonsingular.
+#' Let `df` be the number of rows in \eqn{W_{\mathrm{ind}}} (the number of combinations that do not follow from the others).
 #' The joint Wald statistic is
 #' \deqn{X^2 = (W_{\mathrm{ind}} \hat{b})^\top \bigl(W_{\mathrm{ind}} V W_{\mathrm{ind}}^\top\bigr)^{-1}
 #'   (W_{\mathrm{ind}} \hat{b})}
-#' (Wald, 1943), compared with a \eqn{\chi^2_{\mathrm{df}}} distribution, where `df` is the number of rows in
-#' \eqn{W_{\mathrm{ind}}} (the number of combinations that do not follow from the others).
-#' When any combination has zero variance or one that could not be computed, `wald`, `df`, and `p` in `@joint` are `NA`.
+#' (Wald, 1943), which is compared with a \eqn{\chi^2_{\mathrm{df}}} distribution.
+#' When any combination has zero variance or a variance that could not be computed, `wald`, `df`, and `p` in `@joint`
+#' are `NA`.
 #' When there is more than one combination and `wald` in `@joint` is not `NA`, `print()` shows the joint test under the
 #' table.
 #'
 #' @param object A model fitted by \code{\link{laplace}}. A fit that did not converge is refused.
 #' @param combinations A list of named numeric vectors, or a single named numeric vector that is treated as a list of
-#'   one. The names inside each vector match names from \code{\link{coef.laplace_fit}} with `all = TRUE` (spaces are
-#'   ignored), and the numbers are the weights; omitted coefficients have weight `0`. List names become row names of
+#'   one. Inside each vector, the names match names from \code{\link{coef.laplace_fit}} with `all = TRUE` (spaces are
+#'   ignored), and the numbers are the weights (omitted coefficients have weight `0`). List names become row names of
 #'   `@table`, while unnamed elements show the combination. Vectors whose weights are all `0`, a coefficient written
 #'   twice in one vector, and hyperparameter names are refused.
 #' @param level Confidence level for the intervals, a finite number strictly between `0` and `1`.

@@ -194,19 +194,23 @@ NULL
 #'
 #' Written inside a formula of \code{\link{laplace_model}}, `random()` adds random effects grouped by a variable to an
 #' equation.
-#' If observation \eqn{i} belongs to level \eqn{g(i)} of the grouping and has vector \eqn{z_i \in \mathbb{R}^q} from the
-#' columns before `|`, `random()` adds \eqn{z_i^\top u_{g(i)}} to the linear predictor, where
-#' \eqn{u_1, \dots, u_G \in \mathbb{R}^q} are independent draws from `distrib` across the \eqn{G} levels (Laird and
-#' Ware, 1982; Breslow and Clayton, 1993).
 #'
-#' Each random-effect vector \eqn{u_g} has density \eqn{f(\cdot; \theta)} from `distrib` with parameters \eqn{\theta},
-#' contributing penalty \eqn{-\log f(u_g; \theta)} to the negative log-likelihood (Lee and Nelder, 1996).
-#' Inside `effects`, `1 | plate` puts a random effect on the intercept, `1 + time | patient` puts random effects on the
-#' intercept and the slope of `time`, `time | patient` includes the intercept, and `0 + time | patient` omits the
-#' intercept.
-#' The grouping variable is a factor, text, or whole numbers, where each distinct value is a level, and combinations
-#' of two columns are written `a:b` (so classes within schools are written
-#' `random(1 | school) + random(1 | school:class)`).
+#' Let the grouping have \eqn{G} levels, and let \eqn{u_1, \dots, u_G \in \mathbb{R}^q} be independent draws from
+#' `distrib` for the \eqn{q} columns before `|` (Laird and Ware, 1982; Breslow and Clayton, 1993).
+#' If observation \eqn{i} belongs to level \eqn{g(i)} and has vector \eqn{z_i \in \mathbb{R}^q} from those columns,
+#' `random()` adds \eqn{z_i^\top u_{g(i)}} to the linear predictor.
+#' Each random-effect vector \eqn{u_g} (\eqn{g = 1, \dots, G}) has density \eqn{f(\cdot; \theta)} from `distrib` with
+#' parameters \eqn{\theta}, contributing penalty \eqn{-\log f(u_g; \theta)} to the negative log-likelihood (Lee and
+#' Nelder, 1996).
+#' Inside `effects`:
+#' - `1 | plate` puts a random effect on the intercept;
+#' - `1 + time | patient` puts random effects on the intercept and the slope of `time`;
+#' - `time | patient` includes the intercept;
+#' - `0 + time | patient` omits the intercept.
+#'
+#' The grouping variable is a factor, text, or whole numbers, where each distinct value is a level.
+#' Combinations of two columns are written `a:b`, so classes within schools are written
+#' `random(1 | school) + random(1 | school:class)`.
 #' A factor before `|` creates one random effect per contrast column in `1 + sex | id`, and one per level in
 #' `0 + sex | id`.
 #' For a distrib on \eqn{(-\infty, \infty)}, the location is fixed at `0` unless held with \code{\link{fixed_distrib}}.
@@ -223,13 +227,15 @@ NULL
 #' @param distrib A continuous univariate distrib (such as \code{\link{gaussian1_distrib}} or
 #'   \code{\link{student_t1_distrib}}), a list of univariate distribs (one per column), \code{\link{mvgaussian1_distrib}},
 #'   \code{\link{mvstudent_t1_distrib}}, or `NULL`. A single univariate distrib with multiple columns assigns independent
-#'   copies with separate parameters per column. The default is `NULL`, which uses zero-mean
-#'   \code{\link{mvgaussian1_distrib}} with unstructured correlation when there are multiple columns and neither `block`
-#'   nor `correlated = FALSE` is given, and zero-mean \code{\link{gaussian1_distrib}} otherwise. Discrete distribs,
-#'   copulas, \code{\link{chisq_distrib}}, \code{\link{beta_distrib}}, \code{\link{vonmises_distrib}}, and vector distribs
-#'   other than the two above are refused. A distrib on \eqn{(0, \infty)} whose location is not held,
-#'   \code{\link{factor_matrix}}, \code{\link{graph_matrix}}, and lists of links are refused too. In a `block`, a vector
-#'   distrib goes in \code{\link{joint_random}}.
+#'   copies with separate parameters per column. In a `block`, a vector distrib goes in \code{\link{joint_random}}.
+#'   The default is `NULL`, which uses zero-mean \code{\link{mvgaussian1_distrib}} with unstructured correlation when there
+#'   are multiple columns and neither `block` nor `correlated = FALSE` is given, and zero-mean
+#'   \code{\link{gaussian1_distrib}} otherwise. The following values are refused:
+#'   - discrete distribs, copulas, \code{\link{chisq_distrib}}, \code{\link{beta_distrib}}, and
+#'     \code{\link{vonmises_distrib}};
+#'   - vector distribs other than \code{\link{mvgaussian1_distrib}} and \code{\link{mvstudent_t1_distrib}};
+#'   - \code{\link{factor_matrix}}, \code{\link{graph_matrix}}, and lists of links;
+#'   - a distrib on \eqn{(0, \infty)} whose location is not held.
 #' @param correlated If `TRUE`, effects of multiple columns follow zero-mean \code{\link{mvgaussian1_distrib}} with
 #'   unstructured correlation. If `FALSE`, they are independent zero-mean \code{\link{gaussian1_distrib}} effects with one
 #'   standard deviation `sigma[<column>]` per column. The default is `NULL`, which correlates the effects when `distrib`
@@ -244,8 +250,8 @@ NULL
 #'   natural scale, or `NULL`. With `distrib = NULL`, the parameter is `"sigma"` for one column and `"sd[<column>]"`
 #'   plus `"correlation"` for two correlated columns; with multiple columns, bracket the column name (such as
 #'   `"sd[time]"`). The default is `NULL`, which estimates all parameters of `distrib`. Unknown names, the location, a
-#'   single number of a matrix whose numbers are estimated together, such as `"cor[a, b]"`, values outside the domain, and `hyper` in a block whose
-#'   \code{\link{joint_random}} sets a vector distrib are refused.
+#'   single number of a matrix whose numbers are estimated together, such as `"cor[a, b]"`, values outside the domain,
+#'   and `hyper` in a block whose \code{\link{joint_random}} sets a vector distrib are refused.
 #' @param subformulas A list of two-sided formulas for parameters of `distrib` on their link scales in variables that are
 #'   constant within each level, or `NULL`. A parameter name without brackets applies to every column, each with its own
 #'   coefficients. The default is `NULL`, which gives each parameter an intercept only. A formula outside a list, a

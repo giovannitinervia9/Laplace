@@ -6,30 +6,43 @@
 #'
 #' For each level of the grouping variable, the vector of random effects across the terms in `block` follows the
 #' specified joint law (Laird and Ware, 1982).
-#' When `distrib` is \code{\link{gaussian_copula}} or \code{\link{student_t_copula}}, the laws given in the individual
-#' `random()` terms are its margins (Song, 2000; Demarta and McNeil, 2005).
+#' When `distrib` is \code{\link{gaussian_copula}}, the laws given in the individual `random()` terms are its margins
+#' (Song, 2000).
 #' When `distrib` is \code{\link{mvgaussian1_distrib}} or \code{\link{mvstudent_t1_distrib}} (Lange, Little and Taylor,
 #' 1989), it replaces the laws of the individual `random()` terms, so those terms cannot set `distrib`, `hyper`, or
-#' `subformulas`, and the location `mu` is fixed at `0`.
-#' In \code{\link{laplace_model}}, the terms of a block must span more than one column and share the same grouping, and
-#' a block of `random()` terms without an entry in `blocks` uses \code{\link{gaussian_copula}} by default.
+#' `subformulas`.
+#' Its location `mu` is fixed at `0`.
+#' In \code{\link{laplace_model}}, the terms of a block must span more than one column and share the same grouping.
+#' A block of `random()` terms without an entry in `blocks` uses \code{\link{gaussian_copula}} by default.
+#'
+#' With `gaussian_copula()`, each effect keeps the distrib of its own `random()` term, and the distribs can differ.
+#' Each can be \code{\link{gaussian1_distrib}}, \code{\link{gaussian2_distrib}}, \code{\link{gaussian3_distrib}},
+#' \code{\link{student_t1_distrib}}, \code{\link{student_t2_distrib}}, \code{\link{logistic_distrib}},
+#' \code{\link{cauchy_distrib}}, \code{\link{gumbel_distrib}}, \code{\link{skewnormal_distrib}}, or
+#' \code{\link{pseudohuber_distrib}}.
+#' A block joins at most 16 effects of a level.
+#' Let \eqn{u_{gk}} be effect \eqn{k} of level \eqn{g}, \eqn{F_k} the cumulative distribution function of its distrib, and
+#' \eqn{\Phi} the standard normal cumulative distribution function.
+#' The normal scores \eqn{z_{gk} = \Phi^{-1}\bigl(F_k(u_{gk})\bigr)} of level \eqn{g} are jointly normal, with the
+#' correlation matrix of the copula.
+#' The parameters `cor[a, b]` are the correlations of these scores.
+#' They are the correlations of the effects only when both effects are normal.
 #'
 #' @param block Non-empty character string naming the block, matching the `block` argument of `random()` terms in the
 #'   model. It has no default. The name `"copula"` is refused here, and the name of a parameter or the label of a term is
 #'   refused by \code{\link{laplace_model}}.
 #' @param distrib Joint law: \code{\link{gaussian_copula}}, \code{\link{student_t_copula}},
 #'   \code{\link{mvgaussian1_distrib}}, or \code{\link{mvstudent_t1_distrib}}. Precision distribs are refused here,
-#'   \code{\link{mvpowerexp1_distrib}} is refused by \code{\link{laplace_model}}, and any link other than
-#'   \code{\link{log_link}} for `nu` of `student_t_copula()` is refused when fitting. A copula with `margins` or held
-#'   parameters, the structures \code{\link{graph_matrix}} and \code{\link{factor_matrix}}, and a named list passed to
-#'   `link_mu`, `link_sd` or `link_scale` are also refused.
+#'   \code{\link{mvpowerexp1_distrib}} is refused by \code{\link{laplace_model}}, and `student_t_copula()` is refused
+#'   when fitting. A copula with `margins` or held parameters, a vector distrib with \code{\link{graph_matrix}} or
+#'   \code{\link{factor_matrix}}, and a named list passed to `link_mu`, `link_sd` or `link_scale` are also refused.
 #' @param subformulas List of two-sided formulas for parameters of a vector `distrib`, or `NULL`. With `NULL`, each
 #'   parameter has an intercept only. A formula outside a list is refused, and when `distrib` is a copula, `subformulas`
 #'   must be passed to the copula instead.
 #' @param hyper Named numeric vector (or named list of single finite numbers) of fixed values for parameters of the
 #'   joint law, or `NULL`. With `NULL`, all parameters of the joint law are estimated. The location `mu`, a single
-#'   number of a matrix whose numbers are estimated together, such as `cor[a, b]`, and values outside the domain are refused by
-#'   \code{\link{laplace_model}}.
+#'   number of a matrix whose numbers are estimated together, such as `cor[a, b]`, and values outside the domain are
+#'   refused by \code{\link{laplace_model}}.
 #'
 #' @return A random-effect block specification for the `blocks` argument of \code{\link{laplace_model}}.
 #' @references
@@ -39,9 +52,6 @@
 #' Song, P. X.-K. (2000). Multivariate dispersion models generated from Gaussian copula. *Scandinavian Journal of
 #' Statistics*, 27(2), 305--320. \doi{10.1111/1467-9469.00191}
 #'
-#' Demarta, S. and McNeil, A. J. (2005). The t copula and related copulas. *International Statistical Review*, 73(1),
-#' 111--129. \doi{10.1111/j.1751-5823.2005.tb00254.x}
-#'
 #' Lange, K. L., Little, R. J. A. and Taylor, J. M. G. (1989). Robust statistical modeling using the t distribution.
 #' *Journal of the American Statistical Association*, 84(408), 881--896. \doi{10.1080/01621459.1989.10478852}
 #' @seealso \code{\link{joint_penalized}}, \code{\link{gaussian_copula}}, \code{\link{student_t_copula}},
@@ -49,6 +59,28 @@
 #' @examples
 #' joint_random(block = "u", distrib = gaussian_copula())
 #' joint_random(block = "u", distrib = mvstudent_t1_distrib(), hyper = c(nu = 4))
+#'
+#' \dontrun{
+#' # a normal intercept and a slope with a Student t distrib for each chick
+#' m <- laplace_model(
+#'   response = weight,
+#'   distrib = gamma1_distrib(),
+#'   formula = list(
+#'     mu ~ 1 + Time +
+#'       random(1 | Chick, block = "u", distrib = gaussian1_distrib()) +
+#'       random(
+#'         0 + Time | Chick,
+#'         block = "u",
+#'         distrib = fixed_distrib(distrib = student_t1_distrib(), values = c(nu = 4))
+#'       )
+#'   ),
+#'   blocks = list(
+#'     joint_random(block = "u", distrib = gaussian_copula())
+#'   )
+#' )
+#' f <- laplace(model = m, data = ChickWeight)
+#' summary(object = f)
+#' }
 #' @export
 joint_random <- function(block, distrib = gaussian_copula(), subformulas = NULL, hyper = NULL) {
   exact_arguments("joint_random")
@@ -82,7 +114,7 @@ joint_random <- function(block, distrib = gaussian_copula(), subformulas = NULL,
       stop_laplace(
         code = "invalid_value",
         sentence = paste0("`", distrib@name, "` cannot be the distrib of `joint_random()`."),
-        remedy = "Use `gaussian_copula()`, `student_t_copula()`, `mvgaussian1_distrib()` or `mvstudent_t1_distrib()`.",
+        remedy = "Use `gaussian_copula()`, `mvgaussian1_distrib()` or `mvstudent_t1_distrib()`.",
         where = where,
         argument = "distrib"
       )
@@ -91,7 +123,7 @@ joint_random <- function(block, distrib = gaussian_copula(), subformulas = NULL,
     stop_laplace(
       code = "invalid_value",
       sentence = "`distrib` must be a copula or a vector distrib.",
-      remedy = "Use `gaussian_copula()`, `student_t_copula()`, `mvgaussian1_distrib()` or `mvstudent_t1_distrib()`.",
+      remedy = "Use `gaussian_copula()`, `mvgaussian1_distrib()` or `mvstudent_t1_distrib()`.",
       where = where,
       argument = "distrib"
     )
@@ -183,7 +215,6 @@ check_block_copula <- function(copula, where) {
       paste0("Write `hyper = c(", named_numbers(copula@held), ")`.")
     )
   }
-  check_effect_matrix(list(correlation = copula@values$correlation), "an effect", where)
 }
 
 check_block_label <- function(x, where) {
@@ -384,6 +415,8 @@ resolve_random_block <- function(lbl, items, obj, where) {
     whole <- TRUE
     out_distrib <- vd
   }
+  # the columns of a factor are known only with the data
+  if (!whole && !any_non_int) check_matrix_columns(distrib@values$correlation, cols)
   pinfo <- random_block_parameters(out_distrib, whole, cols, any_non_int)
   resolved <- list(mode = "vector", distrib = vd)
   hyper <- if (is.null(hval)) numeric(0) else check_random_hyper(hval, pinfo, where)

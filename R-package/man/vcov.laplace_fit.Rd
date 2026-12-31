@@ -18,25 +18,35 @@ of the shared coefficients is available.}
 \item{long}{If \code{TRUE}, returns a data frame with one row for each variance and covariance. If \code{FALSE}, returns a matrix.}
 }
 \value{
-A numeric matrix named by the coefficients. Entries are \code{NA} for coefficients that a sparse penalty sets to
-0, coefficients of a mixture component to which almost no row belongs, coefficients not determined by the data,
-coefficients that go to infinity, coefficients at a boundary of their domain, and positions of a \code{\link{jump}} or
-\code{\link{jseg}}, which have no standard error.
+When \code{long = FALSE}, a numeric matrix named by the coefficients.
 When \code{long = TRUE}, a data frame with columns \code{parameter_1}, \code{parameter_2}, and \code{covariance}, listing the variances
 first and then each covariance once.
+Entries are \code{NA} for:
+\itemize{
+\item coefficients that a sparse penalty sets to 0;
+\item coefficients of a mixture component to which almost no row belongs;
+\item coefficients not determined by the data;
+\item coefficients that go to infinity;
+\item coefficients at a boundary of their domain;
+\item positions of a \code{\link{jump}} or \code{\link{jseg}}, which have no standard error.
+}
 }
 \description{
-Returns the covariance matrix of the estimates produced by \code{\link{coef.laplace_fit}}, excluding coefficients that
-are held or left out.
+Returns the covariance matrix of the estimates produced by \code{\link{coef.laplace_fit}}.
 }
 \details{
-With \code{\link{conditional_covariance}}, the matrix is \eqn{P = (\mathcal{I} + H_S)^{-1}}, where
-\eqn{\mathcal{I}} is the observed information of the log-likelihood at the estimates and \eqn{H_S} is the Hessian of
-the penalties, holding estimated hyperparameters (and unpenalized coefficients under \code{\link{ml}}) fixed.
-With \code{\link{full_covariance}}, the matrix is \eqn{P + J W J^\top}, where \eqn{W = (\nabla^2 V)^{-1}} is the
-inverse Hessian of the negative marginal log-likelihood \eqn{V(u)} over the vector \eqn{u} of estimated
-hyperparameters and, under \code{\link{ml}}, unpenalized coefficients, and \eqn{J = \partial \hat{x} / \partial u} is
-the derivative of the penalized likelihood mode \eqn{\hat{x}} (Kass and Steffey, 1989; Wood, Pya and Säfken, 2016).
+The matrix excludes coefficients that are held or left out.
+
+Let \eqn{\mathcal{I}} be the observed information of the log-likelihood at the estimates, and let \eqn{H_S} be the
+Hessian of the penalties.
+With \code{\link{conditional_covariance}}, the covariance matrix is \eqn{P = (\mathcal{I} + H_S)^{-1}}.
+It holds estimated hyperparameters and, under \code{\link{ml}}, unpenalized coefficients fixed.
+
+For \code{\link{full_covariance}}, let \eqn{u} be the vector of estimated hyperparameters and, under \code{\link{ml}},
+unpenalized coefficients.
+Let \eqn{V(u)} be the negative marginal log-likelihood, \eqn{W = (\nabla^2 V)^{-1}} be its inverse Hessian, and
+\eqn{J = \partial \hat{x} / \partial u} be the derivative of the penalized likelihood mode \eqn{\hat{x}}.
+The covariance matrix is \eqn{P + J W J^\top} (Kass and Steffey, 1989; Wood, Pya and Säfken, 2016).
 }
 \section{Usage}{
 

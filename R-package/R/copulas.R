@@ -4,10 +4,12 @@
 #' In \code{\link{laplace_model}}, it joins the distribs of several responses `c(y1, y2)`, and in
 #' \code{\link{joint_random}}, it joins the laws of random effects in a block.
 #'
-#' For \eqn{d} continuous margins with cumulative distribution functions \eqn{F_k(\cdot; \theta_k)}, densities
-#' \eqn{f_k(\cdot; \theta_k)}, normal scores \eqn{z_k = \Phi^{-1}\bigl(F_k(y_k; \theta_k)\bigr)} (where \eqn{\Phi} is
-#' the standard normal cumulative distribution function), and correlation matrix \eqn{R}, the Gaussian copula joins
-#' the margins into a joint law (Sklar, 1959; Song, 2000) with log-density
+#' Let margin \eqn{k = 1, \dots, d} be continuous with parameters \eqn{\theta_k}, cumulative distribution function
+#' \eqn{F_k(\cdot; \theta_k)} and density \eqn{f_k(\cdot; \theta_k)}, and let \eqn{\Phi} be the standard normal cumulative
+#' distribution function.
+#' For an observation \eqn{y = (y_1, \dots, y_d)} with normal scores \eqn{z = (z_1, \dots, z_d)} defined by
+#' \eqn{z_k = \Phi^{-1}\bigl(F_k(y_k; \theta_k)\bigr)} and correlation matrix \eqn{R}, the Gaussian copula joins the
+#' margins into a joint law (Sklar, 1959; Song, 2000) with log-density
 #' \deqn{\ell(y; \theta_1, \dots, \theta_d, R) = \log \mathcal{N}_d(z; 0, R) +
 #'   \sum_{k = 1}^d \biggl[\log f_k(y_k; \theta_k) + \frac{z_k^2}{2} + \frac{\log(2\pi)}{2}\biggr],}
 #' where \eqn{\mathcal{N}_d(z; 0, R)} is the zero-mean multivariate normal density with covariance \eqn{R}.
@@ -29,7 +31,8 @@
 #'   \code{\link{mixture_distrib}}, or \code{\link{hidden_markov_distrib}}, and discrete margins or distribs with `size`
 #'   are not supported when fitting.
 #' @param correlation Correlation structure built by \code{\link{unstructured_matrix}}, \code{\link{ar1_matrix}},
-#'   \code{\link{compound_symmetry_matrix}}, or \code{\link{toeplitz_matrix}}.
+#'   \code{\link{compound_symmetry_matrix}}, or \code{\link{toeplitz_matrix}}, or, for random effects only,
+#'   \code{\link{graph_matrix}}.
 #' @param subformulas List of two-sided formulas for the correlation parameters of the copula, such as
 #'   `list(cor ~ 1 + x)`, or `NULL`. With `NULL`, each correlation parameter has an intercept only. A formula
 #'   outside a list, or a left side that is not a correlation parameter of the copula, is refused by
@@ -127,10 +130,10 @@ make_copula <- function(name, margins, correlation, link_nu, subformulas) {
   where <- paste0("`", name, "()`")
   check_margins(margins, where)
   correlation <- check_structure(correlation, "correlation", where)
-  if (correlation@name == "graph_matrix") {
+  if (correlation@name == "graph_matrix" && !is.null(margins)) {
     stop_laplace(
       code = "not_available",
-      sentence = "`graph_matrix()` is not available for a copula in this version of the package.",
+      sentence = "`graph_matrix()` is not available for a copula of several responses in this version of the package.",
       where = where,
       argument = "correlation"
     )

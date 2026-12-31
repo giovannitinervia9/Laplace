@@ -10,17 +10,19 @@ random_effects(object)
 \item{object}{A model fitted by \code{\link{laplace}}. Models without a \code{random()} term are refused.}
 }
 \value{
-A data frame with columns \code{grouping}, \code{level}, \code{parameter}, \code{column}, \code{estimate}, \code{se}, and \code{state}
-(\code{"estimated"}, \code{"held"}, \code{"at_kink"} when a sparse penalty sets the effect to 0, \code{"boundary"}, \code{"left_out"}, or
-\code{"to_plus_infinity"} and \code{"to_minus_infinity"}, explained in \code{\link{summary.laplace_fit}}).
+A data frame with columns \code{grouping}, \code{level}, \code{parameter}, \code{column}, \code{estimate}, \code{se}, and \code{state}.
+The \code{state} column takes \code{"estimated"}, \code{"held"}, \code{"at_kink"} (when a sparse penalty sets the effect to 0),
+\code{"boundary"}, \code{"left_out"}, \code{"to_plus_infinity"}, or \code{"to_minus_infinity"}, which are explained in
+\code{\link{summary.laplace_fit}}.
 }
 \description{
 Returns a table of the estimated random effects for every \code{\link{random}} term in a model fitted by
 \code{\link{laplace}}.
 }
 \details{
-The standard errors are the square roots of the diagonal entries of \eqn{P + J W J^\top} (as in
-\code{\link{full_covariance}}), so they include the uncertainty of the estimated hyperparameters and any unpenalized
+The standard errors are the square roots of the diagonal entries of the covariance matrix of
+\code{\link{full_covariance}}, so they include the uncertainty of the estimated hyperparameters (smoothing parameters,
+standard deviations of random effects, and other penalty parameters) and any unpenalized
 coefficients estimated by \code{\link{ml}} together with the hyperparameters.
 For example, \code{random(1 + x | id)} in the equation of \code{mu} produces, for level \code{a}, one row with column \code{(Intercept)}
 and one row with column \code{x}.

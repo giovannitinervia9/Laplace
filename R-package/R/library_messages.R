@@ -263,6 +263,8 @@ library_sentences <- c(
     "With `beta` below 1 the likelihood is not smooth where a response equals its mean, and the fit can stop there",
   "it has no curve" = "there is no curve to estimate",
   "(the)? ?engine refused the model, which the checks should have done: " = "",
+  "the copula `student` joins the columns of a response; the coordinates of a block are joined by `gaussian`" =
+    "`student_t_copula()` cannot join random effects in this version. Use `gaussian_copula()`",
   "the law of the response has no hidden states" = "the model has no hidden states: its distrib is not a `hidden_markov_distrib()`",
   "the law of the response has no components" = "the model has no components: its distrib is not a `mixture_distrib()`",
   "the components of the response are hidden states" = "the model has hidden states, and not components",
@@ -288,6 +290,17 @@ library_sentences <- c(
     "`lasso()` and the other terms that choose their penalty on a path cannot be used with break-points in this version",
   "its coordinates are joined by a coupling, which has no compiled penalty in this version" =
     "effects joined by `gaussian_copula()` must all be normal in this version",
+  "the effects cannot be (drawn from|averaged over) their law, because their law is `([a-z0-9_]+)`, which is not in this version" =
+    "the random effects cannot be \\1 their distrib: this version of the package cannot do it with `\\2_distrib()`",
+  "Simulate with the effects of the fit" = "Use `effects = estimated_effects()`",
+  # `names_of_model()` writes the block and the name in the library as the path in R
+  "The effects whose law has the parameter (`[^`]+`) of the (`[^`]+`) go to 0 \\(it is ([^)]+)\\), and then nothing determines their correlations with the others" =
+    "The random effects with the hyperparameter \\2, \\1 go to 0 (its value is \\3), and the data then say nothing of their correlations with the others",
+  "a coupling joins at most ([0-9]+) coordinates, and here there are ([0-9]+)" =
+    "a copula joins at most \\1 random effects of a level, and here there are \\2",
+  "`([a-z0-9_]+)` cannot be joined by a coupling: its density has a kink" =
+    "effects with `\\1_distrib()` cannot be joined by `gaussian_copula()`, because its density has a kink",
+  "Use a smooth law, such as `logistic` or `student_t1`" = "Use another distrib, such as `logistic_distrib()` or `student_t1_distrib()`",
   "Give it one value, or let the fit estimate it" = "Give the term one value of `lambda`, or use `ridge()`",
   "a model with a break-point term takes no smooth and no penalized term in this version" =
     "smooths and penalized terms cannot be used with break-points that change from group to group in this version",

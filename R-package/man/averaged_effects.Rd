@@ -10,17 +10,25 @@ averaged_effects()
 A \code{laplace_effects} specification.
 }
 \description{
-Builds an effects specification that averages each predicted quantity over the estimated Gaussian distribution of the
-group random effects in \code{effects} of \code{\link{predict.laplace_fit}}.
+Builds an effects specification that averages each predicted quantity over the estimated distribution of the group
+random effects in \code{effects} of \code{\link{predict.laplace_fit}}.
 }
 \details{
 The population-averaged mean of a parameter such as \code{mu} over the groups differs from its value at zero random effects
 unless the link function is the identity (Zeger, Liang and Albert, 1988; Skrondal and Rabe-Hesketh, 2009).
 When the average is computed by simulation, \code{\link{predict.laplace_fit}} appends a \code{.simulation_error} column.
 With \code{\link{moment_values}} and \code{\link{quantile_values}}, the variance, the standard deviation, and the
-quantiles are those of the response of a group taken at random, computed from 4000 simulated responses for each row
-(the seed comes from R's random number generator), and each is followed by its Monte Carlo standard error, such as
-\verb{quantile(0.95).simulation_error}.
+quantiles are those of the response of a group taken at random.
+They are computed from 4000 simulated responses for each row, using a seed from R's random number generator.
+Each such column is followed by its Monte Carlo standard error, such as \verb{quantile(0.95).simulation_error}.
+
+An average can be infinite or not exist when the random effects are not normal.
+For example, let \eqn{\eta} be the value of the equation.
+With a log link and random effects with a Student t or a Cauchy distrib, the average of \eqn{\exp(\eta)} is infinite.
+The column is then \code{Inf}, \code{-Inf}, or \code{NaN}, and \code{\link{predict.laplace_fit}} gives a warning.
+A finite average whose \code{.simulation_error} is \code{Inf} changes much from one seed to another.
+Quantiles are always finite.
+
 With \code{averaged_effects()}, \code{newdata} in \code{\link{predict.laplace_fit}} does not need grouping columns unless another
 part of the model reads them.
 }

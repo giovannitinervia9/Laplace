@@ -431,6 +431,7 @@ block_with_data <- function(b, book) {
       stop_laplace("invalid_value", "it has one column only.", where = where)
     }
     b$grouping <- book$block_grouping[[b$block]]
+    if (!b$whole) check_matrix_columns(b$distrib@values$correlation, columns)
     pinfo <- random_block_parameters(b$distrib, b$whole, columns, FALSE)
     b$columns <- columns
     b <- with_parameters(hyper_with_data(b, names(pinfo$links), list(), b$block, where, book), pinfo)

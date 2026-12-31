@@ -364,15 +364,11 @@ check_threads <- function(threads, where, argument = "threads") {
 #' For `inner_information`, \code{\link{observed_info}} uses the observed second derivatives (Efron and Hinkley, 1978)
 #' and \code{\link{expected_info}} uses the expected Fisher information (Green, 1984).
 #'
-#' A penalty such as \code{\link{lasso}} has a corner at 0, and Laplace's approximation is not accurate for a
-#' coefficient
-#' close to the corner. When such a model also has hyperparameters estimated by marginal likelihood, those
-#' coefficients
-#' are integrated with the corner kept in the integral. `orthant_limit` chooses between an exact sum and an
-#' approximation
-#' of this integral by expectation propagation (Minka, 2001; Seeger, 2008), and `cubic_correction` adds a correction
-#' to
-#' it.
+#' A penalty such as \code{\link{lasso}} has a corner at 0, and Laplace's approximation is not accurate for a coefficient
+#' close to the corner. When such a model also has hyperparameters estimated by marginal likelihood, those coefficients
+#' are integrated with the corner kept in the integral. `orthant_limit` chooses between an exact sum and an approximation
+#' of this integral by expectation propagation (Minka, 2001; Seeger, 2008). `cubic_correction` adds a correction to this
+#' integral.
 #'
 #' @param inner_information Either \code{\link{observed_info}}, \code{\link{expected_info}}, \code{\link{auto_info}}, or
 #'   `NULL`, the matrix used by the Newton steps of the search over the coefficients. If `NULL`,
@@ -387,22 +383,22 @@ check_threads <- function(threads, where, argument = "threads") {
 #'   combinations of their signs. With more, it is approximated by expectation propagation.
 #' @param inner_tolerance A positive finite number, or `NULL`. The search over the coefficients stops when the gain
 #'   expected from another step falls below it. The expected gain is \eqn{\frac{1}{2} g^\top H^{-1} g}, where \eqn{g}
-#'   is the gradient and \eqn{H} is the matrix of second derivatives (\eqn{\frac{1}{2} d^\top H d}, with \eqn{d} the
-#'   next step, in a model with sparse penalties).
+#'   is the gradient and \eqn{H} is the matrix of second derivatives. In a model with sparse penalties, the expected gain
+#'   is \eqn{\frac{1}{2} d^\top H d}, where \eqn{d} is the next step.
 #' @param outer_tolerance A positive finite number, or `NULL`. The search over the hyperparameters stops when the gain
 #'   expected from another step, \eqn{\frac{1}{2} \nabla V^\top (\nabla^2 V)^{-1} \nabla V}, falls below it, where
 #'   \eqn{V} is minus the log marginal likelihood.
 #' @param max_iterations An integer of at least `1` for the maximum number of iterations per optimization run, or `NULL`.
 #' @param restarts An integer of at least `1` for the number of starting points tried for a mixture or hidden Markov
-#'   model (the first is deterministic and subsequent starts are randomly perturbed), or `NULL`. If `NULL`, the default is
-#'   `5` for likelihood fits of mixtures or 2-state hidden Markov models, `10` for likelihood fits of 3- or 4-state
-#'   hidden Markov models, and `1` otherwise.
+#'   model, or `NULL`. The first starting point is deterministic, and subsequent starts are randomly perturbed. If `NULL`,
+#'   the default is `5` for likelihood fits of mixtures or 2-state hidden Markov models, `10` for likelihood fits of 3-
+#'   or 4-state hidden Markov models, and `1` otherwise.
 #' @param memory_limit An integer of at least `1` for the largest amount of working memory, in bytes, that all the
 #'   threads together may use, or `NULL`. If `NULL`, the default is 4 GiB.
-#' @param break_point_intervals `TRUE` (the default) or `FALSE`. It matters only for a model whose break-points have random
-#'   effects (\code{\link{seg}}). With `TRUE`, the fit also computes the likelihood ratio interval, at level 0.95, of the
-#'   average position of each break-point. This takes several more fits. With `FALSE`, the fit leaves these intervals out and
-#'   ends sooner, and \code{\link{confint.laplace_fit}} computes them when it is called.
+#' @param break_point_intervals If `TRUE`, the fit also computes the likelihood ratio interval, at level 0.95, of the
+#'   average position of each break-point, which takes several more fits. If `FALSE`, the fit leaves these intervals out
+#'   and ends sooner, and \code{\link{confint.laplace_fit}} computes them when it is called. This option matters only for
+#'   a model whose break-points have random effects (\code{\link{seg}}).
 #' @param keep_data If `TRUE`, the fitted model keeps the columns that it read. If `FALSE`, it keeps only their ranges
 #'   and factor levels, so methods that need the rows again ask for `newdata`.
 #' @param progress A function of one argument called after each iteration with a list containing `phase`, `iteration`,

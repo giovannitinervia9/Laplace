@@ -108,6 +108,37 @@ test_that("a copula of effects that are not normal is refused in plain words", {
   )
 })
 
+test_that("what a copula of effects cannot join is said in plain words", {
+  expect_identical(
+    laplace:::plain_words("a coupling joins at most 16 coordinates, and here there are 18"),
+    "a copula joins at most 16 random effects of a level, and here there are 18"
+  )
+  expect_identical(
+    laplace:::plain_words("`laplace1` cannot be joined by a coupling: its density has a kink"),
+    "effects with `laplace1_distrib()` cannot be joined by `gaussian_copula()`, because its density has a kink"
+  )
+})
+
+test_that("joined effects that go to 0 are said in plain words", {
+  expect_identical(
+    laplace:::plain_words(paste(
+      "The effects whose law has the parameter `mu:x.sigma` of the `u` go to 0 (it is 2.1e-07), and then nothing determines",
+      "their correlations with the others. Fit the model without these effects"
+    )),
+    paste(
+      "The random effects with the hyperparameter `u`, `mu:x.sigma` go to 0 (its value is 2.1e-07), and the data then say",
+      "nothing of their correlations with the others. Fit the model without these effects"
+    )
+  )
+})
+
+test_that("effects that cannot be drawn or averaged are said in plain words", {
+  expect_identical(
+    laplace:::plain_words("the effects cannot be drawn from their law, because their law is `laplace1`, which is not in this version"),
+    "the random effects cannot be drawn from their distrib: this version of the package cannot do it with `laplace1_distrib()`"
+  )
+})
+
 test_that("zeros in the inverse of a correlation are refused in plain words", {
   expect_identical(
     laplace:::plain_words("`correlation_inverse` is not a correlation; the correlations are `ar1_correlation`, `graph_correlation`"),

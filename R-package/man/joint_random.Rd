@@ -18,10 +18,9 @@ refused by \code{\link{laplace_model}}.}
 
 \item{distrib}{Joint law: \code{\link{gaussian_copula}}, \code{\link{student_t_copula}},
 \code{\link{mvgaussian1_distrib}}, or \code{\link{mvstudent_t1_distrib}}. Precision distribs are refused here,
-\code{\link{mvpowerexp1_distrib}} is refused by \code{\link{laplace_model}}, and any link other than
-\code{\link{log_link}} for \code{nu} of \code{student_t_copula()} is refused when fitting. A copula with \code{margins} or held
-parameters, the structures \code{\link{graph_matrix}} and \code{\link{factor_matrix}}, and a named list passed to
-\code{link_mu}, \code{link_sd} or \code{link_scale} are also refused.}
+\code{\link{mvpowerexp1_distrib}} is refused by \code{\link{laplace_model}}, and \code{student_t_copula()} is refused
+when fitting. A copula with \code{margins} or held parameters, a vector distrib with \code{\link{graph_matrix}} or
+\code{\link{factor_matrix}}, and a named list passed to \code{link_mu}, \code{link_sd} or \code{link_scale} are also refused.}
 
 \item{subformulas}{List of two-sided formulas for parameters of a vector \code{distrib}, or \code{NULL}. With \code{NULL}, each
 parameter has an intercept only. A formula outside a list is refused, and when \code{distrib} is a copula, \code{subformulas}
@@ -29,8 +28,8 @@ must be passed to the copula instead.}
 
 \item{hyper}{Named numeric vector (or named list of single finite numbers) of fixed values for parameters of the
 joint law, or \code{NULL}. With \code{NULL}, all parameters of the joint law are estimated. The location \code{mu}, a single
-number of a matrix whose numbers are estimated together, such as \code{cor[a, b]}, and values outside the domain are refused by
-\code{\link{laplace_model}}.}
+number of a matrix whose numbers are estimated together, such as \code{cor[a, b]}, and values outside the domain are
+refused by \code{\link{laplace_model}}.}
 }
 \value{
 A random-effect block specification for the \code{blocks} argument of \code{\link{laplace_model}}.
@@ -43,17 +42,53 @@ It is passed to the \code{blocks} argument of \code{\link{laplace_model}}.
 \details{
 For each level of the grouping variable, the vector of random effects across the terms in \code{block} follows the
 specified joint law (Laird and Ware, 1982).
-When \code{distrib} is \code{\link{gaussian_copula}} or \code{\link{student_t_copula}}, the laws given in the individual
-\code{random()} terms are its margins (Song, 2000; Demarta and McNeil, 2005).
+When \code{distrib} is \code{\link{gaussian_copula}}, the laws given in the individual \code{random()} terms are its margins
+(Song, 2000).
 When \code{distrib} is \code{\link{mvgaussian1_distrib}} or \code{\link{mvstudent_t1_distrib}} (Lange, Little and Taylor,
 1989), it replaces the laws of the individual \code{random()} terms, so those terms cannot set \code{distrib}, \code{hyper}, or
-\code{subformulas}, and the location \code{mu} is fixed at \code{0}.
-In \code{\link{laplace_model}}, the terms of a block must span more than one column and share the same grouping, and
-a block of \code{random()} terms without an entry in \code{blocks} uses \code{\link{gaussian_copula}} by default.
+\code{subformulas}.
+Its location \code{mu} is fixed at \code{0}.
+In \code{\link{laplace_model}}, the terms of a block must span more than one column and share the same grouping.
+A block of \code{random()} terms without an entry in \code{blocks} uses \code{\link{gaussian_copula}} by default.
+
+With \code{gaussian_copula()}, each effect keeps the distrib of its own \code{random()} term, and the distribs can differ.
+Each can be \code{\link{gaussian1_distrib}}, \code{\link{gaussian2_distrib}}, \code{\link{gaussian3_distrib}},
+\code{\link{student_t1_distrib}}, \code{\link{student_t2_distrib}}, \code{\link{logistic_distrib}},
+\code{\link{cauchy_distrib}}, \code{\link{gumbel_distrib}}, \code{\link{skewnormal_distrib}}, or
+\code{\link{pseudohuber_distrib}}.
+A block joins at most 16 effects of a level.
+Let \eqn{u_{gk}} be effect \eqn{k} of level \eqn{g}, \eqn{F_k} the cumulative distribution function of its distrib, and
+\eqn{\Phi} the standard normal cumulative distribution function.
+The normal scores \eqn{z_{gk} = \Phi^{-1}\bigl(F_k(u_{gk})\bigr)} of level \eqn{g} are jointly normal, with the
+correlation matrix of the copula.
+The parameters \code{cor[a, b]} are the correlations of these scores.
+They are the correlations of the effects only when both effects are normal.
 }
 \examples{
 joint_random(block = "u", distrib = gaussian_copula())
 joint_random(block = "u", distrib = mvstudent_t1_distrib(), hyper = c(nu = 4))
+
+\dontrun{
+# a normal intercept and a slope with a Student t distrib for each chick
+m <- laplace_model(
+  response = weight,
+  distrib = gamma1_distrib(),
+  formula = list(
+    mu ~ 1 + Time +
+      random(1 | Chick, block = "u", distrib = gaussian1_distrib()) +
+      random(
+        0 + Time | Chick,
+        block = "u",
+        distrib = fixed_distrib(distrib = student_t1_distrib(), values = c(nu = 4))
+      )
+  ),
+  blocks = list(
+    joint_random(block = "u", distrib = gaussian_copula())
+  )
+)
+f <- laplace(model = m, data = ChickWeight)
+summary(object = f)
+}
 }
 \references{
 Laird, N. M. and Ware, J. H. (1982). Random-effects models for longitudinal data. \emph{Biometrics}, 38(4), 963--974.
@@ -61,9 +96,6 @@ Laird, N. M. and Ware, J. H. (1982). Random-effects models for longitudinal data
 
 Song, P. X.-K. (2000). Multivariate dispersion models generated from Gaussian copula. \emph{Scandinavian Journal of
 Statistics}, 27(2), 305--320. \doi{10.1111/1467-9469.00191}
-
-Demarta, S. and McNeil, A. J. (2005). The t copula and related copulas. \emph{International Statistical Review}, 73(1),
-111--129. \doi{10.1111/j.1751-5823.2005.tb00254.x}
 
 Lange, K. L., Little, R. J. A. and Taylor, J. M. G. (1989). Robust statistical modeling using the t distribution.
 \emph{Journal of the American Statistical Association}, 84(408), 881--896. \doi{10.1080/01621459.1989.10478852}

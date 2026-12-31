@@ -312,3 +312,26 @@ test_that("the standard errors of a matrix from its Cholesky factor", {
   expect_equal(cholesky_numbers(of(theta, "value")), theta)
   expect_null(cholesky_numbers(c(1, 2, 1)))
 })
+
+test_that("averages over the effects that are infinite", {
+  table <- list(mean = c(1, 2, Inf, NaN), mean.simulation_error = c(0.1, Inf, NaN, NaN))
+  drawn <- list(
+    variance = c(1, 2, 3, 4), variance.simulation_error = c(0.1, 0.2, 0.3, 0.4),
+    "quantile(0.9)" = c(1, 2, 3, 4)
+  )
+  expect_identical(without_moments(drawn, table), list(
+    variance = c(1, Inf, NaN, NaN), variance.simulation_error = c(0.1, NaN, NaN, NaN), "quantile(0.9)" = c(1, 2, 3, 4)
+  ))
+  # normal effects read by one equation have no error of simulation
+  expect_identical(without_moments(drawn, list(mean = c(1, 2, 3, 4))), drawn)
+  expect_identical(
+    names(without_moments(list("variance(a)" = 1, "standard_deviation(a)" = 1), list("mean(a)" = Inf, "mean(a).simulation_error" = NaN))),
+    c("variance(a)", "standard_deviation(a)")
+  )
+  expect_identical(without_moments(list("variance(a)" = 1), list("mean(a)" = Inf))[[1L]], NaN)
+  expect_warning(
+    warn_infinite_averages(data.frame(mu = c(1, Inf, NaN), sigma = 1), "`predict()`"),
+    "infinite or does not exist for `mu` (2 rows).", fixed = TRUE
+  )
+  expect_silent(warn_infinite_averages(data.frame(mu = 1:3), "`predict()`"))
+})

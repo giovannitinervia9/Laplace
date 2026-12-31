@@ -3,26 +3,19 @@
 #' Tests between fitted models and of the terms of one model
 #'
 #' Compares two or more nested models fitted by \code{\link{laplace}} using likelihood ratio tests.
-#' The models are ordered by `df`, the number of estimated hyperparameters plus the number of unpenalized
-#' coefficients, and each model is tested against the preceding one. The unpenalized part of a smooth is
-#' counted when it is estimated together with the hyperparameters: under \code{\link{ml}} for every smooth, and under
-#' \code{\link{reml}} for the smooths of the parameters other than the mean.
+#' Given a single model, `anova()` tests each term while keeping all other terms in the model.
 #'
+#' When comparing two or more models, the models are ordered by `df`, which is the number of estimated hyperparameters
+#' (smoothing parameters, standard deviations of random effects, and other penalty parameters) plus the number of
+#' unpenalized coefficients.
+#' The unpenalized part of a smooth is counted when it is estimated together with the hyperparameters: under
+#' \code{\link{ml}} for every smooth, and under \code{\link{reml}} for the smooths of the parameters other than the
+#' mean.
+#' Each model is tested against the preceding one.
 #' For consecutive models with log-likelihoods \eqn{\ell_0} and \eqn{\ell_1} (marginal log-likelihoods when random
 #' effects or smooth terms are present, or restricted marginal log-likelihoods after \code{\link{reml}}), the test
 #' statistic is
 #' \deqn{\Lambda = 2(\ell_1 - \ell_0).}
-#'
-#' Given a single model, `anova()` tests each term while keeping all other terms in the model.
-#' This differs from \code{\link[stats]{anova.lm}}, which adds terms sequentially and tests each term against the ones
-#' before it.
-#' For an unpenalized term in an equation, let \eqn{\hat{b}} be its vector of estimated coefficients, grouping all
-#' coefficients of a factor together, and let \eqn{V} be their covariance matrix from \code{\link{vcov.laplace_fit}}.
-#' The test statistic is \eqn{\hat{b}^\top V^{-1} \hat{b}}, which is compared with a chi-squared distribution whose
-#' degrees of freedom equal the number of coefficients in \eqn{\hat{b}} (Wald, 1943).
-#' Intercepts and coefficients held by `fixed` in \code{\link{laplace_model}} are not tested.
-#' When a model includes an interaction, the test of a main effect depends on the contrasts of the factors and on where
-#' the other interacting variable is `0`.
 #'
 #' For nested models adding unconstrained parameters in the interior of the parameter space, \eqn{\Lambda} is compared
 #' against a chi-squared distribution (Wilks, 1938).
@@ -40,6 +33,16 @@
 #' \code{\link{s}} and \code{\link{te}} smooths (with the same variables, `by` variable, basis, and `k`) among smooths
 #' that have a `by` variable or an unpenalized null space larger than a constant (all except cyclic, Fourier, and
 #' order-1 smooths).
+#'
+#' When testing one model, `anova()` differs from \code{\link[stats]{anova.lm}}, which adds terms sequentially and tests
+#' each term against the ones before it.
+#' For an unpenalized term in an equation, let \eqn{\hat{b}} be its vector of estimated coefficients, grouping all
+#' coefficients of a factor together, and let \eqn{V} be their covariance matrix from \code{\link{vcov.laplace_fit}}.
+#' The test statistic is \eqn{\hat{b}^\top V^{-1} \hat{b}}, which is compared with a chi-squared distribution whose
+#' degrees of freedom equal the number of coefficients in \eqn{\hat{b}} (Wald, 1943).
+#' Intercepts and coefficients held by `fixed` in \code{\link{laplace_model}} are not tested.
+#' When a model includes an interaction, the test of a main effect depends on the contrasts of the factors and on where
+#' the other interacting variable is `0`.
 #'
 #' @section Usage:
 #' ```r

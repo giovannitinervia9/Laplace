@@ -14,7 +14,7 @@ Draws new random effects for the groups in each simulated response in \code{effe
 \code{\link{simulate.laplace_fit}}.
 }
 \details{
-The random effects are drawn from their Gaussian distribution at the estimated standard deviations and correlations.
+The random effects are drawn from their distribution at the estimated hyperparameters.
 The simulated responses therefore vary between groups in the same way as responses from unobserved groups.
 }
 \examples{
