@@ -390,32 +390,35 @@ mean_existence existing_means(const detail_fit::effect_spread& spread, const std
                      std::vector<std::vector<char>>(count, std::vector<char>(rows, 0)),
                      std::vector<std::vector<char>>(count, std::vector<char>(rows, 0))};
   std::size_t total_effects = 0;
-  for (const detail_fit::level_law& law : spread.laws) total_effects += law.location.size();
-  const auto evaluate = [&](const detail_fit::level_law& law, std::size_t first, std::size_t k, double sign, double t) {
-    const std::size_t n = law.location.size();
+  for (const std::vector<detail_fit::level_law>& laws : spread.laws) total_effects += laws.front().location.size();
+  const auto evaluate = [&](const std::vector<detail_fit::level_law>& laws, std::size_t first, std::size_t k, double sign, double t) {
+    const std::size_t n = laws.front().location.size();
     numbers scores(n, 0.0), level_effects;
-    for (std::size_t j = 0; j < n; ++j) {
-      double corr = 0.0;
-      for (std::size_t m = 0; m <= std::min(j, k); ++m) corr += law.root[j * n + m] * law.root[k * n + m];
-      scores[j] = sign * t * corr;
+    std::vector<numbers> effects(total_effects, numbers(1, 0.0));  // by effect: one for every row, or one for each
+    for (std::size_t j = 0; j < n; ++j) effects[first + j].clear();
+    for (const detail_fit::level_law& law : laws) {
+      for (std::size_t j = 0; j < n; ++j) {
+        double corr = 0.0;
+        for (std::size_t m = 0; m <= std::min(j, k); ++m) corr += law.root[j * n + m] * law.root[k * n + m];
+        scores[j] = sign * t * corr;
+      }
+      detail_fit::effects_at_scores(law, scores, level_effects);
+      for (std::size_t j = 0; j < n; ++j) effects[first + j].push_back(level_effects[j]);
     }
-    detail_fit::effects_at_scores(law, scores, level_effects);
-    numbers effects(total_effects, 0.0);
-    std::ranges::copy(level_effects, effects.begin() + static_cast<std::ptrdiff_t>(first));
     for (std::size_t r = 0; r < R; ++r)
       for (std::size_t i = 0; i < rows; ++i) {
         added[r][i] = 0.0;
-        for (const auto& [effect, multiplier] : spread.reads[i * R + r]) added[r][i] += multiplier * effects[effect];
+        for (const auto& [effect, multiplier] : spread.reads[i * R + r]) added[r][i] += multiplier * effects[effect][effects[effect].size() == 1 ? 0 : i];
       }
     return at(added, false);
   };
   std::size_t first = 0;
-  for (const detail_fit::level_law& law : spread.laws) {
-    const std::size_t n = law.location.size();
+  for (const std::vector<detail_fit::level_law>& laws : spread.laws) {
+    const std::size_t n = laws.front().location.size();
     for (std::size_t k = 0; k < n; ++k)
       for (const double sign : {-1.0, 1.0}) {
-        const quantity_columns near = evaluate(law, first, k, sign, tail_near);
-        const quantity_columns far = evaluate(law, first, k, sign, tail_far);
+        const quantity_columns near = evaluate(laws, first, k, sign, tail_near);
+        const quantity_columns far = evaluate(laws, first, k, sign, tail_far);
         for (std::size_t c = 0; c < count; ++c) {
           if (!drawn[c] || zero.bounded[c]) continue;
           for (std::size_t i = 0; i < rows; ++i) {
@@ -502,21 +505,26 @@ quantity_columns averaged(const lowered_model& low, const detail_fit::effect_spr
     const double radius = std::sqrt(-2.0 * std::log(uniform()));
     return radius * std::cos(2.0 * std::numbers::pi * uniform());
   };
-  numbers z(R), z_law, level_effects, effects_drawn;
+  numbers z(R), z_law, level_effects;
+  std::vector<numbers> effects_drawn;  // by effect: one for every row, or one for each
   for (int draw = 1; draw <= averaging_draws; ++draw) {
     for (double& v : z) v = normal(bits);
     effects_drawn.clear();
-    for (const detail_fit::level_law& law : spread.laws) {
-      z_law.resize(law.location.size());
+    for (const std::vector<detail_fit::level_law>& laws : spread.laws) {
+      const std::size_t first = effects_drawn.size(), n = laws.front().location.size();
+      effects_drawn.resize(first + n);
+      z_law.resize(n);
       for (double& v : z_law) v = normal(others);
-      detail_fit::effects_of_level(law, z_law, level_effects);
-      std::ranges::copy(level_effects, std::back_inserter(effects_drawn));
+      for (const detail_fit::level_law& law : laws) {
+        detail_fit::effects_of_level(law, z_law, level_effects);
+        for (std::size_t j = 0; j < n; ++j) effects_drawn[first + j].push_back(level_effects[j]);
+      }
     }
     for (std::size_t r = 0; r < R; ++r)
       for (std::size_t i = 0; i < rows; ++i) {
         added[r][i] = 0.0;
         for (std::size_t k = 0; k <= r; ++k) added[r][i] += factor[i][r * R + k] * z[k];
-        for (const auto& [effect, multiplier] : spread.reads[i * R + r]) added[r][i] += multiplier * effects_drawn[effect];
+        for (const auto& [effect, multiplier] : spread.reads[i * R + r]) added[r][i] += multiplier * effects_drawn[effect][effects_drawn[effect].size() == 1 ? 0 : i];
       }
     const quantity_columns one = at(added, false);
     for (std::size_t c = 0; c < count; ++c)
@@ -624,7 +632,7 @@ result_table fitted_model::predict(const data_table& data, const prediction_requ
       throw std::invalid_argument("the parameters of the law are not those of the fit");
     if (!detail_fit::counts_categories(f.lowered.law)) of_law = detail_fit::law_data(low);
     std::optional<detail_fit::effect_spread> spread;
-    if (averages) spread = detail_fit::spread_of_effects(f, low, rows.size());
+    if (averages) spread = detail_fit::spread_of_effects(f, low, data, rows);
     const std::vector<int> subjects = low.spec.group;
     detail_fit::add_break_points(low, x, true);
     const detail_fit::law_of_new_rows law = detail_fit::write_law_of_new_rows(f, low);

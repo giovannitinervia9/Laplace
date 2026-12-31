@@ -1,6 +1,7 @@
 // The covariance of the linear predictors of a row over the law of the effects (effect_spread.hpp).
 #include "effect_spread.hpp"
 
+#include "equation_values.hpp"
 #include "../name_list.hpp"
 
 #include <laplace/model/block_penalties.hpp>
@@ -30,17 +31,23 @@ void check_level_law(const penalized_block& b, const refusal& refuse) {
   const block_law_table& t = b.table;
   if (t.matrices > 0 || t.difference_order > 0) refuse("the effects of different levels depend on each other");
   if (!t.weights.empty()) refuse("the law is that of the effects times given numbers");
-  if (std::ranges::any_of(b.sources, [](const hyperparameter_source& s) { return !s.equation.empty(); }))
-    refuse("the law has explanatory variables");
 }
 
-numbers free_values(const fitted_model_data& f, const penalized_block& b) {
-  const block_law_table& t = b.table;
-  numbers free;
-  for (std::size_t k = 0; k < t.hyperparameters.size(); ++k)
-    free.push_back(b.sources[k].coordinate >= 0 ? f.u[static_cast<std::size_t>(b.sources[k].coordinate)]
-                                                : hyperparameter_free_value(t.hyperparameters[k], *b.sources[k].value));
-  return free;
+// Whether the effects are Gaussian with mean zero and one standard deviation each, or not: with a covariance matrix.
+bool gaussian_apart(const block_law_table& t) {
+  return t.laws.size() == t.coordinates.size() && t.hyperparameters.size() == t.coordinates.size() &&
+         std::ranges::all_of(t.laws, [](const block_law_entry& e) {
+           return e.form == block_law_form::independent && e.law == "gaussian1" && e.constants.empty() &&
+                  std::ranges::all_of(e.location, [](double m) { return m == 0.0; });
+         });
+}
+
+// Whether each effect has a law with effect_quantile(), alone or joined with the others by their normal scores.
+bool by_quantiles(const block_law_table& t) {
+  return (t.laws.size() == 1 || t.laws.size() == t.coordinates.size()) && !gaussian_apart(t) &&
+         std::ranges::all_of(t.laws, [](const block_law_entry& e) {
+           return e.form == block_law_form::independent && e.constants.empty() && has_effect_quantile(e.law);
+         });
 }
 
 }  // namespace
@@ -64,23 +71,23 @@ bool is_effect_of_level(const lowered_model& low, int coordinate) {
   });
 }
 
-numbers covariance_of_level(const fitted_model_data& f, const penalized_block& b, const std::string& asked, const std::string& remedy) {
+void check_effect_law(const penalized_block& b, const std::string& asked, const std::string& remedy) {
   const block_law_table& t = b.table;
   const refusal refuse{b, asked, remedy};
   check_level_law(b, refuse);
-  const std::size_t d = t.coordinates.size();
-  const bool matrix = t.laws.size() == 1 && t.laws.front().form == block_law_form::elliptical &&
-                      (t.laws.front().law == "mvgaussian1" || t.laws.front().law == "mvgaussian2");
-  const bool apart = t.laws.size() == d && t.hyperparameters.size() == d && std::ranges::all_of(t.laws, [](const block_law_entry& e) {
-                       return e.form == block_law_form::independent && e.law == "gaussian1" && e.constants.empty();
-                     });
-  if (!matrix && !apart) refuse("the law is not Gaussian");
+  if (by_quantiles(t) || gaussian_apart(t)) return;
   for (const block_law_entry& e : t.laws)
-    if (std::ranges::any_of(e.location, [](double m) { return m != 0.0; })) refuse("the law has a mean other than zero");
+    if (e.law != "mvgaussian1" && e.law != "mvgaussian2" && !has_effect_quantile(e.law))
+      refuse("their law is " + detail_names::quoted(e.law));
+  if (t.laws.size() != 1 || t.laws.front().form != block_law_form::elliptical) refuse("the law is not Gaussian");
+  if (std::ranges::any_of(t.laws.front().location, [](double m) { return m != 0.0; })) refuse("the law has a mean other than zero");
+}
 
-  const numbers free = free_values(f, b);
+numbers covariance_of_level(const penalized_block& b, const numbers& free) {
+  const block_law_table& t = b.table;
+  const std::size_t d = t.coordinates.size();
   numbers v(d * d, 0.0);
-  if (apart) {
+  if (gaussian_apart(t)) {
     for (std::size_t i = 0; i < d; ++i) {
       const double sd = hyperparameter_natural_value(t.hyperparameters[i], free[i]);
       v[i * d + i] = sd * sd;
@@ -93,25 +100,10 @@ numbers covariance_of_level(const fitted_model_data& f, const penalized_block& b
   return v;
 }
 
-level_law law_of_level(const fitted_model_data& f, const penalized_block& b, const std::string& asked, const std::string& remedy) {
+level_law law_of_level(const penalized_block& b, const numbers& free) {
   const block_law_table& t = b.table;
-  const refusal refuse{b, asked, remedy};
   const std::size_t d = t.coordinates.size(), L = t.laws.size();
-  const bool quantile = (L == 1 || L == d) && std::ranges::all_of(t.laws, [](const block_law_entry& e) {
-                          return e.form == block_law_form::independent && e.constants.empty() && has_effect_quantile(e.law);
-                        });
-  const bool gaussian_zero = L == d && t.hyperparameters.size() == d && std::ranges::all_of(t.laws, [](const block_law_entry& e) {
-                               return e.law == "gaussian1" && std::ranges::all_of(e.location, [](double m) { return m == 0.0; });
-                             });
-  if (!quantile || gaussian_zero) {
-    check_level_law(b, refuse);
-    for (const block_law_entry& e : t.laws)
-      if (e.law != "mvgaussian1" && e.law != "mvgaussian2" && !has_effect_quantile(e.law))
-        refuse("their law is " + detail_names::quoted(e.law));
-    return {factor_of(covariance_of_level(f, b, asked, remedy), d)};
-  }
-  check_level_law(b, refuse);
-  const numbers free = free_values(f, b);
+  if (!by_quantiles(t)) return {factor_of(covariance_of_level(b, free), d)};
   std::vector<numbers> natural_of_law(L);
   for (std::size_t k = 0; k < t.hyperparameters.size(); ++k) {
     const block_hyperparameter& h = t.hyperparameters[k];
@@ -126,6 +118,21 @@ level_law law_of_level(const fitted_model_data& f, const penalized_block& b, con
     out.location.push_back(e.location.empty() ? 0.0 : e.location[L == 1 ? i : 0]);
     out.natural.push_back(natural_of_law[l]);
   }
+  return out;
+}
+
+std::vector<std::vector<int>> effects_at_levels(const std::vector<lowered_grouping>& groupings, const penalized_block& b,
+                                                std::size_t& grouping) {
+  const std::vector<int>& first = b.replicates.front();
+  const auto g = std::ranges::find_if(groupings, [&](const lowered_grouping& one) {
+    return one.read_from < 0 && first.front() >= one.first_coordinate &&
+           first.front() < one.first_coordinate + static_cast<int>(one.levels.size()) * one.width;
+  });
+  grouping = static_cast<std::size_t>(g - groupings.begin());
+  const int level = (first.front() - g->first_coordinate) / g->width;
+  std::vector<std::vector<int>> out(g->levels.size(), first);
+  for (std::size_t l = 0; l < out.size(); ++l)
+    for (int& c : out[l]) c += (static_cast<int>(l) - level) * g->width;
   return out;
 }
 
@@ -147,7 +154,8 @@ void effects_of_level(const level_law& law, const numbers& z, numbers& effects) 
   effects_at_scores(law, scores, effects);
 }
 
-effect_spread spread_of_effects(const fitted_model_data& f, const lowered_model& low, std::size_t rows) {
+effect_spread spread_of_effects(const fitted_model_data& f, const lowered_model& low, const data_table& data,
+                                const std::vector<std::int64_t>& rows) {
   for (const lowered_break_point& b : low.break_points)
     if (std::ranges::any_of(b.group_effect, [](int e) { return e >= 0; }))
       throw model_error(model_error_code::not_applicable, {.parameter = b.equation, .term = b.term},
@@ -155,35 +163,39 @@ effect_spread spread_of_effects(const fitted_model_data& f, const lowered_model&
                         "Use `effects = at_zero` for the average subject");
   struct place {
     std::size_t copy = 0, position = 0;  // of all the copies of all the blocks
-    const numbers* covariance = nullptr;
-    std::size_t size = 0;
-    std::size_t block = 0;
+    std::size_t block = 0, size = 0;
   };
   const auto is_effect = [&](int j) { return is_effect_of_level(low, j); };
   std::map<int, place> places;
-  std::vector<numbers> covariances(f.penalties.blocks.size());
-  std::vector<level_law> block_laws(f.penalties.blocks.size());
+  // by block, one for every row or one for each: the covariance of Gaussian effects, or the law of the others
+  std::vector<std::vector<numbers>> covariances(f.penalties.blocks.size());
+  std::vector<std::vector<level_law>> block_laws(f.penalties.blocks.size());
   std::size_t copies = 0;
   for (std::size_t k = 0; k < covariances.size(); ++k) {
     const penalized_block& b = f.penalties.blocks[k];
     if (b.replicates.empty() || b.replicates.front().empty() || !is_effect(b.replicates.front().front())) continue;
-    level_law law = law_of_level(f, b, "averaged over their law", "Use `effects = at_zero` for the centre of the law");
-    const numbers* covariance = nullptr;
-    if (law.laws.empty()) {
-      covariances[k] = covariance_of_level(f, b, "averaged over their law", "Use `effects = at_zero` for the centre of the law");
-      covariance = &covariances[k];
-    } else {
-      block_laws[k] = std::move(law);
+    check_effect_law(b, "averaged over their law", "Use `effects = at_zero` for the centre of the law");
+    const bool by_row = has_equations(b);
+    const rows_of_equations at = by_row ? equations_at(f, b, data, rows) : rows_of_equations{};
+    for (std::size_t i = 0; i < (by_row ? rows.size() : 1); ++i) {
+      const numbers free = free_values(f, b, at, i);
+      level_law law = law_of_level(b, free);
+      if (law.laws.empty())
+        covariances[k].push_back(covariance_of_level(b, free));
+      else
+        block_laws[k].push_back(std::move(law));
     }
-    for (const std::vector<int>& copy : b.replicates) {
-      for (std::size_t i = 0; i < copy.size(); ++i) places[copy[i]] = {copies, i, covariance, copy.size(), k};
+    std::size_t grouping = 0;
+    for (const std::vector<int>& copy : by_row ? effects_at_levels(low.groupings, b, grouping) : b.replicates) {
+      for (std::size_t i = 0; i < copy.size(); ++i) places[copy[i]] = {copies, i, k, copy.size()};
       ++copies;
     }
   }
 
   const engine::row_model_spec& s = low.spec;
   const auto R = static_cast<std::size_t>(s.n_predictors);
-  std::vector<std::vector<std::map<int, double>>> read(rows, std::vector<std::map<int, double>>(R));  // by row and predictor
+  const std::size_t n_rows = rows.size();
+  std::vector<std::vector<std::map<int, double>>> read(n_rows, std::vector<std::map<int, double>>(R));  // by row and predictor
   for (const engine::design_entries& d : s.design)
     for (std::size_t e = 0; e < d.value.size(); ++e)
       if (d.value[e] != 0.0 && d.coefficient[e] >= 0 && is_effect(d.coefficient[e])) {
@@ -192,37 +204,38 @@ effect_spread spread_of_effects(const fitted_model_data& f, const lowered_model&
                             "Use `effects = at_zero`");
         read[e / static_cast<std::size_t>(d.width)][static_cast<std::size_t>(d.predictor)][d.coefficient[e]] += d.value[e];
       }
-  effect_spread out{std::vector<numbers>(rows, numbers(R * R, 0.0)), std::vector<char>(R, 0), std::vector<char>(R, 0), {},
-                    std::vector<std::vector<std::pair<std::size_t, double>>>(rows * R)};
-  for (std::size_t i = 0; i < rows; ++i)
+  effect_spread out{std::vector<numbers>(n_rows, numbers(R * R, 0.0)), std::vector<char>(R, 0), std::vector<char>(R, 0), {},
+                    std::vector<std::vector<std::pair<std::size_t, double>>>(n_rows * R)};
+  for (std::size_t i = 0; i < n_rows; ++i)
     for (std::size_t p = 0; p < R; ++p)
       for (std::size_t q = 0; q < R; ++q) {
         double& v = out.covariance[i][p * R + q];
         for (const auto& [a, w] : read[i][p])
           for (const auto& [b, z] : read[i][q]) {
             const place &one = places.at(a), &other = places.at(b);
-            if (one.covariance != nullptr && other.covariance != nullptr && one.copy == other.copy)
-              v += w * z * (*one.covariance)[one.position * one.size + other.position];
+            const std::vector<numbers>& of_block = covariances[one.block];
+            if (one.copy == other.copy && !of_block.empty())
+              v += w * z * of_block[of_block.size() == 1 ? 0 : i][one.position * one.size + other.position];
           }
         if (p == q && v > 0.0) out.reached[p] = 1;
       }
   std::map<std::pair<std::size_t, std::size_t>, std::size_t> first_of;  // (block, copy in row) -> first effect in out.laws
   std::size_t total_effects = 0;
-  for (std::size_t i = 0; i < rows; ++i) {
+  for (std::size_t i = 0; i < n_rows; ++i) {
     std::map<std::size_t, std::size_t> seen_copy;        // place.copy -> copy number in this row for its block
     std::map<std::size_t, std::size_t> copies_of_block;  // block -> count of distinct copies seen in this row
     for (std::size_t p = 0; p < R; ++p)
       for (const auto& [a, w] : read[i][p]) {
         if (w == 0.0) continue;
         const place& one = places.at(a);
-        if (one.covariance != nullptr) continue;
+        if (block_laws[one.block].empty()) continue;
         auto [it, inserted] = seen_copy.try_emplace(one.copy, 0);
         if (inserted) it->second = copies_of_block[one.block]++;
         const std::pair<std::size_t, std::size_t> key{one.block, it->second};
         auto [entry, added] = first_of.try_emplace(key, total_effects);
         if (added) {
           out.laws.push_back(block_laws[one.block]);
-          total_effects += block_laws[one.block].location.size();
+          total_effects += one.size;
         }
         out.reads[i * R + p].emplace_back(entry->second + one.position, w);
         out.by_draws[p] = out.reached[p] = 1;

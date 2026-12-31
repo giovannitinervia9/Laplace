@@ -880,6 +880,22 @@ std::string outer_label(const lowered_penalties& p, std::size_t a) {
   return equation_label(block, k, *col);
 }
 
+numbers units_of_hyperparameters(const lowered_penalties& p) {
+  const std::size_t hypers = p.coordinates.size();
+  numbers max_weight(hypers, 0.0);
+  for (const penalized_block& b : p.blocks)
+    for (const hyperparameter_source& src : b.sources)
+      for (const equation_column& col : src.equation)
+        if (col.coordinate >= 0) {
+          double& w = max_weight[static_cast<std::size_t>(col.coordinate)];
+          for (const double x : col.weights) w = std::max(w, std::abs(x));
+        }
+  numbers unit(hypers, 1.0);
+  for (std::size_t a = 0; a < hypers; ++a)
+    if (p.coordinates[a].coefficient && max_weight[a] > 0.0) unit[a] = 1.0 / max_weight[a];
+  return unit;
+}
+
 std::vector<std::optional<coordinate_role>> coordinate_roles(const model_description& model, const lowered_model& low,
                                                              const lowered_penalties& penalties, bool likelihood) {
   const std::size_t n = low.coordinates.size();
@@ -1054,6 +1070,9 @@ fit_setup prepare_simulation(const model_description& model, const data_table& d
       const int a = b.sources[k].coordinate;
       if (a >= 0 && !user.hyperparameter.contains(a) && named.insert(a).second)
         missing.push_back((b.equation.empty() ? "" : b.equation + ", ") + b.term + ", " + hyperparameter_label(b, k));
+      for (const equation_column& col : b.sources[k].equation)
+        if (col.coordinate >= 0 && !user.hyperparameter.contains(col.coordinate) && named.insert(col.coordinate).second)
+          missing.push_back((b.equation.empty() ? "" : b.equation + ", ") + b.term + ", " + equation_label(b, k, col));
     }
   }
   if (!missing.empty()) {

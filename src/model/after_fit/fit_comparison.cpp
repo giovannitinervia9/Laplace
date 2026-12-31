@@ -19,6 +19,7 @@
 #include <iterator>
 #include <map>
 #include <set>
+#include <string_view>
 #include <utility>
 #include <variant>
 
@@ -300,6 +301,369 @@ added_effects compare_effects(const std::vector<effects_term>& smaller, std::vec
   return out;
 }
 
+struct law_of_effects {  // Gaussian or not, of the levels of one grouping
+  std::string factor;
+  // by coordinate of a level: the equation that reads it and the columns that multiply it, sorted
+  std::vector<std::pair<std::string, std::vector<std::string>>> read;
+  const penalized_block* block = nullptr;
+  const lowered_term* term = nullptr;  // of a random term; null for a declared block
+  std::string name;                    // of a declared block
+};
+
+bool contains_block_in_term_sum(const term_sum& sum, const std::string& block);
+
+bool contains_block_in_nested(const model_term& mt, const std::string& block) {
+  if (const auto* f = std::get_if<formula_content>(&mt.content)) {
+    for (const nonlinear_parameter& p : f->parameters)
+      if (contains_block_in_term_sum(p.equation, block)) return true;
+  } else if (const auto* c = std::get_if<curve_content>(&mt.content)) {
+    for (const nonlinear_parameter& p : c->parameters)
+      if (contains_block_in_term_sum(p.equation, block)) return true;
+  } else if (const auto* s = std::get_if<smooth_of_content>(&mt.content)) {
+    return contains_block_in_term_sum(s->argument, block);
+  } else if (const auto* sd = std::get_if<score_driven_content>(&mt.content)) {
+    if (sd->options.start && sd->options.start->kind == recursion_start_kind::free &&
+        contains_block_in_term_sum(sd->options.start->equation, block))
+      return true;
+    for (const auto& [_, eq] : sd->coefficients)
+      if (contains_block_in_term_sum(eq, block)) return true;
+  } else if (const auto* bp = std::get_if<break_point_content>(&mt.content)) {
+    for (const auto* map : {&bp->positions, &bp->changes, &bp->jumps})
+      for (const auto& [_, eq] : *map)
+        if (contains_block_in_term_sum(eq, block)) return true;
+  }
+  return false;
+}
+
+bool contains_block_in_term_sum(const term_sum& sum, const std::string& block) {
+  for (const model_term& mt : sum.terms) {
+    if (const auto* bc = std::get_if<block_coordinate_content>(&mt.content)) {
+      if (bc->block == block) return true;
+    } else if (contains_block_in_nested(mt, block)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::vector<law_of_effects> effects_laws_of(const fitted_model_data& d) {
+  std::vector<law_of_effects> out;
+  for (const lowered_term& t : d.lowered.terms) {
+    if (!t.source) continue;
+    const auto* r = std::get_if<random_content>(&t.source->content);
+    if (!r || t.grouping < 0 || static_cast<std::size_t>(t.grouping) >= d.lowered.groupings.size()) continue;
+    const lowered_grouping& g = d.lowered.groupings[static_cast<std::size_t>(t.grouping)];
+    if (g.factor != r->grouping || g.column != g.factor || g.read_from >= 0) continue;
+    const penalized_block* blk = nullptr;
+    int count = 0;
+    for (const penalized_block& b : d.penalties.blocks)
+      if (b.owner == block_owner_kind::term && b.equation == t.equation && b.term == t.term && b.part.empty()) {
+        blk = &b;
+        ++count;
+      }
+    if (count != 1) continue;
+    std::vector<std::pair<std::string, texts>> read;
+    read.reserve(r->columns.size());
+    for (const std::string& col : r->columns) {
+      texts mult;
+      if (col != "1") mult.push_back(col);
+      read.emplace_back(t.equation, std::move(mult));
+    }
+    out.push_back({r->grouping, std::move(read), blk, &t, {}});
+  }
+  const model_content& m = d.description.content();
+  for (const auto& [name, cb] : m.blocks) {
+    if (cb.by.empty()) continue;
+    const penalized_block* blk = nullptr;
+    int count = 0;
+    for (const penalized_block& b : d.penalties.blocks)
+      if (b.owner == block_owner_kind::block && b.term == name && b.part.empty()) {
+        blk = &b;
+        ++count;
+      }
+    if (count != 1 || blk->table.coordinates.empty()) continue;
+    bool ok = true;
+    for (const auto& [_, sum] : m.values) ok = ok && !contains_block_in_term_sum(sum, name);
+    if (m.component_weight.equation.terms) ok = ok && !contains_block_in_term_sum(*m.component_weight.equation.terms, name);
+    for (const auto& [_, ceq] : m.component_weight.components)
+      if (ceq.terms) ok = ok && !contains_block_in_term_sum(*ceq.terms, name);
+    for (const auto& [_, sum] : m.transitions) ok = ok && !contains_block_in_term_sum(sum, name);
+    for (const auto& [_, rec] : m.recursions) {
+      if (rec.start && rec.start->kind == recursion_start_kind::free)
+        ok = ok && !contains_block_in_term_sum(rec.start->equation, name);
+      for (const auto& [_, lv] : rec.levels) {
+        ok = ok && !contains_block_in_term_sum(lv.inside, name);
+        for (const auto& [_, eq] : lv.coefficients) ok = ok && !contains_block_in_term_sum(eq, name);
+        if (lv.start && lv.start->kind == recursion_start_kind::free)
+          ok = ok && !contains_block_in_term_sum(lv.start->equation, name);
+      }
+    }
+    const std::size_t ncoord = blk->table.coordinates.size();
+    std::vector<char> seen(ncoord, 0);
+    std::vector<std::pair<std::string, texts>> read(ncoord);
+    for (const auto& [param_name, p] : m.parameters) {
+      if (!ok) break;
+      for (const auto& [_, ceq] : p.components)
+        if (ceq.terms && contains_block_in_term_sum(*ceq.terms, name)) ok = false;
+      if (p.per_component) {
+        if (p.equation.terms && contains_block_in_term_sum(*p.equation.terms, name)) ok = false;
+        continue;
+      }
+      if (!p.equation.terms) continue;
+      for (const model_term& mt : p.equation.terms->terms) {
+        if (const auto* bc = std::get_if<block_coordinate_content>(&mt.content)) {
+          if (bc->block != name) continue;
+          if (bc->subtracted || !bc->index_column.empty() || bc->copy != 0) {
+            ok = false;
+            break;
+          }
+          const auto at = std::ranges::find(blk->table.coordinates, bc->coordinate);
+          if (at == blk->table.coordinates.end()) {
+            ok = false;
+            break;
+          }
+          const auto k = static_cast<std::size_t>(at - blk->table.coordinates.begin());
+          if (seen[k]) {
+            ok = false;
+            break;
+          }
+          seen[k] = 1;
+          texts mult = bc->multipliers;
+          std::ranges::sort(mult);
+          read[k] = {param_name, std::move(mult)};
+        } else if (contains_block_in_nested(mt, name)) {
+          ok = false;
+          break;
+        }
+      }
+    }
+    if (ok && std::ranges::all_of(seen, [](char v) { return v != 0; }))
+      out.push_back({cb.by, std::move(read), blk, nullptr, name});
+  }
+  return out;
+}
+
+bool has_hyper_equation(const penalized_block& b) {
+  return std::ranges::any_of(b.sources, [](const hyperparameter_source& s) { return !s.equation.empty(); });
+}
+
+bool same_table_laws(const penalized_block& a, const penalized_block& b) {
+  if (a.table.laws != b.table.laws || a.table.difference_order != b.table.difference_order ||
+      a.table.weights != b.table.weights || a.table.matrices != b.table.matrices)
+    return false;
+  if (a.matrices.size() != b.matrices.size()) return false;
+  for (std::size_t i = 0; i < a.matrices.size(); ++i)
+    if (a.matrices[i].size != b.matrices[i].size || a.matrices[i].entries != b.matrices[i].entries) return false;
+  const auto& ha = a.table.hyperparameters;
+  const auto& hb = b.table.hyperparameters;
+  if (ha.size() != hb.size()) return false;
+  const auto base_name = [](const std::string& s) -> std::string_view {
+    const auto pos = s.find('[');
+    return pos == std::string::npos ? std::string_view(s) : std::string_view(s).substr(0, pos);
+  };
+  for (std::size_t k = 0; k < ha.size(); ++k)
+    if (base_name(ha[k].name) != base_name(hb[k].name) || ha[k].default_link != hb[k].default_link) return false;
+  return true;
+}
+
+double dot_product(const numbers& a, const numbers& b) {
+  double sum = 0.0;
+  for (std::size_t i = 0; i < a.size(); ++i) sum += a[i] * b[i];
+  return sum;
+}
+
+double vector_norm(const numbers& v) { return std::sqrt(dot_product(v, v)); }
+
+void orthogonalize_twice(numbers& v, const std::vector<numbers>& basis) {
+  for (int pass = 0; pass < 2; ++pass) {
+    for (const numbers& q : basis) {
+      const double proj = dot_product(q, v);
+      for (std::size_t i = 0; i < v.size(); ++i) v[i] -= proj * q[i];
+    }
+  }
+}
+
+std::vector<numbers> orthonormal_basis(const std::vector<numbers>& columns) {
+  std::vector<numbers> basis;
+  for (numbers v : columns) {
+    const double len = vector_norm(v);
+    if (len == 0.0) continue;
+    for (double& x : v) x /= len;
+    orthogonalize_twice(v, basis);
+    const double rest = vector_norm(v);
+    if (rest < 1e-10) continue;
+    for (double& x : v) x /= rest;
+    basis.push_back(std::move(v));
+  }
+  return basis;
+}
+
+std::vector<int> coordinate_reader_counts(const fitted_model_data& d) {
+  std::vector<int> counts(d.penalties.coordinates.size(), 0);
+  for (const penalized_block& b : d.penalties.blocks) {
+    for (const hyperparameter_source& src : b.sources) {
+      std::set<int> read;
+      if (src.equation.empty()) {
+        if (src.coordinate >= 0) read.insert(src.coordinate);
+      } else {
+        for (const equation_column& col : src.equation)
+          if (col.coordinate >= 0) read.insert(col.coordinate);
+      }
+      for (const int c : read)
+        if (static_cast<std::size_t>(c) < counts.size()) ++counts[static_cast<std::size_t>(c)];
+    }
+  }
+  return counts;
+}
+
+bool reads_shared_coordinate(const penalized_block& b, const std::vector<int>& counts) {
+  for (const hyperparameter_source& src : b.sources) {
+    if (src.equation.empty()) {
+      if (src.coordinate >= 0 && static_cast<std::size_t>(src.coordinate) < counts.size() &&
+          counts[static_cast<std::size_t>(src.coordinate)] >= 2)
+        return true;
+    } else {
+      for (const equation_column& col : src.equation)
+        if (col.coordinate >= 0 && static_cast<std::size_t>(col.coordinate) < counts.size() &&
+            counts[static_cast<std::size_t>(col.coordinate)] >= 2)
+          return true;
+    }
+  }
+  return false;
+}
+
+bool at_domain_end(const fitted_model_data& d, const penalized_block& b) {
+  const std::size_t m = d.u.size();
+  const bool has_cov = d.criterion_covariance.size() == m * m;
+  const auto check_coord = [&](int c) {
+    if (c < 0 || static_cast<std::size_t>(c) >= m) return false;
+    const auto u = static_cast<std::size_t>(c);
+    for (const numbers& dir : d.equation_ends)
+      if (u < dir.size() && std::fabs(dir[u]) > 1e-12) return true;
+    if (has_cov && d.criterion_covariance[u * m + u] == 0.0) return true;
+    return false;
+  };
+  for (const hyperparameter_source& src : b.sources) {
+    if (src.equation.empty()) {
+      if (check_coord(src.coordinate)) return true;
+    } else {
+      for (const equation_column& col : src.equation)
+        if (check_coord(col.coordinate)) return true;
+    }
+  }
+  return false;
+}
+
+struct hyper_design {
+  std::vector<numbers> columns;
+  numbers offset;
+};
+
+hyper_design design_of_hyperparameter(const penalized_block& b, std::size_t k, const std::vector<std::size_t>& level_indices) {
+  const std::size_t n = level_indices.size();
+  hyper_design out{{}, numbers(n, 0.0)};
+  const hyperparameter_source& src = b.sources[k];
+  const block_hyperparameter& hp = b.table.hyperparameters[k];
+  if (src.equation.empty()) {
+    if (src.coordinate >= 0) {
+      out.columns.emplace_back(n, 1.0);
+    } else {
+      if (!src.value)
+        throw not_comparable("the hyperparameter " + quoted(hp.name) + " of " + quoted(b.term) + " has no value");
+      std::ranges::fill(out.offset, hyperparameter_free_value(hp, *src.value));
+    }
+    return out;
+  }
+  std::map<int, std::size_t> col_at;
+  for (const equation_column& col : src.equation) {
+    if (col.coordinate >= 0) {
+      auto [it, inserted] = col_at.emplace(col.coordinate, out.columns.size());
+      if (inserted) out.columns.emplace_back(n, 0.0);
+      numbers& dest = out.columns[it->second];
+      for (std::size_t i = 0; i < n; ++i) dest[i] += col.weights[level_indices[i]];
+    } else {
+      for (std::size_t i = 0; i < n; ++i) out.offset[i] += col.value * col.weights[level_indices[i]];
+    }
+  }
+  return out;
+}
+
+struct pair_comparison {
+  int degrees = 0;
+  std::string unknown;
+};
+
+pair_comparison compare_law_pair(const fitted_model_data& s, const fitted_model_data& l, const law_of_effects& sl,
+                                 const law_of_effects& ll, const std::vector<int>& s_counts,
+                                 const std::vector<int>& l_counts) {
+  const penalized_block &sb = *sl.block, &lb = *ll.block;
+  if (sb.replicate_labels.size() != sb.replicates.size() || lb.replicate_labels.size() != lb.replicates.size())
+    throw not_comparable("the effects of " + quoted(sb.term) + " have no labels for their levels");
+  std::map<std::string, std::size_t> s_levels, l_levels;
+  for (std::size_t i = 0; i < sb.replicate_labels.size(); ++i) s_levels.emplace(sb.replicate_labels[i], i);
+  for (std::size_t i = 0; i < lb.replicate_labels.size(); ++i) l_levels.emplace(lb.replicate_labels[i], i);
+  std::vector<std::size_t> s_idx, l_idx;
+  // a law without equations has the levels without rows too, which say nothing of it
+  for (std::size_t i = 0; i < sb.replicate_labels.size(); ++i) {
+    const std::string& label = sb.replicate_labels[i];
+    const auto at = l_levels.find(label);
+    if (at == l_levels.end()) {
+      if (has_hyper_equation(sb))
+        throw not_comparable("the block " + quoted(sl.name) + " has the level " + quoted(label) +
+                             ", which the larger model does not have");
+      continue;
+    }
+    s_idx.push_back(i);
+    l_idx.push_back(at->second);
+  }
+  for (const std::string& label : lb.replicate_labels) {
+    if (!s_levels.contains(label) && has_hyper_equation(lb))
+      throw not_comparable("the block " + quoted(ll.name) + " has the level " + quoted(label) +
+                           ", which the smaller model does not have");
+  }
+  if (s_idx.empty())
+    throw not_comparable("the effects of " + quoted(sb.term) + " have no levels in common between the two models");
+
+  pair_comparison out;
+  for (std::size_t k = 0; k < sb.table.hyperparameters.size(); ++k) {
+    const hyper_design ds = design_of_hyperparameter(sb, k, s_idx);
+    const hyper_design dl = design_of_hyperparameter(lb, k, l_idx);
+    const std::vector<numbers> basis_l = orthonormal_basis(dl.columns);
+    const std::vector<numbers> basis_s = orthonormal_basis(ds.columns);
+    const auto not_nested = [&] {
+      return not_comparable("the equation of " + quoted(sb.table.hyperparameters[k].name) + " of " + quoted(sb.term) +
+                            " in the smaller model is not a special case of that in the larger one");
+    };
+    for (numbers v : ds.columns) {
+      const double len = vector_norm(v);
+      if (len == 0.0) continue;
+      for (double& x : v) x /= len;
+      orthogonalize_twice(v, basis_l);
+      if (!(vector_norm(v) <= 1e-8)) throw not_nested();
+    }
+    numbers diff(s_idx.size());
+    for (std::size_t i = 0; i < s_idx.size(); ++i) diff[i] = ds.offset[i] - dl.offset[i];
+    const double diff_len = vector_norm(diff);
+    orthogonalize_twice(diff, basis_l);
+    if (!(vector_norm(diff) <= 1e-8 * (1.0 + diff_len))) throw not_nested();
+    out.degrees += static_cast<int>(basis_l.size()) - static_cast<int>(basis_s.size());
+  }
+  if (reads_shared_coordinate(sb, s_counts) || reads_shared_coordinate(lb, l_counts))
+    out.unknown = "the law of the statistic is not known for equations of hyperparameters that share a coefficient";
+  if (out.unknown.empty() && out.degrees > 0 && at_domain_end(s, sb))
+    out.unknown = "the effects of " + quoted(sb.term) +
+                  " of the smaller model are at the end of their domain, where the statistic has no chi-squared law";
+  return out;
+}
+
+std::map<std::string, coefficient_block> blocks_without(const std::map<std::string, coefficient_block>& blocks,
+                                                        const std::set<std::string>& skip) {
+  std::map<std::string, coefficient_block> out;
+  for (const auto& [name, blk] : blocks)
+    if (!skip.contains(name)) out.emplace(name, blk);
+  return out;
+}
+
 }  // namespace
 
 result_table information_criterion_comparison(const std::vector<named_fitted_model>& fits, std::optional<double> observations) {
@@ -360,7 +724,33 @@ result_table likelihood_ratio_test(const fitted_model& smaller, const fitted_mod
   if (a.distrib != b.distrib || a.response != b.response) throw not_comparable("the two models have different laws of the response");
   if (s.lowered.parameters != l.lowered.parameters)
     throw not_comparable("the two models have different links or parameters of the law of the response");
-  if (a.blocks != b.blocks || a.values != b.values || a.recursions != b.recursions)
+  const std::vector<law_of_effects> s_laws = effects_laws_of(s), l_laws = effects_laws_of(l);
+  std::vector<std::pair<const law_of_effects*, const law_of_effects*>> pairs;
+  std::vector<char> l_taken(l_laws.size(), 0);
+  std::set<std::string> paired_s_blocks, paired_l_blocks;
+  std::set<const lowered_term*> paired_s_terms, paired_l_terms;
+  for (const law_of_effects& sl : s_laws) {
+    for (std::size_t j = 0; j < l_laws.size(); ++j) {
+      if (l_taken[j]) continue;
+      const law_of_effects& ll = l_laws[j];
+      if (sl.factor != ll.factor || sl.read != ll.read || !same_table_laws(*sl.block, *ll.block)) continue;
+      const bool same_block = sl.term == nullptr && ll.term == nullptr && sl.name == ll.name &&
+                              a.blocks.at(sl.name) == b.blocks.at(ll.name);
+      if (same_block) continue;
+      if (!has_hyper_equation(*sl.block) && !has_hyper_equation(*ll.block) &&
+          (sl.term != nullptr) == (ll.term != nullptr))
+        continue;
+      l_taken[j] = 1;
+      pairs.emplace_back(&sl, &ll);
+      if (sl.term != nullptr) paired_s_terms.insert(sl.term);
+      else paired_s_blocks.insert(sl.name);
+      if (ll.term != nullptr) paired_l_terms.insert(ll.term);
+      else paired_l_blocks.insert(ll.name);
+      break;
+    }
+  }
+  if (blocks_without(a.blocks, paired_s_blocks) != blocks_without(b.blocks, paired_l_blocks) ||
+      a.values != b.values || a.recursions != b.recursions)
     throw not_comparable("the two models have different declared values, blocks of coefficients or recursions",
                          "Write the effects as terms of the equations, as with random_term");
   if ((s.plan.route == fit_route::break_points) != (l.plan.route == fit_route::break_points))
@@ -375,16 +765,31 @@ result_table likelihood_ratio_test(const fitted_model& smaller, const fitted_mod
                                      : "Use the same options in both");
 
   const model_parts of_s = parts_of(s), of_l = parts_of(l);
+  const auto filter_others = [](const std::vector<const lowered_term*>& others, const std::set<std::string>& skip_blocks) {
+    std::vector<const lowered_term*> out;
+    for (const lowered_term* t : others)
+      if (!(!t->source && t->equation.empty() && skip_blocks.contains(t->term))) out.push_back(t);
+    return out;
+  };
+  const std::vector<const lowered_term*> s_others = filter_others(of_s.others, paired_s_blocks);
+  const std::vector<const lowered_term*> l_others = filter_others(of_l.others, paired_l_blocks);
   std::string unknown;
-  for (const lowered_term* t : of_s.others)
-    if (std::ranges::none_of(of_l.others, [&](const lowered_term* o) { return same_term(*t, *o); }))
+  for (const lowered_term* t : s_others)
+    if (std::ranges::none_of(l_others, [&](const lowered_term* o) { return same_term(*t, *o); }))
       throw not_comparable("the smaller model has " + term_text(*t) + ", which the larger one does not have in the same form");
-  for (const lowered_term* t : of_l.others)
-    if (std::ranges::none_of(of_s.others, [&](const lowered_term* o) { return same_term(*t, *o); })) {
+  for (const lowered_term* t : l_others)
+    if (std::ranges::none_of(s_others, [&](const lowered_term* o) { return same_term(*t, *o); })) {
       unknown = "the law of the statistic is not known for " + term_text(*t) + ", which only the larger model has";
     }
-  const term_list placed_in_s = terms_without_coefficients(a);
-  term_list added_terms = terms_without_coefficients(b);
+  const auto strip_paired_block_terms = [](term_list list, const std::set<std::string>& skip_blocks) {
+    std::erase_if(list, [&](const auto& entry) {
+      const auto* bc = std::get_if<block_coordinate_content>(&entry.second.content);
+      return bc != nullptr && skip_blocks.contains(bc->block);
+    });
+    return list;
+  };
+  const term_list placed_in_s = strip_paired_block_terms(terms_without_coefficients(a), paired_s_blocks);
+  term_list added_terms = strip_paired_block_terms(terms_without_coefficients(b), paired_l_blocks);
   for (const auto& t : placed_in_s) {
     const auto at = std::ranges::find(added_terms, t);
     if (at == added_terms.end())
@@ -420,8 +825,24 @@ result_table likelihood_ratio_test(const fitted_model& smaller, const fitted_mod
   for (const auto& [key, c] : of_s.coefficients)
     if (!of_l.coefficients.contains(key) && (c.role || c.value != 0.0))
       throw not_comparable("the smaller model has the coefficient " + c.text + ", which the larger one does not have");
-  const added_effects effects = compare_effects(of_s.effects, of_l.effects);
+  const auto filter_effects = [](const std::vector<effects_term>& eff, const std::set<const lowered_term*>& skip) {
+    std::vector<effects_term> out;
+    for (const effects_term& e : eff)
+      if (!skip.contains(e.term)) out.push_back(e);
+    return out;
+  };
+  const added_effects effects = compare_effects(filter_effects(of_s.effects, paired_s_terms),
+                                                filter_effects(of_l.effects, paired_l_terms));
   if (unknown.empty()) unknown = effects.unknown;
+  int pair_degrees = 0;
+  if (!pairs.empty()) {
+    const std::vector<int> s_counts = coordinate_reader_counts(s), l_counts = coordinate_reader_counts(l);
+    for (const auto& [sl, ll] : pairs) {
+      const pair_comparison cmp = compare_law_pair(s, l, *sl, *ll, s_counts, l_counts);
+      pair_degrees += cmp.degrees;
+      if (unknown.empty()) unknown = cmp.unknown;
+    }
+  }
   if (s.selection || l.selection) unknown = "a value of a model was chosen among candidates";
 
   // a search ends within its tolerance of the minimum, and a variance that goes to zero gets there only in the limit
@@ -437,7 +858,7 @@ result_table likelihood_ratio_test(const fitted_model& smaller, const fitted_mod
     throw not_comparable("the larger model has a worse criterion than the smaller one, by " +
                              detail_names::number_text(-0.5 * statistic) + ": the search of one of them has missed its minimum, or they are not nested",
                          "Fit the larger model again from other starting values");
-  const int degrees = added + effects.covariances;
+  const int degrees = added + pair_degrees + effects.covariances;
   if (unknown.empty() && degrees + effects.variances == 0) unknown = "the two models estimate the same numbers";
   std::string reference;
   double p = nan;

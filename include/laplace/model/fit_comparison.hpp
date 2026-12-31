@@ -47,6 +47,11 @@ result_table information_criterion_comparison(const std::vector<named_fitted_mod
 /// - with one variance more, and its c covariances, the mixture with weights 1/2 of the chi-squared with q + c and with
 ///   q + c + 1 degrees of freedom, because the smaller model has the variance at zero, the end of its domain.
 ///
+/// An equation of a hyperparameter of a block of effects is compared with a special case of it, and a random term counts as
+/// the declared block with the same effects and constant hyperparameters. Each hyperparameter of such a pair adds the
+/// difference of the ranks of its two designs to the degrees of freedom of the chi-squared law, unless the smaller model is
+/// at the end of the hyperparameter's domain or a coefficient is shared between hyperparameters.
+///
 /// With another difference that is only in the larger model, such as two variances, a smooth or a break-point, the p-value is NaN
 /// and `no_p_value_because` has the reason. A place common to all the rows counts one in `added_coefficients`.
 ///

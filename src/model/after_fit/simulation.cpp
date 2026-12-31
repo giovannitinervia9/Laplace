@@ -1,5 +1,6 @@
 // Draws of the response from a fitted model, with new effects of the groupings or with those of the fit.
 #include "effect_spread.hpp"
+#include "equation_values.hpp"
 #include "row_laws.hpp"
 
 #include "../break_point_values.hpp"
@@ -32,22 +33,24 @@ constexpr std::uint64_t of_effects = 0xa0761d6478bd642fULL, of_classes = 0xe7037
 
 // The law of the effects of a block, ready to be drawn.
 struct effect_law {
-  const penalized_block* block;
-  level_law law;
+  std::vector<std::vector<int>> copies;
+  std::vector<level_law> laws;  // one for all the copies, or one for each
 };
 
 // Writes new effects in `x`; draw `s` reads the uniform numbers of its own indices.
 void draw_effects(const std::vector<effect_law>& laws, std::uint64_t seed, std::uint64_t s, numbers& x) {
   std::uint64_t copies = 0;
-  for (const effect_law& l : laws) copies += l.block->replicates.size();
+  for (const effect_law& l : laws) copies += l.copies.size();
   std::uint64_t index = s * copies;
   numbers z, effects;
   for (const effect_law& l : laws)
-    for (const std::vector<int>& r : l.block->replicates) {
+    for (std::size_t c = 0; c < l.copies.size(); ++c) {
+      const std::vector<int>& r = l.copies[c];
+      const level_law& law = l.laws[l.laws.size() == 1 ? 0 : c];
       distrib::counter_uniform_source source{seed ^ of_effects, index++};
       z.resize(r.size());
       for (double& v : z) v = math::Phi_inv(distrib::open_unit_uniform(source));
-      effects_of_level(l.law, z, effects);
+      effects_of_level(law, z, effects);
       for (std::size_t i = 0; i < r.size(); ++i) x[static_cast<std::size_t>(r[i])] = effects[i];
     }
 }
@@ -171,16 +174,68 @@ result_table fitted_model::simulate(const data_table& data, int draws, std::uint
   std::vector<effect_law> effects;
   lowered_model fitted = f.lowered;
   if (request.effects == simulated_effects::drawn) {
-    for (const penalized_block& b : f.penalties.blocks)
-      if (!b.replicates.empty() && !b.replicates.front().empty() && is_effect_of_level(f.lowered, b.replicates.front().front()))
-        effects.push_back({&b, law_of_level(f, b, "drawn from their law", "Simulate with the effects of the fit")});
+    struct block_with_equations {
+      std::size_t effect_index;
+      const penalized_block* block;
+      std::size_t grouping;
+    };
+    std::vector<block_with_equations> eq_blocks;
+    for (const penalized_block& b : f.penalties.blocks) {
+      if (b.replicates.empty() || b.replicates.front().empty() || !is_effect_of_level(f.lowered, b.replicates.front().front()))
+        continue;
+      check_effect_law(b, "drawn from their law", "Simulate with the effects of the fit");
+      if (!has_equations(b)) {
+        effects.push_back({b.replicates, {law_of_level(b, free_values(f, b, {}, 0))}});
+        continue;
+      }
+      std::size_t grouping = 0;
+      std::vector<std::vector<int>> copies = effects_at_levels(f.lowered.groupings, b, grouping);
+      eq_blocks.push_back({effects.size(), &b, grouping});
+      effects.push_back({std::move(copies), {}});
+    }
     std::size_t with_law = 0, all = 0;
-    for (const effect_law& l : effects) with_law += l.block->replicates.size() * l.block->replicates.front().size();
+    for (const effect_law& l : effects) with_law += l.copies.size() * l.copies.front().size();
     for (const lowered_grouping& g : f.lowered.groupings)
       if (g.read_from < 0) all += g.levels.size() * static_cast<std::size_t>(g.width);
     if (with_law != all)
       throw model_error(code::not_applicable, {}, "the model has effects of a grouping without a law", "Simulate with the effects of the fit");
     if (!effects.empty()) place_new_levels(fitted, data);
+    for (const block_with_equations& w : eq_blocks) {
+      const lowered_grouping& g = fitted.groupings[w.grouping];
+      const penalized_block& b = *w.block;
+      const rows_of_equations at = equations_at(f, b, data, rows);
+      std::vector<std::int32_t> codes(static_cast<std::size_t>(data.rows()));
+      data.read_codes(g.column, codes);
+      const std::vector<std::string>& data_labels = data.labels(g.column);
+      std::map<std::string, std::size_t> level_index;
+      for (std::size_t L = 0; L < g.levels.size(); ++L) level_index[g.levels[L]] = L;
+      std::vector<std::optional<std::size_t>> first_row(g.levels.size());
+      for (std::size_t i = 0; i < rows.size(); ++i) {
+        const std::int32_t c = codes[static_cast<std::size_t>(rows[i])];
+        if (c < 0) continue;
+        const std::string& label = data_labels[static_cast<std::size_t>(c)];
+        const auto found = level_index.find(label);
+        if (found == level_index.end()) continue;
+        const std::size_t L = found->second;
+        if (!first_row[L]) {
+          first_row[L] = i;
+          continue;
+        }
+        const std::size_t prev = *first_row[L];
+        for (std::size_t k = 0; k < at.weights.size(); ++k)
+          for (std::size_t col = 0; col < at.weights[k].size(); ++col)
+            if (at.weights[k][col][i] != at.weights[k][col][prev])
+              throw model_error(code::not_constant_in_level, {.parameter = b.equation, .term = b.term},
+                                "the hyperparameters of the effects change within the level " + quoted(label) + " of " +
+                                    quoted(g.factor) + ", because a variable of their equation does",
+                                "Give the variable one value for each level");
+      }
+      const std::size_t d = b.replicates.front().size();
+      effect_law& law = effects[w.effect_index];
+      law.laws.reserve(g.levels.size());
+      for (std::size_t L = 0; L < g.levels.size(); ++L)
+        law.laws.push_back(first_row[L] ? law_of_level(b, free_values(f, b, at, *first_row[L])) : level_law{numbers(d * d, 0.0)});
+    }
   }
   const std::optional<numbers> window = windows_of(f, data, rows);
   const std::optional<std::vector<numbers>> trials = trials_of(f, data, rows);

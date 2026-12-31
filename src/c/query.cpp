@@ -412,6 +412,20 @@ tables correlations(json_object& request, const question_context& c) {
   return one_table("correlations", c.fit().correlation_table(r));
 }
 
+tables hyper_values(json_object& request, const question_context& c) {
+  double level = 0.95;
+  if (const auto at = request.find("level")) level = read_number(*at);
+  request.finish();
+  return one_table("hyper_values", c.fit().hyper_value_table(level));
+}
+
+tables hyper_values_of_data(json_object& request, const question_context& c) {
+  double level = 0.95;
+  if (const auto at = request.find("level")) level = read_number(*at);
+  request.finish();
+  return one_table("hyper_values", c.fit().hyper_value_table(*c.new_data, level));
+}
+
 // of every estimate, without a restricted fit
 tables wald_intervals(json_object& request, const question_context& c) {
   const lm::interval_request r = interval_of(request);
@@ -477,6 +491,8 @@ constexpr question questions[] = {
     {"coefficients", false, false, false, coefficients},
     {"effects", false, false, false, effects},
     {"hyperparameters", false, false, false, member_table<&fm::hyper_table>},
+    {"hyper_values", false, false, false, hyper_values},
+    {"hyper_values_of_data", false, true, false, hyper_values_of_data},
     {"constant_parameters", false, false, false, constant_parameters},
     {"correlations", false, false, false, correlations},
     {"subject_break_points", false, false, false, member_table<&fm::subject_break_points>},

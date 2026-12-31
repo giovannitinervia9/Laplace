@@ -5,6 +5,7 @@
 #include "../fit_setup.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>
@@ -23,21 +24,29 @@ struct effect_spread {
   std::vector<numbers> covariance;  // by row: of the linear predictors over the Gaussian effects, a square matrix by rows
   std::vector<char> reached;        // by linear predictor: whether it reads effects that vary, in some row
   std::vector<char> by_draws;       // by linear predictor: whether some row reads an effect whose law is not Gaussian
-  std::vector<level_law> laws;      // of those effects: independent levels, as many as a row reads
+  // of those effects: independent levels, as many as a row reads, each with one law for every row or with one for each
+  std::vector<std::vector<level_law>> laws;
   // by row and then predictor: an effect, counted over `laws`, and its multiplier
   std::vector<std::vector<std::pair<std::size_t, double>>> reads;
 };
 
-// `low` are new rows of the lowering of `f`. Refuses effects whose law has no effect_quantile() or is not the same for
-// every level.
-effect_spread spread_of_effects(const fitted_model_data& f, const lowered_model& low, std::size_t rows);
+// `low` are new rows of the lowering of `f`, those `rows` of `data`. Refuses as check_effect_law().
+effect_spread spread_of_effects(const fitted_model_data& f, const lowered_model& low, const data_table& data,
+                                const std::vector<std::int64_t>& rows);
 
-// The covariance of the effects of one level, by rows, at the estimates. Refuses as spread_of_effects(), for effects that
-// cannot be `asked` ("averaged over their law"), with a remedy.
-numbers covariance_of_level(const fitted_model_data& f, const penalized_block& b, const std::string& asked, const std::string& remedy);
+// Refuses effects that cannot be `asked` ("averaged over their law"), with a remedy: those whose law has no effect_quantile(),
+// and those whose law is not the same for every level but for its hyperparameters.
+void check_effect_law(const penalized_block& b, const std::string& asked, const std::string& remedy);
 
-// As covariance_of_level(), for any law with effect_quantile().
-level_law law_of_level(const fitted_model_data& f, const penalized_block& b, const std::string& asked, const std::string& remedy);
+// The covariance of the Gaussian effects of one level, by rows, when the hyperparameters have these free values.
+numbers covariance_of_level(const penalized_block& b, const numbers& free);
+
+// The law of the effects of one level, for any law that check_effect_law() takes.
+level_law law_of_level(const penalized_block& b, const numbers& free);
+
+// The coordinates of the effects of a block at every level of its grouping, whose place in `groupings` is written.
+std::vector<std::vector<int>> effects_at_levels(const std::vector<lowered_grouping>& groupings, const penalized_block& b,
+                                                std::size_t& grouping);
 
 // The effects of a level whose normal scores (for Gaussian effects, the effects themselves) are given.
 void effects_at_scores(const level_law& law, const numbers& scores, numbers& effects);

@@ -96,6 +96,61 @@ struct grouped_subjects {
   }
 };
 
+// Poisson counts for subjects in groups: arrivals before time 1 of a process with rate exp(0.2 + 0.3 x + b).
+struct poisson_subjects {
+  numbers y, x;
+  std::vector<int> g, group;
+  labels subject_names, group_names;
+  std::vector<numbers> indicator;
+  lm::data_table table;
+
+  poisson_subjects(std::uint64_t seed, const numbers& sd_of_group, int subjects_of_group, int rows_of_subject) {
+    et::rng r(seed);
+    const std::size_t groups = sd_of_group.size();
+    for (std::size_t j = 0; j < groups; ++j) group_names.push_back(std::string(1, static_cast<char>('A' + j)));
+    indicator.resize(groups);
+    int s = 0;
+    for (std::size_t j = 0; j < groups; ++j) {
+      for (int k = 0; k < subjects_of_group; ++k, ++s) {
+        subject_names.push_back("s" + std::to_string(s));
+        const double b = sd_of_group[j] * r.norm();
+        numbers xs(static_cast<std::size_t>(rows_of_subject));
+        double mean_x = 0.0;
+        for (int m = 0; m < rows_of_subject; ++m) {
+          xs[static_cast<std::size_t>(m)] = r.norm();
+          mean_x += xs[static_cast<std::size_t>(m)];
+        }
+        mean_x /= static_cast<double>(rows_of_subject);
+        for (double& v : xs) v -= mean_x;
+        for (int m = 0; m < rows_of_subject; ++m) {
+          const double xi = xs[static_cast<std::size_t>(m)];
+          const double rate = std::exp(0.2 + 0.3 * xi + b);
+          double t = 0.0;
+          int arrivals = 0;
+          for (;;) {
+            t -= std::log(r.unif()) / rate;
+            if (t > 1.0) break;
+            ++arrivals;
+          }
+          g.push_back(s);
+          group.push_back(static_cast<int>(j));
+          x.push_back(xi);
+          y.push_back(static_cast<double>(arrivals));
+          for (std::size_t q = 0; q < groups; ++q) indicator[q].push_back(q == j ? 1.0 : 0.0);
+        }
+      }
+    }
+    table.add_column("y", y);
+    table.add_column("x", x);
+    table.add_factor("g", g, subject_names);
+    table.add_factor("group", group, group_names);
+    for (std::size_t j = 0; j < groups; ++j) table.add_column("in_" + group_names[j], indicator[j]);
+  }
+
+  poisson_subjects(const poisson_subjects&) = delete;
+  poisson_subjects& operator=(const poisson_subjects&) = delete;
+};
+
 // y ~ 1 + x + a constant for each subject, whose standard deviation has this equation
 inline lm::model_description model_with_sd(const lm::term_sum& equation, const std::string& law = "gaussian1") {
   lm::model_description d;

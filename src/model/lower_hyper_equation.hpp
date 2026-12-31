@@ -28,6 +28,13 @@ struct hyper_columns {
 hyper_columns lower_hyper_equation(const model_content& model, const data_table& data, const term_sum& equation,
                                    const std::string& name, const std::vector<std::int64_t>& rows);
 
+// The columns of the same equation at `rows` of new data, in the order of the fit. `fitted` is `hyper_columns::model` of the
+// fit: the coding of the factors and the labels come from it. Throws model_error for a missing column or value and for a
+// level of a factor that the fit has not seen.
+std::vector<hyper_column> hyper_columns_at(const model_content& model, const data_table& data, const term_sum& equation,
+                                           const std::string& name, const lowered_model& fitted,
+                                           const std::vector<std::int64_t>& rows);
+
 // The terms of a block with equations, from those that make_block_penalty_terms() makes without them. `first_outer` is the
 // outer coordinate of the first of the `coordinates` of lowered_penalties, and `free_outer` one above all those in use.
 std::vector<engine::penalty_term> terms_with_equations(const penalized_block& block, std::vector<engine::penalty_term> own,

@@ -268,6 +268,10 @@ std::string equation_label(const penalized_block& b, std::size_t k, const equati
 // the hyperparameter `a` of the criterion, or the coefficient of an equation, by the first equation that reads it
 std::string outer_label(const lowered_penalties& p, std::size_t a);
 
+// The length of one unit of each number on the criterion that is a hyperparameter: for a coefficient of an equation 1 / max|w|,
+// so that no level moves by more than one unit of the free scale.
+numbers units_of_hyperparameters(const lowered_penalties& p);
+
 // Rethrows an exception of the engine as a model_error in the terms of the user.
 [[noreturn]] void throw_engine_refusal(const std::string& text, const lowered_model* lowered,
                                        const std::vector<std::int64_t>& rows);

@@ -57,7 +57,7 @@ Coefficients that go to infinity have NaN in `covariance()`, yet a sum of them c
 
 ## The covariance of the numbers on the criterion
 
-`criterion_covariance()` is the inverse \f$W\f$ of the second derivative of the criterion, in the coordinates in which the criterion is minimized: the free value of each estimated hyperparameter, such as the logarithm of a standard deviation, and then the coefficients on the criterion. The square roots of its diagonal are the column `free_standard_error` of `hyper_table()`. An estimate at the end of its domain has a row and a column of NaN, and \f$W\f$ is the inverse without it. A coefficient that goes to infinity has a row and a column of NaN too.
+`criterion_covariance()` is the inverse \f$W\f$ of the second derivative of the criterion, in the coordinates in which the criterion is minimized: the free value of each estimated hyperparameter, such as the logarithm of a standard deviation, and then the coefficients on the criterion. Its `names` table also has the columns `of_term` and `label`, for the coefficients of an equation of a hyperparameter. The square roots of its diagonal are the column `free_standard_error` of `hyper_table()`. An estimate at the end of its domain has a row and a column of NaN, and \f$W\f$ is the inverse without it. A coefficient that goes to infinity has a row and a column of NaN too.
 
 The constant of an equation with smooths is the one that the tables show, here too: its row has the covariances of the sum with the means of the smooths, and its diagonal entry is the square of the standard error in `coefficient_table()`.
 
@@ -111,7 +111,7 @@ The columns `lower_state` and `upper_state` say what each end is:
 
 Each row has its own state. It is `held` when every number that the value reads is held, and `estimated` when none of them is at the end of its domain and at least one is estimated. When one of them is at the end of its domain, the state is `boundary`, with no standard error, if a correlation itself goes to -1 or 1 there or if the value reads no other estimated number; otherwise it is `given_boundary`, and the standard error takes the boundary number as known, as `note` says.
 
-The table leaves out a law across the levels of a grouping, and the correlation of a response when one of its numbers has an equation that is not a constant, which `predicted_correlations()` gives by row. For a Student t law the correlations are those of the scale matrix, and for a copula those of the scores.
+The table leaves out a law across the levels of a grouping, a law of effects when a number of its matrix has an equation (see \ref model_after_fit_hyper_values "Values of a hyperparameter with an equation"), and the correlation of a response when one of its numbers has an equation that is not a constant, which `predicted_correlations()` gives by row. For a Student t law the correlations are those of the scale matrix, and for a copula those of the scores.
 
 \code{.cpp}
 lm::model_description m;
@@ -131,6 +131,13 @@ For a block whose laws are joined by a Gaussian coupling, `correlation_table()` 
 \code{.cpp}
 const lm::result_table spread = fit.correlation_table({.interval = {.level = 0.9}, .standard_deviations = true});
 \endcode
+
+\anchor model_after_fit_hyper_values
+## Values of a hyperparameter with an equation
+
+`hyper_value_table(level)` evaluates every hyperparameter that has an equation at each level of the fit, on its natural scale, with Wald intervals of confidence level `level` (0.95 by default). `hyper_value_table(data, level)` evaluates them at each row of new data instead; a row with a missing value in a column read by an equation of the block gets NaN and the state `missing`. A fit without equations of hyperparameters gives a table without rows.
+
+The standard error is computed by the delta method from `criterion_covariance()`, and the interval is that of the free scale transformed to the natural scale. For a law with three or more correlated coordinates, the table has rows for the correlations too, because one equation of a free coordinate moves several of them. The column `same_as` groups the levels that have the same values across the equations of the block by naming the first such level. Each row carries its state: `estimated`, `held`, `boundary`, or `given_boundary` for a correlation that reads a boundary value together with estimated numbers, as in `correlation_table()`.
 
 ## The law of each row
 
@@ -276,7 +283,7 @@ With `standard_errors = true` the errors have the kind `conditional`: the law of
 
 With a heavy-tailed law, some means do not exist. With a log link, the mean of `mu` is infinite for `student_t1`, `student_t2` and `cauchy` effects of any scale, and for `logistic` and `gumbel` effects whose scale, times the number that multiplies the effect in the row, is 1 or more. With an identity link, the mean over `cauchy` effects does not exist, nor that over Student t effects with 1 degree of freedom or fewer. The column is then infinite, or NaN where both tails are infinite. Its `simulation_error` is NaN, and `no_error_because` states the reason when standard errors are asked. When the mean is finite and that of the square is not, as for a `logistic` effect of scale from 0.5 to 1 with a log link or a Student t effect with 2 degrees of freedom or fewer and an identity link, `simulation_error` is infinite. Probabilities are bounded and always have a mean. This is found from the values of the quantity where one effect of a level is far in its tail, at normal scores of 25 and 35, each effect in its turn; an infinite mean that only several effects together would give is not found. With a gamma effect (`gamma1` transformed by `log`, dispersion \f$\phi\f$) and a log link, the mean of `mu` is finite when the number that multiplies the effect in the row is above \f$-1/\phi\f$, and with that number 1 it is \f$e^{\eta^0}\f$ times the mean of the gamma variable.
 
-The accepted and refused laws of the effects are the same as in \ref model_after_fit_simulation "Simulation". The law must also be the same for every level, without a known matrix or differences between levels. Another law, a law with explanatory variables, and the effects of subjects on their break-points are refused.
+The accepted and refused laws of the effects are the same as in \ref model_after_fit_simulation "Simulation". The law must also be the same for every level but for the values of its hyperparameters, without a known matrix or differences between levels. When a hyperparameter has an equation, each row takes the law of its own values, and the columns of the equation are needed in the new data. Another law and the effects of subjects on their break-points are refused.
 
 ## Standard errors of a prediction
 
@@ -350,7 +357,9 @@ const lm::result_table s = f.simulate(data, 100, 1);  // 100 columns draw[1], dr
 - A draw depends on `seed` and on its number only: the first draws are the same when more are asked, and with any number of threads.
 - With new effects, `data` can have levels that the fit does not have, at most as many levels as the fit.
 
-Refusals include new effects with a law that has kinks such as `laplace1`, with a joint Student t or power exponential law, or with explanatory variables in its law. A response law without draws and a Box-Cox or Yeo-Johnson response are refused as well, together with what `predict()` refuses, such as recursions and hidden states.
+When a hyperparameter of the law has an equation, drawn effects take the law of each level, so the new data need the columns of the equation. Within one level of the grouping each column must have one value, or the call is refused with the code `not_constant_in_level`.
+
+Refusals include new effects with a law that has kinks such as `laplace1` or with a joint Student t or power exponential law. A response law without draws and a Box-Cox or Yeo-Johnson response are refused as well, together with what `predict()` refuses, such as recursions and hidden states.
 
 ### Without a fit
 
@@ -416,7 +425,7 @@ A smooth of a value of the model is a function of that value, which has no colum
 |---|---|
 | `not_applicable` | a covariance of a fit that has not converged, of coefficients that are all held or on the criterion, or of a matrix without an inverse; the curve of a constant alone, of the effects of a grouping, of a formula or of a named curve; `predicted_correlations()` for a law without a correlation matrix; `covariance()` for a model with break-points of each subject (\ref model_break_points "Fitting a model with break-points"); a quantity of the row, \ref model_after_fit_residuals "residual" or \ref model_after_fit_simulation "simulation" that the model or the law does not support |
 | `unknown_name` | an equation, a term, or a column that the new data do not have |
-| `unknown_label`, `missing_value`, `wrong_kind`, `length_mismatch` | new data that do not fit the model |
+| `unknown_label`, `missing_value`, `wrong_kind`, `length_mismatch`, `not_constant_in_level` | new data that do not fit the model |
 | `unsupported_combination` | new rows of a model with a recursion or with hidden states; its fitted values exist |
 | `capacity_exceeded` | a covariance that does not fit in memory |
 

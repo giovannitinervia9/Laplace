@@ -110,6 +110,29 @@ and `one_standard_error` takes the strongest candidate whose sum is within one s
 
 For a \ref model_block_laws "grid from the data" the model is first fitted with the coefficients of the block at zero. With a marginal criterion the other numbers on the criterion are not the same once the block is in it; if a coefficient is not zero at the first candidate, the whole grid is doubled in strength, at most five times.
 
+\anchor model_fit_hyper_equations
+## Equations of hyperparameters
+
+A hyperparameter of a law of effects can have an equation in explanatory variables that are constant within each level (\ref model_penalties "The penalties of a description"). In the example below, random constants of subjects have a standard deviation that depends on the explanatory variable `treated` of the subject:
+
+\code{.cpp}
+auto u = m.effects("u", {.by = "g", .size = 1});
+u.hyper("sd") = lm::intercept_term() + lm::linear_term("treated");
+m.parameter("mu") = lm::intercept_term() + lm::linear_term("x") + u[1];
+\endcode
+
+Here the effect \f$b_g\f$ of subject \f$g\f$ is normal with mean \f$0\f$ and standard deviation \f$\exp(\alpha_0 + \alpha_1 w_g)\f$, where \f$w_g\f$ is the value of `treated` in subject \f$g\f$ and \f$\alpha_0, \alpha_1\f$ are the coefficients of the equation.
+
+The coefficients \f$\alpha\f$ are on the marginal criterion with the other hyperparameters and are estimated with them, never integrated. Equations are admitted for laws without a kink and with independent levels, and also for effects with laws of their own joined by a Gaussian coupling, whose correlation can have an equation too.
+
+The coefficients start from the least-squares fit, over the levels, of the starting value that the hyperparameter has without an equation. A starting value given by the user in `fit_options::starts` is named by the hyperparameter and the label, such as `sd[1]: treated`.
+
+In `hyper_table()`, each coefficient of an equation has a row, with `name` the hyperparameter, `of_term` the term of the equation and `label` the coefficient. Its estimates and standard errors are on the scale of the equation, and `state` is `estimated`, `held` or `infinite`. Evaluating the equation on the natural scale is described in \ref model_after_fit_hyper_values "Values of a hyperparameter with an equation".
+
+Two codings of the same equation, such as a constant and a difference or one coefficient for each group, have the same criterion.
+
+When the standard deviation of the levels of one group goes to zero, the criterion becomes flat along a direction of the coefficients. With a constant and a difference, both coefficients go to infinity, while their sum, which gives the standard deviation of the other group, stays finite. The certificate then has the state `boundary`, and its `boundary` entry names the levels that go to the end of the domain. The coefficients that move along that direction have the state `infinite` and no standard error. What stays finite keeps its standard error, including the sum of two coefficients that are each infinite.
+
 ## The tables
 
 `coefficient_table()` has a row for each coefficient, `hyper_table()` one for each hyperparameter of a block, and `constant_parameter_table()` one for each parameter of the law whose equation is a constant alone, on its natural scale. This last table leaves out the parameters of the matrix of a vector law, because their natural values depend on several coefficients together. With two or more points of mass, it has the probability of each point, such as `mass_at_0`, wherever the equations of all of them are constants alone; what is left to the law has no row. With components, it has the weights `component_weight[1]` to `component_weight[K]`, the moves `transition[a, b]` for all \f$a\f$ and \f$b\f$, staying included, and, when it is free, the law of the first state `initial_state[1]` to `initial_state[K]`, as probabilities, wherever all the equations of one set are constants alone; a set is the weights, the moves from one state, the first state, or the points of mass of one law. With \f$p\f$ the probabilities of a set, \f$C\f$ the covariance of its log-ratios and \f$\delta_{ab}\f$ equal to 1 for \f$a = b\f$ and 0 otherwise, the variance of \f$p_a\f$ is
@@ -221,6 +244,8 @@ The second law is a mixture because the smaller model has the variance at zero, 
 
 The coefficients of the linear terms are compared by the names of their columns, so it does not matter how the columns are divided into terms. A coefficient that the smaller model holds at a value, and the larger one estimates, counts in \f$q\f$. Every other term of the smaller model must be written in the same way in the larger one.
 
+An equation of a hyperparameter is compared with a special case of it, recognized by the columns over the levels and not by the names of the terms. The degrees of freedom are the difference of the ranks of the two equations over the levels. There is no p-value when the smaller model is at an end of its domain in that comparison.
+
 Both laws need every coefficient of the smaller model to be estimated in the same way in the larger one. The column `estimation` says how the two were fitted:
 
 - `reml`, the default of a model with laws of effects: the criterion integrates the coefficients without a law and the free parts of the smooths, so the two models must have the same ones. The test is then of a variance, or of a coefficient with the role `on_criterion`.
@@ -248,6 +273,8 @@ With a Gaussian response whose `sigma` is one number, the residual variance is e
 In simulations with 200 rows and the term absent, between 4.1 and 5.8 per cent of the p-values were below 5 per cent, with two exceptions. They were 6.6 per cent for the effects of 10 groups with a Student t response, and 6.3 per cent for a curve in a variable that is constant within groups whose effects are in the model, where the Wald test of a line had 5.7 per cent.
 
 The column `no_test_because` says why a term has no test: a law of the coefficients that is not Gaussian, or whose mean is not zero; a correlation with the coefficients of another term; effects of a grouping that has another term of effects in the same equation, whose variance was estimated with the first in the model: `likelihood_ratio_test()` against the fit without the term holds there; a coefficient shared with another term; a coefficient of a recursion; a break-point, for which `break_point_test()` tests one more; a smooth of a value of the model; coefficients that are all held; more than 2000 coefficients; or other parameters of the law estimated with the term in the model, without a correction, and more than one coefficient for 20 rows. A formula has no row, because the equations of its parameters have their own.
+
+Effects whose law has an equation of a hyperparameter have no score test. The terms of an equation of a hyperparameter that are not its constant have Wald rows, with `equation` naming the block and the hyperparameter, such as `u.sd[1]`.
 
 ## Profiles
 
@@ -303,7 +330,7 @@ What `check()` refuses is refused with the same error. The other codes are:
 | `unsupported_combination` | the fits at two candidates used a different integral or a different correction for the kinks, and their marginal criteria are not comparable; with an information criterion, a penalty on differences of coefficients has one at its kink at a candidate, where the degrees of freedom are not computed |
 | `not_applicable` | no candidate has a fit that converged; a grid from the data cannot be computed; `one_standard_error` for a hyperparameter that is not a strength |
 | `not_identified` | in a cross-validation, every row that a coefficient without a law reads is in one part |
-| `unsupported_combination` | a hyperparameter has an equation |
+| `unsupported_combination` | an equation of a hyperparameter together with a break-point term, a score-driven recursion, hidden states, latent classes or a response with several columns |
 | `invalid_file` | a file or its bytes are not a fitted model, are damaged, or cannot be read or written |
 | `internal_error` | the engine refused a model that `check()` accepted; the message has the text of the engine |
 

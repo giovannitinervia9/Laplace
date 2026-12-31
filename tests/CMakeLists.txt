@@ -1155,9 +1155,12 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     model/test_fit_smooth_options.cpp model/test_fit_smooth_by_factor.cpp model/test_fit_smooth_free_part.cpp
     model/test_two_coordinate_correlations.cpp
     model/test_fit_hyper_equation_twin.cpp model/test_fit_hyper_equation_closed.cpp
+    model/test_fit_hyper_equation_coupled.cpp model/test_fit_hyper_equation_vanished.cpp
     model/test_fit_hyper_equation_end.cpp model/test_fit_hyper_equation_setup.cpp
+    model/test_after_hyper_equation.cpp model/test_after_hyper_equation_predict.cpp
     model/test_after_fit_term_curve.cpp model/test_after_fit_effects.cpp model/test_after_fit_correlations.cpp
     model/test_after_fit_effect_spread_table.cpp
+    model/test_after_hyper_equation_compare.cpp
     model/test_value_smooth_curve.cpp
     model/test_inference_degrees.cpp model/test_inference_group_degrees.cpp model/test_inference_level_degrees.cpp
     model/test_inference_profile.cpp model/test_inference_profile_refusals.cpp
@@ -1170,7 +1173,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     model/test_save_effect_laws.cpp
     model/test_fit_plateau.cpp model/test_fit_vanishing_mode.cpp model/test_fit_units.cpp model/test_fit_shared_coefficients.cpp
     model/test_fit_student_effects.cpp model/test_fit_coupled_effects.cpp model/test_fit_coupled_kinds.cpp model/test_after_fit_coupled_effects.cpp
-    model/test_gamma_effects_fit.cpp model/test_gamma_effects_draws.cpp
+    model/test_gamma_effects_fit.cpp model/test_gamma_effects_equation.cpp model/test_gamma_effects_draws.cpp
     model/test_fit_known_precision.cpp)
   if("mvgaussian-scaled" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_after_fit_vector.cpp model/test_fit_shared_smooth.cpp)

@@ -247,6 +247,7 @@ std::vector<spread_row> spread_rows(const fitted_model_data& f, covariance_kind 
 
     const std::size_t nh = table.hyperparameters.size();
     const std::span<const hyperparameter_source> sources = std::span(b.sources).last(nh);
+    if (std::ranges::any_of(sources, [](const hyperparameter_source& one) { return !one.equation.empty(); })) continue;
     numbers free(nh);
     texts states(nh);
     for (std::size_t k = 0; k < nh; ++k) {

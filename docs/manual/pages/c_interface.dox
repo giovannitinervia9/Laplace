@@ -136,6 +136,8 @@ These questions read what the fitted model holds, and need no start:
 | `coefficients` | `coefficients` | \ref laplace::model::fitted_model::coefficient_table "coefficient_table()" |
 | `effects` | `effects` | \ref laplace::model::fitted_model::effect_table "effect_table()" |
 | `hyperparameters` | `hyperparameters` | \ref laplace::model::fitted_model::hyper_table "hyper_table()" |
+| `hyper_values` | `hyper_values` | \ref laplace::model::fitted_model::hyper_value_table "hyper_value_table()" |
+| `hyper_values_of_data` * | `hyper_values` | \ref laplace::model::fitted_model::hyper_value_table "hyper_value_table()" with new data |
 | `constant_parameters` | `constant_parameters` | \ref laplace::model::fitted_model::constant_parameter_table "constant_parameter_table()" |
 | `correlations` | `correlations` | \ref laplace::model::fitted_model::correlation_table "correlation_table()" |
 | `subject_break_points` | `subject_break_points` | \ref laplace::model::fitted_model::subject_break_points "subject_break_points()" |
@@ -156,6 +158,8 @@ The tables `summary`, `criterion` and `integration` have a row for each property
 The question `state_probabilities` has a member of its own, `given`: `whole_series` (default), `rows_so_far` or `earlier_rows`, the responses that are taken as known, as in \ref laplace::model::state_information "state_information".
 
 The question `correlations` takes the members `interval`, as `wald_intervals`, and `standard_deviations`, `true` or `false` (default); with one of them its table has the intervals.
+
+The questions `hyper_values` and `hyper_values_of_data` take the optional member `level` (0.95 by default), and `hyper_values_of_data` needs the argument `new_data`.
 
 The others compute, and need laplace_start(). The questions marked with a star need the argument `new_data`, which every other question refuses:
 

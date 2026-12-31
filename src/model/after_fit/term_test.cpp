@@ -16,6 +16,7 @@
 // part of it. With D the residual degrees of freedom of the estimate, the variance without the term is that estimate
 // times (D + u'b^) / D, so T / (D + u'b^) is a ratio of two quadratic forms in the same Gaussian numbers, whose law is exact.
 #include "coefficient_curvature.hpp"
+#include "equation_values.hpp"
 
 #include "../break_point_values.hpp"
 #include "../engine_map.hpp"
@@ -195,6 +196,11 @@ std::vector<term_row> rows_of(const fitted_model_data& d) {
       r.reason = "an estimate of the term goes to infinity, where a Wald test does not see its effect. Use a likelihood ratio "
                  "test against the fit without this term";
     if (!law[j]) continue;
+    if (detail_fit::has_equations(*block[j])) {
+      r.reason = "the variance of its effects changes with the level, and the score test holds for one variance. Use a "
+                 "likelihood ratio test against the fit without this term";
+      continue;
+    }
     for (const block_law_entry& e : block[j]->table.laws) {
       const bool gaussian = e.form == block_law_form::quadratic ||
                             (e.form == block_law_form::elliptical && (e.law == "mvgaussian1" || e.law == "mvgaussian2")) ||
@@ -566,6 +572,66 @@ class kernel_test {
   std::optional<residual_degrees> residual_;
 };
 
+// Wald tests of the terms of the equations of hyperparameters, after those of the coefficients.
+void add_equation_term_tests(const fitted_model_data& d, std::vector<term_row>& rows) {
+  const std::size_t n = d.u.size();
+  std::set<int> seen_coords;
+  for (const penalized_block& b : d.penalties.blocks) {
+    for (std::size_t k = 0; k < b.sources.size(); ++k) {
+      const std::vector<equation_column>& eq = b.sources[k].equation;
+      if (eq.empty()) continue;
+      std::vector<std::string> term_order;
+      std::map<std::string, std::vector<int>> term_coords;
+      for (const equation_column& col : eq) {
+        if (col.term.empty() || col.term == "intercept") continue;
+        if (!term_coords.contains(col.term)) term_order.push_back(col.term);
+        std::vector<int>& coords = term_coords[col.term];
+        if (col.coordinate >= 0 && std::ranges::find(coords, col.coordinate) == coords.end())
+          coords.push_back(col.coordinate);
+      }
+      const std::string eq_name = b.term + "." + detail_fit::hyperparameter_label(b, k);
+      for (const std::string& term_name : term_order) {
+        const std::vector<int>& coords = term_coords[term_name];
+        if (!coords.empty() && std::ranges::any_of(coords, [&](int a) { return seen_coords.contains(a); })) continue;
+        for (const int a : coords) seen_coords.insert(a);
+        term_row r{.equation = eq_name, .term = term_name, .kind = "linear", .coordinates = coords};
+        if (d.plan.route == fit_route::break_points) {
+          r.reason = "in a fit with break-points of each subject the terms have no test in this version";
+        } else if (coords.empty()) {
+          r.reason = "all its coefficients are held";
+        } else if (std::ranges::any_of(coords, [&](int a) {
+                     return detail_fit::reaches_end(d.equation_ends, static_cast<std::size_t>(a));
+                   })) {
+          r.reason = "an estimate of the term goes to infinity, where a Wald test does not see its effect. Use a likelihood "
+                     "ratio test against the fit without this term";
+        } else if (d.criterion_covariance.empty()) {
+          r.reason = "the second derivative of the criterion has no inverse at the estimate";
+        } else {
+          const std::size_t m = coords.size();
+          dense_matrix v("v", m, m);
+          numbers coef(m);
+          for (std::size_t i = 0; i < m; ++i) {
+            coef[i] = d.u[static_cast<std::size_t>(coords[i])];
+            for (std::size_t j = 0; j < m; ++j)
+              v(i, j) = d.criterion_covariance[static_cast<std::size_t>(coords[j]) * n + static_cast<std::size_t>(coords[i])];
+          }
+          if (!factorize(v)) {
+            r.reason = "the covariance of its coefficients has no inverse";
+          } else {
+            r.statistic = 0.0;
+            for (const double z : solve_lower(v, coef)) r.statistic += z * z;
+            r.degrees = static_cast<double>(m);
+            r.method = "wald";
+            r.reference = "chi-squared(" + std::to_string(m) + ")";
+            r.p_value = math::gamma_q(0.5 * r.degrees, 0.5 * r.statistic);
+          }
+        }
+        rows.push_back(std::move(r));
+      }
+    }
+  }
+}
+
 }  // namespace
 
 result_table fitted_model::term_test_table() const {
@@ -592,6 +658,7 @@ result_table fitted_model::term_test_table() const {
       else r.reason = failure;
     }
   }
+  add_equation_term_tests(d, rows);
   texts equation, term, kind, reference, method, reason;
   numbers statistic, degrees, p_value;
   for (term_row& r : rows) {

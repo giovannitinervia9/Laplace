@@ -234,19 +234,22 @@ class profile_search final : public profile_walk {
  public:
   profile_search(engine::law_criterion& c, const fitted_model_data& d, std::size_t moved, const profile_request& request,
                  const fit_progress_callback& progress)
-      : profile_walk(d.certificate.criterion_search->tolerance, request.level,
-                     moved < d.u.size() - d.on_criterion.size() ? longest_hyper_step : infinite),
+      : profile_walk(d.certificate.criterion_search->tolerance, request.level, step_limit(d, moved)),
         c_(c), moved_(moved), progress_(progress) {
     newton_.stop_rule.tolerance = tolerance_;
     newton_.max_iterations = request.iteration_budget;
-    const double variance = d.criterion_covariance.empty() ? 0.0 : d.criterion_covariance[moved * (d.u.size() + 1)];
+    const bool is_hyper = moved < d.u.size() - d.on_criterion.size();
+    const double unit = is_hyper ? units_of_hyperparameters(d.penalties)[moved] : 1.0;
+    const double variance = d.criterion_covariance.empty() || reaches_end(d.equation_ends, moved)
+                                ? 0.0
+                                : d.criterion_covariance[moved * (d.u.size() + 1)];
     const profile_place at = place_at(d.u, false);  // already a minimum
     if (at.state != "estimated")
       throw model_error(model_error_code::not_applicable, {},
                         "the criterion has no value at the estimate when it is computed again");
     estimate_ = d.u[moved], lowest_ = at.value, places_[estimate_] = at;
     if (variance > 0.0) scale_ = std::sqrt(variance);
-    else flat_side_ = at.slope > 0.0 ? -1 : 1;
+    else scale_ = unit, flat_side_ = at.slope > 0.0 ? -1 : 1;
   }
 
   // of a recursion: whether another start reaches a lower value at an end
@@ -259,6 +262,10 @@ class profile_search final : public profile_walk {
   }
 
  private:
+  static double step_limit(const fitted_model_data& d, std::size_t moved) {
+    if (moved >= d.u.size() - d.on_criterion.size()) return infinite;
+    return longest_hyper_step * units_of_hyperparameters(d.penalties)[moved];
+  }
   const profile_place& compute(double t) override {
     const auto above = places_.lower_bound(t);  // the nearest place with an estimate gives the start
     const profile_place* from = nullptr;

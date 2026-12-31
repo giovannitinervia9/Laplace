@@ -229,22 +229,6 @@ int flat_side(engine::law_criterion& c, const numbers& u, double value, const st
   return rounding(16.0) > rounding(-16.0) ? 1 : -1;
 }
 
-numbers units_of_hyperparameters(const lowered_penalties& p) {
-  const std::size_t hypers = p.coordinates.size();
-  numbers max_weight(hypers, 0.0);
-  for (const penalized_block& b : p.blocks)
-    for (const hyperparameter_source& src : b.sources)
-      for (const equation_column& col : src.equation)
-        if (col.coordinate >= 0) {
-          double& w = max_weight[static_cast<std::size_t>(col.coordinate)];
-          for (const double x : col.weights) w = std::max(w, std::abs(x));
-        }
-  numbers unit(hypers, 1.0);
-  for (std::size_t a = 0; a < hypers; ++a)
-    if (p.coordinates[a].coefficient && max_weight[a] > 0.0) unit[a] = 1.0 / max_weight[a];
-  return unit;
-}
-
 // Where the criterion flattens towards a boundary its slope falls and its rounding grows, and a search that lands far out
 // stalls: the derivatives there are rounding, and even the value may be. The flat coordinates go back towards the start, the
 // farthest one first, until the rounding is small, and the search goes on from there with steps that do not jump over the

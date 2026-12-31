@@ -25,8 +25,9 @@ bool reads(const model_content& model, const term_sum& sum, const std::string& v
   });
 }
 
-lowered_model lower_small_model(const model_content& model, const data_table& data, const term_sum& equation,
-                                const std::string& name, const std::vector<std::int64_t>& rows) {
+template <class Lower>
+lowered_model run_small_model(const model_content& model, const data_table& data, const term_sum& equation,
+                              const std::string& name, Lower&& lower) {
   if (reads(model, equation, "mu"))  // its coefficients would have the name of the equation below
     throw model_error(code::unsupported_combination, {},
                       "the equation of " + quoted(name) + " reads a value named `mu`, a name that is not free here",
@@ -40,14 +41,39 @@ lowered_model lower_small_model(const model_content& model, const data_table& da
   m.response(zeros, named_distrib("gaussian1").hold("sigma", 1.0));
   m.parameter("mu") = equation;
   try {
-    return lower_plain_model(m, table, rows);
+    return lower(m, table);
   } catch (const model_error& e) {
     const std::string of_mean = "equation of `mu`";
     std::string sentence = e.sentence();
     sentence = sentence.starts_with(of_mean) ? sentence.substr(of_mean.size()) : ": " + sentence;
-    throw model_error(e.code(), {.column = e.place().column, .capacity = e.place().capacity},
+    throw model_error(e.code(),
+                      {.column = e.place().column, .level = e.place().level, .row = e.place().row, .capacity = e.place().capacity},
                       "the equation of " + quoted(name) + sentence, e.remedy());
   }
+}
+
+lowered_model lower_small_model(const model_content& model, const data_table& data, const term_sum& equation,
+                                const std::string& name, const std::vector<std::int64_t>& rows) {
+  return run_small_model(model, data, equation, name, [&](const model_description& m, const data_table& table) {
+    return lower_plain_model(m, table, rows);
+  });
+}
+
+std::vector<hyper_column> columns_of(const lowered_model& low, std::size_t rows) {
+  std::vector<hyper_column> out;
+  for (const lowered_coordinate& c : low.coordinates)
+    out.push_back({c.equation == "mu" ? "" : c.equation, c.term, c.label, {}, std::vector<double>(rows, 0.0)});
+  const int predictor = low.spec.param_value.front();
+  for (const engine::design_entries& d : low.spec.design) {
+    if (d.predictor != predictor) continue;
+    for (std::size_t e = 0; e < d.value.size(); ++e)
+      if (d.coefficient[e] >= 0)
+        out[static_cast<std::size_t>(d.coefficient[e])].weights[e / static_cast<std::size_t>(d.width)] += d.value[e];
+  }
+  for (const held_coordinate& h : low.held) out[static_cast<std::size_t>(h.coordinate)].held = h.value;
+  if (const auto p = static_cast<std::size_t>(predictor); p < low.spec.offset.size() && !low.spec.offset[p].empty())
+    out.push_back({{}, {}, {}, 1.0, low.spec.offset[p]});
+  return out;
 }
 
 }  // namespace
@@ -62,18 +88,7 @@ hyper_columns lower_hyper_equation(const model_content& model, const data_table&
                         "the equation of " + quoted(name) + ", term " + quoted(t.term) +
                             ": its coefficients are on the criterion and cannot be integrated");
   hyper_columns out;
-  for (const lowered_coordinate& c : low.coordinates)
-    out.columns.push_back({c.equation == "mu" ? "" : c.equation, c.term, c.label, {}, std::vector<double>(rows.size(), 0.0)});
-  const int predictor = low.spec.param_value.front();
-  for (const engine::design_entries& d : low.spec.design) {
-    if (d.predictor != predictor) continue;
-    for (std::size_t e = 0; e < d.value.size(); ++e)
-      if (d.coefficient[e] >= 0)
-        out.columns[static_cast<std::size_t>(d.coefficient[e])].weights[e / static_cast<std::size_t>(d.width)] += d.value[e];
-  }
-  for (const held_coordinate& h : low.held) out.columns[static_cast<std::size_t>(h.coordinate)].held = h.value;
-  if (const auto p = static_cast<std::size_t>(predictor); p < low.spec.offset.size() && !low.spec.offset[p].empty())
-    out.columns.push_back({{}, {}, {}, 1.0, low.spec.offset[p]});
+  out.columns = columns_of(low, rows.size());
   for (const lowering_decision& d : low.decisions)
     if (!d.equation.empty()) out.decisions.push_back("In the equation of " + quoted(name) + ": " + d.text);
   engine::row_model_spec empty;
@@ -83,6 +98,15 @@ hyper_columns lower_hyper_equation(const model_content& model, const data_table&
   low.value_bases.clear();
   out.model = std::move(low);
   return out;
+}
+
+std::vector<hyper_column> hyper_columns_at(const model_content& model, const data_table& data, const term_sum& equation,
+                                           const std::string& name, const lowered_model& fitted,
+                                           const std::vector<std::int64_t>& rows) {
+  const lowered_model low = run_small_model(model, data, equation, name, [&](const model_description& m, const data_table& table) {
+    return lower_new_rows(m, fitted, table, rows, new_level_rule::refuse);
+  });
+  return columns_of(low, rows.size());
 }
 
 std::vector<engine::penalty_term> terms_with_equations(const penalized_block& block, std::vector<engine::penalty_term> own,

@@ -114,7 +114,7 @@ Every coefficient that is not held is an entry of `coordinates`, with `coefficie
 - A level without rows has no value of the explanatory variables. It leaves the block, and `held` keeps its effects at the centre of their law.
 - The equation of a free coordinate of a matrix, as those of the unstructured correlation of three or more coordinates, moves that coordinate and not an entry of the matrix; `decisions` says so.
 
-The levels with the same values share a \ref laplace::engine::penalty_term "penalty term", so an equation with a different value in each level makes as many terms as levels. `lowered_outer_hyperparameters(p)` gives the maps of `coordinates` for the marginal criterion: a coefficient has the identity.
+The levels with the same values share a \ref laplace::engine::penalty_term "penalty term", so an equation with a different value in each level makes as many terms as levels. `lowered_outer_hyperparameters(p)` gives the maps of `coordinates` for the marginal criterion: a coefficient has the identity. `fit()` estimates models with these equations on the marginal criterion (see \ref model_fit_hyper_equations "Equations of hyperparameters").
 
 ## What is refused
 

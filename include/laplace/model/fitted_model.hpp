@@ -248,6 +248,26 @@ class fitted_model {
   /// `state` (`estimated`, `held`, `chosen` among candidates or `boundary`) and `shared_name`. The standard errors do not
   /// count that a value was chosen.
   const result_table& hyper_table() const;
+  /// \brief The hyperparameters with an equation, evaluated at each level of the data of the fit, with Wald intervals.
+  ///
+  /// Columns: `equation`, `term`, `part`, `name` (the hyperparameter, or `correlation(<first>, <second>)` for a block with
+  /// three or more correlated coordinates), `quantity` (`hyperparameter` or `correlation`), `level`, `same_as` (the label of
+  /// the first level with the same weights in all the equations of the block, or its own label), `estimate`, `standard_error`,
+  /// `lower`, `upper` and `state` (`estimated`, `held`, `boundary` or, for a correlation, `given_boundary` as in
+  /// correlation_table()). A fit without equations gives a table without rows.
+  /// \param level The confidence level, in (0, 1).
+  /// \throw laplace::model::model_error With code `invalid_number` for a level outside (0, 1).
+  result_table hyper_value_table(double level = 0.95) const;
+  /// \brief The hyperparameters with an equation, evaluated at each row of new data, with Wald intervals.
+  ///
+  /// Columns: as hyper_value_table(double), with `row` (counted from one) in place of `level` and `same_as`. A row with a
+  /// missing value in a column read by an equation of the block has NaN and the state `missing`. A fit without equations gives
+  /// a table without rows.
+  /// \param data The new data.
+  /// \param level The confidence level, in (0, 1).
+  /// \throw laplace::model::model_error With code `invalid_number` for a level outside (0, 1), or what lower_new_rows() refuses
+  ///   for the columns of the equations.
+  result_table hyper_value_table(const data_table& data, double level = 0.95) const;
   /// \brief The parameters of the law that are one number, on their natural scale.
   ///
   /// Columns: `parameter`, `estimate`, `standard_error` and `covariance`, as in coefficient_table(), and `state`
@@ -272,9 +292,9 @@ class fitted_model {
   /// others are estimated: the standard error takes that number as known, as those of the coefficients do; and `boundary`,
   /// when the correlation itself goes to -1 or 1 there, or reads only numbers at their end: no standard error.
   /// A matrix without correlations has no rows, nor has a law across the levels of a grouping, or the correlation
-  /// of a response when one of its numbers has an equation that is not a constant:
-  /// predicted_correlations() gives that one for each row. For a Student t law they are the correlations of its scale matrix,
-  /// and for a copula those of the scores.
+  /// of a response when one of its numbers has an equation that is not a constant (predicted_correlations() gives that one for
+  /// each row), nor has a law of effects with an equation for a hyperparameter: hyper_value_table() gives its values. For a
+  /// Student t law they are the correlations of its scale matrix, and for a copula those of the scores.
   result_table correlation_table() const;
   /// \brief The correlations, and optionally the standard deviations of the coefficients, with Wald intervals.
   ///
@@ -559,6 +579,8 @@ class fitted_model {
   ///
   /// The method `wald`, for coefficients without a penalty, has the covariance of coefficient_table() and a chi-squared law. The
   /// method `score`, for coefficients with a Gaussian law, is that of \ref model_fit "the page of the fit"; it makes no new fit.
+  /// Terms whose effects have a law with an equation have no score test; after the rows of the coefficients come Wald tests for
+  /// the non-constant terms of the equations of hyperparameters, with `equation` `<block>.<hyperparameter>` and `kind` `linear`.
   /// \throw laplace::model::model_error If the fit has not converged (code `not_applicable`).
   result_table term_test_table() const;
   /// \brief The effective degrees of freedom of the parts of a term: the columns of the effects of a grouping, and the levels of a

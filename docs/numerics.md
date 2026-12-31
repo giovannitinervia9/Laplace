@@ -26339,3 +26339,50 @@ An effect b of a group whose exponential u multiplies the mean, u gamma with mea
 | 100 | 2 | -0.0167 | 1.967 |
 
 **Joined with a Gaussian effect.** With the normal scores of the two correlated at 0.4, the criterion agrees with a Laplace approximation written by hand, with derivatives by differences, to 2e-12 in relative terms. At correlation 0 it equals that of separate laws to rounding. gcc, 4 and 1 threads; CUDA was not run.
+
+## Fits with an equation of a hyperparameter of effects (2026-12-30)
+
+**What.** `fit()` takes an equation on a hyperparameter of a block of effects, such as a standard deviation that depends on a variable of the subject. Its coefficients are coordinates of the marginal criterion V.
+
+**Accuracy.** 60 subjects of 6 rows in two groups, inner tolerance 1e-12 and outer tolerance 1e-9, relative differences (the twin has one block of effects for each group):
+
+| compared with | criterion | estimates and standard errors |
+|---|---|---|
+| the twin, Gaussian response | 1.8e-13 | 3.7e-7 |
+| the twin, Poisson response | 5.3e-13 | 6.0e-6 |
+| the two groups fitted apart, Student t effects | 3.2e-14 | 1.5e-5 |
+| the restricted likelihood in closed form | 4.7e-16 | |
+| the marginal likelihood by quadrature, 401 points a subject | 1.6e-16 | |
+| the bivariate Gaussian law, two Gaussian effects joined by a coupling, equations on the correlation and on one standard deviation | 2.0e-16 | 2.0e-15 |
+| the twin, a Student t and a Gaussian effect joined, every parameter by group | 4.0e-16 | 2.9e-9 |
+
+In the last twin each block has also 20 levels without rows. The Laplace approximation of the integral of a Student t with 4 degrees of freedom is 0.375 sqrt(2 pi / 1.25) and not 1, also beside a joined Gaussian effect at any correlation, and the criteria agree once these 40 constants are counted.
+
+The differences of the estimates are those that the outer tolerance leaves: the criterion does not see them.
+
+**The end of the domain.** When the standard deviation of one group goes to zero V is flat along a direction of the coefficients, not along one of them. The directions are the eigenvectors of the second derivative H of V against M, the mean over the levels of w w', w the row of the equation: d is a candidate when d'Hd, with the largest |w'd| equal to 1, is below 200 times the tolerance, and V is then read two units further. Two cases were found by simulation:
+
+- The search can land at a standard deviation of e^-45. There the curvature of V is 1e-36 or less, a step along it has any size, and the limit on the steps leaves nothing of the moves of the other coordinates: the search stalled in 3 of 600 samples with three groups. Where the curvature is below the rounding of V the coordinate now goes back to ten units from its start at once.
+- The slope there can be exactly zero, as along a direction on which V does not depend. When the search moved more than ten units along the direction and V was higher at the start, the side is that of the way of the search.
+
+**Simulation.** 200 samples each with 20, 50 and 200 subjects of 6 rows, two groups with standard deviations 0.5 and 0.9, residual 0.5, and the same with both times 0.25 and 0.1; also three groups and a numeric variable. No fit failed and no end of the twin was missed, and the counts of ends are the same with 1 and 4 threads. The start from the least squares over the levels was never worse than one from the fit without the variable.
+
+| subjects | intervals at 95% that cover | likelihood ratio test at 5% rejects, equal standard deviations of 0.7 |
+|---|---|---|
+| 20 | 194 of 199 | 7 of 200 |
+| 50 | 189 of 200 | 9 of 200 |
+| 200 | 191 of 200 | 10 of 200 |
+
+With standard deviations near zero the test rejects less: 1 to 9 of 200.
+
+**Effects joined by a coupling, one of which is not in the data.** 25 samples of 60 subjects of 6 rows in two groups, a Gaussian effect on the mean joined with a second effect, on the slope or on log sigma, that the data do not have; default tolerances, 50 fits for each cell, the number that did not converge:
+
+| law of the second effect | no equation | on the correlation | on the scale of the first | on the scale of the second |
+|---|---|---|---|---|
+| `gaussian1` | 1 | 0 | 0 | 0 |
+| `logistic` | 1 | 1 | 0 | 14 |
+| `student_t1` | 0 | 6 | 0 | 0 |
+
+When the scale of the second effect goes to 0 the coefficients of an equation on its correlation are held at 0, as a correlation without an equation is. When that scale has an equation itself nothing is held; for `logistic`, whose error of approximation falls as the correlation grows, that error is the likely reason why the search stalls; it was not followed step by step. The gamma effects of the previous section take an equation too. Joined with a Gaussian effect, with every hyperparameter by kind of group, the criterion is that of the two kinds fitted apart within 8e-16.
+
+**Limits.** A standard deviation without an equation that a search leaves at e^-17 can still be given as an estimate with a very large standard error, not as an end of the domain. CUDA was not run.
