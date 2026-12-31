@@ -8,8 +8,10 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <iterator>
 #include <map>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -417,6 +419,44 @@ one_law describe_one(const distrib_description& law, const std::vector<std::stri
 
 // ---------------------------------------------------------------- the block
 
+// The laws of the coordinates joined by a Gaussian law of their normal scores.
+void join_laws(const block_description& block, block_law_table& t) {
+  constexpr std::size_t limit = 16;  // that of laplace/penalty/normal_score_penalty.hpp
+  const std::size_t size = t.coordinates.size();
+  if (block.laws.size() < 2)
+    throw model_error(code::missing_statement, {}, "a coupling joins one law per coordinate, of at least two coordinates");
+  if (size > limit)
+    throw model_error(code::capacity_exceeded, {.capacity = exceeded_capacity("coupled_coordinates", size, limit)},
+                      "a coupling joins at most " + std::to_string(limit) + " coordinates, and here there are " +
+                          std::to_string(size));
+  if (!t.weights.empty())
+    throw model_error(code::unsupported_combination, {}, "weights and a coupling together have no compiled penalty");
+  for (const distrib_description& law : block.laws)
+    if (const known_law& known = find_law(law); known.kinks || known.form != block_law_form::independent)
+      throw model_error(code::unsupported_combination, {},
+                        quoted(law.name) + " cannot be joined by a coupling: its density has a kink",
+                        "Use a smooth law, such as `logistic` or `student_t1`");
+  structure_description s = *block.score_correlation;
+  if (!is_correlation(s.name))
+    throw model_error(code::not_applicable, {},
+                      "a coupling of coefficients takes a correlation, and " + quoted(s.name) + " is not one");
+  hyper_table table;
+  for (described_parameter& p : matrix_parameters(s, t.coordinates)) {
+    block_hyperparameter h;
+    static_cast<described_parameter&>(h) = std::move(p);
+    h.meaning += ", between normal scores";
+    h.outer_map = identity_map();  // the parameters of a matrix are free already
+    h.law = -1;
+    table.push_back(std::move(h));
+  }
+  distrib_description coupling = named_distrib("gaussian_coupling");  // for the sentences of the checks
+  coupling.parameters = block.correlation_settings;
+  check_setting_names(coupling, false, true, table, t.coordinates);
+  apply_settings(coupling, false, table);
+  std::ranges::move(table, std::back_inserter(t.hyperparameters));
+  t.score_correlation = std::move(s);
+}
+
 void check_block(const block_description& block) {
   const std::size_t size = block.coordinates.size();
   if (size == 0) throw model_error(code::missing_statement, {}, "a block needs the names of its coordinates");
@@ -472,7 +512,7 @@ void check_data_grids(const block_description& block, const block_law_table& t) 
                                                                {"laplace2", "lambda"},    {"enet", "lambda"}};
   for (const block_hyperparameter& h : t.hyperparameters) {
     if (!h.setting.data_grid) continue;
-    const std::string& law = block.laws[static_cast<std::size_t>(h.law)].name;
+    const std::string& law = block.laws[static_cast<std::size_t>(std::max(h.law, 0))].name;
     const auto strength = strengths.find(law);
     std::string why;
     if (t.laws.size() > 1) why = "each coordinate of the block has a law of its own";
@@ -532,12 +572,23 @@ block_law_table describe_block_law(const block_description& block) {
       }
     }
   }
+  if (block.score_correlation) join_laws(block, t);
   for (std::size_t a = 0; a < t.hyperparameters.size(); ++a)
     for (std::size_t b = a + 1; b < t.hyperparameters.size(); ++b)
       if (!t.hyperparameters[a].setting.shared_name.empty() &&
           t.hyperparameters[a].setting.shared_name == t.hyperparameters[b].setting.shared_name)
         check_shared_hyperparameters(t.hyperparameters[a], t.hyperparameters[b]);
   check_data_grids(block, t);
+  return t;
+}
+
+block_law_table score_law_of_block(const block_law_table& table) {
+  if (!table.score_correlation) throw std::logic_error("score_law_of_block: the laws of the block are not joined");
+  block_law_table t;
+  t.coordinates = table.coordinates;
+  t.laws.push_back({.form = block_law_form::elliptical, .law = "mvgaussian1", .structure = *table.score_correlation});
+  for (const block_hyperparameter& h : table.hyperparameters)
+    if (h.law < 0) t.hyperparameters.push_back(h), t.hyperparameters.back().law = 0;
   return t;
 }
 

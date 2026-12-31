@@ -381,9 +381,10 @@ void fields(A& a, block_law_entry& v) {
 
 template <class A>
 void fields(A& a, block_law_table& v) {
-  auto& [coordinates, laws, hyperparameters, difference_order, weights, matrices] = v;
+  auto& [coordinates, laws, hyperparameters, difference_order, weights, matrices, score_correlation] = v;
   a("coordinates", coordinates), a("laws", laws), a("hyperparameters", hyperparameters);
   a("difference_order", difference_order), a("weights", weights), a("matrices", matrices);
+  a("score_correlation", score_correlation);
 }
 
 template <class A>

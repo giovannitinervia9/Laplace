@@ -49,6 +49,30 @@ A law of one number is that of every coefficient, with one set of hyperparameter
 
 The location of the law, `mu`, is zero. It can be held at another value, in the joint laws also coordinate by coordinate as `<coordinate>.mu`, and it cannot be estimated. The laws with a name of their own (`ridge`, `lasso`, `elastic_net`, `scad`, `mcp`, `group_lasso`, `quadratic`) have no location.
 
+## Laws joined by a coupling
+
+A block with one law per coordinate can join them with a Gaussian coupling on a correlation matrix \f$R\f$. The correlation may be `ar1_correlation()`, `compound_symmetry_correlation()`, `graph_correlation(...)`, `toeplitz_correlation()` or `unstructured_correlation()`. With \f$b\f$ the vector of coefficients and \f$b_k\f$ its \f$k\f$-th coordinate, let \f$F_k\f$ and \f$f_k\f$ be the distribution function and density of its law. With \f$\Phi\f$ and \f$\varphi\f$ the standard Gaussian distribution function and density, and \f$z_k = \Phi^{-1}(F_k(b_k))\f$ the normal score forming the vector \f$z\f$, the joint density is
+
+\f[
+N(z; 0, R) \prod_k \frac{f_k(b_k)}{\varphi(z_k)} .
+\f]
+
+Each coefficient keeps its own law, and \f$R\f$ is the correlation matrix of the normal scores rather than of the coefficients. When every law is Gaussian, \f$z\f$ is linear in \f$b\f$ and \f$R\f$ is their correlation. The penalty is \ref penalty_normal_score "the normal score penalty", with the change of variable from \f$z\f$ to \f$b\f$ inside the penalty so that the Laplace approximation integrates over the coefficients \f$b\f$ themselves. Minus the logarithm of the joint density above is the penalty, and in C++ the block is one term of \ref laplace::model::make_block_penalty_terms "make_block_penalty_terms()", one copy per level. With the correlation held at zero the fit is that of the separate laws, and with Gaussian laws it is that of `mvgaussian`.
+
+With few rows per level the Laplace approximation is too low for laws with heavy tails, separate or joined. A comparison of the criterion with that of Gaussian coefficients is then slow to choose the heavy tails, most of all when the response is 0 or 1.
+
+At most 16 coordinates may be joined, each with `gaussian1`, `gaussian2`, `gaussian3` (or `ridge`), `logistic`, `cauchy`, `student_t1`, `student_t2`, `pseudohuber`, `gumbel` or `skewnormal`. A law with a kink or a law not on the whole real line, such as `gamma1`, is refused. \ref laplace::model::describe_block_law "describe_block_law()" reads the coupling from `block_description::score_correlation` and `correlation_settings`. The hyperparameters are those of each law, `<coordinate>.<parameter>`, followed by those of the correlation, `correlation` or `correlation[1]`, `correlation[2]` and so on. With two coordinates every correlation except `graph_correlation(...)` is the single parameter `correlation`. The location of each law is zero or held, as for separate laws, and in `block_law_table` the correlation is `score_correlation` with `law` equal to \f$-1\f$.
+
+\code{.cpp}
+const lm::block_description joined{
+    .laws = {lm::named_distrib("gaussian1"), lm::named_distrib("student_t1")},
+    .coordinates = {"intercept", "x"},
+    .score_correlation = lm::ar1_correlation(),
+    .correlation_settings = {{"correlation", lm::hold_value(0.4)}},
+};
+const lm::block_law_table joined_table = lm::describe_block_law(joined);
+\endcode
+
 ## Weights and differences
 
 For the laws of independent coefficients, `scad` and `mcp` the law can be that of each coefficient times a positive weight, or that of the differences of order 1, 2 or 3 between consecutive coefficients. The two are not combined, and the joint laws take neither. `random_walk_structure(k)` on `mvgaussian` is the Gaussian law of the differences of order \f$k\f$; its hyperparameter is `sd`.
@@ -111,7 +135,7 @@ Two hyperparameters can be one only when the domains, the links and the maps agr
 
 The first candidate is the start of a hyperparameter with candidates, and 1 that of a grid from the data, whose values are not known yet.
 
-block_start_values() takes a standard deviation \f$s_i\f$ for each coordinate, since an intercept and a slope of one block have different units. A matrix starts at the diagonal matrix of the \f$s_i^2\f$, or at the identity when the structure has no scale. A factor structure reaches it with the first coordinate of each factor loaded by \f$s_i/2\f$, because with all loadings at zero the likelihood has no slope in them. A scale that several coordinates share, that of a structure with one scale, of a known precision or of one law of all the coefficients, starts from the root mean square of the \f$s_i\f$, each times the weight of its coordinate. With one law per coordinate each law has its own \f$s_i\f$. A law of differences takes the \f$s_i\f$ as standard deviations of the differences.
+block_start_values() takes a standard deviation \f$s_i\f$ for each coordinate, since an intercept and a slope of one block have different units. A matrix starts at the diagonal matrix of the \f$s_i^2\f$, or at the identity when the structure has no scale. A factor structure reaches it with the first coordinate of each factor loaded by \f$s_i/2\f$, because with all loadings at zero the likelihood has no slope in them. A scale that several coordinates share, that of a structure with one scale, of a known precision or of one law of all the coefficients, starts from the root mean square of the \f$s_i\f$, each times the weight of its coordinate. With one law per coordinate each law has its own \f$s_i\f$. A law of differences takes the \f$s_i\f$ as standard deviations of the differences. When laws are joined by a coupling, each law starts as with one law per coordinate and the correlation matrix starts at the identity.
 
 A law of one number starts from the values that its `start_value()` gives to a Gaussian sample with that standard deviation. The weight \f$\lambda_k\f$ of a matrix \f$S_k\f$ starts at the ratio between the trace of the information of the coefficients and that of \f$S_k\f$; the ratio is an argument, and its absence is an error.
 
@@ -121,7 +145,7 @@ The terms of make_block_penalty_terms() own the held location, the weights and t
 
 ## Standard deviations and correlations
 
-covariance_of_block() gives the standard deviations and the correlations of the coefficients under a joint law. For `mvstudent` they are \f$\sqrt{\nu/(\nu-2)}\f$ times the scales, and infinite when \f$\nu \le 2\f$. For `mvpowerexp` they count the shape: with \f$d\f$ coordinates the variance is the diagonal of \f$\Sigma\f$ times \f$2^{1/\beta}\,\Gamma(\tfrac{d+2}{2\beta}) / (d\,\Gamma(\tfrac{d}{2\beta}))\f$. set_block_covariance() goes back, and refuses a Student t with \f$\nu \le 2\f$. It reads the matrix with the `params_from_matrix()` of the structure, which keeps correlations within 0.99 of zero, raises a variance or an eigenvalue below \f$10^{-6}\f$ of the largest, and gives the factor structure an approximate fit.
+covariance_of_block() gives the standard deviations and the correlations of the coefficients under a joint law. For `mvstudent` they are \f$\sqrt{\nu/(\nu-2)}\f$ times the scales, and infinite when \f$\nu \le 2\f$. For `mvpowerexp` they count the shape: with \f$d\f$ coordinates the variance is the diagonal of \f$\Sigma\f$ times \f$2^{1/\beta}\,\Gamma(\tfrac{d+2}{2\beta}) / (d\,\Gamma(\tfrac{d}{2\beta}))\f$. set_block_covariance() goes back, and refuses a Student t with \f$\nu \le 2\f$. It reads the matrix with the `params_from_matrix()` of the structure, which keeps correlations within 0.99 of zero, raises a variance or an eigenvalue below \f$10^{-6}\f$ of the largest, and gives the factor structure an approximate fit. \ref laplace::model::score_correlation_of_block "score_correlation_of_block()" returns the correlation matrix of the normal scores by rows, or the identity matrix when the laws are not joined.
 
 ## Accuracy
 

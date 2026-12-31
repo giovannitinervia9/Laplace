@@ -49,6 +49,7 @@ An error of code `capacity_exceeded` has in `place().capacity` what was counted,
 | `response_columns` | the columns of a vector response |
 | `response_categories` | the categories of a response |
 | `graph_coordinates` | the coordinates of a graph correlation |
+| `coupled_coordinates` | the coordinates of a block joined by a coupling |
 | `recursion_levels` | the levels of a recursion |
 | `recursion_lags` | the largest lag of a level |
 | `recursion_states` | the sum of the largest lags of the levels |

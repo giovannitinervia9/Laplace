@@ -46,6 +46,9 @@ struct block_description {
   /// One positive number per coordinate, or none: the law is that of the coefficients times these numbers.
   std::vector<double> weights{};
   int matrices = 1;  ///< law `quadratic`: how many matrices its precision sums, each with a weight of its own
+  /// With one law per coordinate, the correlation of their normal scores, which are jointly Gaussian; none: they are independent.
+  std::optional<structure_description> score_correlation{};
+  hyper_settings correlation_settings{};  ///< what is said of the parameters of `score_correlation`, by name
 };
 
 /// \ingroup model_block_laws
@@ -66,7 +69,9 @@ struct block_hyperparameter : described_parameter {
   hyper_setting setting;      ///< estimated, held at a value or chosen among candidates
   map_description outer_map;  ///< from the number that the engine keeps to the free coordinate
   block_start_rule start = block_start_rule::standard_deviation;  ///< from what it starts
-  int law = 0;  ///< the law it belongs to, counted from zero; not zero only with one law per coordinate
+  /// The law it belongs to, counted from zero; not zero only with one law per coordinate. -1: it belongs to the correlation of
+  /// the normal scores.
+  int law = 0;
   bool link_given = false;  ///< whether the description gives the link
   bool operator==(const block_hyperparameter&) const = default;
 };
@@ -100,6 +105,8 @@ struct block_law_table {
   int difference_order = 0;                           ///< the order of the differences the law is given to
   std::vector<double> weights;                        ///< the numbers that multiply the coefficients; may be empty
   int matrices = 0;                                   ///< how many matrices of the data the law reads
+  /// The correlation of the normal scores of the coordinates, whose hyperparameters are the last ones; none: they are independent.
+  std::optional<structure_description> score_correlation{};
 };
 
 /// \ingroup model_block_laws
@@ -116,6 +123,14 @@ std::vector<std::string> block_law_names();
 /// \throw laplace::model::model_error If the law, a structure or a setting is not one that a block can have, if a number
 /// is outside the domain of its parameter, or if a hyperparameter that cannot be estimated has no value.
 block_law_table describe_block_law(const block_description& block);
+
+/// \ingroup model_block_laws
+/// \brief The Gaussian law of the normal scores of a block whose laws are joined: a table with the correlation alone.
+///
+/// The normal score of a coordinate \f$b\f$ with distribution function \f$F\f$ is \f$\Phi^{-1}(F(b))\f$. The hyperparameters are
+/// the last ones of `table`, in the same order.
+/// \throw std::logic_error If `table` has no `score_correlation`.
+block_law_table score_law_of_block(const block_law_table& table);
 
 /// \ingroup model_block_laws
 /// \brief Checks that two hyperparameters can be one: the engine shares a free coordinate between them.

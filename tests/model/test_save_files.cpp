@@ -1,4 +1,4 @@
-// Tests of save_fitted_model() and load_fitted_model() on disk files and the frozen format-9 file.
+// Tests of save_fitted_model() and load_fitted_model() on disk files and the frozen format-10 file.
 #include "fit_common.hpp"
 #include "save_common.hpp"
 
@@ -123,8 +123,8 @@ TEST_CASE("save files: empty file and invalid contents are refused with invalid_
 }
 
 // Fails when the members change and the number of the format does not. With a new number, the file is written again.
-TEST_CASE("save files: frozen format-9 file loads") {
-  const std::filesystem::path frozen(LAPLACE_REFERENCE_DIR "/../model/fitted_format_9.bin");
+TEST_CASE("save files: frozen format-10 file loads") {
+  const std::filesystem::path frozen(LAPLACE_REFERENCE_DIR "/../model/fitted_format_10.bin");
   if (std::getenv("LAPLACE_WRITE_FROZEN_FIT") != nullptr) {
     const lm::fitted_model fit = small_linear_fit();
     lm::save_fitted_model(fit, frozen);

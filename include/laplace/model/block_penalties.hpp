@@ -45,7 +45,7 @@ struct block_matrix {
 };
 
 /// \ingroup model_block_laws
-/// \brief The penalty terms of a block: one for the law of the whole block, or one per coordinate.
+/// \brief The penalty terms of a block: one for the law of the whole block or for joined laws, or one per coordinate.
 /// \param table The law of the block, from describe_block_law().
 /// \param replicates The coefficients of each copy of the block, one per coordinate, as coordinates of the model.
 /// \param outer Per hyperparameter, the outer coordinate that it reads, or -1 where it is held.
@@ -60,6 +60,12 @@ std::vector<engine::penalty_term> make_block_penalty_terms(const block_law_table
                                                            const std::vector<int>& outer,
                                                            const std::vector<double>& natural,
                                                            const std::vector<block_matrix>& matrices = {});
+
+namespace detail_block {
+// For each term of make_block_penalty_terms() and each of its hyperparameters, the place in `table.hyperparameters`; -1 for
+// a number that the table does not count: a constant of the law, or the location of a joined law.
+std::vector<std::vector<int>> places_in_terms(const block_law_table& table);
+}  // namespace detail_block
 
 /// \ingroup model_block_laws
 /// \brief The free coordinates from which the hyperparameters start.
@@ -110,6 +116,13 @@ struct block_covariance {
 /// \param free One free coordinate per hyperparameter.
 /// \throw laplace::model::model_error If the law has another form or the number of coordinates is wrong.
 block_covariance covariance_of_block(const block_law_table& table, const std::vector<double>& free);
+
+/// \ingroup model_block_laws
+/// \brief The correlation matrix of the normal scores of the coordinates, by rows; the identity when the laws are not joined.
+/// \param table The law of the block, with one law per coordinate.
+/// \param free One free coordinate per hyperparameter.
+/// \throw laplace::model::model_error If the number of coordinates is wrong.
+std::vector<double> score_correlation_of_block(const block_law_table& table, const std::vector<double>& free);
 
 /// \ingroup model_block_laws
 /// \brief The derivative in the free coordinate k, counted from zero, of the correlations that covariance_of_block()

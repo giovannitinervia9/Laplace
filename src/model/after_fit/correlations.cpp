@@ -15,6 +15,7 @@
 #include <functional>
 #include <map>
 #include <stdexcept>
+#include <span>
 #include <string>
 #include <utility>
 #include <variant>
@@ -138,14 +139,14 @@ std::vector<spread_row> spread_rows(const fitted_model_data& f, covariance_kind 
 
   const auto append_correlations = [&](const std::string& eq, const std::string& tm, const std::string& pt,
                                        const block_law_table& table, const numbers& corr, const numbers& se,
-                                       const texts& row_states) {
+                                       const texts& row_states, const std::string& note = {}) {
     const auto pairs = detail_fit::correlation_pairs(table);
     const std::size_t d = table.coordinates.size();
     std::size_t pair = 0;
     for (std::size_t i = 1; i < d; ++i)
       for (std::size_t j = 0; j < i; ++j, ++pair)
         out.push_back({"correlation", eq, tm, pt, pairs[pair].first, pairs[pair].second, corr[i * d + j], se[pair],
-                       row_states[pair], ""});
+                       row_states[pair], note});
   };
 
   if (const auto matrix = detail_fit::response_matrix(*content.distrib, content.response->columns)) {
@@ -234,34 +235,37 @@ std::vector<spread_row> spread_rows(const fitted_model_data& f, covariance_kind 
   const bool can_error = !f.criterion_covariance.empty() && f.certificate.state != certificate_state::not_converged;
 
   for (const penalized_block& b : f.penalties.blocks) {
-    if (b.table.laws.size() != 1 || b.table.laws.front().form != block_law_form::elliptical ||
-        b.table.difference_order != 0)
+    // of joined laws, the table of the normal scores, whose hyperparameters are the last ones of the block
+    const bool joined = b.table.score_correlation.has_value();
+    const block_law_table table = joined ? score_law_of_block(b.table) : b.table;
+    if (table.laws.size() != 1 || table.laws.front().form != block_law_form::elliptical || table.difference_order != 0)
       continue;
     if (b.owner == block_owner_kind::block && content.blocks.at(b.term).across_levels) continue;
-    const bool want_sd = standard_deviations;
-    const bool want_corr = detail_fit::has_correlations(b.table);
+    const bool want_sd = standard_deviations && !joined;
+    const bool want_corr = detail_fit::has_correlations(table);
     if (!want_sd && !want_corr) continue;
 
-    const std::size_t nh = b.table.hyperparameters.size();
+    const std::size_t nh = table.hyperparameters.size();
+    const std::span<const hyperparameter_source> sources = std::span(b.sources).last(nh);
     numbers free(nh);
     texts states(nh);
     for (std::size_t k = 0; k < nh; ++k) {
-      const int a = b.sources[k].coordinate;
+      const int a = sources[k].coordinate;
       if (a >= 0) {
         free[k] = f.u[static_cast<std::size_t>(a)];
         const bool at_boundary =
             !f.criterion_covariance.empty() && f.criterion_covariance[static_cast<std::size_t>(a) * (n + 1)] == 0.0;
         states[k] = at_boundary ? "boundary" : "estimated";
       } else {
-        free[k] = hyperparameter_free_value(b.table.hyperparameters[k], *b.sources[k].value);
+        free[k] = hyperparameter_free_value(table.hyperparameters[k], *sources[k].value);
         states[k] = "held";
       }
     }
-    const block_covariance cov = covariance_of_block(b.table, free);
-    const std::size_t d = b.table.coordinates.size();
+    const block_covariance cov = covariance_of_block(table, free);
+    const std::size_t d = table.coordinates.size();
 
     if (want_sd) {
-      const value_reads reads = reads_of(b.table, true, false);
+      const value_reads reads = reads_of(table, true, false);
       texts sd_states(d);
       bool any_sd_error = false;
       for (std::size_t i = 0; i < d; ++i) {
@@ -271,8 +275,8 @@ std::vector<spread_row> spread_rows(const fitted_model_data& f, covariance_kind 
       std::vector<numbers> sd_deriv(nh);
       if (can_error && any_sd_error)
         for (std::size_t k = 0; k < nh; ++k)
-          if (b.sources[k].coordinate >= 0 && states[k] != "held" && states[k] != "boundary")
-            sd_deriv[k] = standard_deviation_d1_of_block(b.table, free, static_cast<int>(k));
+          if (sources[k].coordinate >= 0 && states[k] != "held" && states[k] != "boundary")
+            sd_deriv[k] = standard_deviation_d1_of_block(table, free, static_cast<int>(k));
       for (std::size_t i = 0; i < d; ++i) {
         double se = nan;
         std::string note;
@@ -281,36 +285,37 @@ std::vector<spread_row> spread_rows(const fitted_model_data& f, covariance_kind 
         } else if (has_error(sd_states[i]) && can_error) {
           numbers g(n, 0.0);
           for (std::size_t k = 0; k < nh; ++k)
-            if (const int a = b.sources[k].coordinate; a >= 0 && states[k] != "held" && states[k] != "boundary")
+            if (const int a = sources[k].coordinate; a >= 0 && states[k] != "held" && states[k] != "boundary")
               g[static_cast<std::size_t>(a)] += sd_deriv[k][i];
           se = error_of(g);
         }
-        out.push_back({"standard_deviation", b.equation, b.term, b.part, b.table.coordinates[i], "", cov.sd[i], se,
+        out.push_back({"standard_deviation", b.equation, b.term, b.part, table.coordinates[i], "", cov.sd[i], se,
                        sd_states[i], std::move(note)});
       }
     }
 
     if (want_corr) {
       const std::size_t n_pairs = d * (d - 1) / 2;
-      const texts corr_states = pair_states(b.table, free, states);
+      const texts corr_states = pair_states(table, free, states);
       numbers se(n_pairs, nan);
       if (can_error && std::ranges::any_of(corr_states, has_error)) {
         std::vector<numbers> deriv(nh);
         for (std::size_t k = 0; k < nh; ++k)
-          if (b.sources[k].coordinate >= 0 && states[k] != "held" && states[k] != "boundary")
-            deriv[k] = correlation_d1_of_block(b.table, free, static_cast<int>(k));
+          if (sources[k].coordinate >= 0 && states[k] != "held" && states[k] != "boundary")
+            deriv[k] = correlation_d1_of_block(table, free, static_cast<int>(k));
         std::size_t pair = 0;
         for (std::size_t i = 1; i < d; ++i)
           for (std::size_t j = 0; j < i; ++j, ++pair) {
             if (!has_error(corr_states[pair])) continue;
             numbers g(n, 0.0);
             for (std::size_t k = 0; k < nh; ++k)
-              if (const int a = b.sources[k].coordinate; a >= 0 && states[k] != "held" && states[k] != "boundary")
+              if (const int a = sources[k].coordinate; a >= 0 && states[k] != "held" && states[k] != "boundary")
                 g[static_cast<std::size_t>(a)] += deriv[k][i * d + j];
             se[pair] = error_of(g);
           }
       }
-      append_correlations(b.equation, b.term, b.part, b.table, cov.correlation, se, corr_states);
+      append_correlations(b.equation, b.term, b.part, table, cov.correlation, se, corr_states,
+                          joined ? "between the normal scores of the coefficients, not between the coefficients" : "");
     }
   }
 

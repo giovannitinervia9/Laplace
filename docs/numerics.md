@@ -26172,3 +26172,64 @@ The sets at 4 threads have no number: in each of four attempts other programs us
 **The machine.** The use of the whole processor was read every second during each series, and the time of the measured program taken away. In the series given here other programs used 0.24 to 0.64 cores on average.
 
 **Limits.** These small fits remain no faster with more threads than with one. `gamma2` and the laws below it in the table keep every thread also where one would be faster. The costs are those of one machine. CUDA was not run.
+
+## Coefficients with laws of their own joined by a Gaussian coupling (2026-12-30)
+
+**What.** The penalty of a block whose coordinates have laws of their own, joined by a Gaussian law of their normal scores z (`src/model/block_laws/coupled_penalties.cpp`). It is `coded_normal_score_penalty` with the change of variable from z to the coefficients b added to the value and to every derivative, so that the Laplace approximation is on b.
+
+**The scale.** The penalty type leaves the change of variable to the criterion, which puts the approximation on z. The two scales give different numbers unless the laws are normal. Mean error of the log-likelihood for each group at given parameters, a Student t effect on the constant, 400 groups, b / z:
+
+| responses | nu | scale | 2 rows | 3 rows | 10 rows | 30 rows |
+|---|---|---|---|---|---|---|
+| Gaussian | 3 | 0.3 | -0.165 / +0.065 | -0.131 / +0.073 | -0.036 / +0.052 | -0.007 / +0.024 |
+| Gaussian | 5 | 0.3 | -0.103 / +0.029 | -0.087 / +0.039 | -0.028 / +0.039 | -0.005 / +0.020 |
+| Gaussian | 3 | 1.5 | -0.003 / +0.016 | -0.001 / +0.011 | -0.000 / +0.004 | -0.000 / +0.001 |
+| Poisson, mean 3 | 3 | 0.3 | -0.086 / +0.066 | -0.057 / +0.058 | -0.011 / +0.026 | -0.002 / +0.011 |
+| Poisson, mean 3 | 5 | 1.5 | -0.030 / -0.000 | -0.023 / -0.000 | -0.011 / -0.001 | -0.006 / -0.001 |
+| Bernoulli | 3 | 0.3 | -0.212 / +0.014 | -0.205 / +0.022 | -0.159 / +0.065 | -0.062 / +0.060 |
+| Bernoulli | 5 | 1.5 | -0.095 / -0.004 | -0.083 / -0.004 | -0.046 / -0.003 | -0.022 / -0.002 |
+
+With few rows z is often the closer, but its error is positive and grows for a small scale and a small nu, and the estimates go there; on b the error is negative there. How often AIC prefers Student t effects (a gain in log-likelihood above 1), 100 groups, true scale 0.7, 200 samples in each line:
+
+| responses, rows a group | true effects | integral | on b | on z |
+|---|---|---|---|---|
+| Gaussian, 3 | normal | 2.5% | 0% | 99.5% |
+| Gaussian, 3 | t, nu 4 | 59% | 43% | 96.5% |
+| Gaussian, 10 | normal | 2.5% | 2% | 28% |
+| Gaussian, 10 | t, nu 4 | 75.5% | 74% | 87.5% |
+| Poisson, 3 | normal | 3% | 0.5% | 44% |
+| Poisson, 3 | t, nu 4 | 64% | 44.5% | 86.5% |
+| Poisson, 10 | normal | 3% | 2% | 11.5% |
+| Poisson, 10 | t, nu 4 | 70.5% | 67.5% | 82.5% |
+| Bernoulli, 3 | normal | 0% | 0% | 100% |
+| Bernoulli, 3 | t, nu 4 | 0% | 0% | 100% |
+| Bernoulli, 10 | normal | 8.5% | 0% | 100% |
+| Bernoulli, 10 | t, nu 4 | 17% | 0% | 100% |
+
+Two effects a group (constant and slope, scales 0.7, one nu, correlation 0.5), 100 groups, 20 samples in each line; the correlation is the median of the Student t fits:
+
+| responses, rows a group | true effects | integral | on b | on z | correlation: integral, b, z |
+|---|---|---|---|---|---|
+| Gaussian, 4 | normal | 5% | 0% | 100% | 0.55, 0.55, 0.37 |
+| Gaussian, 4 | t, nu 4 | 70% | 55% | 100% | 0.53, 0.51, 0.47 |
+| Gaussian, 10 | normal | 0% | 0% | 70% | 0.55, 0.55, 0.52 |
+| Gaussian, 10 | t, nu 4 | 95% | 85% | 95% | 0.53, 0.52, 0.51 |
+| Poisson, 4 | normal | 5% | 0% | 80% | 0.53, 0.53, 0.54 |
+
+So the approximation is on b, as for separate laws. There a comparison with normal effects is slow to choose heavy tails, most of all with Bernoulli responses, and in no line did it choose them more often than the integral.
+
+**Accuracy.** Two `gaussian1` joined agree with the bivariate normal density, and `student_t1` with `logistic` at correlation zero with the sum of the two laws, within 1e-13 relative. For `student_t1`, `gaussian1` and `skewnormal` joined, the derivatives of total order 1 to 4, up to the second in the hyperparameters, agree with fourth-order central differences within 4.7e-9. The criterion of a fit with two `student_t1` with 2 degrees of freedom agrees with one computed from the closed forms of that law within 1e-7 relative, and that of two `gaussian1` with the fit of `mvgaussian` within 1e-10. The derivatives of each of the ten laws beside `gaussian1` pass the same check against differences with the bound 5e-8. At correlation zero every derivative in the coefficients and in the parameters of one law is that of the separate law within 1e-12, for `student_t1` with `gaussian1` and for `skewnormal` with `logistic`, and so is the criterion of a fit.
+
+**Cost.** The ten laws and six correlations are one unit: 47 s with gcc, 1.7 MB of code. The derivatives of total order 5, which the criterion reads only beside a penalty with kinks, are not there: such a model is refused. A fit of 40 groups of 6 rows, a random constant and slope, one thread, the best of 40, ms, with another build running beside:
+
+| laws | joined | separate |
+|---|---|---|
+| `mvgaussian` | 4.6 | |
+| `gaussian1`, `gaussian1` | 8.0 | 3.0 |
+| `student_t1`, `gaussian1` | 22.7 | 12.3 |
+| `student_t1`, `student_t1` | 53.2 | 27.7 |
+| `skewnormal`, `logistic` | 27.9 | 18.4 |
+
+**Break-points.** The integral over the effects of a subject with a random break-point takes these laws too. 24 subjects of 10 rows, a random constant and a random position: two `gaussian1` joined give the criterion of `mvgaussian` to 10 digits in the same 0.12 s; with a `student_t1` constant (6 degrees of freedom held) the fit took 65 s with separate laws and 132 s joined, and with the `student_t1` on the position 42 s and 83 s.
+
+**Limits.** On b the approximation has an error of its own also for a law alone: for `logistic` it takes 0.121 from the log-likelihood of each group when the scale goes to zero. The error falls as the correlations with that effect grow, so there the criterion is not flat in them. In a fit of 40 groups with `student_t1`, `gaussian1` and `logistic` effects, the last without a true effect, the scale went to 4e-7 and a correlation to 1; the search came within 0.01 of its limit in 0.3 s, stalled where rounding (some 1e-6) hid a slope that the tolerance asks for, and the attempts to begin again took 11 of the 12 s. The fit ends as not converged and its message names the scale. The five other sets of laws tried on the same data ended at a boundary. CUDA was not run.

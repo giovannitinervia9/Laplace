@@ -154,6 +154,31 @@ std::string vanishing_text(const fit_setup& s, const vanishing_mode& v) {
   return text;
 }
 
+// The sentence on the scales of joined effects that go to 0 in a search that did not end well. Without an effect its
+// correlations and its shape have nothing to determine them, and the search follows the error of the approximation in them.
+std::string scale_to_zero_text(const fit_setup& s, const fit_outcome& o) {
+  constexpr double gone = 1e-3;  // of the start, which has the size of the data
+  std::string text;
+  for (std::size_t a = 0; a < s.penalties.coordinates.size() && a < s.hyper_start.size() && a < o.u.size(); ++a) {
+    const penalty_coordinate& c = s.penalties.coordinates[a];
+    const penalized_block& block = s.penalties.blocks[static_cast<std::size_t>(c.block)];
+    if (c.coefficient || !block.table.score_correlation) continue;
+    const auto k = static_cast<std::size_t>(c.hyperparameter);
+    const block_hyperparameter& h = block.table.hyperparameters[k];
+    if (h.law < 0 || (k > 0 && block.table.hyperparameters[k - 1].law == h.law)) continue;  // the scale is the first of its law
+    const double value = hyperparameter_natural_value(h, o.u[a]);
+    double ratio = value / hyperparameter_natural_value(h, s.hyper_start[a]);
+    const std::string& law = block.table.laws[static_cast<std::size_t>(h.law)].law;
+    if (law == "gaussian2") ratio = std::sqrt(ratio);       // a variance
+    if (law == "gaussian3") ratio = 1.0 / std::sqrt(ratio);  // a precision
+    if (!(ratio < gone)) continue;
+    text += ". The effects whose law has the parameter " + quoted(hyperparameter_label(block, k)) + " of the " +
+            owner_text(block.equation, block.term) + " go to 0 (it is " + number_text(value) +
+            "), and then nothing determines their correlations with the others. Fit the model without these effects";
+  }
+  return text;
+}
+
 }  // namespace
 
 criterion_covariance invert_criterion_hessian(const fit_outcome& o) {
@@ -282,7 +307,8 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
         (o.stopped ? "The progress function asked to stop the fit. " : "") +
             (marginal ? ending_text(*c.criterion_search, "the criterion")
                       : ending_text(c.coefficient_search, "the coefficients")) +
-            (o.vanishing && !o.stopped ? vanishing_text(s, *o.vanishing) : ""));
+            (o.vanishing && !o.stopped ? vanishing_text(s, *o.vanishing) : "") +
+            (marginal && !o.stopped ? scale_to_zero_text(s, o) : ""));
   } else if (!std::isfinite(o.value) || !std::isfinite(c.coefficient_search.value)) {
     say(unknown, "value_not_finite",
         "The function minimized has no finite value when it is computed again at the estimate");

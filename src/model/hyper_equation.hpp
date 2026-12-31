@@ -20,7 +20,7 @@ inline bool has_own_laws(const coefficient_block& b) {
 
 inline bool is_equation(const block_hyper& said) { return std::holds_alternative<term_sum>(said); }
 
-// Fills `d.laws` for the coordinates `d.coordinates`; the block has no coupling and independent levels.
+// Fills `d.laws` for the coordinates `d.coordinates`; the levels of the block are independent.
 // Throws model_error, whose sentence does not name the block.
 inline void give_laws(const coefficient_block& b, block_description& d) {
   using detail_names::quoted;
@@ -36,13 +36,19 @@ inline void give_laws(const coefficient_block& b, block_description& d) {
   }
   d.laws.clear();
   for (const block_coordinate& c : b.coordinates) d.laws.push_back(*c.law);
+  if (b.coupling) d.score_correlation = b.coupling->correlation;
   for (const auto& [name, said] : b.hyper) {
     std::size_t k = 0;
     while (k < d.coordinates.size() && !name.starts_with(d.coordinates[k] + ".")) ++k;
+    if (k == d.coordinates.size() && b.coupling && (name == "correlation" || name.starts_with("correlation["))) {
+      d.correlation_settings[name] = setting(said);
+      continue;
+    }
     if (k == d.coordinates.size())
       throw model_error(model_error_code::unknown_name, {},
                         "it has no hyperparameter " + quoted(name) + ": each coordinate has a law, and its hyperparameters "
-                        "have the name of the coordinate in front, as in " + quoted(d.coordinates.front() + ".sigma"));
+                        "have the name of the coordinate in front, as in " + quoted(d.coordinates.front() + ".sigma") +
+                        (b.coupling ? "; that of the coupling is `correlation`" : ""));
     const std::string own = name.substr(d.coordinates[k].size() + 1);
     if (is_equation(said) && d.laws[k].parameters.contains(own))
       throw model_error(model_error_code::contradictory_statement, {},
@@ -54,6 +60,11 @@ inline void give_laws(const coefficient_block& b, block_description& d) {
 // The equation of a hyperparameter of the table made from `d`, or null. What is said of `sd[x]` counts before what is said
 // of `sd`, as for the settings.
 inline const term_sum* equation_of(const coefficient_block& b, const block_description& d, const block_hyperparameter& h) {
+  if (h.law < 0) {  // of the correlation of the normal scores
+    auto said = b.hyper.find(h.name);
+    if (said == b.hyper.end() && !h.bare_name.empty()) said = b.hyper.find(h.bare_name);
+    return said == b.hyper.end() ? nullptr : std::get_if<term_sum>(&said->second);
+  }
   const std::string prefix = has_own_laws(b) ? d.coordinates[static_cast<std::size_t>(h.law)] + "." : "";
   // the table of a block with one law does not put the name of the coordinate in front
   const std::string own = h.name.starts_with(prefix) ? h.name.substr(prefix.size()) : h.name;

@@ -126,6 +126,8 @@ const lm::result_table correlations = fit.correlation_table();
 
 Standard deviations are those of the coefficients, not of the response. For a Student t law of coefficients they are the standard deviations of the law rather than of its scale matrix. When \f$\nu \le 2\f$ they are infinite, have no standard error or interval, and `note` says so. When a number of the matrix of a response has an equation the correlations differ between the rows: they appear with NaN, the state `varies` and the reason in `note`.
 
+For a block whose laws are joined by a Gaussian coupling, `correlation_table()` gives the entries of the score correlation matrix with delta-method standard errors, and gives no standard deviations. With a `correlation_request`, its `note` is "between the normal scores of the coefficients, not between the coefficients".
+
 \code{.cpp}
 const lm::result_table spread = fit.correlation_table({.interval = {.level = 0.9}, .standard_deviations = true});
 \endcode

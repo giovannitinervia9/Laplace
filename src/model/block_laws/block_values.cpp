@@ -247,6 +247,12 @@ std::vector<double> block_start_values(const block_law_table& t, const std::vect
     }
     first += count;
   }
+  if (t.score_correlation) {  // no correlation, on the free scale of its structure
+    std::vector<double> packed(static_cast<std::size_t>(pdmat::packed_size(static_cast<int>(d))), 0.0);
+    for (int i = 0; i < static_cast<int>(d); ++i) packed[static_cast<std::size_t>(pdmat::packed_index(i, i))] = 1.0;
+    with_correlation(*t.score_correlation, static_cast<int>(d),
+                     [&](const auto& s) { s.params_from_matrix(packed.data(), free.data() + first); });
+  }
   std::size_t weight = 0;
   for (std::size_t k = 0; k < free.size(); ++k) {
     const block_hyperparameter& h = t.hyperparameters[k];
@@ -333,6 +339,19 @@ block_covariance covariance_of_block(const block_law_table& t, const std::vector
     for (int j = 0; j < d; ++j)
       c.correlation.push_back(i == j ? 1.0 : at(std::max(i, j), std::min(i, j)) / std::sqrt(at(i, i) * at(j, j)));
   return c;
+}
+
+std::vector<double> score_correlation_of_block(const block_law_table& t, const std::vector<double>& free) {
+  check_free(t, free);
+  const std::size_t d = t.coordinates.size();
+  if (t.score_correlation) {
+    const block_law_table scores = score_law_of_block(t);
+    return covariance_of_block(scores, {free.end() - static_cast<std::ptrdiff_t>(scores.hyperparameters.size()), free.end()})
+        .correlation;
+  }
+  std::vector<double> identity(d * d, 0.0);
+  for (std::size_t i = 0; i < d; ++i) identity[i * (d + 1)] = 1.0;
+  return identity;
 }
 
 std::vector<double> correlation_d1_of_block(const block_law_table& t, const std::vector<double>& free, int k) {

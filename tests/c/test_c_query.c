@@ -5,6 +5,15 @@
 
 #define ASK(question) "{\"format\": 1, \"ask\": \"" question "\"}"
 #define ASK_WITH(question, members) "{\"format\": 1, \"ask\": \"" question "\", " members "}"
+#define JOINED                                                                                                         \
+  RESPONSE("y", "gamma1")                                                                                              \
+  "\"parameters\": {\"mu\": {\"terms\": [{\"kind\": \"intercept\"}, " LINEAR("\"x\"")                                  \
+  ", {\"kind\": \"block_coordinate\", \"block\": \"u\", \"coordinate\": \"level\"}]}, "                                \
+  "\"phi\": {\"terms\": [{\"kind\": \"intercept\"}, "                                                                  \
+  "{\"kind\": \"block_coordinate\", \"block\": \"u\", \"coordinate\": \"spread\"}]}}, "                                \
+  "\"blocks\": {\"u\": {\"by\": \"g\", \"coordinates\": [{\"name\": \"level\", \"law\": {\"name\": \"student_t1\"}}, " \
+  "{\"name\": \"spread\", \"law\": {\"name\": \"gaussian1\"}}], "                                                      \
+  "\"coupling\": {\"name\": \"gaussian\", \"correlation\": {\"name\": \"unstructured_correlation\"}}}}}"
 
 static const struct {
   const char* request;
@@ -375,6 +384,21 @@ int main(void) {
                    LAPLACE_INVALID_TEXT, "new_levels");
   simulate_refused(REGRESSION, NULL, "{\"format\": 1, \"draws\": 2, \"seed\": 1, \"values\": []}", LAPLACE_INVALID_ARGUMENT,
                    "data");
+
+  /* effects joined by a Gaussian coupling */
+  {
+    laplace_fitted* joined = fit_of(JOINED, d);
+    if (joined) {
+      t = ask(joined, ASK("correlations"), NULL);
+      CHECK(rows_of(t, "correlations") == 1);
+      if (rows_of(t, "correlations") == 1) {
+        const double r = column_of(t, "correlations", "estimate").numbers[0];
+        CHECK(r > -1.0 && r < 1.0);
+      }
+      laplace_tables_free(t);
+      laplace_fitted_free(joined);
+    }
+  }
 
   laplace_fitted_free(groups);
   laplace_fitted_free(regression);

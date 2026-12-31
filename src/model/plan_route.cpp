@@ -425,9 +425,6 @@ void plan_check::read_law_of(const placed& t) {
 
 void plan_check::read_block(const std::string& name, const coefficient_block& b) {
   const check_place at{"block " + quoted(name), {}, name};
-  if (b.coupling)
-    return refuse(code::unsupported_combination, at,
-                  "its coordinates are joined by a coupling, which has no compiled penalty in this version");
   block_description block;
   block.coordinates = numbered(static_cast<std::size_t>(b.size));
   for (const block_coordinate& c : b.coordinates) block.coordinates.push_back(c.name);

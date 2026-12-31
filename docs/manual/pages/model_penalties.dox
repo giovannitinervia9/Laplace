@@ -41,7 +41,7 @@ A \ref laplace::model::penalized_block "penalized_block" is a law with its copie
 | `smooth_of_term()` | `quadratic`, with the matrix of the penalty of the whole basis | one |
 | a smooth by a factor | as above, in a block per curve, or one block with `common_to_levels` | one, or one per curve with `common_to_levels` |
 | `random_term()` | its law, `mvgaussian` if it has none | one per level, those without rows included |
-| a block with a grouping | its joint law, or one law per coordinate; `mvgaussian` if it has none | one per level |
+| a block with a grouping | its joint law, or one law per coordinate (one law when joined by a coupling); `mvgaussian` if it has none | one per level |
 | a block without a grouping | the same | one per copy |
 | a block with `across_levels()` | the Gaussian over the levels | one |
 | `penalized_term()` | its law, on the coefficients or on their differences | one |
@@ -123,7 +123,6 @@ The errors name the equation and the term, or the block. Besides what \ref model
 - an equation of a hyperparameter in a block with `across_levels()`, whose law spans the levels, or in a law with kinks;
 - an equation with coefficients to integrate, or with a declared value that an equation of the model reads too;
 - an equation in a block some of whose levels are read through another column and have no row of their own;
-- effects joined by a coupling;
 - dependence across the levels together with dependence between coordinates, or with a law that is not Gaussian;
 - a level without a position, when the levels are ordered by a column;
 - a known precision with a row that is not a level of the grouping;

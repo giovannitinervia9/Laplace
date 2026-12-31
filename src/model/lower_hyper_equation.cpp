@@ -82,15 +82,12 @@ hyper_columns lower_hyper_equation(const model_content& model, const data_table&
 std::vector<engine::penalty_term> terms_with_equations(const penalized_block& block, std::vector<engine::penalty_term> own,
                                                        int first_outer, int free_outer) {
   std::vector<engine::penalty_term> all;
+  const std::vector<std::vector<int>> places = detail_block::places_in_terms(block.table);
   for (std::size_t l = 0; l < own.size(); ++l) {
     engine::penalty_term& term = own[l];
-    std::vector<std::size_t> mine;  // its hyperparameters; the constants of the law follow them in the term
-    bool with_equation = false;
-    for (std::size_t k = 0; k < block.sources.size(); ++k)
-      if (block.table.hyperparameters[k].law == static_cast<int>(l)) {
-        mine.push_back(k);
-        with_equation = with_equation || !block.sources[k].equation.empty();
-      }
+    const std::vector<int>& mine = places[l];
+    const bool with_equation = std::ranges::any_of(
+        mine, [&](int k) { return k >= 0 && !block.sources[static_cast<std::size_t>(k)].equation.empty(); });
     if (!with_equation) {
       all.push_back(std::move(term));
       continue;
@@ -100,9 +97,9 @@ std::vector<engine::penalty_term> terms_with_equations(const penalized_block& bl
     std::vector<engine::hyperparameter_design> design;
     for (std::size_t j = 0; j < term.theta_source.size(); ++j) {
       engine::hyperparameter_design d;
-      const hyperparameter_source none, &s = j < mine.size() ? block.sources[mine[j]] : none;
+      const hyperparameter_source none, &s = mine[j] >= 0 ? block.sources[static_cast<std::size_t>(mine[j])] : none;
       if (!s.equation.empty()) {
-        d.map = engine_hyperparameter(block.table.hyperparameters[mine[j]]).map;
+        d.map = engine_hyperparameter(block.table.hyperparameters[static_cast<std::size_t>(mine[j])]).map;
         for (const equation_column& c : s.equation) {
           d.outer.push_back(c.coordinate >= 0 ? first_outer + c.coordinate : free_outer + static_cast<int>(fixed.size()));
           if (c.coordinate < 0) fixed.push_back(c.value);

@@ -313,9 +313,6 @@ class penalty_lowering {
     names_list names;
     for (int k = 1; k <= b.size; ++k) names.push_back(std::to_string(k));
     for (const block_coordinate& c : b.coordinates) names.push_back(c.name);
-    if (b.coupling)
-      at.refuse(code::unsupported_combination, "its coordinates are joined by a coupling, which has no compiled penalty in "
-                                               "this version");
     if (b.across_levels) {
       hyper_settings settings;
       for (const auto& [name, said] : b.hyper) {

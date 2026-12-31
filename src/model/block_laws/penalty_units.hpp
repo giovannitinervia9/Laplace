@@ -49,6 +49,10 @@ penalty_pointer smooth_penalty(const std::string& law, const shared_numbers& n);
 penalty_pointer skewed_penalty(const std::string& law, const shared_numbers& n);
 penalty_pointer nonconvex_penalty(const std::string& law, const shared_numbers& n);
 
+// Laws of the coordinates, by their names in laplace/distrib/, joined by a Gaussian law of their normal scores with this
+// correlation. The hyperparameters are all the parameters of each law, the location first, then those of the correlation.
+penalty_pointer coupled_penalty(const std::vector<std::string>& laws, const structure_description& correlation);
+
 penalty_pointer quadratic_penalty(const std::vector<block_matrix>& matrices);
 
 }  // namespace laplace::model::detail_block

@@ -4,6 +4,7 @@
 
 #include "../name_list.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <stdexcept>
 #include <string>
@@ -61,6 +62,22 @@ void check_count(std::size_t given, std::size_t needed, const std::string& what)
 
 }  // namespace
 
+std::vector<std::vector<int>> detail_block::places_in_terms(const block_law_table& t) {
+  std::vector<std::vector<int>> all(t.score_correlation ? 1 : t.laws.size());
+  const auto add = [&](std::vector<int>& places, int law) {
+    for (std::size_t k = 0; k < t.hyperparameters.size(); ++k)
+      if (t.hyperparameters[k].law == law) places.push_back(static_cast<int>(k));
+  };
+  for (std::size_t l = 0; l < t.laws.size(); ++l) {
+    std::vector<int>& places = all[t.score_correlation ? 0 : l];
+    if (t.score_correlation) places.push_back(-1);  // the location
+    add(places, static_cast<int>(l));
+    if (!t.score_correlation) places.insert(places.end(), t.laws[l].constants.size(), -1);
+  }
+  if (t.score_correlation) add(all.front(), -1);
+  return all;
+}
+
 std::vector<engine::penalty_term> make_block_penalty_terms(const block_law_table& table,
                                                            const std::vector<std::vector<int>>& replicates,
                                                            const std::vector<int>& outer,
@@ -86,6 +103,33 @@ std::vector<engine::penalty_term> make_block_penalty_terms(const block_law_table
   }
 
   std::vector<engine::penalty_term> terms;
+  const std::vector<std::vector<int>> places = places_in_terms(table);
+  // `given`: the numbers that the table does not count
+  const auto add_term = [&](penalty_pointer penalty, std::vector<std::vector<int>> copies, const std::vector<double>& given) {
+    engine::penalty_term term;
+    term.penalty = std::move(penalty);
+    term.replicates = std::move(copies);
+    std::size_t next = 0;
+    for (const int k : places[terms.size()]) {
+      const std::size_t at = static_cast<std::size_t>(std::max(k, 0));
+      term.theta_source.push_back(k < 0 ? -1 : outer[at]);
+      term.theta_value.push_back(k < 0 ? given.at(next++)
+                                 : outer[at] == -1 ? hyperparameter_engine_value(table.hyperparameters[at], natural[at]) : 0.0);
+    }
+    if (static_cast<int>(term.theta_source.size()) != term.penalty->theta_size())
+      throw std::logic_error("block laws: the table and the type of " + table.laws.front().law + " count different parameters");
+    terms.push_back(std::move(term));
+  };
+  if (table.score_correlation) {
+    std::vector<std::string> names;
+    std::vector<double> locations;
+    for (const block_law_entry& e : table.laws) {
+      names.push_back(e.law);
+      locations.push_back(e.location.empty() ? 0.0 : e.location.front());
+    }
+    add_term(coupled_penalty(names, *table.score_correlation), replicates, locations);
+    return terms;
+  }
   const bool one_each = table.laws.size() > 1;
   for (std::size_t l = 0; l < table.laws.size(); ++l) {
     auto numbers = std::make_shared<penalty_numbers>();
@@ -94,23 +138,9 @@ std::vector<engine::penalty_term> make_block_penalty_terms(const block_law_table
       numbers->weights = one_each ? std::vector<double>{table.weights[l]} : table.weights;
     numbers->size = one_each ? 1 : static_cast<int>(size);
     numbers->difference_order = table.difference_order;
-
-    engine::penalty_term term;
-    term.penalty = penalty_of(table.laws[l], numbers, matrices);
-    for (const std::vector<int>& r : replicates) term.replicates.push_back(one_each ? std::vector<int>{r[l]} : r);
-    for (std::size_t k = 0; k < count; ++k) {
-      const block_hyperparameter& h = table.hyperparameters[k];
-      if (h.law != static_cast<int>(l)) continue;
-      term.theta_source.push_back(outer[k]);
-      term.theta_value.push_back(outer[k] == -1 ? hyperparameter_engine_value(h, natural[k]) : 0.0);
-    }
-    for (const double c : table.laws[l].constants) {
-      term.theta_source.push_back(-1);
-      term.theta_value.push_back(c);
-    }
-    if (static_cast<int>(term.theta_source.size()) != term.penalty->theta_size())
-      throw std::logic_error("block laws: the table and the type of " + table.laws[l].law + " count different parameters");
-    terms.push_back(std::move(term));
+    std::vector<std::vector<int>> copies;
+    for (const std::vector<int>& r : replicates) copies.push_back(one_each ? std::vector<int>{r[l]} : r);
+    add_term(penalty_of(table.laws[l], numbers, matrices), std::move(copies), table.laws[l].constants);
   }
   return terms;
 }

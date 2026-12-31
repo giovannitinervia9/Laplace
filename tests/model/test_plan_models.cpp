@@ -78,8 +78,9 @@ TEST_CASE("plan: the models that this version does not fit, each with its reason
   const std::vector<std::string> no_unit = refusals(model_of("break_points"), model_tables::table_of("break_points"));
   REQUIRE(no_unit.size() == 1);
   CHECK(no_unit[0].starts_with("112: no compiled unit fits break-points with the law `gaussian1`"));
-  check_model("coupled_effects", {"108: block `hospital`: its coordinates are joined by a coupling, which has no compiled "
-                                  "penalty in this version"});
+  const std::vector<std::string> coupled = refusals(model_of("coupled_effects"), model_tables::table_of("coupled_effects"));
+  REQUIRE(coupled.size() == 1);
+  CHECK(coupled[0].starts_with("108: block `hospital`: `gamma1` cannot be the law of a block: it is not a law on the whole real line"));
   check_model("random_walk_levels",
               {"108: block `year`: effects that depend on each other across the levels are not verified on the marginal "
                "criterion in this version. Hold every hyperparameter and use `method = penalized_likelihood`"});

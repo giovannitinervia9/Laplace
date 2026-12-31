@@ -142,6 +142,17 @@ void check_penalties(const lowered_penalties& p, std::size_t n) {
     const std::string what = "the law of " + b.term;
     const block_law_table& t = b.table;
     need(b.sources.size() == t.hyperparameters.size() && (t.laws.size() == 1 || t.laws.size() == t.coordinates.size()), what);
+    for (const block_hyperparameter& h : t.hyperparameters)
+      need(h.law < static_cast<int>(t.laws.size()) && h.law >= (t.score_correlation ? -1 : 0), what);
+    if (t.score_correlation) {
+      need(t.laws.size() == t.coordinates.size() && t.laws.size() > 1, what);
+      block_description joined{.laws = std::vector(t.laws.size(), named_distrib("gaussian1")), .coordinates = t.coordinates};
+      joined.score_correlation = t.score_correlation;
+      const block_law_table again = describe_block_law(joined);
+      need(again.score_correlation == t.score_correlation &&
+               score_law_of_block(again).hyperparameters.size() == score_law_of_block(t).hyperparameters.size(),
+           what);
+    }
     for (const std::vector<int>& copy : b.replicates) need(copy.size() == t.coordinates.size() && all_within(copy, n), what);
     for (const hyperparameter_source& s : b.sources) {
       need(coordinate(s.coordinate) && (s.coordinate >= 0 || s.value || !s.equation.empty()), what);
