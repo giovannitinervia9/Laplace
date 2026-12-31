@@ -49,7 +49,7 @@ TEST_CASE("law unit source: what is refused") {
         "vonmises-windowed", "vonmises-truncated", "vonmises-transformed", "poisson-mixture", "poisson-mixture0",
         "poisson-mixture1", "poisson-mixture7", "poisson-mixture22", "poisson-regime5", "poisson-plain2", "poisson-plain-plain",
         "mvgaussian-plain", "mvgaussian-scaled2", "multinomial-smooth", "enet-plain", "gaussian_copula-ar1",
-        "gaussian_copula-graph-gaussian1", "gaussian_copula-ar1-poisson", "poisson-plain\"); }"})
+        "gaussian_copula-inverse-gaussian1", "gaussian_copula-graph", "mvgaussian-scaledinversegraph", "gaussian_copula-ar1-poisson", "poisson-plain\"); }"})
     check_refused(code::unknown_name, "",
                   "there is no unit `" + unit + "`. A unit is named <law>-<kind>, for example `poisson-latent2`",
                   [&] { lm::law_unit_source(unit); });

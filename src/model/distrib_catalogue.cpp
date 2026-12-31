@@ -1,6 +1,8 @@
 // The catalogue of laws and the parameters of a described law: see include/laplace/model/distrib_catalogue.hpp.
 #include <laplace/model/distrib_catalogue.hpp>
 
+#include <laplace/model/block_laws.hpp>
+
 #include "name_list.hpp"
 #include "ordinal_response.hpp"
 #include "structure_parameters.hpp"
@@ -26,6 +28,18 @@ described_parameter probability(described_parameter_role role, std::string name,
 }
 
 map_description log_ratio_map() { return {"alr", {}}; }
+
+// The graph under `correlation_inverse`, the one correlation that the laws of a response take there.
+const structure_description& graph_of_inverse(const distrib_description& law, const structure_description& inverse) {
+  if (inverse.correlation.size() != 1)
+    throw model_error(model_error_code::missing_statement, {},
+                      "correlation_inverse_structure: one correlation is needed");
+  if (inverse.correlation.front().name != "graph_correlation")
+    throw model_error(model_error_code::unsupported_combination, {},
+                      quoted(law.name) + ": the inverse of its correlation takes the structure `graph_correlation` only",
+                      "Without zeros, give the correlation itself");
+  return inverse.correlation.front();
+}
 
 std::vector<described_parameter> atom_masses(const distrib_description& law) {
   std::vector<described_parameter> masses;
@@ -148,22 +162,8 @@ std::vector<described_parameter> vector_parameters(const distrib_catalogue_entry
     add_margins(table, law, coordinates);
     const structure_description& corr = law.coupling->correlation;
     if (corr.name == "correlation_inverse") {
-      if (law.coupling->name == "student")
-        throw model_error(model_error_code::unsupported_combination, {},
-                          quoted(law.name) +
-                              ": a Student t copula with zeros in the inverse of its correlation is not verified in "
-                              "this version",
-                          "Use the Gaussian copula");
-      if (corr.correlation.size() != 1)
-        throw model_error(model_error_code::missing_statement, {},
-                          "correlation_inverse_structure: one correlation is needed");
-      if (corr.correlation.front().name != "graph_correlation")
-        throw model_error(model_error_code::unsupported_combination, {},
-                          quoted(law.name) +
-                              ": the inverse of its correlation takes the structure `graph_correlation` only",
-                          "Without zeros, give the correlation itself");
       std::vector<described_parameter> matrix;
-      detail_structure::add_correlation(matrix, corr.correlation.front(), coordinates);
+      detail_structure::add_correlation(matrix, graph_of_inverse(law, corr), coordinates);
       detail_structure::name_as_precision(matrix);
       std::ranges::move(matrix, std::back_inserter(table));
     } else {
@@ -174,10 +174,20 @@ std::vector<described_parameter> vector_parameters(const distrib_catalogue_entry
                        "degrees of freedom of the copula"}});
   }
   if (entry.takes_structure) {
+    structure_description s = law.structure.value_or(scaled_structure(unstructured_correlation()));
+    const bool inverse_scales = detail_block::scales_an_inverse(s);
+    if (inverse_scales) {
+      if (!entry.matrix_is_precision)
+        throw model_error(model_error_code::not_applicable, {},
+                          quoted(law.name) + ": the scales over `correlation_inverse` are standard deviations only in a law "
+                                             "whose matrix is a precision",
+                          "Use " + quoted(law.name + "2"));
+      structure_description graph = graph_of_inverse(law, s.correlation.front());
+      s.correlation.front() = std::move(graph);
+    }
     std::vector<described_parameter> matrix;
-    detail_structure::add_structure(matrix, law.structure.value_or(scaled_structure(unstructured_correlation())),
-                                    coordinates);
-    if (entry.matrix_is_precision) detail_structure::name_as_precision(matrix);
+    detail_structure::add_structure(matrix, s, coordinates);
+    if (entry.matrix_is_precision) detail_structure::name_as_precision(matrix, inverse_scales);
     std::ranges::move(matrix, std::back_inserter(table));
   }
   std::ranges::move(last, std::back_inserter(table));

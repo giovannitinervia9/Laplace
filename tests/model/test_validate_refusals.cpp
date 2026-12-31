@@ -102,6 +102,9 @@ TEST_CASE("validate refusals: dimensions of a vector response") {
   check_error(with_law(columns, lm::mvgaussian_distrib(lm::scaled_structure(lm::graph_correlation({{1, 2}}))).hold("sd", 1.0)),
               t, code::capacity_exceeded,
               "response: a graph correlation has at most 16 coordinates, and here there are 17");
+  const auto inverse = lm::correlation_inverse_structure(lm::graph_correlation({{1, 2}}));
+  check_error(with_law(columns, lm::mvgaussian2_distrib(lm::scaled_structure(inverse))), t, code::capacity_exceeded,
+              "response: a graph correlation has at most 16 coordinates, and here there are 17");
   grow(33);
   check_error(with_law(columns, lm::mvgaussian_distrib(lm::scaled_structure(lm::ar1_correlation())).hold("sd", 1.0).hold("mu", 0.0)),
               t, code::capacity_exceeded, "response: the response has 33 columns, and `mvgaussian` takes at most 32");

@@ -13,6 +13,8 @@
 #   scaledidentity, diagonal, factor     a vector law with one scale and no correlation, one scale per coordinate, factors
 #   scaledar1, scaledcompound,           a vector law with scales and a correlation of this structure
 #   scaledtoeplitz, scaledgraph
+#   scaledinversegraph                   the law of a precision with zeros given by a graph, and scales that are standard
+#                                        deviations: mvgaussian2, mvstudent2, mvpowerexp2
 #   breakpoint                           the law beside random break-points (the plain unit is needed too)
 #
 # A unit is one source file, <unit>.cpp, which enters the law. That of a hidden chain takes the passes of the chain from
@@ -20,7 +22,8 @@
 # LAPLACE_SPLIT_LAW_UNITS there are more files, each with fewer passes.
 #
 # A copula is named <gaussian|student>_copula-<correlation>-<law>-<law>..., with the continuous laws that its margins may have
-# and the correlation unstructured, ar1, compound_symmetry or toeplitz: student_copula-unstructured-gaussian1-gamma1.
+# and the correlation unstructured, ar1, compound_symmetry, toeplitz, graph or inversegraph, whose zeros are in the inverse:
+# student_copula-unstructured-gaussian1-gamma1. A unit with a graph serves every graph.
 #
 # On gcc a unit of the default set takes 0.3 to 4 CPU minutes and 0.9 to 2.1 GB of memory.
 set(LAPLACE_LAW_UNITS default CACHE STRING
@@ -74,6 +77,7 @@ foreach(law IN LISTS LAPLACE_LAWS_WITH_STRUCTURE)
   list(APPEND LAPLACE_LAW_UNITS_broad ${law}-unstructured ${law}-scaled)
 endforeach()
 list(APPEND LAPLACE_LAW_UNITS_broad mvgaussian-scaledidentity mvstudent-scaledidentity)
+list(APPEND LAPLACE_LAW_UNITS_broad mvgaussian-scaledgraph mvgaussian2-scaledinversegraph)
 list(APPEND LAPLACE_LAW_UNITS_broad multinomial-plain dirichlet-plain ordinal-plain)
 
 if(LAPLACE_LAW_UNITS MATCHES "^(default|broad)$")
@@ -90,18 +94,25 @@ function(laplace_law_unit_source unit variable)
   set(templates ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../src/model/catalogue)
   set(source ${CMAKE_CURRENT_BINARY_DIR}/law_units/${unit}.cpp)
   set(${variable} ${source} PARENT_SCOPE)
-  if(unit MATCHES "^(gaussian|student)_copula-(unstructured|ar1|compound_symmetry|toeplitz)-([a-z0-9_-]+)$")
+  if(unit MATCHES "^(gaussian|student)_copula-(unstructured|ar1|compound_symmetry|toeplitz|graph|inversegraph)-([a-z0-9_-]+)$")
     set(scores mvgaussian1)
+    set(scores_of_inverse mvgaussian2)
     if(CMAKE_MATCH_1 STREQUAL "student")
       set(scores mvstudent_t1)
+      set(scores_of_inverse mvstudent_t2)
     endif()
+    set(matrix_includes "#include <laplace/pdmat/${CMAKE_MATCH_2}.hpp>\n")
     set(correlation ${CMAKE_MATCH_2}_pdmat)
     if(CMAKE_MATCH_2 STREQUAL "unstructured")
       set(correlation unstructured_corr_pdmat)
+    elseif(CMAKE_MATCH_2 STREQUAL "inversegraph")
+      set(correlation "unit_diagonal_inverse_pdmat<laplace::pdmat::graph_pdmat>")
+      set(matrix_includes "#include <laplace/pdmat/graph.hpp>\n#include <laplace/pdmat/unit_diagonal_inverse.hpp>\n")
+      set(scores ${scores_of_inverse})  # the matrix of the scores is a precision
     endif()
     string(REPLACE "-" ";" margins ${CMAKE_MATCH_3})
     set(LAW_TYPE "laplace::distrib::${scores}_distrib<laplace::pdmat::${correlation}>")
-    set(LAW_INCLUDES "#include <laplace/distrib/${scores}.hpp>\n#include <laplace/pdmat/${CMAKE_MATCH_2}.hpp>\n")
+    set(LAW_INCLUDES "#include <laplace/distrib/${scores}.hpp>\n${matrix_includes}")
     set(LAW_NAMES "")
     foreach(law IN LISTS margins)
       if(NOT law IN_LIST LAPLACE_LAWS_CONTINUOUS)
@@ -156,6 +167,10 @@ function(laplace_law_unit_source unit variable)
         set(matrix "laplace::pdmat::unit_diagonal_scaled_pdmat<${matrix}>")
       endif()
       set(LAW_TYPE "${D}<${matrix}>")
+      set(LAW_STRUCTURES "#include <laplace/model/register_structures.hpp>")
+    elseif(kind STREQUAL "scaledinversegraph" AND law MATCHES "2$" AND NOT K)
+      set(matrix "laplace::pdmat::unit_diagonal_inverse_pdmat<laplace::pdmat::graph_pdmat>")
+      set(LAW_TYPE "${D}<laplace::pdmat::unit_diagonal_scaled_pdmat<${matrix}>>")
       set(LAW_STRUCTURES "#include <laplace/model/register_structures.hpp>")
     endif()
   elseif(law IN_LIST LAPLACE_LAWS_OF_SHARES)

@@ -345,11 +345,9 @@ void model_check::check_law() {
              {},
              {.capacity = exceeded_capacity(choices_ ? "response_categories" : "response_columns",
                                             coordinates_.size(), limit)});
-    const auto graph = [](const structure_description& s) {
-      return s.name == "graph_correlation" ||
-             (!s.correlation.empty() && s.correlation.front().name == "graph_correlation");
-    };
-    if (columns.size() > graph_limit && !entry_->takes_margins && law.structure && graph(*law.structure))
+    const structure_description* innermost = law.structure ? &*law.structure : nullptr;
+    while (innermost && !innermost->correlation.empty()) innermost = &innermost->correlation.front();
+    if (columns.size() > graph_limit && !entry_->takes_margins && innermost && innermost->name == "graph_correlation")
       refuse(model_error_code::capacity_exceeded, at,
              "a graph correlation has at most " + std::to_string(graph_limit) + " coordinates, and here there are " +
                  std::to_string(columns.size()),

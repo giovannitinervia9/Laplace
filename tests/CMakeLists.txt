@@ -1096,7 +1096,8 @@ foreach(law IN LISTS LAPLACE_LAWS_WITH_STRUCTURE)
     list(APPEND laplace_compared_units ${law}-${kind})
   endforeach()
 endforeach()
-foreach(correlation IN ITEMS unstructured ar1 compound_symmetry toeplitz)
+list(APPEND laplace_compared_units mvstudent2-scaledinversegraph mvpowerexp2-scaledinversegraph)
+foreach(correlation IN ITEMS unstructured ar1 compound_symmetry toeplitz graph inversegraph)
   list(APPEND laplace_compared_units gaussian_copula-${correlation}-gaussian1-gamma1 student_copula-${correlation}-beta)
 endforeach()
 list(REMOVE_DUPLICATES laplace_compared_units)
@@ -1311,9 +1312,13 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     list(APPEND laplace_tests_fit_sources model/test_fit_box_cox.cpp model/test_yeo_johnson_after_fit.cpp)
   endif()
   list(APPEND laplace_tests_fit_sources model/test_fit_points_of_mass.cpp model/test_inference_shares.cpp)
-  list(APPEND laplace_tests_fit_sources model/test_fit_graph_effects.cpp)
+  list(APPEND laplace_tests_fit_sources model/test_graph_response_density.cpp model/test_fit_graph_response.cpp
+    model/test_fit_graph_copula.cpp model/test_fit_graph_effects.cpp)
   foreach(unit IN ITEMS poisson-inflated2 poisson-adjusted2 beta-adjusted2 gamma1-adjusted6
-      poisson-mixture2 poisson-mixture3)  # those not in the set
+      poisson-mixture2 poisson-mixture3
+      mvgaussian2-scaledinversegraph mvstudent2-scaledinversegraph mvpowerexp2-scaledinversegraph
+      gaussian_copula-graph-gaussian1-gamma1 gaussian_copula-inversegraph-gaussian1-gamma1
+      student_copula-graph-gaussian1-gamma1 student_copula-inversegraph-gaussian1-gamma1)  # those not in the set
     if(NOT unit IN_LIST LAPLACE_LAW_UNIT_NAMES)
       laplace_law_unit_source(${unit} written)
       list(APPEND laplace_tests_fit_sources ${written})

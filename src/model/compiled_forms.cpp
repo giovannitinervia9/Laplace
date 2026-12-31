@@ -186,14 +186,21 @@ distrib_form described_form(const distrib_description& law, bool windowed) {
 
 std::string law_unit_name(const std::string& law, const distrib_form& form, const engine::law_capabilities& c) {
   if (!form.margins.empty()) {  // <copula>-<correlation>-<law>-<law>...
-    static constexpr std::string_view correlations[] = {"unstructured", "ar1", "compound_symmetry", "toeplitz"};
-    const std::size_t open = form.structure.find('('), end = form.structure.find("_correlation)");
-    if (open == std::string::npos || end == std::string::npos || special(c) ||
+    static constexpr std::pair<std::string_view, std::string_view> correlations[] = {
+        {"unstructured_correlation", "unstructured"},
+        {"ar1_correlation", "ar1"},
+        {"compound_symmetry_correlation", "compound_symmetry"},
+        {"toeplitz_correlation", "toeplitz"},
+        {"graph_correlation", "graph"},
+        {"correlation_inverse(graph_correlation)", "inversegraph"}};
+    const std::size_t open = form.structure.find('(');
+    if (open == std::string::npos || special(c) ||
         form != distrib_form{.structure = form.structure, .margins = form.margins})
       return "";
-    const std::string correlation = form.structure.substr(open + 1, end - open - 1);
-    if (std::ranges::find(correlations, correlation) == std::end(correlations)) return "";
-    std::string unit = form.structure.substr(0, open) + "_" + law + "-" + correlation;
+    const std::string correlation = form.structure.substr(open + 1, form.structure.size() - open - 2);
+    const auto* const found = std::ranges::find(correlations, correlation, &std::pair<std::string_view, std::string_view>::first);
+    if (found == std::end(correlations)) return "";
+    std::string unit = form.structure.substr(0, open) + "_" + law + "-" + std::string(found->second);
     for (const std::string& margin : form.margins) {
       if (margin.find(' ') != std::string::npos) return "";  // a margin with a property has no unit
       unit += "-" + margin;
@@ -228,9 +235,10 @@ std::string law_unit_name(const std::string& law, const distrib_form& form, cons
         {"scaled(ar1_correlation)", "scaledar1"},
         {"scaled(compound_symmetry_correlation)", "scaledcompound"},
         {"scaled(toeplitz_correlation)", "scaledtoeplitz"},
-        {"scaled(graph_correlation)", "scaledgraph"}};
+        {"scaled(graph_correlation)", "scaledgraph"},
+        {"scaled(correlation_inverse(graph_correlation))", "scaledinversegraph"}};
     for (const auto& [name, unit] : structures)
-      if (form.structure == name) kind = unit;
+      if (form.structure == name && (unit != "scaledinversegraph" || law.ends_with('2'))) kind = unit;
   }
   return kind.empty() ? "" : law + "-" + kind;
 }

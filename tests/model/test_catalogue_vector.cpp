@@ -290,19 +290,35 @@ TEST_CASE("vector law: names of precision, power exponential and graph inverse c
   CHECK(name_list(cop, abc) ==
         "a.mu a.sigma b.mu b.sigma c.mu c.sigma precision_correlation[1] precision_correlation[2]");
   check_of_matrix(cop, abc);
+
+  const auto chain = lm::correlation_inverse_structure(lm::graph_correlation({{1, 2}, {2, 3}}));
+  const auto student = lm::copula_distrib({g, g, g}, lm::student_coupling(chain));
+  CHECK(name_list(student, abc) ==
+        "a.mu a.sigma b.mu b.sigma c.mu c.sigma precision_correlation[1] precision_correlation[2] nu");
+  check_of_matrix(student, abc);
+
+  const auto deviations = lm::mvgaussian2_distrib(lm::scaled_structure(chain));
+  CHECK(name_list(deviations, abc) ==
+        "a.mu b.mu c.mu sd[a] sd[b] sd[c] precision_correlation[1] precision_correlation[2]");
+  check_of_matrix(deviations, abc);
+  const auto common = lm::mvstudent2_distrib(lm::common_scale_structure(chain));
+  CHECK(name_list(common, abc) == "a.mu b.mu c.mu sd precision_correlation[1] precision_correlation[2] nu");
+  check_of_matrix(common, abc);
 }
 
 TEST_CASE("vector law: refusals of correlation_inverse and common_scale") {
   const auto g = lm::named_distrib("gaussian1");
+  const auto scaled = [](lm::structure_description r) {
+    return lm::scaled_structure(lm::correlation_inverse_structure(std::move(r)));
+  };
+  check_refused(code::not_applicable, "",
+                "`mvstudent`: the scales over `correlation_inverse` are standard deviations only in a law whose matrix is "
+                "a precision. Use `mvstudent2`",
+                [&] { lm::described_parameters(lm::mvstudent_distrib(scaled(lm::graph_correlation({{1, 2}}))), {"a", "b"}); });
   check_refused(code::unsupported_combination, "",
-                "`copula`: a Student t copula with zeros in the inverse of its correlation is not verified in this "
-                "version. Use the Gaussian copula",
-                [&] {
-                  lm::described_parameters(
-                      lm::copula_distrib({g, g}, lm::student_coupling(lm::correlation_inverse_structure(
-                                                     lm::graph_correlation({{1, 2}})))),
-                      {"a", "b"});
-                });
+                "`mvgaussian2`: the inverse of its correlation takes the structure `graph_correlation` only. Without "
+                "zeros, give the correlation itself",
+                [&] { lm::described_parameters(lm::mvgaussian2_distrib(scaled(lm::ar1_correlation())), {"a", "b"}); });
   check_refused(code::unsupported_combination, "",
                 "`copula`: the inverse of its correlation takes the structure `graph_correlation` only. Without "
                 "zeros, give the correlation itself",

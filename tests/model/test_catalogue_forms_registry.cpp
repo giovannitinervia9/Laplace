@@ -70,7 +70,13 @@ TEST_CASE("compiled forms: the name of a form and of its unit") {
   CHECK(unit({.structure = "student(compound_symmetry_correlation)", .margins = {"b1", "c"}}, vector) ==
         "student_a-compound_symmetry-b1-c");
   CHECK(unit({.structure = "gaussian(ar1_correlation)", .margins = {"b1", "c (truncated)"}}, vector) == "");
-  CHECK(unit({.structure = "gaussian(correlation_inverse(graph_correlation))", .margins = {"b1", "c"}}, vector) == "");
+  CHECK(unit({.structure = "student(graph_correlation)", .margins = {"b1", "c"}}, vector) == "student_a-graph-b1-c");
+  CHECK(unit({.structure = "gaussian(correlation_inverse(graph_correlation))", .margins = {"b1", "c"}}, vector) ==
+        "gaussian_a-inversegraph-b1-c");
+  CHECK(unit({.structure = "gaussian(correlation_inverse(ar1_correlation))", .margins = {"b1", "c"}}, vector) == "");
+  const std::string scaled_inverse = "scaled(correlation_inverse(graph_correlation))";
+  CHECK(lm::law_unit_name("a2", {.structure = scaled_inverse}, vector) == "a2-scaledinversegraph");
+  CHECK(lm::law_unit_name("a", {.structure = scaled_inverse}, vector) == "");
 }
 
 TEST_CASE("compiled forms: the window of constant bounds") {

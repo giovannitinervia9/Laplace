@@ -26479,3 +26479,27 @@ Chosen: the partial autocorrelations. With constant equations they give the coef
 **A random effect on a persistence can fail to converge.** With 40 series of 40 or 100 counts and a standard deviation of 0.3 or more of the effect on \f$\eta_1\f$, the log-likelihood of some series, with the law of the effect, has two modes in it. Where one mode disappears, the curvature goes to zero and the Laplace criterion decreases without a minimum: in one sample the smallest curvature times the variance was 0.0026 at the last step, and 13 series of 40 had two modes. The search ends without convergence and `certificate()` says so. Of eight models tried, three converged. The same happens with one past state and the step `gas`. At the last point with two past states, the criterion agrees with the one written in the test in all the digits printed (10).
 
 **Limits.** The comparison of the scales has one binary variable, on \f$\xi_1\f$. The test of each term, and predictions for new rows, stay refused for a recursion. Speed was not measured. CUDA was not run.
+
+## Zeros in the inverse of a correlation: responses, copulas and random effects (2026-12-31)
+
+**What.** The scales over the inverse of a graph correlation for the laws of a vector whose matrix is a precision, and the Student t copula over that inverse, can be described, named as compiled units and fitted. Both copulas over a graph have units too. Random effects under a joint law take the structures that the laws of a block describe, among them the inverse and the logarithm of a matrix; the check of a model refused them before. The kernels did not change.
+
+**Checks, gcc, 1 and 4 threads.** Relative errors, the largest; those of the correlations at given parameters are absolute.
+
+| quantity | against | error | bound |
+|---|---|---|---|
+| log-likelihood at given parameters, graph 1-2, 2-3, 3-4, 1-4: `mvgaussian2` and `mvstudent2` with scales over the inverse, both copulas over the graph and over the inverse | mpmath at 60 digits, from the definition | 0 | 1e-14 |
+| the six correlations of the same | the same | 1.1e-16 | 1e-15 |
+| maximum of `mvgaussian2` over the inverse, full graph and chain | closed form | 4.3e-16 | 1e-14 |
+| standard errors of the correlations, chain | closed form | 2.8e-17 | 1e-9 |
+| copulas, full graph: over the graph and over the inverse, log-likelihood | each other | 3.4e-16 | 1e-14 |
+| the same: standard errors of the correlations | each other | 3.5e-13 | 1e-10 |
+| `mvpowerexp2` with shape 1, log-likelihood | `mvgaussian2` | 0 | 1e-14 |
+| criterion of three random effects, full graph in the inverse | no structure | 7.7e-14 | 1e-11 |
+| criterion of three random effects, chain in the inverse | marginal Gaussian density | 2.8e-16 | 1e-13 |
+
+A pair outside a graph correlation has the correlation 0, the state `held` and no standard error. With the zeros in the inverse its correlation follows from the others, and has a standard error.
+
+**Units.** A graph is read when the model is fitted, so one unit serves every graph with the same laws. With gcc and one job, other builds running, each of the seven new ones took 33 to 41 s; the objects are 1.95 to 2.6 MB.
+
+**Limits.** At most 16 coordinates with a graph. The coupling of random effects with different laws takes no inverse. CUDA was not run.

@@ -38,11 +38,15 @@ constexpr std::pair<std::string_view, std::string_view> structures[] = {
     {"scaledar1", "unit_diagonal_scaled_pdmat<laplace::pdmat::ar1_pdmat>"},
     {"scaledcompound", "unit_diagonal_scaled_pdmat<laplace::pdmat::compound_symmetry_pdmat>"},
     {"scaledtoeplitz", "unit_diagonal_scaled_pdmat<laplace::pdmat::toeplitz_pdmat>"},
-    {"scaledgraph", "unit_diagonal_scaled_pdmat<laplace::pdmat::graph_pdmat>"}};
+    {"scaledgraph", "unit_diagonal_scaled_pdmat<laplace::pdmat::graph_pdmat>"},
+    {"scaledinversegraph",
+     "unit_diagonal_scaled_pdmat<laplace::pdmat::unit_diagonal_inverse_pdmat<laplace::pdmat::graph_pdmat>>"}};
 constexpr std::pair<std::string_view, std::string_view> correlations[] = {{"unstructured", "unstructured_corr_pdmat"},
                                                                           {"ar1", "ar1_pdmat"},
                                                                           {"compound_symmetry", "compound_symmetry_pdmat"},
-                                                                          {"toeplitz", "toeplitz_pdmat"}};
+                                                                          {"toeplitz", "toeplitz_pdmat"},
+                                                                          {"graph", "graph_pdmat"},
+                                                                          {"inversegraph", "unit_diagonal_inverse_pdmat<laplace::pdmat::graph_pdmat>"}};
 
 template <std::size_t N>
 bool contains(const std::string_view (&names)[N], std::string_view name) {
@@ -77,11 +81,13 @@ std::vector<std::string_view> split_at_hyphens(std::string_view text) {
 }
 
 std::string copula_source(const std::string& unit, const std::vector<std::string_view>& parts) {
-  const std::string scores = parts[0] == "gaussian_copula" ? "mvgaussian1" : "mvstudent_t1";
+  const bool inverse = parts[1] == "inversegraph";  // the matrix of the scores is then a precision
+  const std::string scores = std::string(parts[0] == "gaussian_copula" ? "mvgaussian" : "mvstudent_t") + (inverse ? "2" : "1");
   const std::string correlation(value_of(correlations, parts[1]));
   if (correlation.empty() || parts.size() < 3) no_such_unit(unit);
   std::string includes = include_line("model/register_copula") + "\n" + include_line("distrib/" + scores) +
-                         include_line("pdmat/" + std::string(parts[1]));
+                         include_line("pdmat/" + (inverse ? "graph" : std::string(parts[1]))) +
+                         (inverse ? include_line("pdmat/unit_diagonal_inverse") : "");
   std::string type = law_type(scores) + "<laplace::pdmat::" + correlation + ">", names;
   for (std::size_t i = 2; i < parts.size(); ++i) {
     if (!contains(continuous_laws, parts[i])) no_such_unit(unit);
@@ -144,7 +150,9 @@ std::string law_unit_source(const std::string& unit) {
   unit_type t;
   if (const std::string_view numbered = value_of(structured_laws, law); !numbered.empty()) {
     header = numbered;
-    if (const std::string_view matrix = value_of(structures, kind); !matrix.empty())
+    // the scales over the inverse are standard deviations only where the matrix is a precision
+    if (const std::string_view matrix = value_of(structures, kind);
+        !matrix.empty() && (kind != "scaledinversegraph" || law.ends_with('2')))
       t.type = law_type(numbered) + "<laplace::pdmat::" + std::string(matrix) + ">";
     if (kind != "unstructured" && kind != "scaled") includes = include_line("model/register_structures");
   } else if (contains(laws_of_shares, law)) {
