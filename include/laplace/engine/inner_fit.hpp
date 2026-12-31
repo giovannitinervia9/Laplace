@@ -591,7 +591,7 @@ inline constexpr double row_recursion_start_values[4][2] = {{0.05, 0.0}, {0.05, 
  * (`source_kind == score`, `source_index == target`, `lag == 1`) and \f$\xi_0\f$ goes onto the slot of every
  * lag-1 own-level term (`source_kind == level`, `source_index == target`, `lag == 1`), while every other term
  * keeps the base start (0). A coefficient of `gas_pq` or `gas_joint` read from a value takes its natural value through the
- * placing rule of `gas`.
+ * placing rule of `gas`. An entry of `row_recursion::step_start_value` replaces the rule for its coefficient.
  *
  * Throws `std::invalid_argument` when row_model_start_value() refuses, or when either step value's chain
  * ends on a linear predictor that has no intercept.
@@ -616,7 +616,14 @@ std::vector<std::vector<double>> row_model_start_values(const row_model& m) {
   detail_inner_start::model_intercepts(m, intercept, offset_mean);
   const auto& V = m.view;
   const int R = V.R;
-  const auto check_step_value = [&](int k) {
+  // coefficient e of the step, read from value `own`
+  const auto start_value_of = [&](int e, int own) {
+    const bool declared = !m.step_start_value.empty() && m.step_start_value[static_cast<std::size_t>(e)].value >= 0;
+    return declared ? m.step_start_value[static_cast<std::size_t>(e)].value : own;
+  };
+  const auto check_step_value = [&](int e, int own) {
+    const int k = start_value_of(e, own);
+    const bool on_coordinates = !m.step_start_value.empty() && m.step_start_value[static_cast<std::size_t>(e)].on_coordinates;
     int cur = k;
     while (cur >= R) {
       const auto& nd = V.nodes[cur - R];
@@ -626,9 +633,21 @@ std::vector<std::vector<double>> row_model_start_values(const row_model& m) {
                                    ", which has no inverse");
       cur = nd.input[0];
     }
-    if (cur < R && intercept[cur] < 0)
+    if (cur < R && intercept[cur] < 0 && !on_coordinates)
       detail_inner_start::refuse("the recursion's step value " + std::to_string(k) + " reaches linear predictor " +
                                  std::to_string(cur) + ", which has no intercept to start from");
+  };
+  const auto place_step_value = [&](std::vector<double>& x, int e, int own, double a) {
+    const int k = start_value_of(e, own);
+    if (m.step_start_value.empty() || !m.step_start_value[static_cast<std::size_t>(e)].on_coordinates) {
+      detail_inner_start::place_model_value(V, intercept, offset_mean, x, k, a);
+      return;
+    }
+    const row_step_start_value& w = m.step_start_value[static_cast<std::size_t>(e)];
+    std::vector<double> wanted{0.0};  // the start less the mean of the offset, on the scale of the predictor
+    detail_inner_start::place_model_value(V, std::vector<int>(static_cast<std::size_t>(R), 0), offset_mean, wanted, k, a);
+    for (std::size_t j = 0; j < w.coordinate.size(); ++j)
+      x[static_cast<std::size_t>(w.coordinate[j])] = w.weight[j] * wanted[0];
   };
   if (m.rec.step == 1 || m.rec.step == 2) {
     auto set_slot = [&](std::vector<double>& x, int l, double val) {
@@ -652,8 +671,8 @@ std::vector<std::vector<double>> row_model_start_values(const row_model& m) {
         set_slot(x, m.rec.term_slot[e], a);
         return;
       }
-      check_step_value(k);
-      detail_inner_start::place_model_value(V, intercept, offset_mean, x, k, a);
+      check_step_value(e, k);
+      place_step_value(x, e, k, a);
     };
     std::vector<std::vector<double>> xs(4, base);
     for (int s = 0; s < 4; ++s) {
@@ -673,13 +692,10 @@ std::vector<std::vector<double>> row_model_start_values(const row_model& m) {
     }
     return xs;
   }
-  for (int j = 0; j < 2; ++j) check_step_value(m.rec.step_value[j]);
+  for (int j = 0; j < 2; ++j) check_step_value(j, m.rec.step_value[j]);
   std::vector<std::vector<double>> xs(4, base);
   for (int s = 0; s < 4; ++s) {
-    detail_inner_start::place_model_value(V, intercept, offset_mean, xs[s], m.rec.step_value[0],
-                                          row_recursion_start_values[s][0]);
-    detail_inner_start::place_model_value(V, intercept, offset_mean, xs[s], m.rec.step_value[1],
-                                          row_recursion_start_values[s][1]);
+    for (int j = 0; j < 2; ++j) place_step_value(xs[s], j, m.rec.step_value[j], row_recursion_start_values[s][j]);
     xs[s] = row_model_chart_free(m, xs[s]);
   }
   return xs;

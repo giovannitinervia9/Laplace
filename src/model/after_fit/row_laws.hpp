@@ -21,6 +21,10 @@ std::string column_name(const lowered_parameter& p);
 // loses digits where the parameter is close to an end of its domain.
 std::vector<numbers> link_values_of_rows(const lowered_model& model, const numbers& x, const numbers& parameters);
 
+// The coefficients of a recursion that have a linear predictor, on their natural scale, a column for each with the name of
+// its equation; none for a model without them.
+std::vector<result_column> recursion_coefficients_of_rows(const lowered_model& model, const numbers& x);
+
 // The parameters on their natural scale, from what the law reads.
 std::vector<numbers> natural_values(const std::vector<lowered_parameter>& parameters, std::vector<numbers> read);
 

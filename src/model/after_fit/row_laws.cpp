@@ -70,6 +70,41 @@ std::vector<numbers> link_values_of_rows(const lowered_model& model, const numbe
   return out;
 }
 
+std::vector<result_column> recursion_coefficients_of_rows(const lowered_model& model, const numbers& x) {
+  std::vector<result_column> out;
+  if (!model.recursion) return out;
+  std::vector<std::size_t> column_of(model.recursion->coefficients.size(), model.recursion->coefficients.size());
+  for (std::size_t e = 0; e < model.recursion->coefficients.size(); ++e) {
+    const lowered_recursion_coefficient& c = model.recursion->coefficients[e];
+    if (c.predictor < 0) continue;
+    column_of[e] = out.size();
+    out.push_back({c.equation, linear_predictor(model.spec, c.predictor, x)});
+  }
+  for (const lowered_recursion_level& level : model.recursion->levels) {
+    if (!level.stationary) continue;
+    std::vector<numbers*> own;
+    for (std::size_t e = 0; e < model.recursion->coefficients.size(); ++e) {
+      const lowered_recursion_coefficient& c = model.recursion->coefficients[e];
+      if (c.predictor >= 0 && c.of_level && c.source == c.parameter && c.parameter == level.parameter)
+        own.push_back(&std::get<numbers>(out[column_of[e]].values));
+    }
+    if (own.empty()) continue;
+    const std::size_t rows = own.front()->size();
+    const std::size_t q = own.size();
+    numbers r(q), phi(q), next(q);
+    for (std::size_t i = 0; i < rows; ++i) {
+      for (std::size_t j = 0; j < q; ++j) r[j] = std::tanh((*own[j])[i]);
+      for (std::size_t k = 0; k < q; ++k) {
+        for (std::size_t j = 0; j < k; ++j) next[j] = phi[j] - r[k] * phi[k - 1 - j];
+        next[k] = r[k];
+        for (std::size_t j = 0; j <= k; ++j) phi[j] = next[j];
+      }
+      for (std::size_t j = 0; j < q; ++j) (*own[j])[i] = phi[j];
+    }
+  }
+  return out;
+}
+
 std::vector<numbers> natural_values(const std::vector<lowered_parameter>& parameters, std::vector<numbers> read) {
   // the shares that sum to one with their reference: the weights or the states, and the points of mass of each component
   std::map<std::pair<bool, int>, std::vector<std::size_t>> sets;

@@ -24,6 +24,10 @@ struct step_coefficient {
   int lag = 1;
   const term_sum* equation = nullptr;  // none: a constant
   int slot = -1;
+  int predictor = -1;  // its linear predictor, when it is read from a value
+  int value = -1;      // the value of the model that gives it
+  bool read = false;
+  engine::row_step_start_value start;
 };
 
 struct step_level {
@@ -59,7 +63,6 @@ struct recursion_plan {
   std::vector<inside_column> inside;
   std::vector<start_column> start_columns;  // of a free start, beside the coordinate `start_slot` of each level
   std::vector<int> predictors;  // of the parameters, by index
-  int state_value = -1;  // of `gas`: the value of the model that gives the coefficient of the past state
 };
 
 // The recursion that `equations` place, one list of terms per linear predictor of `s`; none if there is none. `predictors`
@@ -69,9 +72,12 @@ std::optional<recursion_plan> plan_recursion(const model_content& m, const std::
                                              const std::vector<std::vector<const model_term*>>& equations,
                                              const std::vector<int>& predictors, const engine::row_model_spec& s);
 
-// Two linear predictors after the others, for the coefficients of `gas`, the second through an atanh link: the value that
-// this link gives is returned.
-int add_coefficient_predictors(engine::row_model_spec& s);
+// Gives a predictor, after the others, to each coefficient that is read, in their order, and the nodes of the scale of
+// the own past states. Returns how many predictors.
+int add_coefficient_values(recursion_plan& r, engine::row_model_spec& s);
+
+// The weights of the columns, given by rows, whose sum is nearest to one in every row, by least squares (start_values.cpp).
+std::vector<double> constant_weights(const std::vector<std::vector<double>>& columns);
 
 // The recursion's fields and its charts, once every slot is known. `series` counts the series from zero, and
 // `start_given` holds the starts by series, then by level.

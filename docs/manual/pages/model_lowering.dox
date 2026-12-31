@@ -194,11 +194,13 @@ A term `score_driven_term()`, or the levels of a recursion declared with `score_
 
 | Recursion | Step |
 |---|---|
-| one level, one lag of its score and one of its state, a coefficient with an equation beyond a constant | `gas` |
-| one level, lags 1 to \f$p\f$ of its score and 1 to \f$q\f$ of its state, constant coefficients, \f$p\f$ and \f$q\f$ at most 4 | `gas_pq` |
+| one level, one lag of its score and one of its state, at least one of the two coefficients with an equation beyond a constant | `gas` |
+| one level, lags 1 to \f$p\f$ of its score and 1 to \f$q\f$ of its state, \f$p\f$ and \f$q\f$ at most 4 | `gas_pq` |
 | several levels, the score or the level of another parameter, terms inside the step, other lags | `gas_joint` |
 
-With `gas`, each of the two coefficients has a linear predictor, after those of the parameters; the engine holds four in all. With the other steps, a coefficient is one coordinate and takes no predictor. Without `scaling`, the scores are not divided by a power of their information.
+With `gas`, each of the two coefficients has a linear predictor, after those of the parameters; the engine holds four predictors in all. With `gas_pq` and `gas_joint`, a coefficient that is a constant is one coordinate and takes no predictor. A coefficient with an equation beyond a constant, whether it has explanatory variables, random effects or smooths, takes one linear predictor. The engine reads it through `step_value` of \ref laplace::engine::row_recursion "row_recursion". If one coefficient of the past of a level has such an equation and those coefficients share a scale, each of them takes a predictor; see the section "The scale of the coefficients" below.
+
+When `gas` would need more than four predictors, the step is `gas_pq` with one lag of each instead, provided only one of the two coefficients has an equation beyond a constant and the other is not read from a declared value. The model is then the same and takes one predictor less. Without `scaling`, the scores are not divided by a power of their information.
 
 The parts of the step have equations of their own, and their coordinates follow those of the parameters. For a level of `mu`:
 
@@ -217,9 +219,21 @@ The state enters the predictor of the terms linear in their coefficients, and th
 
 ### The scale of the coefficients
 
-The coefficients of the past of a level are estimated on a scale that keeps the recursion stationary: the `atanh` link with `gas`, the chart `pacf_ar` (\ref laplace::engine::row_coordinate_chart "row_coordinate_chart") with the other steps. The chart needs the lags 1 to \f$q\f$ or one lag alone, and levels that do not move each other in a circle. Otherwise the coefficients are free, and a sentence of `decisions` says that nothing keeps the recursion stationary.
+The coefficients of the past of a level are estimated on a scale that keeps the recursion stationary when the level has lags 1 to \f$q\f$ or one lag alone and the levels do not move each other in a circle. Otherwise the coefficients are free, and a sentence of `decisions` says that nothing keeps the recursion stationary. On that scale, the map depends on the lags and on whether the coefficients have equations:
+
+- With one lag and a coefficient that has a linear predictor, under any step, the map is the `atanh` link, \f$\xi_1 = \tanh(\eta_1)\f$, where \f$\eta_1\f$ is the linear predictor of `xi[1]`.
+- When the coefficients are constants that are coordinates, the map is the chart `pacf_ar` (\ref laplace::engine::row_coordinate_chart "row_coordinate_chart").
+- With lags 1 to \f$q\f$, \f$q \ge 2\f$, and at least one coefficient with an equation beyond a constant, each row has \f$r_j = \tanh(\eta_j)\f$, where \f$\eta_j\f$ is the linear predictor of `xi[j]` at that row. The \f$r_j\f$ are the partial autocorrelations from which the coefficients come: \f$\phi^{(k)}_k = r_k\f$ and \f$\phi^{(k)}_j = \phi^{(k-1)}_j - r_k \phi^{(k-1)}_{k-j}\f$ for \f$j < k\f$ (\f$k = 1, \dots, q\f$), with \f$\xi_j = \phi^{(q)}_j\f$.
+
+For \f$q = 2\f$, these equations give \f$\xi_1 = r_1 (1 - r_2)\f$ and \f$\xi_2 = r_2\f$. Constant predictors give the same coefficients as the chart, so a model with an explanatory variable contains the one without. This scale takes \f$q\f$ link nodes and \f$q - 1\f$ formulas, and formulas need SymEngine. For \f$q = 2\f$, the equation of `xi[1]` moves \f$\xi_1\f$ alone and that of `xi[2]` moves both. The coefficients of each row are those of a stationary recursion. With \f$q \ge 2\f$ and coefficients that change from row to row, this does not prove that the level stays bounded; a sentence of `decisions` says so and advises keeping these coefficients constant when the values of the parameter over the rows grow.
 
 The value of the equation of `xi[1]`, also when it is held, is on that scale: \f$\xi_1 = \tanh(y)\f$ when it is the only coefficient of the past. When there are several, the scale joins them, and one of them cannot be held.
+
+### Starting values of the coefficients
+
+The four starts of the engine (\ref engine_inner_fit_recursion_starts "Starts of a recursive model") give a value to `kappa[1]` and `xi[1]`, and the model says where each goes with `step_start_value` of \ref laplace::engine::row_recursion "row_recursion". With \f$q \ge 2\f$ lags on the common scale, the start of `xi[1]` goes to \f$r_1\f$ and the other \f$\eta_j\f$ start at 0. The vector \f$\xi\f$ then starts at \f$(\xi_0, 0, \dots)\f$, where \f$\xi_0\f$ is that starting value.
+
+An equation without a constant, such as `kappa[1]` with `linear_term("w")` alone, starts from the least-squares projection of the wanted constant on its columns outside the penalties. With one column \f$w\f$ of entries \f$w_i\f$, the weight is \f$\sum_i w_i / \sum_i w_i^2\f$. The coordinate starts at that weight times the wanted value on the scale of the predictor. Where the columns cannot give a constant, for example with random effects alone, the coordinates start at 0.
 
 ### The start and the constant
 
@@ -332,7 +346,7 @@ A model outside these is refused with a \ref laplace::model::model_error "model_
 
 A Box-Cox or Yeo-Johnson response is refused with a window, with a truncated law and with points of mass. These are numbers on the scale of the response, and the scale of the law moves with the exponent.
 
-A recursion is refused when the model has two of them, when a coefficient has an equation and the step is not `gas`, when nothing moves a level, and when the model exceeds what the engine holds: 4 linear predictors, 16 coefficients, and largest lags of the levels that sum to 8. It is refused too when the constant that goes inside the step is read by another equation, when a coefficient on the scale of the chart is read from a declared value, and when `scaling` is not zero with a censored response or limits by row, whose law has no expected information.
+A recursion is refused when the model has two of them, when nothing moves a level, and when the model exceeds what the engine holds: 4 linear predictors, 16 coefficients, and largest lags of the levels that sum to 8. It is refused too when the constant that goes inside the step is read by another equation, when a coefficient of the past on the scale that keeps the recursion stationary is read from a declared value, when one of several such coefficients is held, and when `scaling` is not zero with a censored response or limits by row, whose law has no expected information.
 
 Two hidden states are refused beyond 4 linear predictors, and 3 or 4 hidden states beyond 8; the predictors of the weights or of the states and those of held parameters count. With hidden states the law has at most 8 parameters, the states included. Latent classes have the limits of a model of plain rows, 32 linear predictors and 32 parameters, and 4 predictors in each class. Two Gaussian states with a mean and a standard deviation each need 5 predictors, one too many. Also refused are a move that is not a constant with 3 or 4 states, a weight of a latent class that contains a node, effects of the latent classes' grouping read with `at()`, a constant shared by a move and by an equation of another kind, a recursion driven by scores in a mixture, and an equation that the components share when it reads a parameter that differs between them.
 

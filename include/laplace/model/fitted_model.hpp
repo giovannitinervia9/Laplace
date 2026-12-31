@@ -323,7 +323,9 @@ class fitted_model {
   /// the row. The parameters are those that the law reads: on their natural scale, except the entries of a matrix and
   /// the shares, which are on their free scale. In a recursion they are the filtered ones, given the past. With components
   /// there is a column for each parameter of each component, such as `mu[2]`, and none for the weights or the moves.
-  /// At a row without a response, `log_density` is NaN.
+  /// At a row without a response, `log_density` is NaN. The coefficients of a recursion that have an equation follow,
+  /// on their natural scale and with the names of their equations, such as `mu.xi[1]`: with them the coefficients of
+  /// the past states that share their scale.
   const result_table& row_table() const;
   /// \brief The break-points of each subject of a model with a break-point term: means and standard deviations given the
   /// response, at the estimates.

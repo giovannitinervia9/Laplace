@@ -98,8 +98,8 @@ struct planned_count {
 /// \brief The step of the engine that a recursion or a chain uses.
 enum class recursion_step_choice {
   none,          ///< the model has no recursion and no chain
-  one_lag,       ///< `gas`: one lag of the score and one of the state, coefficients with equations
-  several_lags,  ///< `gas_pq`: constant coefficients at lags 1 to 4
+  one_lag,       ///< `gas`: one lag of the score and one of the state, one or both with an equation
+  several_lags,  ///< `gas_pq`: lags 1 to 4 of the score and of the state
   joint_levels,  ///< `gas_joint`: several levels, scores of other parameters, terms inside the step
   two_states,    ///< `regime2`: a chain of 2 states whose transitions have equations
   several_states ///< `regime`: a chain of 2 to 4 states with constant transitions

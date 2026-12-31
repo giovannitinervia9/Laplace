@@ -636,6 +636,7 @@ struct row_model {
   std::vector<int> information_column;  ///< and of its column (row \f$\ge\f$ column)
   std::size_t scratch_memory_limit = 0;  ///< row_model_spec::scratch_memory_limit
   detail_recursion::recursion_view rec;  ///< the recursion's device data (n_series 0 without one)
+  std::vector<row_step_start_value> step_start_value;  ///< row_recursion::step_start_value
   detail_latent::latent_view latent;     ///< a latent class per group (n_classes 0 without one)
   Kokkos::View<double*, row_model_view::mem> smooth_knots;  ///< device copy of the B-spline knots of the `smooth_of_value` nodes, one after the other (empty without them)
   std::shared_ptr<detail_smooths::smooth_storage> smooth_storage;  ///< the smooths of the model and their lists of entries, null without a smooth or with a vector response
@@ -1310,6 +1311,7 @@ inline row_model build_units(const row_model_spec& s, int P, int rows_per_block,
   if (s.reduction.kind == row_reduction_kind::log_sum_exp) m.latent = detail_latent::build_latent_view(s, order, bb, P, R);
   else m.rec = detail_recursion::build_recursion_view(s, gr, order, bb, be, R + nn, v.n_local(), rs,
                                                       static_cast<int>(copied.size()));
+  m.step_start_value = s.reduction.recursion.step_start_value;
   if (any_reader || s.force_position_table || m.rec.crossed) {
     const int L = v.n_local();
     auto pt = Kokkos::View<int**, Kokkos::LayoutRight, Kokkos::HostSpace>("position_table", nb, std::max(L * (L + 1) / 2, 1));

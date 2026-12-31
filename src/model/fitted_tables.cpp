@@ -458,6 +458,7 @@ void write_tables(const fit_setup& s, const fit_outcome& o, const criterion_cova
     columns.push_back({component_name(s.lowered.parameters[p]), std::move(one)});
   }
   columns.push_back({"log_density", v.log_density});
+  for (result_column& c : recursion_coefficients_of_rows(s.lowered, o.x)) columns.push_back(std::move(c));
   d.probabilities = probability_tables(s.lowered, columns[0], v);
   d.rows = result_table(std::move(columns));
   d.link_values = link_values_of_rows(s.lowered, o.x, v.parameters);

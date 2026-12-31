@@ -128,6 +128,25 @@ struct row_recursion_start_term {
 
 /**
  * \ingroup engine_nodes_recursion
+ * \brief Where the natural start of a step coefficient read from a value goes, declared by the caller.
+ *
+ * row_model_start_values() places the natural start of a coefficient on the intercept of the linear predictor that its value
+ * reaches through link nodes, and refuses a value that goes through another node or a predictor without an intercept. An
+ * entry of `row_recursion::step_start_value` says where to place it instead. With `value` \f$\ge 0\f$ the start goes to
+ * that value of the model. With `on_coordinates` it goes to the coordinates \f$j\f$ of `coordinate`, which stand for the
+ * intercept: \f$x_j = w_j (a - m)\f$, with \f$w_j\f$ the entries of `weight`, \f$a\f$ the start on the scale of the
+ * predictor and \f$m\f$ the mean of its offset. With no coordinate, nothing is placed and the caller accepts a zero start.
+ * \see row_recursion, row_model_start_values(), \ref engine_nodes_recursion
+ */
+struct row_step_start_value {
+  int value = -1;               ///< the value of the model that takes the start, or -1 for the coefficient's own
+  bool on_coordinates = false;  ///< whether `coordinate` and `weight` stand for the intercept of the predictor
+  std::vector<int> coordinate;  ///< coordinates in \f$[0, n_{\mathrm{global}})\f$, outside the groupings
+  std::vector<double> weight;   ///< one finite weight per coordinate
+};
+
+/**
+ * \ingroup engine_nodes_recursion
  * \brief A recursion on a chain: the series, the order within each series and the step.
  *
  * The state \f$z_t\f$ of a series is added to the linear predictor \f$G =\f$ `state_predictor` at unit \f$t\f$ and
@@ -164,6 +183,7 @@ struct row_recursion {
   int step = 0;                 ///< the step type (recursion_step_kind): 0 `gas`, 1 `gas_pq`, 2 `gas_joint`, 3 `regime2`, 4 `regime`
   int state_predictor = -1;     ///< \f$G\f$: the linear predictor the state enters, with coefficient 1
   std::vector<int> step_value;  ///< `gas`: the values feeding \f$\kappa\f$, \f$\xi\f$; `gas_pq`, `gas_joint`: empty, or one per coefficient, -1 for its slot
+  std::vector<row_step_start_value> step_start_value;  ///< `gas`, `gas_pq`, `gas_joint`: empty, or one per coefficient: where row_model_start_values() places its start
   double score_power = 0.0;     ///< \f$d\f$ of the score \f$\mathcal{I}_{GG}^{-d}\nabla_G\ell\f$, any finite real; 0 by default
   row_recursion_start start = row_recursion_start::stationary;      ///< the start of the state
   row_leaf_matrix expected = row_leaf_matrix::expected_given_past;  ///< what the expected information computes
@@ -573,6 +593,23 @@ recursion_view build_recursion_view(const Spec& s, const std::vector<Grouping>& 
       if (v < -1 || v >= n_values)
         refuse_recursion("a step value must name a value of the model, or be -1 for a coefficient read from its slot");
   };
+  if (!c.step_start_value.empty()) {
+    if (c.step == 3 || c.step == 4) refuse_recursion("step_start_value is not read by regime2 and regime");
+    if (c.step_start_value.size() != c.step_value.size())
+      refuse_recursion("step_start_value must be empty or have one entry per entry of step_value");
+    for (std::size_t e = 0; e < c.step_start_value.size(); ++e) {
+      const row_step_start_value& w = c.step_start_value[e];
+      if (w.value < -1 || w.value >= n_values) refuse_recursion("a step start value must name a value of the model, or be -1");
+      if (!from_value(e) && (w.value >= 0 || w.on_coordinates))
+        refuse_recursion("a step start value is declared for a coefficient read from its slot");
+      if (w.coordinate.size() != w.weight.size() || (!w.on_coordinates && !w.coordinate.empty()))
+        refuse_recursion("a step start value needs one weight per coordinate, and on_coordinates to read them");
+      for (int j : w.coordinate)
+        if (j < 0 || j >= s.n_global) refuse_recursion("a step start value must name coordinates outside the groupings");
+      for (double v : w.weight)
+        if (!std::isfinite(v)) refuse_recursion("the weights of a step start value must be finite");
+    }
+  }
   const auto check_step_slot = [&](std::size_t e, int slot, const char* message) {
     if (from_value(e)) {
       if (slot != -1) refuse_recursion("a coefficient read from a value has slot -1");

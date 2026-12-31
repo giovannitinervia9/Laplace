@@ -67,12 +67,6 @@ TEST_CASE("plan recursion: refusals of the steps") {
                 "the model has 2 score-driven recursions and the engine holds one. Declare one recursion, with a level in "
                 "each parameter");
 
-  auto moving = lags(2, 1).coefficient("kappa[1]", intercept_term() + linear_term("z"));
-  check_refusal(with_recursion(moving), code::unsupported_combination,
-                "recursion `score_driven(x)`, level of `mu`, coefficient `kappa[1]`: it has an equation beyond a constant, "
-                "which needs a recursion with one level, one lag of its score, one of its state and no terms inside the step. "
-                "Leave the coefficients constant, or keep only the first lags");
-
   two_levels starts;
   starts.g.level("sigma").start(free_start(intercept_term()));
   check_refusal(starts.m, code::unsupported_combination,

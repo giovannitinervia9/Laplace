@@ -201,6 +201,10 @@ void add_terms_without_coefficients(const std::string& equation, const term_sum&
     }
   };
   for (model_term t : sum.terms) {
+    if (const auto* r = std::get_if<score_driven_content>(&t.content)) {
+      for (const auto& [name, e] : r->coefficients) add_terms_without_coefficients(equation + "." + name, e, out);
+      continue;
+    }
     if (auto* f = std::get_if<formula_content>(&t.content)) {
       own_equations(f->parameters);
     } else if (auto* c = std::get_if<curve_content>(&t.content)) {
@@ -226,7 +230,17 @@ term_list terms_without_coefficients(const model_content& m) {
   add("component_weight", m.component_weight);
   for (const auto& [move, sum] : m.transitions)
     add_terms_without_coefficients("transition[" + std::to_string(move.first) + ", " + std::to_string(move.second) + "]", sum, out);
+  for (const auto& [name, r] : m.recursions)
+    for (const auto& [parameter, level] : r.levels)
+      for (const auto& [c, e] : level.coefficients) add_terms_without_coefficients(parameter + "." + c, e, out);
   return out;
+}
+
+// The recursions without the equations of the coefficients of their steps, whose terms are compared as those of the parameters.
+std::map<std::string, score_driven_recursion> without_coefficients(std::map<std::string, score_driven_recursion> recursions) {
+  for (auto& [name, r] : recursions)
+    for (auto& [parameter, level] : r.levels) level.coefficients.clear();
+  return recursions;
 }
 
 // The number of places of break-points, common to all the rows, that only the larger model has, or the reason why the smaller one
@@ -750,7 +764,7 @@ result_table likelihood_ratio_test(const fitted_model& smaller, const fitted_mod
     }
   }
   if (blocks_without(a.blocks, paired_s_blocks) != blocks_without(b.blocks, paired_l_blocks) ||
-      a.values != b.values || a.recursions != b.recursions)
+      a.values != b.values || without_coefficients(a.recursions) != without_coefficients(b.recursions))
     throw not_comparable("the two models have different declared values, blocks of coefficients or recursions",
                          "Write the effects as terms of the equations, as with random_term");
   if ((s.plan.route == fit_route::break_points) != (l.plan.route == fit_route::break_points))

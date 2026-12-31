@@ -1367,10 +1367,10 @@ class plain_lowering {
                                         "the scores of a recursion cannot be scaled when the response is censored or has limits by "
                                         "row, because its law has no expected information",
                                         "Leave `scaling` out");
-    if (!recursion_ || recursion_->step != engine::recursion_step_kind::gas) return;
+    if (!recursion_) return;
     const int before = out_.spec.n_predictors;
-    recursion_->state_value = detail_lowering::add_coefficient_predictors(out_.spec);
-    const int added = out_.spec.n_predictors - before;
+    const int added = detail_lowering::add_coefficient_values(*recursion_, out_.spec);
+    if (added == 0) return;
     for (lowered_nonlinear_term& t : out_.nonlinear_terms) {  // the nodes have moved
       t.value += added;
       for (lowered_nonlinear_parameter& p : t.parameters) p.value += p.value >= before ? added : 0;
@@ -1378,7 +1378,8 @@ class plain_lowering {
     parameter_values_ = out_.spec.param_value;
     check_nodes();
     for (const detail_lowering::step_coefficient& c : recursion_->coefficients) {
-      expand(c.equation ? *c.equation : constant(), part_of(recursion_->levels.front(), c.name), equations_.emplace_back());
+      if (c.predictor < 0) continue;
+      expand(c.equation ? *c.equation : constant(), part_of(recursion_->levels[c.level], c.name), equations_.emplace_back());
       std::vector<detail_shared::placed_term>& read = read_equations_.emplace_back().terms;
       for (const placed_term& t : equations_.back()) read.push_back({t.term, t.equation});
     }
@@ -1395,9 +1396,12 @@ class plain_lowering {
       slots_.emplace_back(&rows, &slot);
       read.emplace_back(predictor, &rows);
     };
-    const int own = out_.spec.n_predictors - (r.step == engine::recursion_step_kind::gas ? 2 : 0);
-    for (auto& [p, rows] : read)  // the two predictors of the coefficients move the level
-      if (p >= own) p = r.levels.front().predictor;
+    for (auto& [p, rows] : read)  // the predictors of the coefficients move their levels
+      for (const detail_lowering::step_coefficient& c : r.coefficients)
+        if (c.predictor == p) {
+          p = r.levels[c.level].predictor;
+          break;
+        }
     for (detail_lowering::step_level& l : r.levels) {
       const placed_term* constant_term = nullptr;
       for (const placed_term& t : equations_[static_cast<std::size_t>(l.predictor)])
@@ -1419,8 +1423,8 @@ class plain_lowering {
       const detail_lowering::step_level& l = r.levels[c.level];
       const std::string equation = part_of(l, c.name);
       record.coefficients.push_back({c.name, equation, l.parameter, c.source, c.of_level, c.lag, -1, -1});
-      if (r.step == engine::recursion_step_kind::gas) {
-        record.coefficients.back().predictor = own + (c.of_level ? 1 : 0);
+      if (c.predictor >= 0) {
+        record.coefficients.back().predictor = c.predictor;
         continue;
       }
       const term_rows& rows = rows_of(terms_of(c.equation ? *c.equation : constant(), equation).front());
@@ -1618,6 +1622,42 @@ class plain_lowering {
     return slot;
   }
 
+  // An equation without a constant has nowhere to put the start, so the coefficients nearest to a constant take it; with
+  // none, such as random effects alone, the coefficient starts at zero on the scale of its equation.
+  void place_coefficient_starts() {
+    for (detail_lowering::step_coefficient& c : recursion_->coefficients) {
+      if (c.predictor < 0 || c.source != recursion_->levels[c.level].parameter || c.lag != 1) continue;
+      const std::vector<placed_term>& terms = equations_[static_cast<std::size_t>(c.predictor)];
+      if (std::ranges::any_of(terms, [](const placed_term& t) {
+            return std::holds_alternative<intercept_content>(t.term->content);
+          }))
+        continue;
+      c.start.on_coordinates = true;
+      std::map<int, numbers> by_coordinate;
+      for (const placed_term& t : terms) {
+        if (!std::holds_alternative<linear_content>(t.term->content) || !t.term->held_values.empty() ||
+            !t.term->held_coefficients.empty())
+          continue;
+        for (const engine::design_entries& d : rows_of(t).design) {
+          const auto width = static_cast<std::size_t>(d.width);
+          for (std::size_t e = 0; e < d.value.size(); ++e)
+            if (d.coefficient[e] >= 0) {
+              numbers& col = by_coordinate.try_emplace(d.coefficient[e], rows_.size(), 0.0).first->second;
+              col[e / width] += d.value[e];
+            }
+        }
+      }
+      if (by_coordinate.empty()) continue;
+      std::vector<numbers> columns;
+      columns.reserve(by_coordinate.size());
+      for (auto& [coordinate, col] : by_coordinate) {
+        c.start.coordinate.push_back(coordinate);
+        columns.push_back(std::move(col));
+      }
+      c.start.weight = detail_lowering::constant_weights(columns);
+    }
+  }
+
   // the places of the coordinates in a block of the engine, once the groupings are known
   void finish_recursion() {
     for (const auto& [rows, slot] : slots_) {
@@ -1638,6 +1678,7 @@ class plain_lowering {
           }
       }
     }
+    place_coefficient_starts();
     detail_lowering::write_recursion(*recursion_, series_, column(recursion_->order), std::move(given), out_.spec);
   }
 

@@ -151,7 +151,7 @@ void plan_check::check_step_of(const std::string& recursion, const std::map<std:
   };
   std::int64_t coefficients = 0, columns = 0, states = 0;
   bool simple = levels.size() == 1;
-  std::string varying;
+  bool varying = false;
   const auto kind = [](const recursion_level& l) { return l.start ? l.start->kind : recursion_start_kind::stationary; };
   for (const auto& [parameter, level] : levels) {
     check_place one{at.where + ", level of " + quoted(parameter), parameter};
@@ -185,15 +185,10 @@ void plan_check::check_step_of(const std::string& recursion, const std::map<std:
                "Give the factor the coding `treatment` or `sum`");
     }
     for (const auto& [name, equation] : level.coefficients)
-      if (varying.empty() && !is_constant(equation)) varying = "level of " + quoted(parameter) + ", coefficient " + quoted(name);
+      if (!is_constant(equation)) varying = true;
   }
-  if (!varying.empty()) {
+  if (varying && simple && coefficients == 2) {
     plan_.step = recursion_step_choice::one_lag;
-    if (!simple || coefficients != 2)
-      refuse(code::unsupported_combination, {at.where + ", " + varying},
-             "it has an equation beyond a constant, which needs a recursion with one level, one lag of its score, one of its "
-             "state and no terms inside the step",
-             "Leave the coefficients constant, or keep only the first lags");
     return;
   }
   plan_.step = simple ? recursion_step_choice::several_lags : recursion_step_choice::joint_levels;
@@ -272,18 +267,9 @@ void plan_check::check_scores() {
     }
 }
 
-// The equations of the coefficients of a level and of its start.
-void plan_check::check_level(const recursion_level& level, const std::string& parameter, bool declared, const std::string& order,
-                             const std::string& series) {
-  const std::string of = "recursion of " + quoted(parameter);
-  for (const auto& [name, equation] : level.coefficients)
-    for (const placed& t : placed_terms(equation, parameter + "." + name))
-      if (is_node(*t.term))
-        refuse(code::unsupported_combination, {of + ", coefficient " + quoted(name), parameter},
-               quoted(term_identifier(*t.term)) + " is not a term linear in its coefficients, the only kind that it takes");
-
-  // whether the coefficients of its own past states are on the scale that keeps the recursion stationary: see
-  // choose_scales() in lower_recursion.cpp
+// whether the coefficients of its own past states are on the scale that keeps the recursion stationary: see
+// find_stationary() in lower_recursion.cpp
+bool plan_check::keeps_stationary(const recursion_level& level, const std::string& parameter, bool declared) const {
   const auto moved_by = [&](const std::string& from) {
     std::set<std::string> sources;
     for (const auto& [name, r] : m_.recursions)
@@ -301,21 +287,60 @@ void plan_check::check_level(const recursion_level& level, const std::string& pa
   std::vector<int> lags = said == level.level_of.end() ? std::vector<int>{1} : said->second;
   std::ranges::sort(lags);
   const bool first = lags.empty() || lags.back() == static_cast<int>(lags.size());
-  if (plan_.step != recursion_step_choice::one_lag && !reached.contains(parameter) && (lags.size() < 2 || first))
+  return !reached.contains(parameter) && (lags.size() < 2 || first);
+}
+
+std::set<std::string> plan_check::coefficients_read(const recursion_level& level, const std::string& parameter,
+                                                    bool declared) const {
+  std::set<std::string> read;
+  for (const auto& [name, equation] : level.coefficients)
+    if (!is_constant(equation)) read.insert(name);
+  if (!keeps_stationary(level, parameter, declared)) return read;
+  const auto said = level.level_of.find(parameter);
+  const std::vector<int> lags = said == level.level_of.end() ? std::vector<int>{1} : said->second;
+  if (lags.size() <= 1) return read;
+  if (std::ranges::any_of(lags, [&](int lag) { return read.contains("xi[" + text(lag) + "]"); }))
+    for (const int lag : lags) read.insert("xi[" + text(lag) + "]");
+  return read;
+}
+
+// The equations of the coefficients of a level and of its start.
+void plan_check::check_level(const recursion_level& level, const std::string& parameter, bool declared, const std::string& order,
+                             const std::string& series) {
+  const std::string of = "recursion of " + quoted(parameter);
+  for (const auto& [name, equation] : level.coefficients)
+    for (const placed& t : placed_terms(equation, parameter + "." + name))
+      if (is_node(*t.term))
+        refuse(code::unsupported_combination, {of + ", coefficient " + quoted(name), parameter},
+               quoted(term_identifier(*t.term)) + " is not a term linear in its coefficients, the only kind that it takes");
+
+  const auto said = level.level_of.find(parameter);
+  std::vector<int> lags = said == level.level_of.end() ? std::vector<int>{1} : said->second;
+  std::ranges::sort(lags);
+  if (plan_.step != recursion_step_choice::one_lag && keeps_stationary(level, parameter, declared))
     for (const int lag : lags) {
       const std::string name = "xi[" + text(lag) + "]";
       const auto at = level.coefficients.find(name);
       if (at == level.coefficients.end() || at->second.terms.empty()) continue;
-      const model_term& t = at->second.terms.front();
       const check_place place{of + ", coefficient " + quoted(name), parameter};
-      if (is<value_content>(t))
-        refuse(code::unsupported_combination, place,
-               "it is read from a declared value, and it is estimated on a scale of its own, which keeps the recursion stationary",
-               "Write its equation here");
-      else if (lags.size() > 1 && (!t.held_values.empty() || !t.held_coefficients.empty()))
+      const auto refuse_held = [&] {
         refuse(code::not_applicable, place,
                "it cannot be held alone: the " + number_of(static_cast<std::int64_t>(lags.size()), "coefficient") +
                    " of the past states are on one scale, which keeps the recursion stationary");
+      };
+      if (is_constant(at->second)) {
+        const model_term& t = at->second.terms.front();
+        if (is<value_content>(t))
+          refuse(code::unsupported_combination, place,
+                 "it is read from a declared value, and it is estimated on a scale of its own, which keeps the recursion "
+                 "stationary",
+                 "Write its equation here");
+        else if (lags.size() > 1 && (!t.held_values.empty() || !t.held_coefficients.empty()))
+          refuse_held();
+      } else if (lags.size() > 1) {
+        for (const model_term* t : expanded(at->second))
+          if (is<intercept_content>(*t) && (!t->held_values.empty() || !t->held_coefficients.empty())) refuse_held();
+      }
     }
 
   if (!level.start || level.start->kind != recursion_start_kind::free) return;
@@ -633,16 +658,52 @@ void plan_check::count() {
   }
   if (recursion_) {
     owner_ = "the coefficients of the recursion";
-    const auto coefficients = [&](const std::string& parameter, const std::map<std::string, term_sum>& said,
-                                  std::int64_t number, const recursion_start* start, const term_sum* inside) {
+    const auto value_of = [&](const term_sum& equation, const std::string& name) {
+      const std::size_t before = predictors_.size();
+      count_sum(equation, name);
+      // the lowering never shares a predictor between coefficients
+      if (predictors_.size() == before) count_predictor({{name, nullptr}});
+    };
+    const auto coefficients = [&](const std::string& parameter, const recursion_level& level, bool declared,
+                                  const std::map<std::string, term_sum>& said, std::int64_t number,
+                                  const recursion_start* start, const term_sum* inside) {
       if (plan_.step == one_lag) {
-        count_sum(equation_of(said, "kappa[1]"), parameter + ".kappa[1]");
-        count_link(count_sum(equation_of(said, "xi[1]"), parameter + ".xi[1]"), atanh_map());
+        const bool k_varies = said.contains("kappa[1]") && !is_constant(said.at("kappa[1]"));
+        const bool x_varies = said.contains("xi[1]") && !is_constant(said.at("xi[1]"));
+        const std::string other = k_varies ? "xi[1]" : "kappa[1]";
+        const auto at = said.find(other);
+        const bool other_value =
+            at != said.end() && !at->second.terms.empty() && is<value_content>(at->second.terms.front());
+        if (k_varies != x_varies && !other_value && static_cast<int>(predictors_.size()) + 2 > structured_predictor_limit)
+          plan_.step = several_lags;
+      }
+      if (plan_.step == one_lag) {
+        value_of(equation_of(said, "kappa[1]"), parameter + ".kappa[1]");
+        value_of(equation_of(said, "xi[1]"), parameter + ".xi[1]");
+        count_link({{{parameter + ".xi[1]", nullptr}}, {}}, atanh_map());
       } else {
-        // an equation is one constant, which another may read too
-        for (const auto& [name, equation] : said)
+        const std::set<std::string> read = coefficients_read(level, parameter, declared);
+        for (const std::string& name : read) value_of(equation_of(said, name), parameter + "." + name);
+        if (keeps_stationary(level, parameter, declared)) {
+          int own_xi = 0;
+          const auto own = level.level_of.find(parameter);
+          for (const int lag : own == level.level_of.end() ? std::vector<int>{1} : own->second) {
+            const std::string name = "xi[" + text(lag) + "]";
+            if (!read.contains(name)) continue;
+            count_link({{{parameter + "." + name, nullptr}}, {}}, atanh_map());
+            ++own_xi;
+          }
+          if (own_xi > 1) recursion_formulas_ += own_xi - 1;
+        }
+        // an equation not read is one constant, which another may read too
+        std::int64_t unread_said = 0;
+        for (const auto& [name, equation] : said) {
+          if (read.contains(name)) continue;
+          ++unread_said;
           for (const placed& t : placed_terms(equation, parameter + "." + name)) count_coefficients(t);
-        count_ordinary("the coefficients of the recursion", number - static_cast<std::int64_t>(said.size()));
+        }
+        count_ordinary("the coefficients of the recursion",
+                       number - unread_said - static_cast<std::int64_t>(read.size()));
       }
       if (start && start->kind == recursion_start_kind::free)
         for (const std::vector<placed> terms = placed_terms(start->equation, parameter + ".start"); const placed& t : terms) {
@@ -657,15 +718,16 @@ void plan_check::count() {
       if (row.terms())
         for (const model_term* t : expanded(*row.terms()))
           if (const auto* c = std::get_if<score_driven_content>(&t->content))
-            coefficients(row.name, c->coefficients, c->options.score_lags.value_or(1) + c->options.state_lags.value_or(1),
+            coefficients(row.name, levels_of(*c, row.name).at(row.name), false, c->coefficients,
+                         c->options.score_lags.value_or(1) + c->options.state_lags.value_or(1),
                          c->options.start ? &*c->options.start : nullptr, nullptr);
     for (const auto& [name, r] : m_.recursions)
       for (const auto& [parameter, level] : r.levels) {
         std::int64_t number = !level.score_of.contains(parameter) + !level.level_of.contains(parameter);
         for (const auto* drivers : {&level.score_of, &level.level_of})
           for (const auto& [from, lags] : *drivers) number += static_cast<std::int64_t>(lags.size());
-        coefficients(parameter, level.coefficients, number, level.start ? &*level.start : r.start ? &*r.start : nullptr,
-                     &level.inside);
+        coefficients(parameter, level, true, level.coefficients, number,
+                     level.start ? &*level.start : r.start ? &*r.start : nullptr, &level.inside);
       }
   }
 
@@ -687,15 +749,18 @@ void plan_check::count() {
   for (const auto& [owner, n] : spent_) detail += (detail.empty() ? "" : ", ") + text(n) + " for " + owner;
   const auto predictors = static_cast<std::int64_t>(predictors_.size());
   add_count("linear predictors", predictors, limit, detail);
+  const bool recursion_predictors =
+      std::ranges::any_of(spent_, [](const auto& p) { return p.first == "the coefficients of the recursion"; });
   if (predictors > limit)
     refuse(code::capacity_exceeded, {},
            "the model needs " + text(predictors) + " linear predictors and " + holder + text(limit) + ": " + detail,
-           component_count() ? "Share a parameter between the components, or use fewer of them"
-           : recursion_ && plan_.step == one_lag ? "Leave the coefficients of the recursion constant" : "",
+           component_count()      ? "Share a parameter between the components, or use fewer of them"
+           : recursion_predictors ? "Leave the coefficients of the recursion constant"
+                                  : "",
            {.capacity = exceeded_capacity("linear_predictors", predictors, limit)});
 
   // ---- nodes
-  std::int64_t formulas = static_cast<std::int64_t>(sums_.size()), smooths = 0;
+  std::int64_t formulas = static_cast<std::int64_t>(sums_.size()) + recursion_formulas_, smooths = 0;
   for (const auto& [key, value] : nodes_) {
     const auto* smooth = std::get_if<smooth_of_content>(&key.second->content);
     ++(smooth ? smooths : formulas);
@@ -703,7 +768,9 @@ void plan_check::count() {
   }
   const std::int64_t nodes = static_cast<std::int64_t>(links_.size()) + formulas + smooths + (transform_ ? 2 : 0);
   detail = text(static_cast<std::int64_t>(links_.size())) + " for links, " + text(formulas) +
-           " for formulas, curves and sums that contain them, " + text(smooths) + " for smooths of a value" +
+           (recursion_formulas_ > 0 ? " for formulas, curves, sums that contain them and coefficients of a recursion, "
+                                    : " for formulas, curves and sums that contain them, ") +
+           text(smooths) + " for smooths of a value" +
            (transform_ ? std::string(", 2 for the ") + transform_ + " transform" : "");
   add_count("nodes", nodes, vector_ ? std::nullopt : std::optional<std::int64_t>(detail_validate::node_limit),
             nodes ? detail : "");

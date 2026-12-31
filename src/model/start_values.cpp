@@ -5,6 +5,7 @@
 #include "engine_map.hpp"
 #include "lower_nonlinear.hpp"
 #include "lower_plain.hpp"
+#include "lower_recursion.hpp"
 #include "name_list.hpp"
 
 #include <laplace/engine/law_operations.hpp>
@@ -489,5 +490,16 @@ lowered_model lower_model_with_ranges(const model_description& model, const data
   std::ranges::move(decisions, std::back_inserter(low.decisions));
   return low;
 }
+
+namespace detail_lowering {
+
+std::vector<double> constant_weights(const std::vector<std::vector<double>>& columns) {
+  if (columns.empty()) return {};
+  const numbers ones(columns.front().size(), 1.0);
+  double rss = 0.0;
+  return search::start_least_squares(columns, ones, ones, rss);
+}
+
+}  // namespace detail_lowering
 
 }  // namespace laplace::model

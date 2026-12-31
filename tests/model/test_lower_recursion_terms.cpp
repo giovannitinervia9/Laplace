@@ -242,10 +242,6 @@ TEST_CASE("recursion lowering: coefficients held, shared or with equations") {
   check_refused(driven_mean(state({.state_lags = 2}).coefficient("xi[1]", lm::intercept_term().hold(0.5))), code::not_applicable,
                 at + "it cannot be held alone: the 2 coefficients of the past states are on one scale, which keeps the recursion "
                      "stationary");
-  check_refused(driven_mean(state({.score_lags = 2}).coefficient("xi[1]", lm::intercept_term() + lm::linear_term("x"))),
-                code::unsupported_combination,
-                at + "it has an equation beyond a constant, which needs a recursion with one level, one lag of its score, one of "
-                     "its state and no terms inside the step. Leave the coefficients constant, or keep only the first lags");
   lm::model_description v;
   auto xi = v.value("k", lm::intercept_term());
   v.response("y", lm::named_distrib("gaussian1"));
@@ -313,11 +309,13 @@ TEST_CASE("recursion lowering: refusals") {
 
   auto nu = gaussian(lm::intercept_term());
   nu.response("y", lm::named_distrib("student_t1").hold("nu", 5.0));
-  nu.parameter("mu") = lm::intercept_term() + state().coefficient("kappa[1]", lm::intercept_term() + lm::linear_term("x"));
+  nu.parameter("mu") = lm::intercept_term() + state()
+                                                 .coefficient("kappa[1]", lm::intercept_term() + lm::linear_term("x"))
+                                                 .coefficient("xi[1]", lm::intercept_term() + lm::linear_term("x"));
   check_refused(nu, code::capacity_exceeded,
                 "the model needs 5 linear predictors and a score-driven recursion holds 4: 3 for the equations of the model "
-                "and the parameters held, and 2 for the coefficients of the recursion, because one of them has an equation. Leave the "
-                "coefficients constant");
+                "and the parameters held, and 2 for the coefficients of the recursion that have an equation: `mu.kappa[1]` "
+                "and `mu.xi[1]`. Leave the coefficients constant");
 
   check_refused(declared([](auto& f) { f.level("sigma").start(lm::given_start("of_g")); }), code::unsupported_combination,
                 "recursion of `sigma`, start: it is not of the same kind as that of the level of `mu`, and the engine has one kind "

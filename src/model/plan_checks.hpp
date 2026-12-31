@@ -119,6 +119,8 @@ class plan_check : public detail_validate::model_check {
   void count_in_level(const std::string& factor, const std::string& column, std::int64_t coefficients);
   std::vector<std::size_t> first_rows(const std::string& order, const std::string& series);  // of each series, in the table
   bool is_start_of_levels(const std::vector<placed>& terms, const linear_content& c);  // one free start for each level of a factor
+  bool keeps_stationary(const recursion_level& level, const std::string& parameter, bool declared) const;
+  std::set<std::string> coefficients_read(const recursion_level& level, const std::string& parameter, bool declared) const;
   void check_level(const recursion_level& level, const std::string& parameter, bool declared, const std::string& order,
                    const std::string& series);
   void check_scores();
@@ -174,7 +176,7 @@ class plan_check : public detail_validate::model_check {
   // with break-points of each subject: the coefficients that feed the location are integrated too
   bool restricted() const { return by_subject_ && options_.method == fit_method::marginal_laplace; }
   bool jump_integrated_ = false;               // a jump at a place common to all the rows has integrated coefficients
-  int formulas_ = 0, value_smooths_ = 0;
+  int formulas_ = 0, value_smooths_ = 0, recursion_formulas_ = 0;
 
   described_parameter exponent_;                       // of a transformed response, which is not in the law
   std::vector<law_row> rows_;

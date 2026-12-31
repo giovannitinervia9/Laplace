@@ -190,8 +190,9 @@ struct lowered_recursion_coefficient {
   int source = 0;         ///< the parameter whose score or level it multiplies
   bool of_level = false;  ///< whether it multiplies a level rather than a score
   int lag = 1;            ///< how many rows before
-  int coordinate = -1;    ///< its coordinate, when it is a constant; -1: it has a predictor
-  int predictor = -1;     ///< its linear predictor, when the coefficients have equations; -1: it has a coordinate
+  int coordinate = -1;    ///< its coordinate, when it is one; -1: it has a predictor
+  /// its linear predictor, when it has an equation or shares the scale of one that has; -1: it has a coordinate
+  int predictor = -1;
   bool operator==(const lowered_recursion_coefficient&) const = default;
 };
 
@@ -208,7 +209,7 @@ struct lowered_recursion_level {
 /// \brief What the coordinates of a recursion driven by scores are.
 struct lowered_recursion {
   std::vector<lowered_recursion_level> levels;              ///< the levels, in the order of the law's parameters
-  std::vector<lowered_recursion_coefficient> coefficients;  ///< the coefficients, in the order of their coordinates
+  std::vector<lowered_recursion_coefficient> coefficients;  ///< the coefficients, each level's own ones first
   bool operator==(const lowered_recursion&) const = default;
 };
 

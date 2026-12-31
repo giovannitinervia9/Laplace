@@ -782,6 +782,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_recursion_coef_joint.cpp
   engine/test_recursion_coef_regime.cpp
   engine/test_recursion_coef_refusals.cpp
+  engine/test_recursion_step_start_value.cpp
   engine/test_recursion_value_gaspq.cpp
   engine/test_recursion_value_joint.cpp
   engine/test_recursion_value_outer_gaspq.cpp
@@ -1001,12 +1002,13 @@ laplace_kokkos_sources(model/test_plan_law.cpp model/test_units_to_compile.cpp m
   model/test_lower_smooth_options.cpp model/test_lower_smooth_ends.cpp model/test_lower_smooth_free_part.cpp
   model/test_lower_groupings.cpp model/test_lower_formulas.cpp model/test_lower_curves.cpp
   model/test_lower_value_smooths.cpp model/test_lower_recursion_models.cpp model/test_lower_recursion_terms.cpp model/test_recursion_start_equation.cpp
-  model/test_lower_recursion_nodes.cpp
+  model/test_lower_recursion_nodes.cpp model/test_lower_recursion_equations.cpp
   model/test_lower_response.cpp model/test_lower_response_models.cpp
   model/test_lower_copula.cpp model/test_lower_mixtures.cpp model/test_lower_hidden_states.cpp
   model/test_missing_in_series.cpp
   model/test_validate_identify.cpp model/test_plan_counts.cpp model/test_plan_lowered.cpp model/test_plan_latent.cpp
   model/test_plan_same_response.cpp model/test_yeo_johnson_response.cpp model/test_plan_same_terms.cpp model/test_plan_same_steps.cpp
+  model/test_plan_recursion_equations.cpp
   model/test_plan_same_formulas.cpp model/test_plan_break_point.cpp model/test_plan_common_break_point.cpp model/test_shared_coefficients.cpp model/test_shared_smooth.cpp
   model/test_lower_break_point.cpp model/test_lower_common_break_point.cpp model/test_lower_break_point_columns.cpp
   model/test_lower_new_rows.cpp model/test_lower_new_rows_refused.cpp model/test_lower_new_rows_nodes.cpp
@@ -1045,7 +1047,7 @@ add_executable(laplace_tests_model main.cpp
   model/test_lower_formulas.cpp model/test_lower_curves.cpp
   model/test_lower_value_smooths.cpp model/test_link_value.cpp
   model/test_lower_recursion_models.cpp model/test_lower_recursion_terms.cpp model/test_recursion_start_equation.cpp
-  model/test_lower_recursion_nodes.cpp
+  model/test_lower_recursion_nodes.cpp model/test_lower_recursion_equations.cpp
   model/test_lower_response.cpp model/test_lower_response_models.cpp
   model/test_lower_copula.cpp model/test_lower_mixtures.cpp model/test_lower_hidden_states.cpp
   model/test_missing_in_series.cpp
@@ -1054,6 +1056,7 @@ add_executable(laplace_tests_model main.cpp
   model/test_plan_recursion.cpp model/test_plan_route.cpp model/test_plan_component_route.cpp model/test_plan_options.cpp
   model/test_plan_lowered.cpp model/test_plan_latent.cpp model/test_plan_selection.cpp
   model/test_plan_same_response.cpp model/test_yeo_johnson_response.cpp model/test_plan_same_terms.cpp model/test_plan_same_steps.cpp
+  model/test_plan_recursion_equations.cpp
   model/test_plan_same_formulas.cpp model/test_plan_break_point.cpp model/test_plan_common_break_point.cpp model/test_shared_coefficients.cpp model/test_shared_smooth.cpp
   model/test_lower_break_point.cpp model/test_lower_common_break_point.cpp model/test_lower_break_point_columns.cpp
   model/test_lower_new_rows.cpp model/test_lower_new_rows_refused.cpp model/test_lower_new_rows_nodes.cpp
@@ -1251,7 +1254,11 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     endif()
   endforeach()
   if("poisson-recursion" IN_LIST LAPLACE_LAW_UNIT_NAMES)
-    list(APPEND laplace_tests_fit_sources model/test_fit_stop.cpp model/test_fit_recursion_start.cpp)
+    list(APPEND laplace_tests_fit_sources model/test_fit_stop.cpp model/test_fit_recursion_start.cpp
+      model/test_fit_recursion_equations.cpp model/test_fit_recursion_equations_start.cpp)
+  endif()
+  if("gaussian1-recursion" IN_LIST LAPLACE_LAW_UNIT_NAMES)
+    list(APPEND laplace_tests_fit_sources model/test_fit_recursion_equations_levels.cpp)
   endif()
   if("poisson-recursion" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "poisson-regime2" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_missing_in_series.cpp)

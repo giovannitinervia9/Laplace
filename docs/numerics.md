@@ -26401,3 +26401,42 @@ With standard deviations near zero the test rejects less: 1 to 9 of 200.
 When the scale of the second effect goes to 0 the coefficients of an equation on its correlation are held at 0, as a correlation without an equation is. When that scale has an equation itself nothing is held; for `logistic`, whose error of approximation falls as the correlation grows, that error is the likely reason why the search stalls; it was not followed step by step. The gamma effects of the previous section take an equation too. Joined with a Gaussian effect, with every hyperparameter by kind of group, the criterion is that of the two kinds fitted apart within 8e-16.
 
 **Limits.** A standard deviation without an equation that a search leaves at e^-17 can still be given as an estimate with a very large standard error, not as an end of the domain. CUDA was not run.
+
+## Equations for the coefficients of every score-driven recursion (2026-12-30)
+
+**What.** In the model layer, a coefficient `kappa[...]` or `xi[...]` of a recursion with several lags or several levels can have explanatory variables, random effects and smooths. Before, only the step `gas` had them. An equation without a constant is accepted with the three steps. The engine has one new field, `row_recursion::step_start_value`, which says where the four starts put the start of a coefficient read from a value.
+
+**The scale of the past states.** With q at least 2 and one coefficient that varies, the coefficients of each row come from q partial autocorrelations, \f$r_j = \tanh(\eta_j)\f$. Three scales were compared on simulated series: Gaussian response, q = 2, 400 rows, 100 series for each case, a binary x on \f$\xi_1\f$ only, 4 starts. "Not stationary" is judged at each of the two values of x. The loss is against the largest log-likelihood of the three scales.
+
+| \f$\xi_1\f$ at x = 0 and x = 1; \f$\xi_2\f$ | scale | fits not stationary at some x | loss, mean / largest | root mean square error of the coefficients |
+|---|---|---|---|---|
+| 0.42, 0.56; 0.30 | tanh of \f$\xi_1\f$, \f$\xi_2\f$ free | 6 | 0.02 / 1.45 | 0.158 |
+| | both free | 6 | 0 / 0 | 0.174 |
+| | partial autocorrelations | 0 | 0.01 / 0.19 | 0.173 |
+| 1.50, 1.30; -0.70 | tanh of \f$\xi_1\f$, \f$\xi_2\f$ free | 0 | 24.5 / 41.8 | 0.398 |
+| | both free | 0 | 0 / 0 | 0.043 |
+| | partial autocorrelations | 0 | 0 / 0 | 0.043 |
+| 0.665, 0.58; 0.30 | tanh of \f$\xi_1\f$, \f$\xi_2\f$ free | 26 | 0 / 0 | 0.134 |
+| | both free | 26 | 0 / 0 | 0.134 |
+| | partial autocorrelations | 0 | 0.11 / 2.44 | 0.133 |
+
+Chosen: the partial autocorrelations. With constant equations they give the coefficients of the chart `pacf_ar`, so the model with a variable contains the one without.
+
+**The level when the coefficients change by row.** Stationary coefficients at each row do not prove that the level stays bounded. In the 300 fits on this scale it never diverged: at most 3.5 standard deviations of the response over the 400 rows. The growth rate for each row, with x at random over 20000 rows, was at most -0.031 for the level. It can happen all the same: of 2000 random pairs of stationary points with the same \f$\xi_2\f$, 171 grow with x at random and 418 for some periodic order of x up to 10 rows. A sentence of `decisions` tells the user what to do.
+
+**Checks, gcc, 1 and 4 threads.** Fits compared with the likelihood written in the test, at the estimates. Relative errors, the largest:
+
+| quantity | error | bound |
+|---|---|---|
+| criterion, Poisson, a variable on \f$\xi_1\f$, \f$\xi_2\f$ or \f$\kappa_1\f$ with two lags | 0 | 1e-14 |
+| criterion, two Gaussian levels, equations on \f$\kappa\f$ of the mean, on \f$\xi\f$ of the standard deviation or on a cross coefficient | 2.0e-15 | 2e-14 |
+| criterion, equations without a constant, three steps | 8.0e-16 | 1e-14 |
+| mean, standard deviation and coefficients by row | 1.3e-15 | 1e-14 |
+| criterion with a random effect on \f$\kappa\f$ of the mean, two levels, against a Laplace approximation written in the test | 7.3e-12 | 1e-10 |
+| criterion with a random effect on \f$\xi_1\f$, two past states, same comparison | 9.0e-13 | 1e-11 |
+| `gas_pq` with one lag of each in place of `gas`: criterion | 7.5e-14 | 1e-12 |
+| the same: estimates and standard errors, two searches of one flat optimum | 2.0e-6 | 2e-5 |
+
+**A random effect on a persistence can fail to converge.** With 40 series of 40 or 100 counts and a standard deviation of 0.3 or more of the effect on \f$\eta_1\f$, the log-likelihood of some series, with the law of the effect, has two modes in it. Where one mode disappears, the curvature goes to zero and the Laplace criterion decreases without a minimum: in one sample the smallest curvature times the variance was 0.0026 at the last step, and 13 series of 40 had two modes. The search ends without convergence and `certificate()` says so. Of eight models tried, three converged. The same happens with one past state and the step `gas`. At the last point with two past states, the criterion agrees with the one written in the test in all the digits printed (10).
+
+**Limits.** The comparison of the scales has one binary variable, on \f$\xi_1\f$. The test of each term, and predictions for new rows, stay refused for a recursion. Speed was not measured. CUDA was not run.

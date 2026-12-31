@@ -1,5 +1,6 @@
 // The recursion driven by scores of a description: which step of the engine it is, what that step cannot hold, on which
 // scale its coefficients are, and the fields of row_recursion.
+#include "lower_nonlinear.hpp"
 #include "lower_recursion.hpp"
 #include "name_list.hpp"
 
@@ -101,16 +102,10 @@ class recursion_reader {
 
   recursion_plan finish(int predictors) {
     choose_start();
-    choose_step();
-    if (const int more = r_.step == recursion_step_kind::gas ? 2 : 0; predictors + more > predictor_limit)
-      refuse_recursion(model_error_code::capacity_exceeded, {}, {},
-                       "the model needs " + std::to_string(predictors + more) + " linear predictors and a score-driven "
-                       "recursion holds " + std::to_string(predictor_limit) + ": " + std::to_string(predictors) +
-                           " for the equations of the model and the parameters held" +
-                           (more ? ", and 2 for the coefficients of the recursion, because one of them has an equation" : ""),
-                       more && predictors <= predictor_limit ? "Leave the coefficients constant" : "",
-                       exceeded_capacity("linear_predictors", predictors + more, predictor_limit));
-    choose_scales();
+    find_stationary();
+    choose_step(predictors);
+    refuse_predictors(predictors);
+    check_scales();
     return std::move(r_);
   }
 
@@ -194,20 +189,44 @@ class recursion_reader {
     return lags;
   }
 
-  void choose_step() {
-    const auto varying = std::ranges::find_if(r_.coefficients, [&](const auto& c) { return !is_constant(m_, c); });
+  // Without a circle among the levels, the recursion is stationary when each level is so by itself. That is the domain of
+  // the chart for the lags 1 to q, and |xi| < 1 for one lag alone.
+  void find_stationary() {
+    for (std::size_t k = 0; k < r_.levels.size(); ++k) {
+      const std::vector<int> lags = own_lags(k, true);
+      r_.levels[k].stationary = !reads(k, k) && (lags.size() < 2 || first_lags(lags));
+    }
+  }
+
+  void choose_step(int predictors) {
+    for (step_coefficient& c : r_.coefficients) c.read = !is_constant(m_, c);
     const std::vector<int> score = own_lags(0, false), state = own_lags(0, true);
     const bool one_level = r_.levels.size() == 1 && !r_.levels.front().inside &&
                            score.size() + state.size() == r_.coefficients.size() && first_lags(score) && first_lags(state) &&
                            score.size() <= short_lag_limit && state.size() <= short_lag_limit;
-    if (varying != r_.coefficients.end()) {
-      if (!one_level || r_.coefficients.size() != 2)
-        refuse_recursion(model_error_code::unsupported_combination, r_.levels[varying->level].name, varying->name,
-                         "it has an equation beyond a constant, which needs a recursion with one level, one lag of its "
-                         "score, one of its state and no terms inside the step",
-                         "Leave the coefficients constant, or keep only the first lags");
-      r_.step = recursion_step_kind::gas;
-      return;
+    const auto varying = std::ranges::count(r_.coefficients, true, &step_coefficient::read);
+    const bool pair = one_level && r_.coefficients.size() == 2;
+    if (pair && varying > 0) {
+      // `gas` always gives a predictor to both coefficients, and `gas_pq` only to the one with an equation
+      const step_coefficient& other = r_.coefficients[r_.coefficients[0].read ? 1 : 0];
+      const bool fits_alone =
+          varying == 1 && predictors + 2 > predictor_limit &&
+          (!other.equation || !std::holds_alternative<value_content>(other.equation->terms.front().content));
+      if (!fits_alone) {
+        r_.step = recursion_step_kind::gas;
+        for (step_coefficient& c : r_.coefficients) c.read = true;
+        return;
+      }
+    }
+    // the own past states of a stationary level are on one scale: when one of them has an equation each needs a value
+    for (std::size_t k = 0; k < r_.levels.size(); ++k) {
+      if (!r_.levels[k].stationary || own_lags(k, true).size() <= 1) continue;
+      const auto is_own_xi = [&](const step_coefficient& c) {
+        return c.level == k && c.of_level && c.source == r_.levels[k].parameter;
+      };
+      if (std::ranges::any_of(r_.coefficients, [&](const step_coefficient& c) { return is_own_xi(c) && c.read; }))
+        for (step_coefficient& c : r_.coefficients)
+          if (is_own_xi(c)) c.read = true;
     }
     r_.step = one_level ? recursion_step_kind::gas_pq : recursion_step_kind::gas_joint;
     if (one_level) return;
@@ -223,6 +242,37 @@ class recursion_reader {
                        "the largest lags of the levels of the recursion sum to " + std::to_string(states) +
                            " and the engine holds " + std::to_string(state_limit),
                        {}, exceeded_capacity("recursion_states", states, state_limit));
+  }
+
+  void refuse_predictors(int predictors) const {
+    const int more = static_cast<int>(std::ranges::count(r_.coefficients, true, &step_coefficient::read));
+    if (predictors + more <= predictor_limit) return;
+    std::vector<std::string> names;
+    bool shared_scale = false;
+    for (const step_coefficient& c : r_.coefficients) {
+      if (!c.read) continue;
+      names.push_back(quoted(r_.levels[c.level].name + "." + c.name));
+      if (r_.step != recursion_step_kind::gas && c.of_level && c.source == r_.levels[c.level].parameter &&
+          is_constant(m_, c))
+        shared_scale = true;
+    }
+    std::string joined;
+    for (std::size_t k = 0; k < names.size(); ++k)
+      joined += (k == 0 ? "" : k + 1 == names.size() ? " and " : ", ") + names[k];
+    refuse_recursion(
+        model_error_code::capacity_exceeded, {}, {},
+        "the model needs " + std::to_string(predictors + more) + " linear predictors and a score-driven recursion holds " +
+            std::to_string(predictor_limit) + ": " + std::to_string(predictors) +
+            " for the equations of the model and the parameters held" +
+            (more > 0
+                 ? ", and " + std::to_string(more) + " for the coefficients of the recursion that have an equation: " +
+                       joined +
+                       (shared_scale ? ". The coefficients of the past states of a level are on one scale, and each takes "
+                                       "one when one of them has an equation"
+                                     : "")
+                 : ""),
+        more > 0 && predictors <= predictor_limit ? "Leave the coefficients constant" : "",
+        exceeded_capacity("linear_predictors", predictors + more, predictor_limit));
   }
 
   // whether level `from` is moved by level `to`, directly or through others
@@ -243,25 +293,32 @@ class recursion_reader {
     return false;
   }
 
-  // Without a circle among the levels, the recursion is stationary when each level is so by itself. That is the domain of
-  // the chart for the lags 1 to q, and |xi| < 1 for one lag alone.
-  void choose_scales() {
+  void check_scales() {
+    if (r_.step == recursion_step_kind::gas) return;
     for (std::size_t k = 0; k < r_.levels.size(); ++k) {
+      if (!r_.levels[k].stationary) continue;
       const std::vector<int> lags = own_lags(k, true);
-      r_.levels[k].stationary = !reads(k, k) && (lags.size() < 2 || first_lags(lags));
-      if (r_.step == recursion_step_kind::gas || !r_.levels[k].stationary) continue;
       for (const step_coefficient& c : r_.coefficients) {
         if (c.level != k || !c.of_level || c.source != r_.levels[k].parameter || !c.equation) continue;
-        const model_term& t = c.equation->terms.front();
-        if (std::holds_alternative<value_content>(t.content))
-          refuse_recursion(model_error_code::unsupported_combination, r_.levels[k].name, c.name,
-                           "it is read from a declared value, and it is estimated on a scale of its own, which keeps the "
-                           "recursion stationary",
-                           "Write its equation here");
-        if (lags.size() > 1 && (!t.held_values.empty() || !t.held_coefficients.empty()))
+        const auto refuse_held = [&] {
           refuse_recursion(model_error_code::not_applicable, r_.levels[k].name, c.name,
                            "it cannot be held alone: the " + std::to_string(lags.size()) + " coefficients of the past "
                            "states are on one scale, which keeps the recursion stationary");
+        };
+        if (is_constant(m_, c)) {
+          const model_term& t = c.equation->terms.front();
+          if (std::holds_alternative<value_content>(t.content))
+            refuse_recursion(model_error_code::unsupported_combination, r_.levels[k].name, c.name,
+                             "it is read from a declared value, and it is estimated on a scale of its own, which keeps the "
+                             "recursion stationary",
+                             "Write its equation here");
+          if (lags.size() > 1 && (!t.held_values.empty() || !t.held_coefficients.empty())) refuse_held();
+        } else if (lags.size() > 1) {
+          for (const model_term* t : expanded(m_, *c.equation))
+            if (std::holds_alternative<intercept_content>(t->content) &&
+                (!t->held_values.empty() || !t->held_coefficients.empty()))
+              refuse_held();
+        }
       }
     }
   }
@@ -314,12 +371,14 @@ std::optional<recursion_plan> plan_recursion(const model_content& m, const std::
   return reader.finish(s.n_predictors);
 }
 
-int add_coefficient_predictors(engine::row_model_spec& s) {
+int add_coefficient_values(recursion_plan& r, engine::row_model_spec& s) {
+  const int n = static_cast<int>(std::ranges::count(r.coefficients, true, &step_coefficient::read));
+  if (n == 0) return 0;
   const int before = s.n_predictors;
-  s.n_predictors += 2;
+  s.n_predictors += n;
   // the values of the nodes follow the predictors
   const auto move = [&](int& value) {
-    if (value >= before) value += 2;
+    if (value >= before) value += n;
   };
   for (int& v : s.param_value) move(v);
   for (engine::pointwise_node& node : s.nodes)
@@ -327,12 +386,54 @@ int add_coefficient_predictors(engine::row_model_spec& s) {
   for (engine::formula_node_spec& f : s.formulas)
     for (int& v : f.input) move(v);
   if (!s.offset.empty()) s.offset.resize(static_cast<std::size_t>(s.n_predictors));
-  engine::pointwise_node node;
-  node.kind = engine::pointwise_node_kind::link;
-  node.input[0] = before + 1;
-  node.link = bijector::scalar_bijector{bijector::scalar_bijector_map::atanh};
-  s.nodes.push_back(node);
-  return s.n_predictors + static_cast<int>(s.nodes.size()) - 1;
+  int next_predictor = before;
+  for (step_coefficient& c : r.coefficients)
+    if (c.read) c.value = c.predictor = next_predictor++;
+  for (std::size_t k = 0; k < r.levels.size(); ++k) {
+    if (!r.levels[k].stationary) continue;
+    std::vector<step_coefficient*> own;
+    for (step_coefficient& c : r.coefficients)
+      if (c.level == k && c.of_level && c.source == r.levels[k].parameter && c.read) own.push_back(&c);
+    if (own.empty()) continue;
+    std::vector<int> r_value;
+    r_value.reserve(own.size());
+    for (step_coefficient* c : own) {
+      engine::pointwise_node node;
+      node.kind = engine::pointwise_node_kind::link;
+      node.input[0] = c->predictor;
+      node.link = bijector::scalar_bijector{bijector::scalar_bijector_map::atanh};
+      s.nodes.push_back(node);
+      c->value = s.n_predictors + static_cast<int>(s.nodes.size()) - 1;
+      r_value.push_back(c->value);
+    }
+    if (own.size() > 1) {
+      // the coefficients of an autoregression with partial autocorrelations r1..rq (Durbin and Levinson)
+      const std::size_t q = own.size();
+      std::vector<std::string> phi;
+      for (std::size_t m = 1; m <= q; ++m) {
+        std::vector<std::string> next(m);
+        for (std::size_t j = 0; j + 1 < m; ++j)
+          next[j] = "(" + phi[j] + " - r" + std::to_string(m) + " * " + phi[m - 2 - j] + ")";
+        next[m - 1] = "r" + std::to_string(m);
+        phi = std::move(next);
+      }
+      for (std::size_t j = 0; j + 1 < q; ++j) {
+        std::vector<std::string> names;
+        std::vector<int> values;
+        for (std::size_t m = 1; m <= q; ++m) {
+          const std::string name = "r" + std::to_string(m);
+          if (phi[j].find(name) != std::string::npos) {
+            names.push_back(name);
+            values.push_back(r_value[m - 1]);
+          }
+        }
+        own[j]->value = add_formula(s, phi[j], names, values, {});
+      }
+      // the others start at zero, so that the first coefficient is then its partial autocorrelation
+      own.front()->start.value = r_value.front();
+    }
+  }
+  return n;
 }
 
 void write_recursion(const recursion_plan& r, std::vector<int> series, std::vector<double> order,
@@ -360,9 +461,20 @@ void write_recursion(const recursion_plan& r, std::vector<int> series, std::vect
     e.level_slot = r.levels.front().constant_slot;
     e.start_slot = r.levels.front().start_slot;
   }
+  const auto write_starts = [&] {
+    if (std::ranges::any_of(r.coefficients, [](const step_coefficient& c) {
+          return c.start.value >= 0 || c.start.on_coordinates;
+        }))
+      for (const step_coefficient& c : r.coefficients) e.step_start_value.push_back(c.start);
+  };
   if (r.step == recursion_step_kind::gas) {
-    e.step_value = {s.n_predictors - 2, r.state_value};
+    e.step_value = {r.coefficients[0].value, r.coefficients[1].value};
+    write_starts();
     return;  // its scale is that of the node
+  }
+  if (std::ranges::any_of(r.coefficients, &step_coefficient::read)) {
+    for (const step_coefficient& c : r.coefficients) e.step_value.push_back(c.value);
+    write_starts();
   }
   if (r.step == recursion_step_kind::gas_pq) {
     e.score_lags = static_cast<int>(std::ranges::count(r.coefficients, false, &step_coefficient::of_level));
@@ -402,9 +514,13 @@ void write_recursion(const recursion_plan& r, std::vector<int> series, std::vect
     if (!r.levels[k].stationary) continue;
     engine::row_coordinate_chart chart;
     chart.kind = engine::row_chart_kind::pacf_ar;
+    bool any_read = false;
     for (const step_coefficient& c : r.coefficients)
-      if (c.level == k && c.of_level && c.source == r.levels[k].parameter) chart.slots.push_back(c.slot);
-    if (!chart.slots.empty()) s.charts.push_back(std::move(chart));
+      if (c.level == k && c.of_level && c.source == r.levels[k].parameter) {
+        any_read = any_read || c.read;
+        chart.slots.push_back(c.slot);
+      }
+    if (!any_read && !chart.slots.empty()) s.charts.push_back(std::move(chart));
   }
 }
 
@@ -417,11 +533,24 @@ std::vector<std::string> recursion_sentences(const recursion_plan& r, const step
                                   "of its own."
                                 : "The step has no constant, because the equation has none.");
   std::vector<int> lags;
+  bool read = false;
   for (const step_coefficient& c : r.coefficients)
-    if (&r.levels[c.level] == &level && c.of_level && c.source == level.parameter) lags.push_back(c.lag);
+    if (&r.levels[c.level] == &level && c.of_level && c.source == level.parameter) {
+      lags.push_back(c.lag);
+      read = read || c.read;
+    }
   if (level.stationary) {
-    if (!lags.empty())
+    if (!lags.empty()) {
       out.push_back("The coefficients of its own past states are estimated on a scale that keeps the recursion stationary.");
+      if (lags.size() > 1 && read) {
+        out.push_back(lags.size() == 2
+                          ? "The equation of `xi[1]` moves `xi[1]` alone, and that of `xi[2]` moves both."
+                          : "The equation of one of these coefficients moves some of the others too.");
+        out.push_back("The coefficients of each row are those of a stationary recursion, but the level can still grow when "
+                      "they change from row to row. If the values of " +
+                      quoted(level.name) + " over the rows grow, keep these coefficients constant.");
+      }
+    }
   } else if (lags.size() > 1 && !first_lags(lags)) {
     out.push_back("Nothing keeps the recursion stationary, because its own past states enter at the lags " + lag_text(lags) +
                   ", which are not the first ones.");
