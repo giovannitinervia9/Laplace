@@ -14,6 +14,7 @@
 #include <cmath>
 #include <map>
 #include <numeric>
+#include <optional>
 #include <utility>
 
 namespace laplace::model {
@@ -149,32 +150,31 @@ result_table fitted_model::degrees_of_freedom_by_column() const {
   refuse_subject_break_points(d);
   std::vector<std::string> grouping, equation, term, column;
   numbers coefficients, given_u, corrected;
-  const bool any = std::ranges::any_of(
-      d.lowered.groupings, [](const lowered_grouping& g) { return g.read_from < 0 && g.width > 0 && !g.levels.empty(); });
-  if (any) {
-    const coefficient_counts k = counts_of(d);
-    for (const lowered_grouping& g : d.lowered.groupings) {
-      if (g.read_from >= 0 || g.levels.empty()) continue;
-      for (int p = 0; p < g.width; ++p) {
-        const auto first = static_cast<std::size_t>(g.first_coordinate + p);
-        const lowered_coordinate& c = d.lowered.coordinates[first];
-        grouping.push_back(g.factor);
-        equation.push_back(c.equation);
-        term.push_back(c.term);
-        column.push_back(detail_shared::effect_column(g, 0, c));
-        double count = 0.0, given = 0.0, corr = 0.0;
-        for (std::size_t l = 0; l < g.levels.size(); ++l) {
-          const auto j = static_cast<std::size_t>(g.first_coordinate + static_cast<int>(l) * g.width + p);
-          count += d.roles[j] ? 1.0 : 0.0;
-          given += k.given_u[j];
-          corr += k.corrected[j];
-        }
-        coefficients.push_back(count);
-        given_u.push_back(given);
-        corrected.push_back(corr);
-      }
+  std::optional<coefficient_counts> k;  // made for the first row
+  // the coordinates `first + l * step`, l < count
+  const auto add_row = [&](const std::string& factor, std::string part, int first, int count, int step) {
+    if (!k) k = counts_of(d);
+    const lowered_coordinate& c = d.lowered.coordinates[static_cast<std::size_t>(first)];
+    grouping.push_back(factor), equation.push_back(c.equation), term.push_back(c.term), column.push_back(std::move(part));
+    double number = 0.0, given = 0.0, corr = 0.0;
+    for (int l = 0; l < count; ++l) {
+      const auto j = static_cast<std::size_t>(first + l * step);
+      number += d.roles[j] ? 1.0 : 0.0, given += k->given_u[j], corr += k->corrected[j];
+    }
+    coefficients.push_back(number), given_u.push_back(given), corrected.push_back(corr);
+  };
+  for (const lowered_grouping& g : d.lowered.groupings) {
+    if (g.read_from >= 0 || g.levels.empty()) continue;
+    for (int p = 0; p < g.width; ++p) {
+      const int first = g.first_coordinate + p;
+      add_row(g.factor, detail_shared::effect_column(g, 0, d.lowered.coordinates[static_cast<std::size_t>(first)]), first,
+              static_cast<int>(g.levels.size()), g.width);
     }
   }
+  // a smooth by a factor has a curve for each level, whose coefficients are its own
+  for (const lowered_smooth& s : d.lowered.smooths)
+    for (std::size_t l = 0; l < s.levels.size(); ++l)
+      add_row("", s.levels[l], s.first + static_cast<int>(l) * s.columns, s.columns, 1);
   return result_table({{"grouping", std::move(grouping)},
                        {"equation", std::move(equation)},
                        {"term", std::move(term)},

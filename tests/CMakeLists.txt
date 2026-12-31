@@ -1150,7 +1150,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     model/test_after_fit_term_curve.cpp model/test_after_fit_effects.cpp model/test_after_fit_correlations.cpp
     model/test_after_fit_effect_spread_table.cpp
     model/test_value_smooth_curve.cpp
-    model/test_inference_degrees.cpp model/test_inference_group_degrees.cpp
+    model/test_inference_degrees.cpp model/test_inference_group_degrees.cpp model/test_inference_level_degrees.cpp
     model/test_inference_profile.cpp model/test_inference_profile_refusals.cpp
     model/test_inference_profile_likelihood.cpp
     model/test_confidence_intervals.cpp model/test_confidence_intervals_criterion.cpp
