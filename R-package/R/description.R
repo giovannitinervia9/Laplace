@@ -567,9 +567,9 @@ hyper_settings <- function(v, owner, book, rename = identity, block = owner) {
       list(state = "hold", value = if (nm == "precision") 1 / sqrt(v$hyper[[nm]]) else v$hyper[[nm]])
     } else if (nm %in% names(v$path)) {
       n <- v$path[[nm]]
-      # `alpha` is a proportion and has no smallest value that empties the term: its values are the middles of `n` parts
-      tried <- if (nm == "alpha") {
-        list(values = array_of((seq_len(n) - 0.5) / n))
+      # no value of these empties the term, so the data give no first value
+      tried <- if (nm %in% c("alpha", "a", "gamma")) {
+        list(values = array_of(shape_values(nm, n)))
       } else if (!is.null(v$candidates)) {
         list(values = array_of(v$candidates))
       } else {

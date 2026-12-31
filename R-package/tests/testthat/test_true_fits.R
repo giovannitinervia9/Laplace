@@ -1336,3 +1336,29 @@ test_that("a block has zeros in the inverse in a joint law and in a Gaussian cop
   for (f in list(joint, copula)) expect_length(grep("^ +cor\\[mu", summary(f)@lines), 3L)
   expect_error(fit(student_t_copula(correlation = chain)), "only if it is `gaussian_copula()`", fixed = TRUE)
 })
+
+test_that("the second parameter of scad() and mcp() can be chosen among several values", {
+  skip_without_library()
+  cars <- list(mpg = mtcars$mpg, X = as.matrix(mtcars[, -1L]))
+  fit <- function(term) {
+    laplace(model = laplace_model(response = mpg, distrib = gaussian1_distrib(), formula = list(stats::as.formula(paste("mu ~ 1 +", term)))), data = cars)
+  }
+  for (own in list(c("scad", "a", 2, 3.7), c("mcp", "gamma", 1, 3))) {
+    term <- sprintf("%s(X)", own[1L])
+    lower <- as.numeric(own[3L])
+    usual <- as.numeric(own[4L])
+    held <- fit(term)
+    both <- fit(sprintf("%s(X, %s = NULL)", own[1L], own[2L]))
+    points <- penalty_path(both)@points
+    shape <- sprintf("mu:%s:%s", term, own[2L])
+    expect_equal(sort(unique(points[[shape]])), lower + (usual - lower) * 2^(-2:2))
+    expect_equal(nrow(points), 125L)
+    # at the usual value the path is that of the model which holds it
+    at_usual <- points[abs(points[[shape]] - usual) < 1e-12, ]
+    expect_equal(at_usual$bic[1:10], penalty_path(held)@points$bic[1:10], tolerance = 1e-6)
+    expect_lte(min(points$bic, na.rm = TRUE), min(penalty_path(held)@points$bic, na.rm = TRUE) + 1e-6)
+    expect_equal(points$bic[points$chosen], min(points$bic, na.rm = TRUE))
+    # the number of values is enough to ask for them
+    expect_equal(sort(unique(penalty_path(fit(sprintf("%s(X, n_%s = 3)", own[1L], own[2L])))@points[[shape]])), lower + (usual - lower) * 4^(-1:1))
+  }
+})

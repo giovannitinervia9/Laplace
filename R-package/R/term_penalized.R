@@ -22,14 +22,14 @@ ready_penalties <- list(
     law = NULL,
     params = list(
       lambda = list(lower = 0, upper = Inf, path = "n_lambda", path_default = 25),
-      a = list(lower = 2, upper = Inf, default = 3.7)
+      a = list(lower = 2, upper = Inf, default = 3.7, path = "n_a", path_default = 5)
     )
   ),
   mcp = list(
     law = NULL,
     params = list(
       lambda = list(lower = 0, upper = Inf, path = "n_lambda", path_default = 25),
-      gamma = list(lower = 1, upper = Inf, default = 3)
+      gamma = list(lower = 1, upper = Inf, default = 3, path = "n_gamma", path_default = 5)
     )
   ),
   group_lasso = list(
@@ -39,6 +39,14 @@ ready_penalties <- list(
     )
   )
 )
+
+# The `n` values tried for a parameter that the data do not place: the middles of `n` parts of (0, 1) for a proportion, and
+# for `a` and `gamma` values at equal ratios of the distance from the lower end, from a quarter to four times the usual one.
+shape_values <- function(name, n) {
+  if (name == "alpha") return((seq_len(n) - 0.5) / n)
+  spec <- ready_penalties[[c(a = "scad", gamma = "mcp")[[name]]]]$params[[name]]
+  spec$lower + (spec$default - spec$lower) * if (n == 1L) 1 else 4^seq(-1, 1, length.out = n)
+}
 
 read_penalized <- function(call, env, eq_where) {
   fn <- as.character(call[[1L]])
@@ -204,16 +212,9 @@ read_penalized_ready <- function(call, fn, env, eq_where) {
   candidates <- NULL
   for (p in names(spec$params)) {
     ps <- spec$params[[p]]
-    val <- optional(m, p, env, ps$default)
+    # the number of values asks for a search as `NULL` does
+    val <- optional(m, p, env, if (!isTRUE(ps$path %in% names(m$named))) ps$default)
     if (is.null(val)) {
-      if (is.null(ps$path) && !is.null(ps$default)) {
-        stop_laplace(
-          code = "invalid_value",
-          sentence = paste0("`", p, "` must be a number, not NULL."),
-          where = where,
-          argument = p
-        )
-      }
       if (!is.null(ps$path)) {
         n_val <- check_number(optional(m, ps$path, env, ps$path_default), ps$path, where, lower = 1, whole = TRUE)
         path[[p]] <- as.integer(n_val)

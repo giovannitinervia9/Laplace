@@ -446,9 +446,9 @@ Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(
 Class: invalid_value
 Words: `alpha` @@ 1.5
 
-Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ scad(X, a = NULL)))
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ scad(X, n_a = 0)))
 Class: invalid_value
-Words: `a`
+Words: `n_a`
 
 Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ ridge(X, lambda = 1)))
 Class: unknown_argument

@@ -643,7 +643,7 @@ NULL
 #'
 #' Written inside a formula of \code{\link{laplace_model}}, `scad()` adds \eqn{p} coefficients \eqn{\beta_1, \dots, \beta_p}
 #' with the smoothly clipped absolute deviation (SCAD) penalty (Fan and Li, 2001).
-#' When `lambda` is `NULL`, \code{\link{laplace}} chooses `lambda` along a logarithmically spaced path using
+#' When `lambda` or `a` is `NULL`, \code{\link{laplace}} chooses that parameter among several values using
 #' \code{\link{bic}}, \code{\link{aic}}, or \code{\link{cv}}.
 #'
 #' The penalty is \deqn{\sum_{j=1}^{p} q(\tilde{w}_j |\beta_j|; \lambda, a),}
@@ -662,7 +662,7 @@ NULL
 #' ```r
 #' scad(
 #'   x, lambda = NULL, a = 3.7, standardize = TRUE, penalty_weights = NULL,
-#'   n_lambda = 25, min_ratio = 1e-4, label = NULL
+#'   n_lambda = 25, n_a = 5, min_ratio = 1e-4, label = NULL
 #' )
 #' ```
 #'
@@ -670,7 +670,8 @@ NULL
 #'   no default. An expression that gives no column besides the intercept is refused, and so are package terms such as
 #'   `s()` or `random()`.
 #' @param lambda Fixed penalty rate \eqn{\lambda > 0}, or `NULL` (the default) to search along a path of `n_lambda` values.
-#' @param a Shape parameter \eqn{a > 2} of the SCAD penalty (always held fixed; default `3.7`).
+#' @param a Shape parameter \eqn{a > 2} of the SCAD penalty. A number (default `3.7`) holds it fixed. With `NULL`, or when
+#'   `n_a` is given and `a` is not, it is chosen among `n_a` values, together with `lambda`.
 #' @param standardize If `TRUE` (the default), each coefficient \eqn{\beta_j} is multiplied inside the penalty by the
 #'   sample standard deviation \eqn{s_j} of column \eqn{j} (computed by `stats::sd()`, and multiplied by \eqn{w_j} when
 #'   `penalty_weights` is given), while estimates are returned in the original units of the data; columns with
@@ -680,6 +681,8 @@ NULL
 #'   every \eqn{w_j = 1}). Non-positive weights are refused.
 #' @param n_lambda Number of values on the logarithmically spaced path of `lambda` (a whole number of at least `1`,
 #'   default `25`).
+#' @param n_a Number of values tried for `a` (a whole number of at least `1`, default `5`). The values of \eqn{a - 2} go from a
+#'   quarter to four times that of `3.7`, at equal ratios: with 5 values, `a` is 2.425, 2.85, 3.7, 5.4 and 8.8.
 #' @param min_ratio Ratio \eqn{r \in (0, 1)} (default `1e-4`) of the smallest to the largest value on the logarithmically
 #'   spaced path of `lambda`, from \eqn{\lambda_{\max}} down to \eqn{r \lambda_{\max}} over `n_lambda` values. At the fit
 #'   with this term held at zero, let \eqn{g_j} be the derivative of the log-likelihood in \eqn{\beta_j} and
@@ -704,7 +707,7 @@ NULL
 #' laplace_model(
 #'   response = lrate,
 #'   distrib = gaussian1_distrib(),
-#'   formula = list(mu ~ 1 + scad(X, a = 3.7))
+#'   formula = list(mu ~ 1 + scad(X, a = NULL, n_a = 5))
 #' )
 #' @name scad
 NULL
@@ -713,7 +716,7 @@ NULL
 #'
 #' Written inside a formula of \code{\link{laplace_model}}, `mcp()` adds \eqn{p} coefficients \eqn{\beta_1, \dots, \beta_p}
 #' with the minimax concave penalty (MCP; Zhang, 2010).
-#' When `lambda` is `NULL`, \code{\link{laplace}} chooses `lambda` along a logarithmically spaced path using
+#' When `lambda` or `gamma` is `NULL`, \code{\link{laplace}} chooses that parameter among several values using
 #' \code{\link{bic}}, \code{\link{aic}}, or \code{\link{cv}}.
 #'
 #' The penalty is \deqn{\sum_{j=1}^{p} q(\tilde{w}_j |\beta_j|; \lambda, \gamma),}
@@ -732,7 +735,7 @@ NULL
 #' ```r
 #' mcp(
 #'   x, lambda = NULL, gamma = 3, standardize = TRUE, penalty_weights = NULL,
-#'   n_lambda = 25, min_ratio = 1e-4, label = NULL
+#'   n_lambda = 25, n_gamma = 5, min_ratio = 1e-4, label = NULL
 #' )
 #' ```
 #'
@@ -740,7 +743,8 @@ NULL
 #'   no default. An expression that gives no column besides the intercept is refused, and so are package terms such as
 #'   `s()` or `random()`.
 #' @param lambda Fixed penalty rate \eqn{\lambda > 0}, or `NULL` (the default) to search along a path of `n_lambda` values.
-#' @param gamma Concavity parameter \eqn{\gamma > 1} of the MCP penalty (always held fixed; default `3`).
+#' @param gamma Concavity parameter \eqn{\gamma > 1} of the MCP penalty. A number (default `3`) holds it fixed. With `NULL`,
+#'   or when `n_gamma` is given and `gamma` is not, it is chosen among `n_gamma` values, together with `lambda`.
 #' @param standardize If `TRUE` (the default), each coefficient \eqn{\beta_j} is multiplied inside the penalty by the
 #'   sample standard deviation \eqn{s_j} of column \eqn{j} (computed by `stats::sd()`, and multiplied by \eqn{w_j} when
 #'   `penalty_weights` is given), while estimates are returned in the original units of the data; columns with
@@ -750,6 +754,9 @@ NULL
 #'   where every \eqn{w_j = 1}). Non-positive weights are refused.
 #' @param n_lambda Number of values on the logarithmically spaced path of `lambda` (a whole number of at least `1`,
 #'   default `25`).
+#' @param n_gamma Number of values tried for `gamma` (a whole number of at least `1`, default `5`). The values of
+#'   \eqn{\gamma - 1} go from a quarter to four times that of `3`, at equal ratios: with 5 values, `gamma` is 1.5, 2, 3, 5
+#'   and 9.
 #' @param min_ratio Ratio \eqn{r \in (0, 1)} (default `1e-4`) of the smallest to the largest value on the logarithmically
 #'   spaced path of `lambda`, from \eqn{\lambda_{\max}} down to \eqn{r \lambda_{\max}} over `n_lambda` values. At the fit
 #'   with this term held at zero, let \eqn{g_j} be the derivative of the log-likelihood in \eqn{\beta_j} and
@@ -774,7 +781,7 @@ NULL
 #' laplace_model(
 #'   response = lrate,
 #'   distrib = gaussian1_distrib(),
-#'   formula = list(mu ~ 1 + mcp(X, gamma = 3))
+#'   formula = list(mu ~ 1 + mcp(X, gamma = NULL, n_gamma = 5))
 #' )
 #' @name mcp
 NULL

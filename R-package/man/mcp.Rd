@@ -10,7 +10,8 @@ no default. An expression that gives no column besides the intercept is refused,
 
 \item{lambda}{Fixed penalty rate \eqn{\lambda > 0}, or \code{NULL} (the default) to search along a path of \code{n_lambda} values.}
 
-\item{gamma}{Concavity parameter \eqn{\gamma > 1} of the MCP penalty (always held fixed; default \code{3}).}
+\item{gamma}{Concavity parameter \eqn{\gamma > 1} of the MCP penalty. A number (default \code{3}) holds it fixed. With \code{NULL},
+or when \code{n_gamma} is given and \code{gamma} is not, it is chosen among \code{n_gamma} values, together with \code{lambda}.}
 
 \item{standardize}{If \code{TRUE} (the default), each coefficient \eqn{\beta_j} is multiplied inside the penalty by the
 sample standard deviation \eqn{s_j} of column \eqn{j} (computed by \code{stats::sd()}, and multiplied by \eqn{w_j} when
@@ -23,6 +24,10 @@ where every \eqn{w_j = 1}). Non-positive weights are refused.}
 
 \item{n_lambda}{Number of values on the logarithmically spaced path of \code{lambda} (a whole number of at least \code{1},
 default \code{25}).}
+
+\item{n_gamma}{Number of values tried for \code{gamma} (a whole number of at least \code{1}, default \code{5}). The values of
+\eqn{\gamma - 1} go from a quarter to four times that of \code{3}, at equal ratios: with 5 values, \code{gamma} is 1.5, 2, 3, 5
+and 9.}
 
 \item{min_ratio}{Ratio \eqn{r \in (0, 1)} (default \code{1e-4}) of the smallest to the largest value on the logarithmically
 spaced path of \code{lambda}, from \eqn{\lambda_{\max}} down to \eqn{r \lambda_{\max}} over \code{n_lambda} values. At the fit
@@ -39,7 +44,7 @@ No return value, because \code{\link{laplace_model}} reads the call inside a for
 \description{
 Written inside a formula of \code{\link{laplace_model}}, \code{mcp()} adds \eqn{p} coefficients \eqn{\beta_1, \dots, \beta_p}
 with the minimax concave penalty (MCP; Zhang, 2010).
-When \code{lambda} is \code{NULL}, \code{\link{laplace}} chooses \code{lambda} along a logarithmically spaced path using
+When \code{lambda} or \code{gamma} is \code{NULL}, \code{\link{laplace}} chooses that parameter among several values using
 \code{\link{bic}}, \code{\link{aic}}, or \code{\link{cv}}.
 }
 \details{
@@ -60,7 +65,7 @@ matrix from the \code{Matrix} package.
 
 \if{html}{\out{<div class="sourceCode r">}}\preformatted{mcp(
   x, lambda = NULL, gamma = 3, standardize = TRUE, penalty_weights = NULL,
-  n_lambda = 25, min_ratio = 1e-4, label = NULL
+  n_lambda = 25, n_gamma = 5, min_ratio = 1e-4, label = NULL
 )
 }\if{html}{\out{</div>}}
 }
@@ -69,7 +74,7 @@ matrix from the \code{Matrix} package.
 laplace_model(
   response = lrate,
   distrib = gaussian1_distrib(),
-  formula = list(mu ~ 1 + mcp(X, gamma = 3))
+  formula = list(mu ~ 1 + mcp(X, gamma = NULL, n_gamma = 5))
 )
 }
 \references{
