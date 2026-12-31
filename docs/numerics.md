@@ -26952,3 +26952,13 @@ Of the fits that do not converge most stop beside a point where the mode of one 
 The cause is Laplace's approximation and not the restricted likelihood. The integral by points gives the estimates of the exact one within 0.02 in each sample.
 
 **By points, the mean estimated beside the constant.** 44 samples of the same kind, 15 against 41 points. The criterion differs by at most 0.018 in the 41 samples with phi below 1, and by 0.046, 0.11 and 0.13 in the three with phi of 1.4 to 2; with 41 points, on 11 of them, it is within 3e-5 of the integral on a grid of 1601 points. In one sample the law goes to a Gaussian one, and for a mean above 2e4 with phi below 1e-9 the points have no value: the check of the mean without an estimate then reads the change from the Laplace approximation. Before, that fit was called converged.
+
+**The search by points moves the predictor at the mean too.** It moved c and the mean apart, and stopped after 200 steps where the data have Gaussian effects and the law is `gamma1`. The Laplace estimates are not its start any more where they have no finite mean: `weibull` began at means near 2e4 and shapes near 7e4, up to 2.2 above the minimum that an ordinary start finds. Fits by 15 points before and after, 12 samples for each law and kind of data, steps in all:
+
+| law | Gaussian effects of standard deviation 0.3 | gamma effects | gamma effects, counts | gamma effects, slope |
+|---|---|---|---|---|
+| gamma1 | 1065, 91 (3 not converged, 0) | 64, 47 | 288, 58 | 345, 55 (1, 0) |
+| lognormal1 | 209, 95 | 52, 32 | 129, 35 | 180, 36 |
+| weibull | 174, 73 (4 ended too high, 0) | 44, 37 | 49, 42 | 72, 40 |
+
+On the 44 samples above 271 steps become 189, with the same ends; one criterion is 1.8e-4 lower, that of the sample without a finite mean 1.5e-5 lower, and the others agree within 1e-6.

@@ -456,6 +456,18 @@ std::vector<std::pair<int, int>> constants_beside_means(const fit_setup& s) {
   return out;
 }
 
+// The change of the criterion from u, where it is `value`, when the mean of `m` grows by a factor exp(2) and its law goes on
+// towards one of location and scale, with the predictor at the mean fixed.
+double rise_along_mean(engine::law_criterion& c, const fit_setup& s, const positive_mean& m, const numbers& u, double value) {
+  const double mean = std::exp(u[static_cast<std::size_t>(m.mean)]);
+  numbers further = u;
+  further[static_cast<std::size_t>(m.mean)] += 2.0, further[static_cast<std::size_t>(m.scale)] += 2.0 * m.scale_step;
+  for (const positive_mean& same : s.positive_means)  // the columns of one law have one mean
+    if (const int at = same.mean == m.mean ? number_on_criterion(s, same.beside) : -1; at >= 0)
+      further[static_cast<std::size_t>(at)] -= mean * std::expm1(2.0);
+  return c.value(host_copy(further)) - value;
+}
+
 // Where the scale of a joined effect goes to 0 its correlations have nothing to determine them, but on the scale of the
 // effects the approximation has an error that changes with them, and the search follows it. They are held at 0, and the
 // search goes on as that of a separate law; it is kept when the scale goes to 0 again. A small scale where the criterion
@@ -563,8 +575,8 @@ free_directions free_at_every_point(const fit_setup& s, const std::vector<engine
 
 // Where a fit by points begins: the estimates by the Laplace approximation, and their mode. By points a group keeps the mode
 // that its inner fit follows also when it is no longer the highest, and the criterion then has minima that the integral has
-// not. They are not a start when that search did not converge, or ended where the criterion is flat along a hyperparameter;
-// then they are only compared with the end of the search by points.
+// not. They are not a start when that search did not converge, or ended where the criterion is flat along a hyperparameter or
+// where the mean of positive effects has no finite estimate; then they are only compared with the end of the search by points.
 struct laplace_end {
   numbers u, mode;
   bool determined = true;
@@ -583,6 +595,9 @@ laplace_end laplace_estimates(const fit_setup& s, const std::vector<int>& fixed,
   end.determined = optimizers::optimizer_succeeded(r.optimizer.status) && r.outer_hessian_available;
   for (std::size_t a = 0; end.determined && a < s.penalties.coordinates.size(); ++a)
     end.determined = r.outer_hessian[a * (u0.size() + 1)] > flat_curvature_multiple * outer.stop_rule.tolerance;
+  for (const positive_mean& m : s.positive_means)
+    if (end.determined && m.beside >= 0 && m.scale >= 0)
+      end.determined = rise_along_mean(c, s, m, end.u, r.optimizer.value) > 10.0 * outer.stop_rule.tolerance;
   return end;
 }
 
@@ -611,7 +626,7 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
     set_criterion_options(*criterion, plan.options);
     if (!s.counted.empty()) criterion->count_held_coordinates(s.counted);
     if (by_points) criterion->integrate_by_points(by_points->effects, points);
-    else criterion->beside = constants_beside_means(s);
+    criterion->beside = constants_beside_means(s);
   };
   build(s.starts.front());
   held_criterion& c = *criterion;
@@ -837,12 +852,7 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
     };
     for (const positive_mean& m : s.positive_means) {
       if (m.beside < 0 || m.scale < 0) continue;
-      const double mean = std::exp(o.u[static_cast<std::size_t>(m.mean)]);
-      numbers further = o.u;
-      further[static_cast<std::size_t>(m.mean)] += 2.0, further[static_cast<std::size_t>(m.scale)] += 2.0 * m.scale_step;
-      for (const positive_mean& same : s.positive_means)  // the columns of one law have one mean
-        if (const int at = same.mean == m.mean ? on_u(same.beside) : -1; at >= 0) further[static_cast<std::size_t>(at)] -= mean * std::expm1(2.0);
-      double rise = c.value(host_copy(further)) - o.value;
+      double rise = rise_along_mean(c, s, m, o.u, o.value);
       if (by_points && !std::isfinite(rise)) {
         // Where the law is Gaussian to rounding the points have no value; the Laplace approximation has one, and there it changes
         // as the integral does.
@@ -850,7 +860,7 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
                                      s.on_criterion, fixed, o.x, inner);
         set_criterion_options(laplace_there, plan.options);
         const double here = laplace_there.value(host_copy(o.u));
-        rise = laplace_there.value(host_copy(further)) - here;
+        rise = rise_along_mean(laplace_there, s, m, o.u, here);
       }
       if (rise <= 10.0 * tolerance) no_finite_mean(m);
     }

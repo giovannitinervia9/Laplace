@@ -80,6 +80,26 @@ lm::fitted_model fit_by_points(const level_rows& d) {
   return lm::fit(m, d.table, options);
 }
 
+// 60 levels of 10 rows, y = 1 + b + e with Gaussian effects b of standard deviation 0.3: a positive law is far from the data
+struct gaussian_rows {
+  numbers y, x;
+  std::vector<int> g;
+  labels names;
+  lm::data_table table;
+
+  explicit gaussian_rows(int seed) {
+    et::rng r(9200 + seed);
+    for (int k = 0; k < 60; ++k) {
+      names.push_back("g" + std::to_string(k));
+      const double b = 0.3 * r.norm();
+      for (int m = 0; m < 10; ++m) x.push_back(r.unif()), g.push_back(k), y.push_back(1.0 + b + r.norm());
+    }
+    table.add_column("x", x);
+    table.add_column("y", y);
+    table.add_factor("g", g, names);
+  }
+};
+
 }  // namespace
 
 TEST_CASE("fit quadrature: a positive effect with its mean estimated, against the integral") {
@@ -108,4 +128,23 @@ TEST_CASE("fit quadrature: a positive effect whose mean has no finite estimate")
   const lm::fitted_model f = fit_by_points(d);
   CHECK(f.certificate().state == lm::certificate_state::boundary);
   CHECK(std::ranges::any_of(f.certificate().events, [](const auto& e) { return e.name == "mean_without_estimate"; }));
+}
+
+// The mean and the constant are nearly one number here. The search of the first sample stopped after 200 steps along that line; that
+// of the second began, and ended, where the Laplace approximation has no finite mean, 1.35 above the minimum.
+TEST_CASE("fit quadrature: a positive law and Gaussian effects") {
+  const struct { const char* law; int seed; } samples[] = {{"gamma1", 10}, {"weibull", 8}};
+  for (const auto& sample : samples) {
+    CAPTURE(std::string(sample.law));
+    const gaussian_rows d(sample.seed);
+    lm::fit_options few, many;
+    few.integral = lm::adaptive_quadrature{.points = 15}, many.integral = lm::adaptive_quadrature{.points = 41};
+    const lm::fitted_model f = lm::fit(bare(sample.law, false, true), d.table, few), g = lm::fit(bare(sample.law, false, true), d.table, many);
+    MESSAGE("steps ", f.certificate().criterion_search->iterations, ", mean ", f.hyper_table().numbers("estimate")[0], ", criterion ",
+            f.criterion().value, ", with 41 points ", g.criterion().value - f.criterion().value);
+    CHECK(f.certificate().state == lm::certificate_state::converged);
+    CHECK(f.certificate().criterion_search->iterations <= 20);
+    CHECK(f.hyper_table().numbers("estimate")[0] < 5.0);
+    CHECK(std::abs(g.criterion().value - f.criterion().value) < 1e-5);
+  }
 }
