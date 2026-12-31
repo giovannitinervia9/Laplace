@@ -589,7 +589,7 @@ hyper_settings <- function(v, owner, book, rename = identity, block = owner) {
 
 # The links of a law of coefficients that are not those of the library.
 other_links <- function(d) {
-  free <- setdiff(names(d@links), c("mu", names(d@held)))
+  free <- setdiff(names(d@links), c(if (is_vector_distrib(d) || !is_positive_effect(d)) "mu", names(d@held)))
   d@links[free[!vapply(free, function(p) identical(d@links[[p]], default_link(d@name, p)), TRUE)]]
 }
 

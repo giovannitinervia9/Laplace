@@ -40,6 +40,10 @@ against a chi-squared distribution (Wilks, 1938).
 When the larger model adds one variance parameter (such as that of \code{\link{random}}), the null value \code{0} lies on
 the boundary of its domain, so the reference distribution is a mixture of chi-squared distributions reported in
 \code{reference} (Self and Liang, 1987; Stram and Lee, 1994).
+Normal random effects of one grouping variable can be compared when the covariance matrix of the smaller model is a
+special case of that of the larger one: \code{random(1 | g)} with \code{random(1 + x | g)}, or
+\code{random(1 + x | g, correlated = FALSE)} with \code{random(1 + x | g)}. When a variance of the smaller model is estimated at \code{0},
+\code{p} is \code{NA}.
 For other additions, such as a smooth term, the reference distribution is not known, so \code{p} is \code{NA} and a warning of
 class \code{laplace_warning_no_test} is raised.
 When models differ in the number of break-points, the position is not identified under a zero change and the usual

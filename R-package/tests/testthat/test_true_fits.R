@@ -1097,7 +1097,7 @@ test_that("a Student t copula joins random effects: the Gaussian one for a large
   note <- "With fewer than 40, `nu` of `student_t_copula()` can be estimated much too large"
   expect_match(convergence(f)@events$text, note, fixed = TRUE, all = FALSE)
   expect_false(any(grepl("fewer than", utils::capture.output(print(f), print(summary(f)), print(convergence(f))))))
-  expect_error(anova(gaussian, f), "different blocks of random effects", fixed = TRUE)
+  expect_error(anova(gaussian, f), "block `u` of the larger one cannot be compared: when the effects of the two models differ", fixed = TRUE)
 })
 
 test_that("the example of joint_random()", {
@@ -1194,6 +1194,66 @@ test_that("the exponential of an effect has a gamma distrib", {
   expect_equal(exp(random_effects(f)$estimate), (counts + 1 / h$estimate) / (mean + 1 / h$estimate), tolerance = 1e-5)
   held <- fixed_distrib(distrib = gamma, values = c(phi = h$estimate))
   expect_equal(as.numeric(logLik(laplace(model = update(f@model, formula = list(mu ~ 1 + x + random(1 | g, distrib = held))), data = d))), as.numeric(logLik(f)))
+})
+
+test_that("an effect can be positive, with its mean estimated", {
+  skip_without_library()
+  set.seed(5)
+  d <- data.frame(x = stats::runif(1500), g = gl(100, 15))
+  d$y <- stats::rnorm(1500, 1 + d$x * stats::rgamma(100, shape = 2, scale = 1)[d$g], 0.3)
+  fit <- function(distrib) {
+    laplace(model = laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + random(0 + x | g, distrib = distrib))), data = d)
+  }
+  f <- fit(gamma1_distrib())
+  expect_identical(convergence(f)@state, "converged")
+  h <- summary(f)@hyperparameters
+  expect_identical(h$name, c("mu:random(0 + x | g):mu", "mu:random(0 + x | g):phi"))
+  expect_true(all(h$lower < c(2, 0.5) & c(2, 0.5) < h$upper))
+  expect_true(all(random_effects(f)$estimate > 0))
+  # with the mean fixed at its estimate it is the same model
+  held <- fit(fixed_distrib(distrib = gamma1_distrib(), values = c(mu = h$estimate[1L])))
+  expect_equal(as.numeric(logLik(held)), as.numeric(logLik(f)), tolerance = 1e-7)
+  expect_equal(attr(logLik(f), "df"), attr(logLik(held), "df") + 1)
+  for (distrib in list(weibull_distrib(), lognormal1_distrib())) expect_true(all(random_effects(fit(distrib))$estimate > 0))
+  # one parameter only, and the gamma distrib with phi = 1
+  expect_equal(
+    as.numeric(logLik(fit(exponential_distrib()))), as.numeric(logLik(fit(fixed_distrib(distrib = gamma1_distrib(), values = c(phi = 1))))),
+    tolerance = 1e-8
+  )
+  # the logarithm of the effect: its mean and the coefficient of `x` cannot be told apart
+  gamma <- transformed_distrib(distrib = gamma1_distrib(), transformer = log_transform())
+  expect_error(
+    laplace(model = laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + x + random(0 + x | g, distrib = gamma))), data = d),
+    "with `fixed_distrib()`", fixed = TRUE, class = "laplace_error"
+  )
+  expect_identical(nrow(summary(fit(gamma))@hyperparameters), 2L)
+  # effects whose distribution has its long tail on the other side: the gamma distrib goes to a Gaussian one
+  set.seed(1)
+  d <- data.frame(g = gl(60, 10))
+  u <- -stats::rgamma(60, 4, 4)
+  d$y <- stats::rnorm(600, 1 + u[d$g], 1)
+  f <- laplace(model = laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + random(1 | g, distrib = gamma1_distrib()))), data = d)
+  events <- convergence(f)@events
+  expect_match(events$text[events$name == "mean_without_estimate"], "^`mu:random\\(1 \\| g\\):phi` goes to 0 and `mu` has no finite estimate: these data")
+})
+
+test_that("random effects with another covariance matrix are compared", {
+  skip_without_library()
+  set.seed(6)
+  d <- data.frame(x = stats::rnorm(800), g = gl(80, 10))
+  d$y <- stats::rnorm(800, 1 + d$x + stats::rnorm(80)[d$g] + 0.5 * stats::rnorm(80)[d$g] * d$x)
+  fit <- function(...) laplace(model = laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(...)), data = d)
+  one <- fit(mu ~ 1 + x + random(1 | g))
+  apart <- fit(mu ~ 1 + x + random(1 + x | g, correlated = FALSE))
+  both <- fit(mu ~ 1 + x + random(1 + x | g))
+  v <- as.numeric(logLik(both)) - as.numeric(logLik(one))
+  a <- anova(one, both)
+  expect_equal(a$p[2L], mean(stats::pchisq(2 * v, 1:2, lower.tail = FALSE)), tolerance = 1e-8)
+  a <- anova(apart, both)
+  expect_equal(a$p[2L], stats::pchisq(2 * (as.numeric(logLik(both)) - as.numeric(logLik(apart))), 1, lower.tail = FALSE), tolerance = 1e-6)
+  # the same model in two terms
+  expect_warning(a <- anova(apart, fit(mu ~ 1 + x + random(1 | g) + random(0 + x | g))), "estimate the same numbers", class = "laplace_warning_no_test")
+  expect_identical(a$p[2L], NA_real_)
 })
 
 test_that("the effects of a term have a graph, with zeros in the matrix or in its inverse", {

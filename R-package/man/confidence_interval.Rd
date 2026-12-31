@@ -23,7 +23,7 @@ For the interval of a new response, use \code{\link{prediction_interval}}.
 For a quantity with link \eqn{g}, the interval is
 \deqn{g^{-1}\bigl(\hat{\eta} \pm z_{(1 + \mathrm{level})/2}\,\mathrm{se}(\hat{\eta})\bigr),}
 where \eqn{z_p} is the \eqn{p}-quantile of the standard normal distribution and \eqn{\hat{\eta} = g(\hat{\theta})}.
-Category probabilities, mixture weights, transition probabilities, and \code{mu[k]} of multinomial and Dirichlet models use
+Category probabilities, mixture weights, and \code{mu[k]} of multinomial and Dirichlet models use
 the logit scale; correlations use the rhobit (inverse hyperbolic tangent) scale.
 The variance and the standard deviation of the response use the log scale. The mean and the quantiles use the logit
 scale when the response lies between 0 and 1, the log scale when it cannot be negative, and their own scale otherwise.

@@ -29,8 +29,8 @@ With \eqn{\ell_g(b)} the log-likelihood of the rows of the level given \eqn{b}, 
   \qquad z_k = m + w x_k, \quad b_k = F^{-1}\{\Phi(z_k)\},}
 where \eqn{\phi} is the standard normal density, \eqn{K} is \code{points}, \eqn{x_k} and \eqn{\omega_k} are the points and
 the weights of the Gauss-Hermite rule for \eqn{e^{-x^2 / 2}}, \eqn{m} is the value of \eqn{z} with the largest
-density given the data, and \eqn{w = (1 + I_z)^{-1/2}}, with \eqn{I_z} the information of the rows of the
-level about \eqn{z} (Pinheiro and Bates, 1995).
+density given the data, and \eqn{w = P^{-1/2}}, with \eqn{P} minus the second derivative at \eqn{m} of
+the logarithm of the function under the integral (Pinheiro and Bates, 1995).
 
 With two effects for each level, the sum is over the \eqn{K^2} pairs of their points.
 
@@ -38,12 +38,12 @@ At the estimates the log-likelihood is computed again with \eqn{2K + 1} points f
 \code{\link{convergence}} shows how much it changes, and says when it changes by more than 0.1: more points are needed
 then.
 
-With a Student t response with few degrees of freedom, or with \code{\link{nl}} in an equation, the search can end, in
-this version, at wrong estimates in a fit that is reported as converged.
-Fit the same model with another number of points and with \code{\link{laplace_approximation}} too: when the
-log-likelihoods differ by several units, do not use the fit with \code{adaptive_quadrature()}.
-With one effect for each level and without \code{nl()}, this does not concern a Gaussian response with random effects in the
-mean, a Poisson response with \code{\link{log_link}}, or a Bernoulli response with \code{\link{logit_link}}.
+The search starts from the estimates by the Laplace approximation, unless \code{\link{laplace}} is given starting values.
+When the effects or the response have few degrees of freedom, 15 points can be too few: compare the fit with one with
+more points.
+With a Student t response or with \code{\link{nl}} in an equation, the likelihood of a level can have more than one
+maximum in its effect. The search looks for the highest one, and \code{\link{convergence}} says when some levels were
+left at a lower one: do not use the fit then.
 
 \code{\link{AIC.laplace_fit}}, \code{\link{BIC.laplace_fit}} and \code{\link{anova.laplace_fit}} compare fits with
 \code{adaptive_quadrature()} with each other, also when \code{points} is not the same, but not with fits that use
@@ -55,7 +55,8 @@ be independent, have \code{\link{mvgaussian1_distrib}}, or be joined by \code{\l
 \code{\link{student_t_copula}}, and \code{\link{mvstudent_t1_distrib}} is refused. The degrees of freedom \code{nu} of
 \code{student_t_copula()} are estimated at 2 or more.
 Smooths, penalized terms, a second grouping variable, equations of the hyperparameters, \code{gas()},
-break-points, mixtures, hidden Markov chains, and \code{\link{laplace1_distrib}} for the effects are refused.
+break-points, mixtures, hidden Markov chains, and \code{\link{laplace1_distrib}} or
+\code{\link{exponential_distrib}} for the effects are refused.
 \code{\link{reml}} has only the Laplace approximation.
 }
 \examples{

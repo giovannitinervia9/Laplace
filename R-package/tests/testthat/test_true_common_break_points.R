@@ -110,6 +110,10 @@ test_that("probabilities of moving between hidden states", {
   expect_equal(unname(p), rbind(c(1 - leave[[1L]], leave[[1L]]), c(leave[[2L]], 1 - leave[[2L]])), tolerance = 1e-10, ignore_attr = TRUE)
   expect_identical(transition_probabilities(object = h, newdata = e[1:3, ])[, , 3L], p)
   expect_match(paste(utils::capture.output(print(summary(h))), collapse = "\n"), "transition probabilities", fixed = TRUE)
+  # they are not parameters of a row
+  expect_named(fitted(h), c("mu[1]", "mu[2]"))
+  expect_equal(unlist(fitted(h, what = parameter_values(link_scale = TRUE))[1L, ]), coef(h)[1:2], ignore_attr = TRUE)
+  expect_error(fitted(h, what = parameter_values(names = "transition[1, 2]")), "Use `transition_probabilities()`", fixed = TRUE)
   plain <- laplace(model = one("y", list(mu ~ 1), poisson_distrib()), data = e)
   expect_error(transition_probabilities(object = plain), "the model has no hidden states", class = "laplace_error_not_applicable")
 })

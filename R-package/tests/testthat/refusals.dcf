@@ -310,17 +310,13 @@ Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(
 Class: invalid_value
 Words: beta
 
-Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | plate, distrib = gamma1_distrib())))
+Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | plate, distrib = gamma2_distrib())))
 Class: not_available
-Words: `gamma1_distrib()` as the distrib of an effect @@ always positive @@ transformer = log_transform()
+Words: `gamma2_distrib()` cannot be the distrib of an effect @@ Give `gamma1_distrib()`
 
 Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | plate, distrib = transformed_distrib(distrib = gamma1_distrib(), transformer = sqrt_transform()))))
 Class: not_available
-Words: only with `gamma1_distrib()` and `log_transform()`
-
-Call: laplace_model(response = y, distrib = poisson_distrib(), formula = list(mu ~ random(1 | plate, distrib = transformed_distrib(distrib = gamma1_distrib(), transformer = log_transform()))))
-Class: not_available
-Words: the mean `mu` of `gamma1_distrib()` as the distrib of an effect @@ cannot be estimated @@ values = c(mu = 1)
+Words: only with `log_transform()` and `gamma1_distrib()`
 
 Call: laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ random(1 | plate, hyper = c(sd = 1))))
 Class: unknown_name

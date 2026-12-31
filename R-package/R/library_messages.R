@@ -337,6 +337,28 @@ library_sentences <- c(
     "an equation cannot read `\\1`, which depends on the equations of all the probabilities of its kind",
   "`gamma1` transformed by `log` is the law of the coefficients themselves, and takes no (weights|differences)" =
     "`gamma1_distrib()` cannot be used with \\1 of the coefficients",
+  "^In the (?=.* (goes to 0|grows without end) and )" = "",
+  "the data do not tell the law of the effects from a Gaussian one. Use a Gaussian effect, or hold (`[^`]+`)" =
+    "these data do not distinguish the distrib of the effects from a Gaussian one. Use `gaussian1_distrib()`, or give the value of \\1 with `fixed_distrib()`",
+  "the data do not tell the law of the effects from its limit, a Gumbel law. Hold (`[^`]+`)" =
+    "these data do not distinguish the distrib of the effects from its limit, a Gumbel distrib. Give the value of \\1 with `fixed_distrib()`",
+  "which gives the mean of the effects, is estimated, and the rest of the model gives the same column to the predictor already: the two cannot be told apart" =
+    "the mean of the effects, cannot be estimated beside the terms of the equation that have the same effect on it",
+  "Hold (`[^`]+`), for example at ([01]), or leave out" = "Give the value of \\1 with `fixed_distrib()`, for example \\2, or leave out",
+  "its effects have a law of positive values, which does not go with (.*) in this version" =
+    "effects that are always positive cannot be used with \\1 in this version",
+  "Transform the law by `log`, and the exponential of the effect has it, or use a Gaussian effect" =
+    "Use `transformed_distrib()` with `log_transform()`, with which the exponential of the effect has this distrib, or `gaussian1_distrib()`",
+  "the matrix (`[^`]+`) of its law leaves free ([0-9]+ combinations?) of the coefficients, and the rest of the model gives the same predictor already" =
+    "the matrix \\1 puts no penalty on \\2 of the coefficients that the rest of the model, such as a constant, already has",
+  "have laws that are not written in the same way, and these are compared only for Gaussian effects whose numbers are all estimated, with the structure `diagonal`, `scaled_identity` or `unstructured`" =
+    "cannot be compared: when the effects of the two models differ, both must be Gaussian, with `diagonal_matrix()`, `scaled_identity_matrix()` or `unstructured_matrix()` and no value fixed",
+  "the statistic has no known law" = "the statistic has no known distribution", "the statistic has no chi-squared law" = "the statistic has no chi-squared distribution",
+  "Give a Gaussian law to some of them" = "Use `gaussian1_distrib()` for some of them",
+  "the points do not take the law `exponential` in this version: `gamma1` with `phi` held at 1 is the same law" =
+    "effects cannot have `exponential_distrib()` in this version, and `gamma1_distrib()` with `phi` fixed at 1 is the same distrib",
+  "`exponential` cannot be joined by a coupling in this version" = "effects with `exponential_distrib()` cannot be joined by a copula in this version",
+  "Give `gamma1` with `phi` held at 1, the same law" = "Use `gamma1_distrib()` with `phi` fixed at 1, which is the same distrib",
   "the effects cannot be (drawn from|averaged over) their law, because their law is `([a-z0-9_]+)`, which is not in this version" =
     "the random effects cannot be \\1 their distrib: this version of the package cannot do it with `\\2_distrib()`",
   "Simulate with the effects of the fit" = "Use `effects = estimated_effects()`",
@@ -452,7 +474,8 @@ event_words <- c(
   mode_not_resolved = "At some points of the search the marginal likelihood had too few correct digits.",
   restricted_likelihood_inexact = "The restricted likelihood is approximate, and a check by random draws finds that its error is large. Fit the model again with `outer_criterion = ml()`.",
   restricted_likelihood_not_computed = "The restricted likelihood could not be computed: the estimates are those of `outer_criterion = ml()`.",
-  expectation_propagation_failed = "At some points of the search Expectation Propagation did not converge."
+  expectation_propagation_failed = "At some points of the search Expectation Propagation did not converge.",
+  points_at_a_lower_mode = "For some levels the points of `adaptive_quadrature()` are around a maximum that is not the highest one. The log-likelihood can be much too low: do not use this fit, and fit the model again with other starting values."
 )
 
 events_in_words <- function(events) {

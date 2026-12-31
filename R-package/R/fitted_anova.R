@@ -22,6 +22,10 @@
 #' When the larger model adds one variance parameter (such as that of \code{\link{random}}), the null value `0` lies on
 #' the boundary of its domain, so the reference distribution is a mixture of chi-squared distributions reported in
 #' `reference` (Self and Liang, 1987; Stram and Lee, 1994).
+#' Normal random effects of one grouping variable can be compared when the covariance matrix of the smaller model is a
+#' special case of that of the larger one: `random(1 | g)` with `random(1 + x | g)`, or
+#' `random(1 + x | g, correlated = FALSE)` with `random(1 + x | g)`. When a variance of the smaller model is estimated at `0`,
+#' `p` is `NA`.
 #' For other additions, such as a smooth term, the reference distribution is not known, so `p` is `NA` and a warning of
 #' class `laplace_warning_no_test` is raised.
 #' When models differ in the number of break-points, the position is not identified under a zero change and the usual
@@ -107,7 +111,12 @@ S7::method(anova, fit_class) <- function(object, ...) {
   names <- names[order]
   tests <- lapply(seq_along(fits)[-1L], function(i) {
     pair <- c(i - 1L, i)
-    ask_fits(fits[pair], "likelihood_ratio_test", where = paste0(where, " of ", paste0("`", names[pair], "`", collapse = " and ")))$likelihood_ratio_test
+    test <- function(p) {
+      ask_fits(fits[p], "likelihood_ratio_test", where = paste0(where, " of ", paste0("`", names[pair], "`", collapse = " and ")))$likelihood_ratio_test
+    }
+    if (diff(vapply(rows[order][pair], function(r) r$df, 0)) > 0) return(test(pair))
+    # one model written in two ways is seen as such in one of the two orders only
+    tryCatch(test(pair), laplace_error = function(e) tryCatch(test(rev(pair)), laplace_error = function(other) stop(e)))
   })
   of_tests <- function(name, none) c(none, vapply(tests, function(t) t[[name]], none))
   warn_no_test(of_tests("no_p_value_because", ""), where)

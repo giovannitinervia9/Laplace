@@ -18,6 +18,8 @@ Setting random effects to \code{0} gives predictions for a group at the centre o
 effects,
 which differ from population-averaged predictions when the link function is nonlinear (Zeger, Liang and Albert, 1988;
 Skrondal and Rabe-Hesketh, 2009).
+An effect that is always positive, such as one with \code{\link{gamma1_distrib}}, is set to its mean, and one whose
+exponential has such a distrib to the logarithm of that mean.
 With \code{zero_effects()}, \code{newdata} in \code{\link{predict.laplace_fit}} does not need grouping columns unless another part
 of the model reads them.
 }

@@ -8,7 +8,8 @@ parameter_values(names = NULL, link_scale = FALSE)
 }
 \arguments{
 \item{names}{A character vector of parameter names, such as \code{"mu"}, or \code{NULL}. The default is \code{NULL}, which selects
-all modeled parameters.}
+all modeled parameters. In a model with hidden states these are the parameters of the states:
+\code{\link{transition_probabilities}} gives the transition probabilities.}
 
 \item{link_scale}{If \code{TRUE}, returns values on the equation scale before applying the inverse of the link function. If
 \code{FALSE} (the default), returns values on the natural parameter scale.}

@@ -218,15 +218,29 @@ NULL
 #' teaching hospitals and in the others; \code{\link{summary.laplace_fit}} shows the coefficients of these equations, and
 #' \code{\link{hyperparameter_values}} gives the standard deviations and correlations that follow from them.
 #'
-#' With `transformed_distrib(distrib = fixed_distrib(distrib = gamma1_distrib(), values = c(mu = 1)), transformer =
-#' log_transform())`, the effect \eqn{u_g} is the logarithm of a gamma variable, so \eqn{\exp(u_g)} has the distrib
-#' \code{\link{gamma1_distrib}}.
+#' The distrib of an effect can be one on \eqn{(0, \infty)}: \code{\link{gamma1_distrib}},
+#' \code{\link{exponential_distrib}}, \code{\link{lognormal1_distrib}}, or \code{\link{weibull_distrib}}.
+#' Every effect \eqn{u_g} is then positive, and the linear predictor is \eqn{\eta = c + x u_g + \ldots}, where \eqn{c} is
+#' the constant.
+#' All the parameters of the distrib are estimated, the mean included, unless \code{\link{fixed_distrib}} gives their values.
+#' When the equation has a constant too, the data determine well the sum of \eqn{c} and of the mean of \eqn{u_g}, and much
+#' less each of the two, so their standard errors can be large.
+#' If the data do not distinguish the distrib from a Gaussian one, the mean has no finite estimate, and
+#' \code{\link{convergence}} says so.
+#' With few rows for each level, the estimated mean is too large, most of all with \code{\link{reml}}. Use \code{\link{ml}}
+#' with \code{\link{adaptive_quadrature}}, or give the value of the mean.
+#' At most 7 such effects can be in one equation, and they cannot be used with \code{\link{gas}}, break-points, hidden Markov
+#' chains, or mixtures by group.
+#'
+#' With `transformed_distrib(distrib = gamma1_distrib(), transformer = log_transform())`, the effect \eqn{u_g} is the
+#' logarithm of a gamma variable, so \eqn{\exp(u_g)} has the distrib \code{\link{gamma1_distrib}}. The other three distribs
+#' above can take its place.
 #' In an equation with a \code{\link{log_link}}, \eqn{\exp(u_g)} multiplies the parameter.
-#' With another link, \eqn{\exp(u_g)} has the same distrib but does not multiply the parameter. With mean `1` the mean of
-#' \eqn{u_g} is below `0`, so the constant of the equation is not the mean of the linear predictor.
-#' The mean `mu` of \eqn{\exp(u_g)} must be given with \code{\link{fixed_distrib}}, because this version cannot estimate it.
-#' With mean `1` the variance of \eqn{\exp(u_g)} is `phi`.
-#' This is the only transformed distrib that can be fitted for effects.
+#' With another link, \eqn{\exp(u_g)} has the same distrib but does not multiply the parameter.
+#' The logarithm of the mean of \eqn{\exp(u_g)} is added to the constant of the equation, so the two cannot be estimated
+#' together: leave out the constant, or give the mean with `fixed_distrib(distrib = gamma1_distrib(), values = c(mu = 1))`.
+#' With mean `1` the variance of \eqn{\exp(u_g)} is `phi`, and the mean of \eqn{u_g} is below `0`, so the constant of the
+#' equation is not the mean of the linear predictor.
 #' With few events for each level, as in Poisson counts with a small mean, the estimate of `phi` is too small, because
 #' the marginal likelihood is approximated.
 #' With Poisson counts and many levels, a true `phi` of 1 is estimated as 0.83 when a level has 2 expected events, 0.95
@@ -240,8 +254,8 @@ NULL
 #' @param effects An expression of the form `columns | grouping` naming the columns that receive random effects and the
 #'   grouping variable. It has no default. The operators `||` and `/` are refused, and so is a left side without columns.
 #' @param distrib A continuous univariate distrib (such as \code{\link{gaussian1_distrib}} or
-#'   \code{\link{student_t1_distrib}}), \code{\link{gamma1_distrib}} inside \code{\link{transformed_distrib}} with
-#'   \code{\link{log_transform}}, a list of univariate distribs (one per column), \code{\link{mvgaussian1_distrib}},
+#'   \code{\link{student_t1_distrib}}), one of the four distribs on \eqn{(0, \infty)} above, by itself or
+#'   inside \code{\link{transformed_distrib}} with \code{\link{log_transform}}, a list of univariate distribs (one per column), \code{\link{mvgaussian1_distrib}},
 #'   \code{\link{mvstudent_t1_distrib}}, or `NULL`. A single univariate distrib with multiple columns assigns independent
 #'   copies with separate parameters per column. In a `block`, a vector distrib goes in \code{\link{joint_random}}.
 #'   The default is `NULL`, which uses zero-mean \code{\link{mvgaussian1_distrib}} with unstructured correlation when there
@@ -251,8 +265,7 @@ NULL
 #'     \code{\link{vonmises_distrib}};
 #'   - vector distribs other than \code{\link{mvgaussian1_distrib}} and \code{\link{mvstudent_t1_distrib}};
 #'   - \code{\link{factor_matrix}} and lists of links;
-#'   - distribs on \eqn{(0, \infty)}, such as \code{\link{gamma1_distrib}} by itself, with which every effect would be
-#'     positive;
+#'   - \code{\link{gamma2_distrib}}, \code{\link{lognormal2_distrib}}, and \code{\link{invgauss_distrib}};
 #'   - every other transformed distrib.
 #' @param correlated If `TRUE`, effects of multiple columns follow zero-mean \code{\link{mvgaussian1_distrib}} with
 #'   unstructured correlation. If `FALSE`, they are independent zero-mean \code{\link{gaussian1_distrib}} effects with one
@@ -332,10 +345,10 @@ NULL
 #' \code{\link{known_matrix}}, levels without rows stay.
 #' A standalone matrix in `x` can be a sparse matrix from the `Matrix` package.
 #' For a distrib on \eqn{(-\infty, \infty)}, the location is fixed at `0` unless held with \code{\link{fixed_distrib}}.
-#' Distribs on \eqn{(0, \infty)}, with which every coefficient would be positive, are refused.
-#' The logarithm of a gamma variable, `transformed_distrib(distrib = fixed_distrib(distrib = gamma1_distrib(), values =
-#' c(mu = 1)), transformer = log_transform())`, is accepted with any link. The mean `mu` must be given with
-#' \code{\link{fixed_distrib}}, because this version cannot estimate it.
+#' With \code{\link{gamma1_distrib}}, \code{\link{exponential_distrib}}, \code{\link{lognormal1_distrib}}, or
+#' \code{\link{weibull_distrib}}, every coefficient is positive, and there can be at most 7 of them in one equation. Inside \code{\link{transformed_distrib}} with
+#' \code{\link{log_transform}}, they are the distrib of the exponential of the coefficient. Their mean is estimated, as
+#' described in \code{\link{random}}, unless \code{\link{fixed_distrib}} gives it.
 #' When `distrib` is a univariate distrib with a kink (a point where the first derivative of the penalty jumps), all free
 #' hyperparameters must be held in `hyper`.
 #' These distribs are \code{\link{laplace1_distrib}}, \code{\link{laplace2_distrib}}, \code{\link{enet_distrib}},

@@ -84,9 +84,10 @@ Writing \code{0 + year} for a factor gives one coefficient for each level; with 
 \code{\link{known_matrix}}, levels without rows stay.
 A standalone matrix in \code{x} can be a sparse matrix from the \code{Matrix} package.
 For a distrib on \eqn{(-\infty, \infty)}, the location is fixed at \code{0} unless held with \code{\link{fixed_distrib}}.
-Distribs on \eqn{(0, \infty)}, with which every coefficient would be positive, are refused.
-The logarithm of a gamma variable, \code{transformed_distrib(distrib = fixed_distrib(distrib = gamma1_distrib(), values = c(mu = 1)), transformer = log_transform())}, is accepted with any link. The mean \code{mu} must be given with
-\code{\link{fixed_distrib}}, because this version cannot estimate it.
+With \code{\link{gamma1_distrib}}, \code{\link{exponential_distrib}}, \code{\link{lognormal1_distrib}}, or
+\code{\link{weibull_distrib}}, every coefficient is positive, and there can be at most 7 of them in one equation. Inside \code{\link{transformed_distrib}} with
+\code{\link{log_transform}}, they are the distrib of the exponential of the coefficient. Their mean is estimated, as
+described in \code{\link{random}}, unless \code{\link{fixed_distrib}} gives it.
 When \code{distrib} is a univariate distrib with a kink (a point where the first derivative of the penalty jumps), all free
 hyperparameters must be held in \code{hyper}.
 These distribs are \code{\link{laplace1_distrib}}, \code{\link{laplace2_distrib}}, \code{\link{enet_distrib}},

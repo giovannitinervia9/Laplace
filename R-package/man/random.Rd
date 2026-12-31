@@ -8,8 +8,8 @@
 grouping variable. It has no default. The operators \code{||} and \code{/} are refused, and so is a left side without columns.}
 
 \item{distrib}{A continuous univariate distrib (such as \code{\link{gaussian1_distrib}} or
-\code{\link{student_t1_distrib}}), \code{\link{gamma1_distrib}} inside \code{\link{transformed_distrib}} with
-\code{\link{log_transform}}, a list of univariate distribs (one per column), \code{\link{mvgaussian1_distrib}},
+\code{\link{student_t1_distrib}}), one of the four distribs on \eqn{(0, \infty)} above, by itself or
+inside \code{\link{transformed_distrib}} with \code{\link{log_transform}}, a list of univariate distribs (one per column), \code{\link{mvgaussian1_distrib}},
 \code{\link{mvstudent_t1_distrib}}, or \code{NULL}. A single univariate distrib with multiple columns assigns independent
 copies with separate parameters per column. In a \code{block}, a vector distrib goes in \code{\link{joint_random}}.
 The default is \code{NULL}, which uses zero-mean \code{\link{mvgaussian1_distrib}} with unstructured correlation when there
@@ -20,8 +20,7 @@ are multiple columns and neither \code{block} nor \code{correlated = FALSE} is g
 \code{\link{vonmises_distrib}};
 \item vector distribs other than \code{\link{mvgaussian1_distrib}} and \code{\link{mvstudent_t1_distrib}};
 \item \code{\link{factor_matrix}} and lists of links;
-\item distribs on \eqn{(0, \infty)}, such as \code{\link{gamma1_distrib}} by itself, with which every effect would be
-positive;
+\item \code{\link{gamma2_distrib}}, \code{\link{lognormal2_distrib}}, and \code{\link{invgauss_distrib}};
 \item every other transformed distrib.
 }}
 
@@ -88,14 +87,29 @@ With \code{sigma ~ 1 + teaching} in \code{subformulas}, the standard deviation o
 teaching hospitals and in the others; \code{\link{summary.laplace_fit}} shows the coefficients of these equations, and
 \code{\link{hyperparameter_values}} gives the standard deviations and correlations that follow from them.
 
-With \code{transformed_distrib(distrib = fixed_distrib(distrib = gamma1_distrib(), values = c(mu = 1)), transformer = log_transform())}, the effect \eqn{u_g} is the logarithm of a gamma variable, so \eqn{\exp(u_g)} has the distrib
-\code{\link{gamma1_distrib}}.
+The distrib of an effect can be one on \eqn{(0, \infty)}: \code{\link{gamma1_distrib}},
+\code{\link{exponential_distrib}}, \code{\link{lognormal1_distrib}}, or \code{\link{weibull_distrib}}.
+Every effect \eqn{u_g} is then positive, and the linear predictor is \eqn{\eta = c + x u_g + \ldots}, where \eqn{c} is
+the constant.
+All the parameters of the distrib are estimated, the mean included, unless \code{\link{fixed_distrib}} gives their values.
+When the equation has a constant too, the data determine well the sum of \eqn{c} and of the mean of \eqn{u_g}, and much
+less each of the two, so their standard errors can be large.
+If the data do not distinguish the distrib from a Gaussian one, the mean has no finite estimate, and
+\code{\link{convergence}} says so.
+With few rows for each level, the estimated mean is too large, most of all with \code{\link{reml}}. Use \code{\link{ml}}
+with \code{\link{adaptive_quadrature}}, or give the value of the mean.
+At most 7 such effects can be in one equation, and they cannot be used with \code{\link{gas}}, break-points, hidden Markov
+chains, or mixtures by group.
+
+With \code{transformed_distrib(distrib = gamma1_distrib(), transformer = log_transform())}, the effect \eqn{u_g} is the
+logarithm of a gamma variable, so \eqn{\exp(u_g)} has the distrib \code{\link{gamma1_distrib}}. The other three distribs
+above can take its place.
 In an equation with a \code{\link{log_link}}, \eqn{\exp(u_g)} multiplies the parameter.
-With another link, \eqn{\exp(u_g)} has the same distrib but does not multiply the parameter. With mean \code{1} the mean of
-\eqn{u_g} is below \code{0}, so the constant of the equation is not the mean of the linear predictor.
-The mean \code{mu} of \eqn{\exp(u_g)} must be given with \code{\link{fixed_distrib}}, because this version cannot estimate it.
-With mean \code{1} the variance of \eqn{\exp(u_g)} is \code{phi}.
-This is the only transformed distrib that can be fitted for effects.
+With another link, \eqn{\exp(u_g)} has the same distrib but does not multiply the parameter.
+The logarithm of the mean of \eqn{\exp(u_g)} is added to the constant of the equation, so the two cannot be estimated
+together: leave out the constant, or give the mean with \code{fixed_distrib(distrib = gamma1_distrib(), values = c(mu = 1))}.
+With mean \code{1} the variance of \eqn{\exp(u_g)} is \code{phi}, and the mean of \eqn{u_g} is below \code{0}, so the constant of the
+equation is not the mean of the linear predictor.
 With few events for each level, as in Poisson counts with a small mean, the estimate of \code{phi} is too small, because
 the marginal likelihood is approximated.
 With Poisson counts and many levels, a true \code{phi} of 1 is estimated as 0.83 when a level has 2 expected events, 0.95

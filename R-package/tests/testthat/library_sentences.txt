@@ -197,3 +197,20 @@ contains the constant, and only the whole equation of a start can be a factor wi
 it is read in the first rows of the series, which are , and there its columns depend on each other, so that the data do not tell its coefficients apart Leave a term out, or give the starts a law, with a random effect
 The position of a break-point varies too little among the subjects for the restricted likelihood by weighted points: its standard deviation is , less than 0.3 of the distance between two rows of a subject. The estimates are those of maximum likelihood.
 `mvstudent`: the parameter `nu` held in the form `scaled(unstructured_correlation)` for plain rows: not verified in this version Give the parameter an equation, or hold it in a model of plain rows
+In the effects of `g` in the equation of `mu`, `phi` goes to 0 and `mu` has no finite estimate: the data do not tell the law of the effects from a Gaussian one. Use a Gaussian effect, or hold `mu`.
+In the effects of `g` in the equation of `mu`, `sigma` grows without end and `m` has no finite estimate: the data do not tell the law of the effects from its limit, a Gumbel law. Hold `m`.
+the equation of `mu` has 9 positive effects, and the engine holds 7 in one equation
+a positive effect is subtracted from the equation, which is not in this version
+its effects have a law of positive values, which does not go with a score-driven recursion in this version
+the points do not take the law `exponential` in this version: `gamma1` with `phi` held at 1 is the same law
+`exponential` cannot be joined by a coupling in this version
+Give `gamma1` with `phi` held at 1, the same law
+Give a Gaussian law to some of them
+Leave out the constant of the equation, or the columns that give it, or use a matrix without such combinations
+Transform the law by `log`, and the exponential of the effect has it, or use a Gaussian effect
+`mu`, which gives the mean of the effects, is estimated, and the rest of the model gives the same column to the predictor already: the two cannot be told apart Hold `mu`, for example at 1, or leave out the constant
+the level `a` of `g` has no rows, and the mean of its effect, which is estimated, has no value there Remove the level from the factor
+the matrix `K` of its law leaves free 1 combination of the coefficients, and the rest of the model gives the same predictor already
+the effects of the block `u` of the smaller model and of the block `u` of the larger one have laws that are not written in the same way, and these are compared only for Gaussian effects whose numbers are all estimated, with the structure `diagonal`, `scaled_identity` or `unstructured`
+the effects `diagonal` of the smaller model are not a special case of `scaled_identity` of the larger one, whose effects have one variance in common
+its effects are positive, and one is held at -1

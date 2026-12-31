@@ -675,7 +675,8 @@ random_effects <- function(object) {
 #' \code{\link{fitted.laplace_fit}}, or in `parameters` of \code{\link{prediction_plot}}.
 #'
 #' @param names A character vector of parameter names, such as `"mu"`, or `NULL`. The default is `NULL`, which selects
-#'   all modeled parameters.
+#'   all modeled parameters. In a model with hidden states these are the parameters of the states:
+#'   \code{\link{transition_probabilities}} gives the transition probabilities.
 #' @param link_scale If `TRUE`, returns values on the equation scale before applying the inverse of the link function. If
 #'   `FALSE` (the default), returns values on the natural parameter scale.
 #'
@@ -733,6 +734,8 @@ estimated_effects <- function(new_levels = FALSE) {
 #' effects,
 #' which differ from population-averaged predictions when the link function is nonlinear (Zeger, Liang and Albert, 1988;
 #' Skrondal and Rabe-Hesketh, 2009).
+#' An effect that is always positive, such as one with \code{\link{gamma1_distrib}}, is set to its mean, and one whose
+#' exponential has such a distrib to the logarithm of that mean.
 #' With `zero_effects()`, `newdata` in \code{\link{predict.laplace_fit}} does not need grouping columns unless another part
 #' of the model reads them.
 #'
@@ -836,7 +839,7 @@ correlation_values <- function() {
 #' For a quantity with link \eqn{g}, the interval is
 #' \deqn{g^{-1}\bigl(\hat{\eta} \pm z_{(1 + \mathrm{level})/2}\,\mathrm{se}(\hat{\eta})\bigr),}
 #' where \eqn{z_p} is the \eqn{p}-quantile of the standard normal distribution and \eqn{\hat{\eta} = g(\hat{\theta})}.
-#' Category probabilities, mixture weights, transition probabilities, and `mu[k]` of multinomial and Dirichlet models use
+#' Category probabilities, mixture weights, and `mu[k]` of multinomial and Dirichlet models use
 #' the logit scale; correlations use the rhobit (inverse hyperbolic tangent) scale.
 #' The variance and the standard deviation of the response use the log scale. The mean and the quantiles use the logit
 #' scale when the response lies between 0 and 1, the log scale when it cannot be negative, and their own scale otherwise.
@@ -1189,6 +1192,17 @@ parameter_columns <- function(table, what, f, where, interval = NULL, averaged =
   base <- vapply(f@data$model@parameters, function(p) p$base, "")
   # a held log ratio is not a held probability: that one changes with the other probabilities of its kind
   known <- known[(free | base %in% intersect(c("mass", "weight", "transition"), base[free])) & base != "exponent"]
+  if (f@data$model@distrib@name == "hidden_markov") {
+    # they belong to a move between two rows and to the first row of a series, not to a row
+    of_states <- c("transition", "init")
+    for (w in what) if (any(without_index(w@values$names) %in% of_states)) {
+      stop_laplace(
+        "invalid_value", "the probabilities of moving between hidden states, and of the first state, are not parameters of a row.",
+        "Use `transition_probabilities()`, or `summary()` for the first state.", where, "names"
+      )
+    }
+    known <- known[!without_index(known) %in% of_states]
+  }
   if (f@data$model@distrib@name == "ordinal") {
     # one for each comparison
     known <- unique(sub("^link\\((.*)\\)$", "\\1", grep("^(link\\()?mu\\[[0-9]+\\]\\)?$", names(table), value = TRUE)))

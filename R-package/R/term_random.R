@@ -194,50 +194,48 @@ prepare_effect_univariate <- function(d, where, what = "an effect") {
       argument = "distrib"
     )
   }
-  loc <- info$location
-  if (!(loc %in% names(d@held))) {
-    if (info$support[1L] == -Inf && info$support[2L] == Inf) {
-      held <- c(stats::setNames(0, loc), d@held)
-      d@held <- held
-    }
+  if (is_positive_effect(d)) {
+    if (!(d@name %in% positive_effect_laws)) refuse_positive_effect(d, what, where)
+  } else if (!(info$location %in% names(d@held))) {
+    d@held <- c(stats::setNames(0, info$location), d@held)
   }
-  if (info$support[1L] == 0 && is.null(d@values$transformer)) {
+  d
+}
+
+# The distribs of an effect that is positive, or whose exponential has that distrib. Their mean is estimated as the others.
+positive_effect_laws <- c("gamma1", "exponential", "lognormal1", "weibull")
+
+is_positive_effect <- function(d) !is_vector_distrib(d) && univariate_laws[[d@name]]$support[1L] == 0
+
+refuse_positive_effect <- function(d, what, where) {
+  same <- c(gamma2 = "gamma1", lognormal2 = "lognormal1")[d@name]
+  stop_laplace(
+    code = "not_available",
+    sentence = paste0("`", d@name, "_distrib()` cannot be the distrib of ", what, " in this version."),
+    remedy = if (is.na(same)) {
+      "Give `gamma1_distrib()`, `lognormal1_distrib()` or `weibull_distrib()`."
+    } else {
+      paste0("Give `", same, "_distrib()`, which is the same distrib with other parameters.")
+    },
+    where = where,
+    argument = "distrib"
+  )
+}
+
+transformed_effect <- function(d, what, where) {
+  inner <- d@values$distrib
+  if (!(inner@name %in% names(univariate_laws)) || !is_positive_effect(inner) || d@values$transformer@name != "log_transform") {
     stop_laplace(
       code = "not_available",
-      sentence = paste0("`", d@name, "_distrib()` as the distrib of ", what, ", which is then always positive, cannot be fitted in this version."),
-      remedy = if (d@name == "gamma1") paste0(
-        "For ", what, " whose exponential has this distrib, write `", log_of_gamma, "`."
+      sentence = paste0(
+        "in this version `transformed_distrib()` can be the distrib of ", what, " only with `log_transform()` and `gamma1_distrib()`, ",
+        "`exponential_distrib()`, `lognormal1_distrib()` or `weibull_distrib()`."
       ),
       where = where,
       argument = "distrib"
     )
   }
-  d
-}
-
-# What the user writes for an effect whose exponential is gamma with mean 1.
-log_of_gamma <- "transformed_distrib(distrib = fixed_distrib(distrib = gamma1_distrib(), values = c(mu = 1)), transformer = log_transform())"
-
-transformed_effect <- function(d, what, where) {
-  inner <- d@values$distrib
-  if (inner@name != "gamma1" || d@values$transformer@name != "log_transform") {
-    stop_laplace(
-      code = "not_available",
-      sentence = paste0("in this version `transformed_distrib()` can be the distrib of ", what, " only with `gamma1_distrib()` and `log_transform()`."),
-      where = where,
-      argument = "distrib"
-    )
-  }
   inner@held <- c(inner@held, d@held)
-  if (!("mu" %in% names(inner@held))) {
-    stop_laplace(
-      code = "not_available",
-      sentence = paste0("the mean `mu` of `gamma1_distrib()` as the distrib of ", what, " cannot be estimated in this version: give its value."),
-      remedy = paste0("With mean 1: `", log_of_gamma, "`."),
-      where = where,
-      argument = "distrib"
-    )
-  }
   inner@values$transformer <- d@values$transformer
   inner
 }
@@ -375,7 +373,7 @@ random_effect_parameters <- function(mode, distrib, cols, has_non_intercept) {
   base_links <- list()
   if (mode == "univariate") {
     info <- univariate_laws[[distrib@name]]
-    loc <- info$location
+    loc <- if (!is_positive_effect(distrib)) info$location
     free_p <- setdiff(names(info$parameters), c(loc, names(distrib@held)))
     for (p in free_p) {
       dom <- list(lower = info$parameters[[p]]$lower, upper = info$parameters[[p]]$upper)
@@ -394,12 +392,12 @@ random_effect_parameters <- function(mode, distrib, cols, has_non_intercept) {
       }
     }
   } else if (mode == "list") {
-    loc <- unique(vapply(distrib, function(d) univariate_laws[[d@name]]$location, character(1)))
+    loc <- unique(unlist(lapply(distrib, function(d) if (!is_positive_effect(d)) univariate_laws[[d@name]]$location)))
     use_cols <- length(distrib) == length(cols)
     for (j in seq_along(distrib)) {
       dj <- distrib[[j]]
       infoj <- univariate_laws[[dj@name]]
-      free_p <- setdiff(names(infoj$parameters), c(infoj$location, names(dj@held)))
+      free_p <- setdiff(names(infoj$parameters), c(if (!is_positive_effect(dj)) infoj$location, names(dj@held)))
       tag <- if (use_cols) cols[j] else as.character(j)
       for (p in free_p) {
         dom <- list(lower = infoj$parameters[[p]]$lower, upper = infoj$parameters[[p]]$upper)
