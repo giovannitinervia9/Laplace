@@ -8,6 +8,7 @@
 #include <laplace/distrib/gaussian3.hpp>
 #include <laplace/distrib/generic_quantile.hpp>
 #include <laplace/distrib/gumbel.hpp>
+#include <laplace/distrib/log_gamma1.hpp>
 #include <laplace/distrib/logistic.hpp>
 #include <laplace/distrib/pseudohuber.hpp>
 #include <laplace/distrib/skewnormal.hpp>
@@ -115,7 +116,8 @@ const std::map<std::string, effect_law_functions>& known_effect_laws() {
       {"gaussian2", functions_of<gaussian2_distrib>},     {"gaussian3", functions_of<gaussian3_distrib>},
       {"gumbel", functions_of<gumbel_distrib>},           {"logistic", functions_of<logistic_distrib>},
       {"pseudohuber", functions_of<pseudohuber_distrib>}, {"skewnormal", functions_of<skewnormal_distrib>},
-      {"student_t1", functions_of<student_t1_distrib>},   {"student_t2", functions_of<student_t2_distrib>}};
+      {"student_t1", functions_of<student_t1_distrib>},   {"student_t2", functions_of<student_t2_distrib>},
+      {"log_gamma1", functions_of<log_gamma1_distrib>}};
   return laws;
 }
 

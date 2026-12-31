@@ -141,6 +141,10 @@ class penalty_lowering {
     penalized_block b{at.owner, at.equation, at.term, std::move(part), {}, std::move(replicates), std::move(labels),
                       std::move(matrices), {}};
     b.table = at.placed([&] { return describe_block_law(description); });
+    for (std::size_t k = 0; k < description.laws.size(); ++k)
+      if (const distrib_description& law = description.laws[k]; law.name == "gamma1" && !law.parameters.contains("mu"))
+        decide(at, (description.laws.size() > 1 ? quoted(description.coordinates[k] + ".mu") : "`mu`") +
+                       " is not given and is held at 1: it is the mean of the gamma variable, the exponential of the coefficient.");
     return out_.blocks.emplace_back(std::move(b));
   }
 

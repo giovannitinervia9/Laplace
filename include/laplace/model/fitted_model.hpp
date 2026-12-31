@@ -452,8 +452,9 @@ class fitted_model {
   ///
   /// By default every draw has new effects of the levels of the groupings, drawn from their law at the estimates of its
   /// parameters. The law of an effect can be Gaussian (alone or joint with a covariance matrix), `gaussian1`, `gaussian2`,
-  /// `gaussian3`, `student_t1`, `student_t2`, `logistic`, `cauchy`, `gumbel`, `skewnormal` or `pseudohuber`, different for
-  /// each effect of a level and with a location that need not be zero. Each effect is drawn from a normal score \f$z\f$ as
+  /// `gaussian3`, `student_t1`, `student_t2`, `logistic`, `cauchy`, `gumbel`, `skewnormal`, `pseudohuber` or `gamma1`
+  /// transformed by `log`, different for each effect of a level and with a location that need not be zero. Each effect is
+  /// drawn from a normal score \f$z\f$ as
   /// \f$b = F^{-1}(\Phi(z))\f$, where \f$F\f$ is its distribution function and \f$\Phi\f$ is the standard normal distribution
   /// function. The other coefficients, those of the smooths and of the penalized terms without a grouping included, stay at
   /// their estimates. With latent classes each level has one class in a draw.

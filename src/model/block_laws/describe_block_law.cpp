@@ -7,6 +7,7 @@
 #include "../validate_checks.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <iterator>
 #include <map>
@@ -70,6 +71,17 @@ const std::map<std::string, known_law>& known_laws() {
 }
 
 const known_law& find_law(const distrib_description& law) {
+  if (law.name == "gamma1") {
+    // the coefficient is b = log(u), with u the gamma variable; it is not in known_laws(), whose names are complete laws
+    static const known_law log_gamma{block_law_form::independent, "log_gamma1"};
+    if (law.transformation == log_map()) return log_gamma;
+    throw model_error(code::unsupported_combination, {},
+                      law.transformation ? "`gamma1` is the law of a block only when it is transformed by `log`, and here the map is " +
+                                               quoted(law.transformation->name)
+                                         : "`gamma1` is a law of positive values, and a coefficient takes any value",
+                      "On a predictor with the link `log`, give `gamma1` transformed by `log`: the exponential of the "
+                      "coefficient, which multiplies the parameter, has then the law `gamma1`");
+  }
   const auto at = known_laws().find(law.name);
   if (at != known_laws().end()) return at->second;
   const std::string others = "; the laws of a block are " + listed_names(block_law_names(), law.name);
@@ -235,7 +247,13 @@ std::vector<double> location_of(const distrib_description& law, bool elliptical,
                         quoted(name) + " of " + quoted(law.name) +
                             " is the location of a block of coefficients, which can only be held",
                         "Put what is common to the coefficients in the equation");
-    const double v = at->second.values.front();
+    double v = at->second.values.front();
+    if (law.name == "gamma1") {  // `mu` is the mean of the exponential of the coefficient
+      if (!(v > 0.0))
+        throw model_error(code::invalid_number, {.parameter = name},
+                          "`mu` of `gamma1` is a mean of positive values and cannot be " + number_text(v));
+      v = std::log(v);
+    }
     if (!(v > -infinity && v < infinity))
       throw model_error(code::invalid_number, {.parameter = name},
                         quoted(name) + " of " + quoted(law.name) + " must be finite");
@@ -315,7 +333,7 @@ void apply_links(const distrib_description& law, bool takes_location, block_law_
 // ---------------------------------------------------------------- one law
 
 void check_properties(const distrib_description& law, const known_law& known) {
-  if (law.transformation || law.truncation || !law.atoms.empty() || law.components)
+  if ((law.transformation && law.name != "gamma1") || law.truncation || !law.atoms.empty() || law.components)
     throw model_error(code::unsupported_combination, {},
                       quoted(law.name) + ": the law of a block takes no transformation, truncation, point of mass or "
                                          "components in this version");
@@ -402,7 +420,7 @@ one_law describe_one(const distrib_description& law, const std::vector<std::stri
       table.push_back(law_parameter({"gamma", 0.0, infinity, false, log_map(),
                                      "concavity: the penalty bends up to the distance gamma lambda"}));
   } else {
-    for (const distrib_parameter& p : distrib_catalogue().entry(known.type).parameters)
+    for (const distrib_parameter& p : distrib_catalogue().entry(law.name == "gamma1" ? law.name : known.type).parameters)
       if (!p.location) table.push_back(law_parameter(p));
   }
 
@@ -484,6 +502,10 @@ void check_block(const block_description& block) {
 // What the maps are compiled for: a law of independent coordinates, not weighted and differenced together.
 void check_map(const block_description& block, const one_law& r) {
   const std::string& name = block.laws.front().name;
+  if (name == "gamma1" && (r.difference_order > 0 || !block.weights.empty()))
+    throw model_error(code::unsupported_combination, {},
+                      std::string("`gamma1` transformed by `log` is the law of the coefficients themselves, and takes no ") +
+                          (r.difference_order > 0 ? "differences" : "weights"));
   const bool separable = r.entry.form == block_law_form::independent || r.entry.form == block_law_form::nonconvex;
   if (!separable && (r.difference_order > 0 || !block.weights.empty()))
     throw model_error(code::unsupported_combination, {},

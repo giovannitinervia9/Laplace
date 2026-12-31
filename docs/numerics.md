@@ -26311,3 +26311,27 @@ The penalty itself agrees with `mvstudent` within 1.9e-13 in all orders, and wit
 **Starts.** With one effect far in its tail the density of the others given that effect has more than one maximum, so a search over the effects started far from the data can fail. The criterion is then +infinity, and the search over the hyperparameters steps back. That search should start at nu = 30, with the constant near the data and the correlations of the fit with a Gaussian copula, never at a small nu.
 
 **Limits.** Derivatives stop at order 4, so this coupling cannot be used where order 5 is asked. CUDA was not run.
+## Gamma effects on a predictor with a log link (2026-12-30)
+
+An effect b of a group whose exponential u multiplies the mean, u gamma with mean 1 and dispersion phi: the law of b is `log_gamma1_distrib` with m = 0. The integral is approximated on the scale of b.
+
+**Against the exact likelihood.** For Poisson counts the exact likelihood is negative binomial. With Y the count of a group and A = 1/phi + Y, the logarithm of the approximation is lower than the exact one by delta(A), Stirling's error, about 1 / (12 A). The criterion of a fit (60 groups of 5 rows) equals this closed form to rounding, and exp(b) at the mode is the exact conditional mean of u.
+
+**phi comes out too small when groups have few events.** The mean is exact. The value of phi to which the estimate tends with many groups, from the expected approximate likelihood of a group:
+
+| events expected in a group | true phi | mean error of a group | phi found |
+|---:|---:|---:|---:|
+| 2 | 0.1 | -0.0071 | 0.055 |
+| 5 | 0.1 | -0.0057 | 0.092 |
+| 10 | 0.1 | -0.0044 | 0.098 |
+| 2 | 0.5 | -0.0255 | 0.419 |
+| 5 | 0.5 | -0.0166 | 0.481 |
+| 25 | 0.5 | -0.0053 | 0.499 |
+| 2 | 1 | -0.0449 | 0.833 |
+| 5 | 1 | -0.0294 | 0.946 |
+| 25 | 1 | -0.0108 | 0.991 |
+| 2 | 2 | -0.0862 | 1.542 |
+| 10 | 2 | -0.0474 | 1.865 |
+| 100 | 2 | -0.0167 | 1.967 |
+
+**Joined with a Gaussian effect.** With the normal scores of the two correlated at 0.4, the criterion agrees with a Laplace approximation written by hand, with derivatives by differences, to 2e-12 in relative terms. At correlation 0 it equals that of separate laws to rounding. gcc, 4 and 1 threads; CUDA was not run.

@@ -8,6 +8,7 @@
 #include <laplace/distrib/gaussian2.hpp>
 #include <laplace/distrib/gaussian3.hpp>
 #include <laplace/distrib/gumbel.hpp>
+#include <laplace/distrib/log_gamma1.hpp>
 #include <laplace/distrib/logistic.hpp>
 #include <laplace/distrib/pseudohuber.hpp>
 #include <laplace/distrib/skewnormal.hpp>
@@ -36,12 +37,13 @@ struct law_set {
 };
 
 // The place of a name is the code of its law in `laws_joined`.
-constexpr std::array<std::string_view, 10> names{"cauchy",   "gaussian1",   "gaussian2",  "gaussian3",  "gumbel",
-                                                 "logistic", "pseudohuber", "skewnormal", "student_t1", "student_t2"};
+constexpr std::array<std::string_view, 11> names{"cauchy",   "gaussian1",   "gaussian2",  "gaussian3",  "gumbel",
+                                                 "logistic", "pseudohuber", "skewnormal", "student_t1", "student_t2",
+                                                 "log_gamma1"};
 using laws_joined = law_set<distrib::cauchy_distrib, distrib::gaussian1_distrib, distrib::gaussian2_distrib,
                             distrib::gaussian3_distrib, distrib::gumbel_distrib, distrib::logistic_distrib,
                             distrib::pseudohuber_distrib, distrib::skewnormal_distrib, distrib::student_t1_distrib,
-                            distrib::student_t2_distrib>;
+                            distrib::student_t2_distrib, distrib::log_gamma1_distrib>;
 
 }  // namespace
 

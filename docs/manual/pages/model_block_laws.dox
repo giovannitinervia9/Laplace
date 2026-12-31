@@ -43,11 +43,43 @@ correlation
 | `scad` | `lambda`, `a` | the penalty alone, which is not minus the logarithm of a density; kinks |
 | `mcp` | `lambda`, `gamma` | as for `scad`; kinks |
 | `gaussian1`, `gaussian2`, `gaussian3`, `logistic`, `cauchy`, `student_t1`, `student_t2`, `pseudohuber`, `gumbel`, `skewnormal` | those of the law | independent coefficients |
+| `gamma1` transformed by `log` | `phi` | \ref distrib_log_gamma1 "log_gamma1_distrib", independent coefficients |
 | `laplace1`, `laplace2`, `enet`, `powerexp` | those of the law | independent coefficients; kinks |
 
 A law of one number is that of every coefficient, with one set of hyperparameters. With one law per coordinate the coefficients are independent, each with its own hyperparameters, named `<coordinate>.<parameter>`.
 
 The location of the law, `mu`, is zero. It can be held at another value, in the joint laws also coordinate by coordinate as `<coordinate>.mu`, and it cannot be estimated. The laws with a name of their own (`ridge`, `lasso`, `elastic_net`, `scad`, `mcp`, `group_lasso`, `quadratic`) have no location.
+
+## Gamma effects
+
+With a `log` link, an effect \f$b\f$ multiplies the parameter by \f$u = e^b\f$. When \f$u\f$ has the law `gamma1` with mean \f$\mu\f$ and dispersion \f$\phi\f$ (variance \f$\phi \mu^2\f$), the law of the coefficient \f$b\f$ is that of \f$\log u\f$. In a description this is written `lm::named_distrib("gamma1").transformed(lm::log_map())`, in a random term, a penalized term, or a coordinate of a block, joined by a coupling or not.
+
+\code{.cpp}
+lm::model_description m;
+m.response("admissions", lm::named_distrib("poisson"));
+m.parameter("mu") = lm::intercept_term() + lm::linear_term("x") +
+                    lm::random_term("hospital", {.law = lm::named_distrib("gamma1").transformed(lm::log_map())});
+\endcode
+
+Here `mu` is the mean \f$\mu\f$ of \f$u\f$. It is held at \f$1\f$ unless another positive number is held, and it cannot be estimated: the constant of the equation has that part. With \f$\mu = 1\f$ the constant is the logarithm of the mean over the groups for \f$x = 0\f$. The hyperparameter is `phi`, with the link `log`; it can be estimated, held, chosen among candidates, or have an equation, as for the other laws.
+
+The estimated effects are on the scale of \f$b\f$. The standard deviation of \f$u\f$ is \f$\mu \sqrt{\phi}\f$, and that of \f$b\f$ is \f$\sqrt{\psi'(1/\phi)}\f$, where \f$\psi'\f$ is the trigamma function. An effect may multiply an explanatory variable \f$x\f$; then \f$e^b\f$ is the ratio for one unit of \f$x\f$.
+
+Using `gamma1` without the `log` transformation or with another map is refused. A gamma effect is also refused in the equation of a parameter whose link is not `log`, of a curve, or of a shared value, because \f$e^b\f$ multiplies no parameter there. Weights and differences are refused as well.
+
+With Poisson counts and one gamma effect for each group, the exact likelihood is negative binomial. For a group with \f$Y\f$ events, the logarithm of the approximate likelihood is lower than the exact one by \f$\delta(1/\phi + Y)\f$, about \f$1 / (12 (1/\phi + Y))\f$, where \f$\delta\f$ is \ref stirling "Stirling's error". The mean of the counts is estimated without this error, while \f$\phi\f$ comes out too small when the groups have few events. The table shows the \f$\phi\f$ to which the estimate tends when the number of groups grows:
+
+| Events expected in a group | True \f$\phi\f$ | \f$\phi\f$ found |
+|---|---|---|
+| 2 | 0.1 | 0.055 |
+| 5 | 0.1 | 0.092 |
+| 2 | 0.5 | 0.419 |
+| 5 | 0.5 | 0.481 |
+| 25 | 0.5 | 0.499 |
+| 2 | 1 | 0.833 |
+| 5 | 1 | 0.946 |
+| 2 | 2 | 1.542 |
+| 10 | 2 | 1.865 |
 
 ## Laws joined by a coupling
 
@@ -61,7 +93,7 @@ Each coefficient keeps its own law, and \f$R\f$ is the correlation matrix of the
 
 With few rows per level the Laplace approximation is too low for laws with heavy tails, separate or joined. A comparison of the criterion with that of Gaussian coefficients is then slow to choose the heavy tails, most of all when the response is 0 or 1.
 
-At most 16 coordinates may be joined, each with `gaussian1`, `gaussian2`, `gaussian3` (or `ridge`), `logistic`, `cauchy`, `student_t1`, `student_t2`, `pseudohuber`, `gumbel` or `skewnormal`. A law with a kink or a law not on the whole real line, such as `gamma1`, is refused. \ref laplace::model::describe_block_law "describe_block_law()" reads the coupling from `block_description::score_correlation` and `correlation_settings`. The hyperparameters are those of each law, `<coordinate>.<parameter>`, followed by those of the correlation, `correlation` or `correlation[1]`, `correlation[2]` and so on. With two coordinates every correlation except `graph_correlation(...)` is the single parameter `correlation`. The location of each law is zero or held, as for separate laws, and in `block_law_table` the correlation is `score_correlation` with `law` equal to \f$-1\f$.
+At most 16 coordinates may be joined, each with `gaussian1`, `gaussian2`, `gaussian3` (or `ridge`), `logistic`, `cauchy`, `student_t1`, `student_t2`, `pseudohuber`, `gumbel`, `skewnormal` or `gamma1` transformed by `log`. A law with a kink, or one that is not on the whole real line, is refused. \ref laplace::model::describe_block_law "describe_block_law()" reads the coupling from `block_description::score_correlation` and `correlation_settings`. The hyperparameters are those of each law, `<coordinate>.<parameter>`, followed by those of the correlation, `correlation` or `correlation[1]`, `correlation[2]` and so on. With two coordinates every correlation except `graph_correlation(...)` is the single parameter `correlation`. The location of each law is zero or held, as for separate laws, and in `block_law_table` the correlation is `score_correlation` with `law` equal to \f$-1\f$.
 
 \code{.cpp}
 const lm::block_description joined{

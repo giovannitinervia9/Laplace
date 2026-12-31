@@ -226,6 +226,7 @@ TEST_CASE("block coupled: the derivatives of every law") {
       {"skewnormal", {0.0, 0.8, 0.4}},
       {"student_t1", {0.0, 0.6, 4.5}},
       {"student_t2", {0.0, 0.6, 4.5}},
+      {"gamma1", {0.0, 0.6}},  // of the exponential of the coefficient
   };
   for (const auto& [law, params] : rows) {
     CAPTURE(law);
@@ -233,7 +234,9 @@ TEST_CASE("block coupled: the derivatives of every law") {
     theta.push_back(0.0);
     theta.push_back(1.3);
     theta.push_back(0.4);
-    check_derivatives({lm::named_distrib(law), lm::named_distrib("gaussian1")}, theta, {0.8, -0.7});
+    lm::distrib_description first = lm::named_distrib(law);
+    if (law == "gamma1") first.transformed(lm::log_map());
+    check_derivatives({first, lm::named_distrib("gaussian1")}, theta, {0.8, -0.7});
   }
 }
 
@@ -423,9 +426,9 @@ TEST_CASE("block coupled: refusals") {
       .laws = {lm::named_distrib("gamma1"), lm::named_distrib("gaussian1")}, .coordinates = labels(2)};
   positive.score_correlation = lm::unstructured_correlation();
   refused(code::unsupported_combination,
-          "`gamma1` cannot be the law of a block: it is not a law on the whole real line; the laws of a block are "
-          "`gumbel`, `cauchy`, `gaussian1`, `laplace1`, `lasso`, `mcp`, `scad`, `enet`, `gaussian2`, `gaussian3` and 17 "
-          "more",
+          "`gamma1` is a law of positive values, and a coefficient takes any value. "
+          "On a predictor with the link `log`, give `gamma1` transformed by `log`: the exponential of the "
+          "coefficient, which multiplies the parameter, has then the law `gamma1`",
           positive);
 
   lm::block_description bad_setting{

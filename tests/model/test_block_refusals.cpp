@@ -63,9 +63,9 @@ TEST_CASE("block refusals: the law") {
           "`gaussian2`, `gaussian3`, `laplace1` and 17 more",
           lm::named_distrib("gamma7"));
   refused(code::unsupported_combination,
-          "`gamma1` cannot be the law of a block: it is not a law on the whole real line; the laws of a block are "
-          "`gumbel`, `cauchy`, `gaussian1`, `laplace1`, `lasso`, `mcp`, `scad`, `enet`, `gaussian2`, `gaussian3` and 17 "
-          "more",
+          "`gamma1` is a law of positive values, and a coefficient takes any value. "
+          "On a predictor with the link `log`, give `gamma1` transformed by `log`: the exponential of the "
+          "coefficient, which multiplies the parameter, has then the law `gamma1`",
           lm::named_distrib("gamma1"));
   for (const auto& [law, reason] : std::vector<std::pair<std::string, std::string>>{
            {"poisson", "it is discrete"},

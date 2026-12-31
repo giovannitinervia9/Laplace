@@ -169,7 +169,7 @@ std::string scale_to_zero_text(const fit_setup& s, const fit_outcome& o) {
     const double value = hyperparameter_natural_value(h, o.u[a]);
     double ratio = value / hyperparameter_natural_value(h, s.hyper_start[a]);
     const std::string& law = block.table.laws[static_cast<std::size_t>(h.law)].law;
-    if (law == "gaussian2") ratio = std::sqrt(ratio);       // a variance
+    if (law == "gaussian2" || law == "log_gamma1") ratio = std::sqrt(ratio);  // a variance, or near 0 about one
     if (law == "gaussian3") ratio = 1.0 / std::sqrt(ratio);  // a precision
     if (!(ratio < gone)) continue;
     text += ". The effects whose law has the parameter " + quoted(hyperparameter_label(block, k)) + " of the " +
