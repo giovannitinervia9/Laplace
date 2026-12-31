@@ -167,7 +167,7 @@ S7::method(plot, fit_class) <- function(x, y, ..., what = curve_plot(), level = 
   } else if (what@name == "autocorrelation_plot") {
     show_plot(draw_autocorrelation(x, what@values$partial, what@values$squared, level))
   } else if (what@name == "simulation_plot") {
-    show_plot(draw_simulations(x, what@values$nsim))
+    show_plot(draw_simulations(x, what@values$nsim, what@values$difference))
   } else {
     numbers <- random_effects(x)
     half <- stats::qnorm((1 + level) / 2) * numbers$se
@@ -241,7 +241,12 @@ predictions_along <- function(f, values, level) {
 }
 
 # The look of every plot.
-draw_theme <- function() list(ggplot2::theme_bw(), ggplot2::theme(legend.position = "bottom"))
+draw_theme <- function() {
+  list(ggplot2::theme_bw(), ggplot2::theme(
+    legend.position = "bottom", legend.key.size = ggplot2::unit(10, "pt"), legend.margin = ggplot2::margin(0, 4, 0, 4),
+    legend.box.spacing = ggplot2::unit(4, "pt")
+  ))
+}
 draw_blue <- "#1f5fa8"
 
 # Draws a plot and gives it back, as plot() does everywhere in the package.

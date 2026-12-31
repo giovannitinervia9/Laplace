@@ -4,11 +4,16 @@
 \alias{simulation_plot}
 \title{Plot the response beside simulated responses}
 \usage{
-simulation_plot(nsim = 20)
+simulation_plot(nsim = NULL, difference = FALSE)
 }
 \arguments{
-\item{nsim}{A whole number of at least \code{1} (at most \code{1e6} when \code{\link{plot.laplace_fit}} draws the plot) for the
-number of simulated responses.}
+\item{nsim}{A whole number of at least \code{1} for the number of simulated responses, or \code{NULL}. If \code{NULL} (the default), a
+continuous response has \code{20}. The other responses have \code{1000} with up to 2000 observations, and fewer with more
+observations, but at least \code{20}.}
+
+\item{difference}{If \code{TRUE}, the vertical axis is the difference from the mean of the simulated responses: the mean density at
+each value, the mean number of observations, or the mean proportion of 1. With many observations the differences show what the
+values hide. If \code{FALSE} (the default), the vertical axis is the density, the number or the proportion itself.}
 }
 \value{
 A \code{laplace_plot} specification.
@@ -18,13 +23,30 @@ Requests a plot in \code{what} of \code{\link{plot.laplace_fit}} that compares t
 from the fitted model by \code{\link{simulate.laplace_fit}}.
 }
 \details{
-The plot overlays the empirical cumulative distribution function of the observed response on those of \code{nsim} simulated
-responses drawn with \code{\link{simulated_effects}}. Regions where the observed curve departs from the simulated curves
-show where the model fails to describe the response. Responses with several columns, censored responses, and
-\code{\link{box_cox_response}} or \code{\link{yeo_johnson_response}} are refused when \code{\link{plot.laplace_fit}} draws the plot.
+For a continuous response, the plot draws the density of the observed response over the density of each simulated response.
+
+For a response of whole numbers or ordered categories, each point is the number of observations that have one value of the
+response. The grey column behind the point is the distribution of the same number in the simulated responses. It is darkest
+at the number that occurs most often, so shades are compared within one column. When the response has more than 30 values,
+neighbouring values are joined.
+
+For a response of 0 and 1, the observations are divided into at most ten groups of similar size, in the order of their
+fitted probability of 1. Each point is the proportion of 1 in one group, at the mean fitted probability of the group. The
+grey column is the distribution of the same proportion in the simulated responses. Both axes use the scale
+\eqn{\arcsin(\sqrt{p})} of the probability \eqn{p}, which spreads out the values near \code{0} and \code{1}.
+
+The simulated responses have new random effects, as with \code{\link{simulated_effects}}. The fitted probabilities of a model
+with random effects are then averages over the distribution of the random effects. In a model for a response of 0 and 1 with
+\code{\link{gas}} or \code{\link{hidden_markov_distrib}}, each observation is drawn given the earlier observations of its
+series and the estimated random effects.
+
+A point or a curve outside the simulated ones shows where the model fails to describe the response. Responses with several
+columns, censored responses, and \code{\link{box_cox_response}} or \code{\link{yeo_johnson_response}} are refused when
+\code{\link{plot.laplace_fit}} draws the plot.
 }
 \examples{
 simulation_plot(nsim = 50)
+simulation_plot(difference = TRUE)
 }
 \seealso{
 \code{\link{plot.laplace_fit}}, \code{\link{simulate.laplace_fit}}, \code{\link{residual_plot}}

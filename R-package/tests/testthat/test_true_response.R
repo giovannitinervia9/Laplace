@@ -135,11 +135,55 @@ test_that("the plots of the residuals and of the simulated responses", {
   a <- plot(plain, what = autocorrelation_plot(partial = TRUE, squared = TRUE))$data
   expect_equal(a$autocorrelation, as.vector(stats::pacf(r^2, plot = FALSE, lag.max = nrow(a))$acf), tolerance = 1e-10)
   set.seed(6)
-  s <- plot(counts, what = simulation_plot(nsim = 3))$data
+  s <- plot(plain, what = simulation_plot(nsim = 3))$data
   set.seed(6)
-  expect_equal(s$value[seq_len(n)], simulate(counts, nsim = 3)$sim_1)
+  drawn <- simulate(plain, nsim = 3)
+  expect_equal(s$density[1:512], density(drawn$sim_1, from = min(s$x), to = max(s$x), n = 512)$y)
+  set.seed(6)
+  p <- plot(plain, what = simulation_plot(nsim = 3, difference = TRUE))
+  expect_lt(max(abs(rowsum(p$data$density, p$data$x))), 1e-12)
   v <- plot(plain, what = prediction_plot(over = "x", parameters = quantile_values(probabilities = c(0.1, 0.9))))$data
   expect_identical(levels(v$parameter), c("quantile(0.1)", "quantile(0.9)"))
+})
+
+test_that("the simulated numbers of observations and proportions of 1 are those of simulate()", {
+  skip_without_library()
+  grDevices::pdf(NULL)
+  on.exit(grDevices::dev.off())
+  f <- laplace(model = of(count, poisson_distrib(), mu ~ 1 + spray), data = InsectSprays)
+  p <- plot(f, what = simulation_plot(nsim = 250))
+  y <- InsectSprays$count
+  expect_equal(p$data$observed, tabulate(y + 1, nrow(p$data)))
+  # the darkest shade of each column is near the mean of the simulated numbers, here the one of the Poisson probabilities
+  shade <- ggplot2::layer_data(p, 1L)
+  mode <- vapply(split(shade, shade$xmin), function(k) k$ymax[which.max(k$alpha)], 1)
+  expected <- vapply(p$data$x, function(k) sum(dpois(k, fitted(f)$mu)), 1)
+  expect_lt(max(abs(mode - expected)), 1.6)
+  apart <- plot(f, what = simulation_plot(nsim = 250, difference = TRUE))
+  expect_equal(apart$data$observed, p$data$observed - expected, tolerance = 0.2)
+  expect_match(apart$labels$y, "difference from the simulated mean")
+  # more than 30 values are joined, and no observation is lost
+  f <- laplace(model = of(Days, negbin2_distrib(), mu ~ 1 + Age), data = MASS::quine)
+  p <- plot(f, what = simulation_plot(nsim = 50))
+  expect_lte(nrow(p$data), 30L)
+  expect_equal(sum(p$data$observed), 146)
+
+  # proportions of 1: the groups are the values of the probability when they are few
+  d <- transform(MASS::bacteria, one = as.integer(y == "y"))
+  f <- laplace(model = of(one, bernoulli_distrib(), mu ~ 1 + trt), data = d)
+  p <- plot(f, what = simulation_plot(nsim = 30))
+  expect_equal(sort(p$data$observed), sort(as.vector(tapply(d$one, d$trt, mean))))
+  expect_equal(p$data$x, p$data$observed, tolerance = 1e-5)
+  # with random effects the probability on the axis is the average over new effects
+  f <- laplace(model = of(one, bernoulli_distrib(), mu ~ 1 + trt + random(1 | ID)), data = d)
+  set.seed(4)
+  p <- plot(f, what = simulation_plot(nsim = 150))
+  set.seed(4)
+  drawn <- cbind(simulate(f, nsim = 100), simulate(f, nsim = 50))
+  expect_equal(sort(p$data$x), sort(as.vector(tapply(rowMeans(drawn), d$trt, mean))), tolerance = 1e-12)
+  # one probability for all the rows, and few rows
+  f <- laplace(model = of(one, bernoulli_distrib(), mu ~ 1), data = d)
+  expect_equal(nrow(plot(f, what = simulation_plot(nsim = 1))$data), 1L)
 })
 
 test_that("the autocorrelation follows the series and the time of `gas()`", {
