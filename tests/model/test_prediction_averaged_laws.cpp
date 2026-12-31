@@ -310,3 +310,46 @@ TEST_CASE("averaged effects: the same numbers at every call and for every level"
     CHECK(v[0] == v[1]);
   }
 }
+
+TEST_CASE("averaged effects joined by a Student t copula: a mean that is infinite") {
+  constexpr double inf = std::numeric_limits<double>::infinity();
+  const groups_data dp("poisson");
+  const numbers xs{-0.7, 0.0, 0.9};
+  lm::data_table more;
+  more.add_column("x", xs);
+  more.add_factor("g", std::vector<int>{0, 0, 0}, {"new"});
+
+  const auto fit_coupled = [&](lm::distrib_description law_b) {
+    lm::model_description m;
+    m.response("y", lm::named_distrib("poisson"));
+    auto u = m.effects("u", {.by = "g"});
+    u.coordinate("a", lm::named_distrib("gaussian1").hold("sigma", 0.3));
+    u.coordinate("b", std::move(law_b));
+    u.joined_by(lm::student_coupling(lm::unstructured_correlation()));
+    u.hyper("nu") = lm::hold_value(4.0);
+    u.hyper("correlation") = lm::hold_value(0.5);
+    m.parameter("mu") = lm::intercept_term() + lm::linear_term("x") + u["a"] + u["b"] * lm::column("x");
+    return lm::fit(m, dp.table);
+  };
+
+  {
+    const lm::fitted_model f = fit_coupled(lm::named_distrib("student_t1").hold("sigma", 0.3).hold("nu", 4.0));
+    REQUIRE(f.certificate().state == lm::certificate_state::converged);
+    const lm::result_table p = averaged_table(f, more, {lm::predicted_parameters()});
+    for (std::size_t i = 0; i < xs.size(); ++i) {
+      if (xs[i] != 0.0) CHECK(p.numbers("mu")[i] == inf);
+      else CHECK(std::isfinite(p.numbers("mu")[i]));
+    }
+  }
+
+  {
+    const lm::fitted_model f = fit_coupled(lm::named_distrib("gaussian1").hold("sigma", 0.3));
+    REQUIRE(f.certificate().state == lm::certificate_state::converged);
+    const lm::result_table zero = centre(f, more, {lm::predicted_parameters()});
+    const lm::result_table p = averaged_table(f, more, {lm::predicted_parameters()});
+    for (std::size_t i = 0; i < xs.size(); ++i) {
+      CHECK(std::isfinite(p.numbers("mu")[i]));
+      CHECK(p.numbers("mu")[i] > zero.numbers("mu")[i]);
+    }
+  }
+}

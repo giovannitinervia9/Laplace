@@ -332,7 +332,9 @@ std::vector<spread_row> spread_rows(const fitted_model_data& f, covariance_kind 
           }
       }
       append_correlations(b.equation, b.term, b.part, table, cov.correlation, se, corr_states,
-                          joined ? "between the normal scores of the coefficients, not between the coefficients" : "");
+                          !joined                         ? ""
+                          : has_student_coupling(b.table) ? "between the Student t scores of the coefficients, not between the coefficients"
+                                                          : "between the normal scores of the coefficients, not between the coefficients");
     }
   }
 

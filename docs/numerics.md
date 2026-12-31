@@ -26314,6 +26314,21 @@ The penalty itself agrees with `mvstudent` within 1.9e-13 in all orders, and wit
 
 **Starts.** With one effect far in its tail the density of the others given that effect has more than one maximum, so a search over the effects started far from the data can fail. The criterion is then +infinity, and the search over the hyperparameters steps back. That search should start at nu = 30, with the constant near the data and the correlations of the fit with a Gaussian copula, never at a small nu.
 
+**In a model** (2026-12-31). `student_coupling()` joins the effects of a block (`src/model/block_laws/student_coupled_penalties.cpp`), with `nu` as the last hyperparameter. The approximation is on the effects b, as for the Gaussian coupling.
+
+**Few rows in a group.** 400 groups, two Gaussian effects with standard deviation 0.7 and correlation 0.5, on the constant and on x from -1 to 1, true copula Student t with nu = 4, response Gaussian with standard deviation 1 or Poisson, 50 samples in each line, fitted with a prototype; "integral" is the maximum of the exact likelihood. How often AIC chooses the Gaussian copula, which is wrong here, the median of the estimates of nu, and the mean error of the correlation:
+
+| response | rows a group | Gaussian chosen, Laplace | integral | median nu, Laplace | integral | mean error of the correlation, Laplace | integral |
+|---|---|---|---|---|---|---|---|
+| Gaussian | 10 | 82% | 22% | 1000 (the end of its range) | 3.5 | -0.008 | +0.010 |
+| Gaussian | 20 | 44% | 6% | 5.3 | 3.4 | -0.019 | -0.003 |
+| Gaussian | 40 | 8% | 0% | 4.6 | 4.2 | -0.005 | +0.001 |
+| Poisson, mean about 3 | 40 | 0% | 0% | 3.8 | 3.8 | -0.002 | -0.001 |
+
+The library on the 100 Gaussian samples with 10 and 40 rows chooses the same copula in every one. Where the prototype has nu inside its range, 69 samples, the gain in the criterion is the same within 1e-4 and nu within 0.3%; in the others the library takes nu to its boundary, at most 0.05 higher in the gain. At 80 fixed points the two criteria agree within 6.5e-9. The mean of the correlation is right within 0.02, a little low: with 20 rows it is 0.017 (standard error 0.002) below that of the integral on the same samples. The error is one for each group, so more groups do not remove it. It depends on how much the rows say of the effects, not on their number alone: with 200 groups of 10 rows, a standard deviation of 0.5 in the response and x standard normal, nu was 5.4, 4.9 and 8.4 in three samples. With 4 rows a group, 100 groups, Gaussian response and Gaussian effects the exact likelihood itself says little of nu: its maximum is below 1 in 7 of 50 samples where the truth is 4, and in 2 of 50 where the copula is Gaussian. The opposite error is rare: with a true Gaussian copula and 100 groups AIC chooses the Student t copula in 1.3% of 399 samples with the Laplace approximation, at most 4% in one case, and in 5.5% with the integral (Gaussian and Poisson response, 4 and 10 rows a group, effects with a Gaussian law and with a Student t law of 4 known degrees of freedom). A fit with nu estimated and a median below 40 rows in a level (`rows_for_student_coupling` in `src/model/fit_certificate.cpp`) has the event `few_rows_for_student_coupling`; the state of the fit does not change.
+
+**Small nu with few rows.** The approximation can lose its mode there, and the criterion then falls without a minimum. With 40 groups of 6 rows, a `student_t1` effect on the mean and a `gaussian1` one on log sigma, the fit with nu estimated goes to nu = 2.1, takes 83 to 91 s and ends as not converged; nu held at 4, 8 or 30, and the Gaussian coupling, converge in 0.2 s or less. One of three Poisson samples of 100 groups of 20 rows with small means, a `student_t1` and a `gumbel` effect, did the same at nu = 2.3 after 39 s.
+
 **Limits.** Derivatives stop at order 4, so this coupling cannot be used where order 5 is asked. CUDA was not run.
 ## Gamma effects on a predictor with a log link (2026-12-30)
 

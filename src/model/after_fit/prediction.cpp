@@ -371,7 +371,7 @@ constexpr int averaging_draws = 4000;
 
 // Whether the mean of a column over the law of the effects, and that of its square, are finite. An effect with a heavy tail
 // behind a log link has no finite mean, and a mean over draws would not show it. Along the normal scores z = t R e_k, the most
-// likely ones with z_k = t, the column times exp(-t^2 / 2) falls for large t when the mean is finite.
+// likely ones with z_k = t (scores_through() for a Student t copula), the column times exp(-t^2 / 2) falls for large t when the mean is finite.
 // ponytail: one effect of a level at a time; a sum of several effects whose tails are heavy only together is not found
 struct mean_existence {
   std::vector<std::vector<char>> above, below;  // by column and row: the mean is infinite on this side
@@ -393,16 +393,11 @@ mean_existence existing_means(const detail_fit::effect_spread& spread, const std
   for (const std::vector<detail_fit::level_law>& laws : spread.laws) total_effects += laws.front().location.size();
   const auto evaluate = [&](const std::vector<detail_fit::level_law>& laws, std::size_t first, std::size_t k, double sign, double t) {
     const std::size_t n = laws.front().location.size();
-    numbers scores(n, 0.0), level_effects;
+    numbers level_effects;
     std::vector<numbers> effects(total_effects, numbers(1, 0.0));  // by effect: one for every row, or one for each
     for (std::size_t j = 0; j < n; ++j) effects[first + j].clear();
     for (const detail_fit::level_law& law : laws) {
-      for (std::size_t j = 0; j < n; ++j) {
-        double corr = 0.0;
-        for (std::size_t m = 0; m <= std::min(j, k); ++m) corr += law.root[j * n + m] * law.root[k * n + m];
-        scores[j] = sign * t * corr;
-      }
-      detail_fit::effects_at_scores(law, scores, level_effects);
+      detail_fit::effects_at_scores(law, detail_fit::scores_through(law, k, sign * t), level_effects);
       for (std::size_t j = 0; j < n; ++j) effects[first + j].push_back(level_effects[j]);
     }
     for (std::size_t r = 0; r < R; ++r)
@@ -513,7 +508,7 @@ quantity_columns averaged(const lowered_model& low, const detail_fit::effect_spr
     for (const std::vector<detail_fit::level_law>& laws : spread.laws) {
       const std::size_t first = effects_drawn.size(), n = laws.front().location.size();
       effects_drawn.resize(first + n);
-      z_law.resize(n);
+      z_law.resize(detail_fit::numbers_of_level(laws.front(), n));
       for (double& v : z_law) v = normal(others);
       for (const detail_fit::level_law& law : laws) {
         detail_fit::effects_of_level(law, z_law, level_effects);

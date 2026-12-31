@@ -109,6 +109,22 @@ const lm::block_description joined{
 const lm::block_law_table joined_table = lm::describe_block_law(joined);
 \endcode
 
+## Laws joined by a Student copula
+
+With few rows per level, the Laplace approximation can find `nu` too large. In simulations with 400 levels, a true Student t copula with 4 degrees of freedom, a Gaussian response with standard deviation 1 and Gaussian coefficients with standard deviation 0.7, AIC often prefers the Gaussian copula. With 10 rows per level it chooses the Gaussian copula in 82 per cent of the samples, where the exact integral does so in 22 per cent. With 20 rows per level these are 44 and 6 per cent. With 40 rows per level it chooses the Gaussian copula in 8 per cent of the samples, against 0 per cent for the exact integral. With a Poisson response of mean about 3 and 40 rows per level neither chooses it. More levels do not reduce this. Rows that say more of the coefficients do: with a smaller error in the response fewer rows are enough. The mean of the estimated correlation is right within 0.02, a little low: with 20 rows per level it is 0.017 below that of the exact integral. With 4 rows per level, 100 levels, a Gaussian response and Gaussian coefficients, even the exact likelihood says little of `nu`: its estimate is below 1 in 7 of 50 samples when the truth is 4. When `nu` is estimated and the median number of rows over the levels that have rows is below 40, `events` of the certificate has the entry `few_rows_for_student_coupling`. The state of the fit does not change.
+
+`student_coupling(R)` joins the coefficients through Student t scores. With \f$T_\nu\f$ the distribution function of the standard Student t law with \f$\nu\f$ degrees of freedom and \f$\zeta_k = T_\nu^{-1}(F_k(b_k))\f$, the vector \f$\zeta\f$ has the multivariate Student t law with matrix \f$R\f$ and the same \f$\nu\f$. The joint density is
+
+\f[
+t_\nu(\zeta; 0, R) \prod_k \frac{f_k(b_k)}{t_\nu(\zeta_k)}
+\f]
+
+with \f$t_\nu(\cdot; 0, R)\f$ the multivariate density and \f$t_\nu(\cdot)\f$ that of one score. Each coefficient keeps its law, and \f$R\f$ is the correlation matrix of the scores. Coefficients far from the centre of their laws come together more often than under the Gaussian coupling, and with \f$R\f$ the identity they are still not independent. As \f$\nu\f$ grows the coupling becomes the Gaussian one. When every law is `student_t1` with the same `nu` as the copula, the block is that of `mvstudent`.
+
+The laws, the structures and the limit of 16 coordinates are those of the Gaussian coupling. It adds one hyperparameter, `nu`, the last one: positive, with a `log` link, estimated from a start of 30, or held. Its name has no coordinate in front, so `a.nu` is of the law of the coordinate `a` and `nu` of the copula. When the data find no difference from the Gaussian coupling, `nu` goes towards infinity and has the state `boundary`. In `block_description` it is `student_coupling = true` beside `score_correlation`, and \ref laplace::model::has_student_coupling "has_student_coupling()" reads it from a table. With few rows per level and `nu` near 2 or below, the approximation can have no value at some points, and the criterion can fall towards them. The fit can then take a minute and end as `not_converged`. Hold `nu` at a larger value, such as 8, or use the Gaussian coupling.
+
+When a coefficient vanishes with two coordinates, `nu` stays at its start beside the correlation, for the reason given in the section above.
+
 ## Weights and differences
 
 For the laws of independent coefficients, `scad` and `mcp` the law can be that of each coefficient times a positive weight, or that of the differences of order 1, 2 or 3 between consecutive coefficients. The two are not combined, and the joint laws take neither. `random_walk_structure(k)` on `mvgaussian` is the Gaussian law of the differences of order \f$k\f$; its hyperparameter is `sd`.

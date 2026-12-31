@@ -52,6 +52,8 @@ penalty_pointer nonconvex_penalty(const std::string& law, const shared_numbers& 
 // Laws of the coordinates, by their names in laplace/distrib/, joined by a Gaussian law of their normal scores with this
 // correlation. The hyperparameters are all the parameters of each law, the location first, then those of the correlation.
 penalty_pointer coupled_penalty(const std::vector<std::string>& laws, const structure_description& correlation);
+// The same laws joined by a Student t copula, whose degrees of freedom are the last hyperparameter.
+penalty_pointer student_coupled_penalty(const std::vector<std::string>& laws, const structure_description& correlation);
 
 penalty_pointer quadratic_penalty(const std::vector<block_matrix>& matrices);
 

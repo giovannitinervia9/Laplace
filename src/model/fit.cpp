@@ -394,6 +394,12 @@ void search_without_vanished(const fit_setup& s, held_criterion& c, const optimi
     return optimizers::optimizer_succeeded(f.optimizer.status) && f.outer_hessian_available &&
            f.outer_hessian[a * (n + 1)] >= flat_curvature_multiple * outer.stop_rule.tolerance;
   };
+  // a correlation of 0; the degrees of freedom of a Student t copula of two effects stay at their start
+  const auto resting = [&](int a) {
+    const penalty_coordinate& h = s.penalties.coordinates[static_cast<std::size_t>(a)];
+    const block_law_table& t = s.penalties.blocks[static_cast<std::size_t>(h.block)].table;
+    return t.hyperparameters[static_cast<std::size_t>(h.hyperparameter)].name == "nu" ? s.hyper_start[static_cast<std::size_t>(a)] : 0.0;
+  };
   while (!progress.stopped()) {
     numbers u = to_numbers(r.optimizer.point);
     std::vector<int> held = c.held;
@@ -411,7 +417,7 @@ void search_without_vanished(const fit_setup& s, held_criterion& c, const optimi
     std::ranges::sort(held);
     held.erase(std::ranges::unique(held).begin(), held.end());
     if (held.size() == c.held.size()) return;
-    for (const int a : held) u[static_cast<std::size_t>(a)] = 0.0;
+    for (const int a : held) u[static_cast<std::size_t>(a)] = resting(a);
     const std::vector<int> before = std::exchange(c.held, held);
     engine::marginal_fit_report again = engine::fit_marginal(c, host_copy(u), outer);
     std::vector<int> still;
@@ -427,7 +433,7 @@ void search_without_vanished(const fit_setup& s, held_criterion& c, const optimi
     again.optimizer.gradient_evaluations += r.optimizer.gradient_evaluations;
     again.optimizer.curvature_evaluations += r.optimizer.curvature_evaluations;
     r = std::move(again);
-    for (const int a : held) start[static_cast<std::size_t>(a)] = 0.0;  // of the others the start stays: later checks read it
+    for (const int a : held) start[static_cast<std::size_t>(a)] = resting(a);  // of the others the start stays: later checks read it
     o.without_effect = held;
   }
 }

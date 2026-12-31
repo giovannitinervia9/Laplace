@@ -324,6 +324,8 @@ std::vector<double> block_start_values(const block_law_table& t, const std::vect
     for (int i = 0; i < static_cast<int>(d); ++i) packed[static_cast<std::size_t>(pdmat::packed_index(i, i))] = 1.0;
     with_correlation(*t.score_correlation, static_cast<int>(d),
                      [&](const auto& s) { s.params_from_matrix(packed.data(), free.data() + first); });
+    // near a Gaussian copula: from small degrees of freedom the search can begin where the criterion has no value
+    if (has_student_coupling(t)) free.back() = hyperparameter_free_value(t.hyperparameters.back(), 30.0);
   }
   std::size_t weight = 0;
   for (std::size_t k = 0; k < free.size(); ++k) {

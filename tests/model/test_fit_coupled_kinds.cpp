@@ -53,13 +53,18 @@ struct kinds_data {
 void check_pair(const char* kind, const add_model& add, const lm::fit_options& options = {}, bool hold_correlation = false) {
   CAPTURE(std::string(kind));
   const kinds_data d;
-  const auto fit_with = [&](bool joined) {
+  const auto fit_with = [&](int mode) {
     lm::model_description m;
     auto u = m.effects("u", {.by = "g"});
-    if (joined) {
+    if (mode > 0) {
       u.coordinate("a", lm::named_distrib("gaussian1"));
       u.coordinate("b", lm::named_distrib("gaussian1"));
-      u.joined_by(lm::gaussian_coupling(lm::unstructured_correlation()));
+      if (mode == 1) {
+        u.joined_by(lm::gaussian_coupling(lm::unstructured_correlation()));
+      } else {
+        u.joined_by(lm::student_coupling(lm::unstructured_correlation()));
+        u.hyper("nu") = lm::hold_value(1e8);
+      }
     } else {
       u.coordinate("a");
       u.coordinate("b");
@@ -69,13 +74,18 @@ void check_pair(const char* kind, const add_model& add, const lm::fit_options& o
     add(m, u["a"] + u["b"] * lm::column("x"));
     return lm::fit(m, d.table, options);
   };
-  const lm::fitted_model plain = fit_with(false), joined = fit_with(true);
+  const lm::fitted_model plain = fit_with(0), joined = fit_with(1);
   INFO(plain.certificate().reason);
   INFO(joined.certificate().reason);
   REQUIRE(plain.certificate().state == lm::certificate_state::converged);
   REQUIRE(joined.certificate().state == lm::certificate_state::converged);
   check_close("criterion", joined.criterion().value, plain.criterion().value, 1e-9);
   check_close("correlation", joined.correlation_table().numbers("estimate")[0], plain.correlation_table().numbers("estimate")[0], 1e-4);
+
+  const lm::fitted_model joined_t = fit_with(2);
+  INFO(joined_t.certificate().reason);
+  REQUIRE(joined_t.certificate().state == lm::certificate_state::converged);
+  check_close("criterion, Student t copula", joined_t.criterion().value, plain.criterion().value, 1e-6);
 }
 
 }  // namespace

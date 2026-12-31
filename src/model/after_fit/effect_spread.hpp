@@ -18,6 +18,7 @@ struct level_law {
   std::vector<std::string> laws{};  // by effect; empty: the effects are Gaussian with mean zero
   numbers location{};               // by effect, with `laws`
   std::vector<numbers> natural{};   // by effect, with `laws`: its parameters after the location
+  double nu = 0.0;                  // with `laws`: the degrees of freedom of a Student t copula, whose scores have `root`; 0: Gaussian
 };
 
 struct effect_spread {
@@ -51,7 +52,13 @@ std::vector<std::vector<int>> effects_at_levels(const std::vector<lowered_groupi
 // The effects of a level whose normal scores (for Gaussian effects, the effects themselves) are given.
 void effects_at_scores(const level_law& law, const numbers& scores, numbers& effects);
 
-// The effects of a level from as many independent standard normal numbers.
+// The most likely normal scores of a level where the one of effect k is t.
+numbers scores_through(const level_law& law, std::size_t k, double t);
+
+// How many independent standard normal numbers effects_of_level() reads for n effects.
+std::size_t numbers_of_level(const level_law& law, std::size_t n);
+
+// The effects of a level from independent standard normal numbers.
 void effects_of_level(const level_law& law, const numbers& z, numbers& effects);
 
 // A factor of a covariance matrix by rows, below the diagonal: a direction without variance has a column of zeros.

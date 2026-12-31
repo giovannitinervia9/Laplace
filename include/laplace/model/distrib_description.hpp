@@ -307,7 +307,7 @@ inline coupling_description gaussian_coupling(structure_description correlation)
 /// \ingroup model_laws
 /// \brief The Student t copula with the given correlation. Its degrees of freedom are the parameter `nu` of the law.
 ///
-/// It joins the margins of a response. The coefficients of a block take gaussian_coupling() only.
+/// It joins the margins of a response, or the laws of the coefficients of a block, whose hyperparameter `nu` it adds.
 inline coupling_description student_coupling(structure_description correlation) {
   return {"student", std::move(correlation)};
 }

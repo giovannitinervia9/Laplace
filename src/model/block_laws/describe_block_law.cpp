@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstddef>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -462,12 +463,21 @@ void join_laws(const block_description& block, block_law_table& t) {
   for (described_parameter& p : matrix_parameters(s, t.coordinates)) {
     block_hyperparameter h;
     static_cast<described_parameter&>(h) = std::move(p);
-    h.meaning += ", between normal scores";
+    h.meaning += block.student_coupling ? ", between Student t scores" : ", between normal scores";
     h.outer_map = identity_map();  // the parameters of a matrix are free already
     h.law = -1;
     table.push_back(std::move(h));
   }
-  distrib_description coupling = named_distrib("gaussian_coupling");  // for the sentences of the checks
+  if (block.student_coupling) {
+    block_hyperparameter nu;
+    static_cast<described_parameter&>(nu) =
+        described_parameter{{"nu", 0.0, std::numeric_limits<double>::infinity(), false, log_map(), "degrees of freedom of the copula"}};
+    nu.outer_map = log_map();
+    nu.law = -1;
+    table.push_back(std::move(nu));
+  }
+  // for the sentences of the checks
+  distrib_description coupling = named_distrib(block.student_coupling ? "student_coupling" : "gaussian_coupling");
   coupling.parameters = block.correlation_settings;
   check_setting_names(coupling, false, true, table, t.coordinates);
   apply_settings(coupling, false, table);
@@ -604,11 +614,17 @@ block_law_table describe_block_law(const block_description& block) {
   return t;
 }
 
+bool has_student_coupling(const block_law_table& table) {
+  return table.score_correlation && !table.hyperparameters.empty() && table.hyperparameters.back().law < 0 &&
+         table.hyperparameters.back().name == "nu";
+}
+
 block_law_table score_law_of_block(const block_law_table& table) {
   if (!table.score_correlation) throw std::logic_error("score_law_of_block: the laws of the block are not joined");
   block_law_table t;
   t.coordinates = table.coordinates;
-  t.laws.push_back({.form = block_law_form::elliptical, .law = "mvgaussian1", .structure = *table.score_correlation});
+  t.laws.push_back({.form = block_law_form::elliptical, .law = has_student_coupling(table) ? "mvstudent_t1" : "mvgaussian1",
+                    .structure = *table.score_correlation});
   for (const block_hyperparameter& h : table.hyperparameters)
     if (h.law < 0) t.hyperparameters.push_back(h), t.hyperparameters.back().law = 0;
   return t;

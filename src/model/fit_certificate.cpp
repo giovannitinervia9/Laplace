@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <map>
 #include <utility>
 
 namespace laplace::model::detail_fit {
@@ -18,6 +19,29 @@ namespace {
 
 using detail_names::number_text;
 using detail_names::quoted;
+
+// With fewer rows in a level the Laplace approximation can find the degrees of freedom of a Student t copula too large.
+constexpr double rows_for_student_coupling = 40.0;
+
+// The median number of rows over the levels that have rows; a row counts for a level when it reads one of its effects.
+double median_rows(const lowered_model& low, const penalized_block& block) {
+  std::map<int, std::size_t> level_of;
+  for (std::size_t l = 0; l < block.replicates.size(); ++l)
+    for (const int c : block.replicates[l]) level_of.emplace(c, l);
+  std::vector<std::vector<std::size_t>> rows(block.replicates.size());
+  for (const engine::design_entries& d : low.spec.design)
+    for (std::size_t e = 0; e < d.coefficient.size(); ++e)
+      if (const auto at = level_of.find(d.coefficient[e]); at != level_of.end())
+        rows[at->second].push_back(e / static_cast<std::size_t>(d.width));
+  numbers counts;
+  for (std::vector<std::size_t>& r : rows) {
+    std::ranges::sort(r);
+    if (!r.empty()) counts.push_back(static_cast<double>(std::ranges::unique(r).begin() - r.begin()));
+  }
+  if (counts.empty()) return 0.0;
+  std::ranges::sort(counts);
+  return 0.5 * (counts[(counts.size() - 1) / 2] + counts[counts.size() / 2]);
+}
 
 curvature_summary summary_of(const engine::curvature_pivots& p) {
   return {.positive_definite = p.available, .smallest_pivot = p.smallest, .largest_pivot = p.largest};
@@ -350,6 +374,16 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
                         "The start given to " + quoted(outer_label(s.penalties, static_cast<std::size_t>(a))) + " of the " +
                             owner_text(block.equation, block.term) + " is where the criterion is flat, and the search may have missed a "
                             "lower point elsewhere. Leave this start out and compare the values of the criterion."});
+  }
+  for (const penalized_block& block : s.penalties.blocks) {
+    if (!has_student_coupling(block.table) || block.sources.back().value) continue;  // a value held
+    if (const double rows = median_rows(s.lowered, block); rows > 0.0 && rows < rows_for_student_coupling)
+      c.events.push_back({certificate_event_kind::inexact_integral, "few_rows_for_student_coupling", 1,
+                          "The levels of " + owner_text(block.equation, block.term) + " have a median of " + number_text(rows) +
+                              " rows. With fewer than " + number_text(rows_for_student_coupling) +
+                              " the Laplace approximation can find the degrees of freedom `nu` of their Student t copula too large, "
+                              "and AIC can choose the Gaussian copula where the effects have a Student t one. More levels do not "
+                              "change this."});
   }
 
   describe_boundary(s, o);

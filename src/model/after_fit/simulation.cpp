@@ -48,7 +48,7 @@ void draw_effects(const std::vector<effect_law>& laws, std::uint64_t seed, std::
       const std::vector<int>& r = l.copies[c];
       const level_law& law = l.laws[l.laws.size() == 1 ? 0 : c];
       distrib::counter_uniform_source source{seed ^ of_effects, index++};
-      z.resize(r.size());
+      z.resize(numbers_of_level(law, r.size()));
       for (double& v : z) v = math::Phi_inv(distrib::open_unit_uniform(source));
       effects_of_level(law, z, effects);
       for (std::size_t i = 0; i < r.size(); ++i) x[static_cast<std::size_t>(r[i])] = effects[i];

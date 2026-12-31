@@ -17,10 +17,12 @@ using code = lm::model_error_code;
 namespace {
 
 le::penalty_term coupled_term(std::vector<lm::distrib_description> laws,
-                              lm::structure_description corr = lm::unstructured_correlation()) {
+                              lm::structure_description corr = lm::unstructured_correlation(),
+                              bool student = false) {
   const int d = static_cast<int>(laws.size());
   lm::block_description desc{.laws = std::move(laws), .coordinates = labels(d)};
   desc.score_correlation = std::move(corr);
+  desc.student_coupling = student;
   const lm::block_law_table table = lm::describe_block_law(desc);
   std::vector<int> coords(static_cast<std::size_t>(d));
   std::iota(coords.begin(), coords.end(), 0);
@@ -44,9 +46,9 @@ void refused(code c, const std::string& text, const lm::block_description& block
 }
 
 void check_derivatives(std::vector<lm::distrib_description> laws, const std::vector<double>& th,
-                       const std::vector<double>& b) {
+                       const std::vector<double>& b, bool student = false) {
   using vec = std::vector<double>;
-  const le::penalty_term term = coupled_term(std::move(laws));
+  const le::penalty_term term = coupled_term(std::move(laws), lm::unstructured_correlation(), student);
   CHECK_FALSE(term.penalty->has_criterion_term());
   const auto p = term.penalty->clone();
   const int n = static_cast<int>(th.size());
@@ -210,6 +212,43 @@ TEST_CASE("block coupled: the derivatives agree with differences") {
                     {0.0, 0.6, 4.5, 0.0, 1.3, 0.0, 0.8, 0.4, 0.4, -0.3, 0.5}, {0.8, -0.7, 0.5});
 }
 
+TEST_CASE("block coupled: the derivatives of a Student t copula") {
+  check_derivatives({lm::named_distrib("student_t1"), lm::named_distrib("gaussian1")},
+                    {0.0, 0.6, 4.5, 0.0, 1.3, 0.4, 5.0}, {0.8, -0.7}, true);
+  check_derivatives({lm::named_distrib("logistic"), lm::named_distrib("skewnormal")},
+                    {0.0, 0.6, 0.0, 0.8, 0.4, 0.4, 3.0}, {0.8, -0.7}, true);
+}
+
+TEST_CASE("block coupled: a correlation held at 0.45 under a Student t copula, by hand") {
+  constexpr double rho = 0.45, nu = 5.0, s0 = 0.7, s1 = 1.3, pi = 3.14159265358979323846;
+  lm::block_description desc{.laws = {lm::named_distrib("gaussian1"), lm::named_distrib("gaussian1")}, .coordinates = labels(2)};
+  desc.score_correlation = lm::ar1_correlation();
+  desc.student_coupling = true;
+  const lm::block_law_table table = lm::describe_block_law(desc);
+  REQUIRE(table.hyperparameters.size() == 4);
+  const std::vector<double> natural = {s0, s1, rho, nu};
+  const auto terms = lm::make_block_penalty_terms(table, {{0, 1}}, {-1, -1, -1, -1}, natural, {});
+  REQUIRE(terms.size() == 1);
+  const std::vector<double>& theta = terms[0].theta_value;
+  REQUIRE(theta.size() == 6);  // each law with its location
+  CHECK(std::fabs(theta[4] - std::atanh(rho)) <= 1e-15);
+
+  const std::vector<double> b = {0.8, -0.7}, sd = {s0, s1};
+  double zeta[2], expected = 0.0;
+  for (int k = 0; k < 2; ++k) {
+    const double z = b[k] / sd[k];
+    zeta[k] = lm::effect_quantile("student_t1", 0.0, {1.0, nu}, z);
+    expected += 0.5 * z * z + 0.5 * std::log(2.0 * pi) + std::log(sd[k]);  // the law of the effect
+    expected += std::lgamma(0.5 * (nu + 1.0)) - std::lgamma(0.5 * nu) - 0.5 * std::log(nu * pi) -
+                0.5 * (nu + 1.0) * std::log1p(zeta[k] * zeta[k] / nu);  // that of its score
+  }
+  const double q = (zeta[0] * zeta[0] - 2.0 * rho * zeta[0] * zeta[1] + zeta[1] * zeta[1]) / (1.0 - rho * rho);
+  expected += std::log(2.0 * pi) + 0.5 * std::log(1.0 - rho * rho) + 0.5 * (nu + 2.0) * std::log1p(q / nu);
+  const auto p = terms[0].penalty->clone();
+  p->set_theta(theta.data());
+  CHECK(std::fabs(p->value(b.data()) - expected) <= 1e-12);
+}
+
 TEST_CASE("block coupled: the derivatives of every law") {
   struct row {
     std::string law;
@@ -359,6 +398,15 @@ TEST_CASE("block coupled: the table") {
   CHECK(names == std::vector<std::string>{"a.sigma", "a.nu", "b.sigma", "c.sigma", "c.gamma", "correlation[1]",
                                           "correlation[2]", "correlation[3]"});
   CHECK(law_indices == std::vector<int>{0, 0, 1, 2, 2, -1, -1, -1});
+  CHECK_FALSE(lm::has_student_coupling(table));
+
+  lm::block_description desc_t = desc;
+  desc_t.student_coupling = true;
+  const lm::block_law_table table_t = lm::describe_block_law(desc_t);
+  CHECK(lm::has_student_coupling(table_t));
+  REQUIRE_FALSE(table_t.hyperparameters.empty());
+  CHECK(table_t.hyperparameters.back().name == "nu");
+  CHECK(table_t.hyperparameters.back().law == -1);
 
   const std::vector<double> start = lm::block_start_values(table, {1.0, 1.0, 1.0}, {});
   REQUIRE(start.size() == 8);

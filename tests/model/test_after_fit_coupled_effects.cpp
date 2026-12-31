@@ -70,3 +70,28 @@ TEST_CASE("after fit: coupled effects correlation table, save/load, and law-inde
   const lm::result_table eff = f.effect_table();
   CHECK(eff.row_count() == 40 * 2);
 }
+
+TEST_CASE("after fit: effects joined by a Student t copula") {
+  const student_data d;
+  const lm::fitted_model f =
+      lm::fit(coupled(lm::named_distrib("student_t1"), lm::named_distrib("gaussian1"),
+                      lm::student_coupling(lm::unstructured_correlation()), 6.0),
+              d.table, tight);
+  REQUIRE(f.certificate().state == lm::certificate_state::converged);
+
+  const lm::result_table cr = f.correlation_table({});
+  REQUIRE(cr.row_count() == 1);
+  CHECK(cr.text("note")[0] == "between the Student t scores of the coefficients, not between the coefficients");
+
+  const lm::result_table ht = f.hyper_table();
+  const std::size_t nu_row = row_of(ht, {{"name", "nu"}});
+  check_close("nu", ht.numbers("estimate")[nu_row], 6.0, 1e-12);
+  CHECK(ht.text("state")[nu_row] == "held");
+
+  const temp_dir dir;
+  const std::filesystem::path file = dir.path / "coupled_student.fit";
+  lm::save_fitted_model(f, file);
+  const lm::fitted_model loaded = lm::load_fitted_model(file);
+  CHECK(save_test::same_table(f.hyper_table(), loaded.hyper_table()));
+  CHECK(save_test::same_table(f.correlation_table(), loaded.correlation_table()));
+}

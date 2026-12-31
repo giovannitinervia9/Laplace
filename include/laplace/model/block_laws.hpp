@@ -48,6 +48,8 @@ struct block_description {
   int matrices = 1;  ///< law `quadratic`: how many matrices its precision sums, each with a weight of its own
   /// With one law per coordinate, the correlation of their normal scores, which are jointly Gaussian; none: they are independent.
   std::optional<structure_description> score_correlation{};
+  /// Whether the coupling is a Student t copula: `score_correlation` is then that of Student t scores.
+  bool student_coupling = false;
   hyper_settings correlation_settings{};  ///< what is said of the parameters of `score_correlation`, by name
 };
 
@@ -125,10 +127,14 @@ std::vector<std::string> block_law_names();
 block_law_table describe_block_law(const block_description& block);
 
 /// \ingroup model_block_laws
-/// \brief The Gaussian law of the normal scores of a block whose laws are joined: a table with the correlation alone.
+/// \brief Whether the laws of a block are joined by a Student t copula, whose degrees of freedom are the last hyperparameter, `nu`.
+bool has_student_coupling(const block_law_table& table);
+
+/// \ingroup model_block_laws
+/// \brief The law of the scores of a block whose laws are joined, as a table: Gaussian, or Student t with a Student t copula.
 ///
-/// The normal score of a coordinate \f$b\f$ with distribution function \f$F\f$ is \f$\Phi^{-1}(F(b))\f$. The hyperparameters are
-/// the last ones of `table`, in the same order.
+/// The normal score of a coordinate \f$b\f$ with distribution function \f$F\f$ is \f$\Phi^{-1}(F(b))\f$, and its Student t score is
+/// \f$T_\nu^{-1}(F(b))\f$. The hyperparameters are the last ones of `table`, in the same order.
 /// \throw std::logic_error If `table` has no `score_correlation`.
 block_law_table score_law_of_block(const block_law_table& table);
 

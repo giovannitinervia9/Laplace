@@ -127,7 +127,8 @@ std::vector<engine::penalty_term> make_block_penalty_terms(const block_law_table
       names.push_back(e.law);
       locations.push_back(e.location.empty() ? 0.0 : e.location.front());
     }
-    add_term(coupled_penalty(names, *table.score_correlation), replicates, locations);
+    const auto coupled = has_student_coupling(table) ? student_coupled_penalty : coupled_penalty;
+    add_term(coupled(names, *table.score_correlation), replicates, locations);
     return terms;
   }
   const bool one_each = table.laws.size() > 1;

@@ -218,11 +218,7 @@ TEST_CASE("validate refusals: the law of a block") {
   v.joined_by({"clayton", lm::unstructured_correlation()});
   m.parameter("mu") = intercept_term() + v["a"];
   m.parameter("sigma") = intercept_term() + v["b"];
-  check_error(m, code::unknown_name, "block `v`: there is no copula `clayton`; the coordinates of a block are joined by `gaussian`");
-  v.joined_by(lm::student_coupling(lm::unstructured_correlation()));
-  check_error(m, code::unsupported_combination,
-              "block `v`: the copula `student` joins the columns of a response; the coordinates of a block are joined by "
-              "`gaussian`");
+  check_error(m, code::unknown_name, "block `v`: there is no copula `clayton`; the copulas are `gaussian` and `student`");
 
   m = gaussian(intercept_term());
   m.effects("w", {.by = "g"});

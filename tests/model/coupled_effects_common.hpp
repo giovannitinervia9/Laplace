@@ -4,6 +4,7 @@
 #include "fit_common.hpp"
 
 #include <cmath>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -52,13 +53,17 @@ inline double hyper(const lm::fitted_model& f, const std::string& name, const st
   return t.numbers(column)[row_of(t, {{"name", name}})];
 }
 
-inline lm::model_description coupled(lm::distrib_description law_a, lm::distrib_description law_b) {
+inline lm::model_description coupled(
+    lm::distrib_description law_a, lm::distrib_description law_b,
+    lm::coupling_description coupling = lm::gaussian_coupling(lm::unstructured_correlation()),
+    std::optional<double> held_nu = {}) {
   lm::model_description m;
   m.response("y", lm::named_distrib("gaussian1"));
   auto u = m.effects("u", {.by = "g"});
   u.coordinate("a", std::move(law_a));
   u.coordinate("b", std::move(law_b));
-  u.joined_by(lm::gaussian_coupling(lm::unstructured_correlation()));
+  u.joined_by(std::move(coupling));
+  if (held_nu) u.hyper("nu") = lm::hold_value(*held_nu);
   m.parameter("mu") = lm::intercept_term().role(lm::on_criterion) + lm::linear_term("x").role(lm::on_criterion) +
                       u["a"] + u["b"] * lm::column("x");
   return m;

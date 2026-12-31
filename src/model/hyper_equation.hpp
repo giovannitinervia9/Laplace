@@ -36,11 +36,12 @@ inline void give_laws(const coefficient_block& b, block_description& d) {
   }
   d.laws.clear();
   for (const block_coordinate& c : b.coordinates) d.laws.push_back(*c.law);
-  if (b.coupling) d.score_correlation = b.coupling->correlation;
+  if (b.coupling) d.score_correlation = b.coupling->correlation, d.student_coupling = b.coupling->name == "student";
   for (const auto& [name, said] : b.hyper) {
     std::size_t k = 0;
     while (k < d.coordinates.size() && !name.starts_with(d.coordinates[k] + ".")) ++k;
-    if (k == d.coordinates.size() && b.coupling && (name == "correlation" || name.starts_with("correlation["))) {
+    if (k == d.coordinates.size() && b.coupling &&
+        (name == "correlation" || name.starts_with("correlation[") || (d.student_coupling && name == "nu"))) {
       d.correlation_settings[name] = setting(said);
       continue;
     }
@@ -48,7 +49,9 @@ inline void give_laws(const coefficient_block& b, block_description& d) {
       throw model_error(model_error_code::unknown_name, {},
                         "it has no hyperparameter " + quoted(name) + ": each coordinate has a law, and its hyperparameters "
                         "have the name of the coordinate in front, as in " + quoted(d.coordinates.front() + ".sigma") +
-                        (b.coupling ? "; that of the coupling is `correlation`" : ""));
+                        (d.student_coupling ? "; those of the coupling are `correlation` and `nu`"
+                         : b.coupling       ? "; that of the coupling is `correlation`"
+                                            : ""));
     const std::string own = name.substr(d.coordinates[k].size() + 1);
     if (is_equation(said) && d.laws[k].parameters.contains(own))
       throw model_error(model_error_code::contradictory_statement, {},

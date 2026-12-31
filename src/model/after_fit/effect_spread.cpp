@@ -4,6 +4,13 @@
 #include "equation_values.hpp"
 #include "../name_list.hpp"
 
+#include <laplace/distrib/chisq.hpp>
+#include <laplace/distrib/gaussian1.hpp>
+#include <laplace/distrib/generic_normal_score.hpp>
+#include <laplace/distrib/generic_quantile.hpp>
+#include <laplace/distrib/generic_student_score.hpp>
+#include <laplace/distrib/student_t1.hpp>
+#include <laplace/math/normal.hpp>
 #include <laplace/model/block_penalties.hpp>
 
 #include <algorithm>
@@ -111,6 +118,7 @@ level_law law_of_level(const penalized_block& b, const numbers& free) {
       natural_of_law[static_cast<std::size_t>(h.law)].push_back(hyperparameter_natural_value(h, free[k]));
   }
   level_law out{factor_of(score_correlation_of_block(t, free), d)};
+  if (has_student_coupling(t)) out.nu = hyperparameter_natural_value(t.hyperparameters.back(), free.back());
   for (std::size_t i = 0; i < d; ++i) {
     const std::size_t l = L == 1 ? 0 : i;
     const block_law_entry& e = t.laws[l];
@@ -146,11 +154,44 @@ void effects_at_scores(const level_law& law, const numbers& scores, numbers& eff
   for (std::size_t i = 0; i < n; ++i) effects[i] = effect_quantile(law.laws[i], law.location[i], law.natural[i], scores[i]);
 }
 
+namespace {
+
+double normal_from_student(double score, double nu) {
+  return distrib::distrib_normal_score(distrib::student_t1_distrib{0.0, 1.0, nu}, score);
+}
+
+}  // namespace
+
+numbers scores_through(const level_law& law, std::size_t k, double t) {
+  const std::size_t n = law.location.size();
+  const double finite = 1e300;  // the score of a law with very heavy tails can be beyond the largest double
+  const double at_k = law.nu > 0.0
+                          ? std::clamp(distrib::distrib_student_score(distrib::gaussian1_distrib{0.0, 1.0}, t, law.nu), -finite, finite)
+                          : t;
+  numbers scores(n, t);
+  for (std::size_t j = 0; j < n; ++j) {
+    if (law.nu > 0.0 && j == k) continue;
+    double corr = 0.0;
+    for (std::size_t m = 0; m <= std::min(j, k); ++m) corr += law.root[j * n + m] * law.root[k * n + m];
+    scores[j] = law.nu > 0.0 ? normal_from_student(at_k * corr, law.nu) : at_k * corr;
+  }
+  return scores;
+}
+
+std::size_t numbers_of_level(const level_law& law, std::size_t n) { return n + (law.nu > 0.0 ? 1 : 0); }
+
 void effects_of_level(const level_law& law, const numbers& z, numbers& effects) {
-  const std::size_t n = z.size();
+  const std::size_t n = z.size() - (law.nu > 0.0 ? 1 : 0);
   numbers scores(n, 0.0);
   for (std::size_t i = 0; i < n; ++i)
     for (std::size_t j = 0; j <= i; ++j) scores[i] += law.root[i * n + j] * z[j];
+  if (law.nu > 0.0) {  // Student t scores: Gaussian ones over the root of a chi-squared variable divided by nu, the same for all
+    const distrib::chisq_distrib chi{law.nu};
+    const double w = z[n] <= 0.0 ? distrib::distrib_quantile_from_log(chi, math::log_Phi(z[n]))
+                                 : distrib::distrib_quantile_from_log_upper(chi, math::log_Phi(-z[n]));
+    const double scale = std::sqrt(w / law.nu);
+    for (double& score : scores) score = normal_from_student(score / scale, law.nu);
+  }
   effects_at_scores(law, scores, effects);
 }
 

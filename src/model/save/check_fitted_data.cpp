@@ -148,6 +148,7 @@ void check_penalties(const lowered_penalties& p, std::size_t n) {
       need(t.laws.size() == t.coordinates.size() && t.laws.size() > 1, what);
       block_description joined{.laws = std::vector(t.laws.size(), named_distrib("gaussian1")), .coordinates = t.coordinates};
       joined.score_correlation = t.score_correlation;
+      joined.student_coupling = has_student_coupling(t);
       const block_law_table again = describe_block_law(joined);
       need(again.score_correlation == t.score_correlation &&
                score_law_of_block(again).hyperparameters.size() == score_law_of_block(t).hyperparameters.size(),
