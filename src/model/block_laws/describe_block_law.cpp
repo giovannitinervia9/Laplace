@@ -80,8 +80,7 @@ const known_law& find_law(const distrib_description& law) {
                       law.transformation ? "`gamma1` is the law of a block only when it is transformed by `log`, and here the map is " +
                                                quoted(law.transformation->name)
                                          : "`gamma1` is a law of positive values, and a coefficient takes any value",
-                      "On a predictor with the link `log`, give `gamma1` transformed by `log`: the exponential of the "
-                      "coefficient, which multiplies the parameter, has then the law `gamma1`");
+                      "Give `gamma1` transformed by `log`: the exponential of the coefficient has then the law `gamma1`");
   }
   const auto at = known_laws().find(law.name);
   if (at != known_laws().end()) return at->second;

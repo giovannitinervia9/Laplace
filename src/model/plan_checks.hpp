@@ -137,8 +137,6 @@ class plan_check : public detail_validate::model_check {
   void add_role(const std::string& equation, const std::string& term, std::optional<coordinate_role> role,
                 const std::string& reason, std::int64_t count, std::vector<std::string> coefficients = {});
   void read_law_of(const placed& t);
-  // a `gamma1` is the law of the exponential of a coefficient, which means something only beside the link `log`
-  void check_log_link(const distrib_description& law, const std::string& equation, const check_place& at);
   // `b`: the block of the description, whose hyperparameters may have equations
   // `groups`: one copy of the law for each group of columns
   void read_law(const planned_hyperparameter& place, const block_description& block, const coefficient_block* b = nullptr,

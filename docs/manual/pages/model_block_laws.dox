@@ -52,7 +52,7 @@ The location of the law, `mu`, is zero. It can be held at another value, in the 
 
 ## Gamma effects
 
-With a `log` link, an effect \f$b\f$ multiplies the parameter by \f$u = e^b\f$. When \f$u\f$ has the law `gamma1` with mean \f$\mu\f$ and dispersion \f$\phi\f$ (variance \f$\phi \mu^2\f$), the law of the coefficient \f$b\f$ is that of \f$\log u\f$. In a description this is written `lm::named_distrib("gamma1").transformed(lm::log_map())`, in a random term, a penalized term, or a coordinate of a block, joined by a coupling or not.
+The law of a term is the law of the coefficient \f$b\f$ as it stands in the equation. When \f$u\f$ has the law `gamma1` with mean \f$\mu\f$ and dispersion \f$\phi\f$ (variance \f$\phi \mu^2\f$), the law of the coefficient \f$b\f$ is that of \f$\log u\f$. `gamma1` transformed by `log` is a law on the whole real line, so it can stand in the equation of a parameter with any link, of a shared value, or of a parameter of a curve. With a `log` link, \f$u = e^b\f$ multiplies the parameter; with another link, \f$b\f$ is added to the predictor like any effect, and \f$e^b\f$ multiplies nothing. In a description this is written `lm::named_distrib("gamma1").transformed(lm::log_map())`, in a random term, a penalized term, or a coordinate of a block, joined by a coupling or not.
 
 \code{.cpp}
 lm::model_description m;
@@ -61,11 +61,11 @@ m.parameter("mu") = lm::intercept_term() + lm::linear_term("x") +
                     lm::random_term("hospital", {.law = lm::named_distrib("gamma1").transformed(lm::log_map())});
 \endcode
 
-Here `mu` is the mean \f$\mu\f$ of \f$u\f$. It is held at \f$1\f$ unless another positive number is held, and it cannot be estimated: the constant of the equation has that part. With \f$\mu = 1\f$ the constant is the logarithm of the mean over the groups for \f$x = 0\f$. The hyperparameter is `phi`, with the link `log`; it can be estimated, held, chosen among candidates, or have an equation, as for the other laws.
+Here `mu` is the mean \f$\mu\f$ of \f$u\f$. It is held at \f$1\f$ unless another positive number is held, and it cannot be estimated: the constant of the equation has that part. With \f$\mu = 1\f$ the constant is the logarithm of the mean over the groups for \f$x = 0\f$; this holds for the link `log` only. The law of \f$b\f$ is skewed to the left, and its mean \f$\log \mu + \psi(1/\phi) + \log \phi\f$, with \f$\psi\f$ the digamma function, is below zero for \f$\mu = 1\f$. So with another link, the constant is not the mean of the predictor over the levels. The hyperparameter is `phi`, with the link `log`; it can be estimated, held, chosen among candidates, or have an equation, as for the other laws.
 
-The estimated effects are on the scale of \f$b\f$. The standard deviation of \f$u\f$ is \f$\mu \sqrt{\phi}\f$, and that of \f$b\f$ is \f$\sqrt{\psi'(1/\phi)}\f$, where \f$\psi'\f$ is the trigamma function. An effect may multiply an explanatory variable \f$x\f$; then \f$e^b\f$ is the ratio for one unit of \f$x\f$.
+The estimated effects are on the scale of \f$b\f$. The standard deviation of \f$u\f$ is \f$\mu \sqrt{\phi}\f$, and that of \f$b\f$ is \f$\sqrt{\psi'(1/\phi)}\f$, where \f$\psi'\f$ is the trigamma function. An effect may multiply an explanatory variable \f$x\f$; with a `log` link, \f$e^b\f$ is the ratio for one unit of \f$x\f$.
 
-Using `gamma1` without the `log` transformation or with another map is refused. A gamma effect is also refused in the equation of a parameter whose link is not `log`, of a curve, or of a shared value, because \f$e^b\f$ multiplies no parameter there. Weights and differences are refused as well.
+Using `gamma1` without the `log` transformation or with another map is refused. Weights and differences are refused as well.
 
 With Poisson counts and one gamma effect for each group, the exact likelihood is negative binomial. For a group with \f$Y\f$ events, the logarithm of the approximate likelihood is lower than the exact one by \f$\delta(1/\phi + Y)\f$, about \f$1 / (12 (1/\phi + Y))\f$, where \f$\delta\f$ is \ref stirling "Stirling's error". The mean of the counts is estimated without this error, while \f$\phi\f$ comes out too small when the groups have few events. The table shows the \f$\phi\f$ to which the estimate tends when the number of groups grows:
 

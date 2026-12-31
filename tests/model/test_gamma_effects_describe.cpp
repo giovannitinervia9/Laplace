@@ -1,5 +1,5 @@
 // Gamma random effects on the description and penalty side: the block table, the penalty value and gradient, a zero
-// coupling, the starting value of phi, refusals of describe_block_law(), and the link check of check().
+// coupling, the starting value of phi, refusals of describe_block_law(), and the links with which check() accepts them.
 #include "block_common.hpp"
 #include "plan_common.hpp"
 #include "refusal_common.hpp"
@@ -116,8 +116,7 @@ TEST_CASE("gamma effects: the start of phi") {
 
 TEST_CASE("gamma effects: what is refused by the table") {
   const std::string log_advice =
-      ". On a predictor with the link `log`, give `gamma1` transformed by `log`: the exponential of the coefficient, "
-      "which multiplies the parameter, has then the law `gamma1`";
+      ". Give `gamma1` transformed by `log`: the exponential of the coefficient has then the law `gamma1`";
   refused(code::unsupported_combination,
           "`gamma1` is a law of positive values, and a coefficient takes any value" + log_advice,
           lm::named_distrib("gamma1"));
@@ -138,14 +137,12 @@ TEST_CASE("gamma effects: what is refused by the table") {
           gamma_effect().hyper("mu", lm::estimate_value()));
 }
 
-TEST_CASE("gamma effects: the link of the predictor") {
+TEST_CASE("gamma effects: every link is accepted") {
   {
     lm::model_description m;
     m.response("y", lm::named_distrib("gaussian1"));
     m.parameter("mu") = lm::intercept_term() + lm::random_term("g", {.law = gamma_effect()});
-    const std::vector<std::string> r = plan_test::refusals(m);
-    REQUIRE(r.size() == 1);
-    CHECK(r[0].find("and the link of `mu` is `identity`") != std::string::npos);
+    CHECK(plan_test::refusals(m).empty());
   }
 
   {
@@ -162,10 +159,7 @@ TEST_CASE("gamma effects: the link of the predictor") {
     u.coordinate("a", gamma_effect());
     u.coordinate("b", lm::named_distrib("gaussian1"));
     m.parameter("mu") = lm::intercept_term() + u["a"] + u["b"] * lm::column("x");
-    const std::vector<std::string> r = plan_test::refusals(m);
-    REQUIRE(r.size() == 1);
-    CHECK(r[0].find("coordinate `a`") != std::string::npos);
-    CHECK(r[0].find("is `identity`") != std::string::npos);
+    CHECK(plan_test::refusals(m).empty());
   }
 
   {
@@ -176,6 +170,14 @@ TEST_CASE("gamma effects: the link of the predictor") {
     u.coordinate("b", lm::named_distrib("gaussian1"));
     m.parameter("mu") = lm::intercept_term() + u["b"];
     m.parameter("sigma") = lm::intercept_term() + u["a"];
+    CHECK(plan_test::refusals(m).empty());
+  }
+
+  {
+    lm::model_description m;
+    m.response("y", lm::named_distrib("gaussian1"));
+    const auto v = m.value("v", lm::random_term("g", {.law = gamma_effect()}));
+    m.parameter("mu") = lm::intercept_term() + v;
     CHECK(plan_test::refusals(m).empty());
   }
 }

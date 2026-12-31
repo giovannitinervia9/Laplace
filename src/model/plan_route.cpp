@@ -348,17 +348,6 @@ void plan_check::read_law(const planned_hyperparameter& place, const block_descr
   });
 }
 
-void plan_check::check_log_link(const distrib_description& law, const std::string& equation, const check_place& at) {
-  if (law.name != "gamma1") return;
-  const auto link = std::ranges::find(plan_.links, equation, &planned_link::parameter);
-  if (link != plan_.links.end() && link->link == log_map()) return;
-  refuse(code::unsupported_combination, at,
-         "its law is `gamma1` transformed by `log`, so its exponential must multiply a parameter, and " +
-             (link == plan_.links.end() ? quoted(equation) + " is not the equation of a parameter of the law of the response"
-                                        : "the link of " + quoted(equation) + " is " + quoted(link->link.name)),
-         "Put it in the equation of a parameter with the link `log`, or choose a law on the whole real line");
-}
-
 void plan_check::read_law_of(const placed& t) {
   planned_hyperparameter place{.equation = t.equation, .term = term_identifier(*t.term)};
   const auto curves = [&](const std::string& by, const hyper_settings& settings,
@@ -394,11 +383,9 @@ void plan_check::read_law_of(const placed& t) {
   } else if (const auto* effects = std::get_if<random_content>(&t.term->content)) {
     distrib_description law = effects->options.law.value_or(mvgaussian_distrib());
     if (effects->options.structure) law.structure = effects->options.structure;
-    check_log_link(law, t.equation, {"equation of " + quoted(place.equation) + ", term " + quoted(place.term), place.equation, place.term});
     read_law(place, {.laws = {with_settings(std::move(law), effects->options.hyper)}, .coordinates = effects->columns});
   } else {
     const auto& p = std::get<penalized_content>(t.term->content);
-    check_log_link(p.law, t.equation, {"equation of " + quoted(place.equation) + ", term " + quoted(place.term), place.equation, place.term});
     if (!p.joined_name.empty()) {  // the coefficients of a column in all the terms are one copy of the law
       if (!joined_done_.insert(p.joined_name).second) return;
       if (!p.options.weights.empty() || !p.options.groups.empty() || p.options.difference_order || p.law.name == "quadratic")
@@ -482,14 +469,6 @@ void plan_check::read_block(const std::string& name, const coefficient_block& b)
     return;
   }
   if (!attempt(at, [&] { detail_hyper::give_laws(b, block); })) return;
-  std::set<std::pair<std::string, std::string>> read;  // the equations that read a coordinate, each once
-  for (const auto& [equation, term] : assigned_)
-    if (const auto* c = std::get_if<block_coordinate_content>(&term->content);
-        c && c->block == name && read.emplace(equation, c->coordinate).second) {
-      const auto k = std::ranges::find(block.coordinates, c->coordinate) - block.coordinates.begin();
-      check_log_link(block.laws[block.laws.size() == 1 ? 0 : static_cast<std::size_t>(k)], equation,
-                     {at.where + ", coordinate " + quoted(c->coordinate), at.parameter, at.term});
-    }
   read_law(place, block, &b);
 }
 

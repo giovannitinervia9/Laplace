@@ -475,8 +475,7 @@ TEST_CASE("block coupled: refusals") {
   positive.score_correlation = lm::unstructured_correlation();
   refused(code::unsupported_combination,
           "`gamma1` is a law of positive values, and a coefficient takes any value. "
-          "On a predictor with the link `log`, give `gamma1` transformed by `log`: the exponential of the "
-          "coefficient, which multiplies the parameter, has then the law `gamma1`",
+          "Give `gamma1` transformed by `log`: the exponential of the coefficient has then the law `gamma1`",
           positive);
 
   lm::block_description bad_setting{
