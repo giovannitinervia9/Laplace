@@ -1135,6 +1135,28 @@ test_that("simulation_plot() of a censored response draws P(Y > t)", {
   expect_equal(own$y[odd], vapply(own$x[odd], function(t) mean(d$z > t), numeric(1L)), tolerance = 1e-5)
 })
 
+test_that("the density of a response reaches its smallest and its largest value", {
+  # values spread evenly between 0 and 1 have density 1, also at the ends
+  even <- (seq_len(1000) - 0.5) / 1000
+  expect_equal(density_between(even, c(0, 1), FALSE, c(0, 1)), rep(1, 512L), tolerance = 0.01)
+  expect_lt(density_between(even, c(-Inf, Inf), FALSE, c(0, 1))[1L], 0.6)
+  # without limits it is the one of stats::density()
+  set.seed(1)
+  v <- rnorm(200)
+  expect_equal(density_between(v, c(-Inf, Inf), FALSE, c(-2, 2)), stats::density(v, from = -2, to = 2, n = 512L)$y)
+  # an angle has the same density at both ends
+  v <- ((rnorm(500, 3) + pi) %% (2 * pi)) - pi
+  y <- density_between(v, c(-pi, pi), TRUE, c(-pi, pi))
+  expect_equal(y[1L], y[512L], tolerance = 1e-3)
+  # the limits of a truncated distrib
+  d <- data.frame(y = 1 + stats::qnorm(stats::pnorm(0.5) + (1 - stats::pnorm(0.5)) * even))
+  f <- laplace(
+    laplace_model(response = y, distrib = truncated_distrib(distrib = gaussian1_distrib(), lower = 1.5), formula = list(mu ~ 1)), data = d
+  )
+  own <- ggplot2::layer_data(plot(f, what = simulation_plot(nsim = 1)), 2)
+  expect_gt(own$y[1L], 0.8 * stats::dnorm(0.5) / (1 - stats::pnorm(0.5)))
+})
+
 test_that("a square root axis has at least three values", {
   expect_identical(square_root_breaks(c(0, 100)), c(0, 1, 2, 5, 10, 20, 50, 100))
   expect_gte(sum(square_root_breaks(c(2.7, 7.4)) >= 2.7), 3L)

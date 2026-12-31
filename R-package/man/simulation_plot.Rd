@@ -25,6 +25,8 @@ from the fitted model by \code{\link{simulate.laplace_fit}}.
 }
 \details{
 For a continuous response, the plot draws the density of the observed response over the density of each simulated response.
+The densities are kernel estimates. They are corrected at the smallest and at the largest value that the response can have,
+where they would otherwise be too low.
 
 For a response of whole numbers or ordered categories, each point is the number of observations that have one value of
 the response. The grey column behind the point is the distribution of the same number in the simulated responses. It is

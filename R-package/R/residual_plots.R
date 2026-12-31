@@ -154,6 +154,8 @@ autocorrelation_plot <- function(partial = FALSE, squared = FALSE) {
 #' from the fitted model by \code{\link{simulate.laplace_fit}}.
 #'
 #' For a continuous response, the plot draws the density of the observed response over the density of each simulated response.
+#' The densities are kernel estimates. They are corrected at the smallest and at the largest value that the response can have,
+#' where they would otherwise be too low.
 #'
 #' For a response of whole numbers or ordered categories, each point is the number of observations that have one value of
 #' the response. The grey column behind the point is the distribution of the same number in the simulated responses. It is
@@ -546,7 +548,9 @@ draw_simulations <- function(f, nsim, difference) {
   if (law == "ordinal" || univariate_laws[[law]]$discrete) return(draw_simulated_counts(f, nsim, difference, observed, y))
   drawn <- draws_of(f)(nsim %||% 20)
   ends <- range(observed, drawn, na.rm = TRUE)
-  curve <- function(v) stats::density(v[!is.na(v)], from = ends[1L], to = ends[2L], n = 512L)$y
+  possible <- possible_values(f@data$model)
+  circular <- f@data$model@distrib@name == "vonmises"
+  curve <- function(v) density_between(v[!is.na(v)], possible, circular, ends)
   heights <- apply(drawn, 2L, curve)
   middle <- if (difference) rowMeans(heights) else 0
   x <- seq(ends[1L], ends[2L], length.out = 512L)
@@ -556,6 +560,18 @@ draw_simulations <- function(f, nsim, difference) {
     ggplot2::geom_line(ggplot2::aes(colour = "observed"), data = data.frame(x = x, density = curve(observed) - middle), linewidth = 0.9) +
     ggplot2::scale_colour_manual(values = c(observed = draw_blue, simulated = "grey60"), name = NULL) +
     ggplot2::labs(x = y, y = simulated_label("density", difference)) + draw_theme()
+}
+
+# The density at 512 points between `ends`. A response with a smallest or a largest value `possible` loses there what the kernel puts
+# beyond it: the mirror images of the values give it back, or those one turn away for an angle.
+density_between <- function(v, possible, circular, ends) {
+  bandwidth <- stats::bw.nrd0(v)
+  limits <- possible[is.finite(possible)]
+  images <- if (circular) c(v - 2 * pi, v + 2 * pi) else as.vector(outer(-v, 2 * limits, `+`))
+  # an image that is far from the plot has no part in it
+  images <- images[images > ends[1L] - 4 * bandwidth & images < ends[2L] + 4 * bandwidth]
+  all <- c(v, images)
+  stats::density(all, bw = bandwidth, from = ends[1L], to = ends[2L], n = 512L)$y * length(all) / length(v)
 }
 
 # A censored response: the probability that the response before censoring is larger than t, estimated from what is known of each
