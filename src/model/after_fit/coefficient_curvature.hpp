@@ -47,6 +47,8 @@ bool has_criterion_uncertainty(const fitted_model_data& fit);
 // Whether the coefficient goes to infinity, as coefficient_table() says.
 bool goes_to_infinity(const fitted_model_data& fit, std::size_t j);
 
+// In these two a place above those of the coordinates is a number on the criterion, u[place - x.size()], as a coefficient of
+// an equation of a hyperparameter: only with `with_criterion_uncertainty`.
 // The standard errors of sums of coordinates: of P + J W J' for `with_criterion_uncertainty`; for `conditional` of P, with
 // J W J' added where one of the coordinates is on the criterion.
 std::vector<double> standard_errors(const fitted_model_data& fit, const std::vector<std::map<int, double>>& rows,

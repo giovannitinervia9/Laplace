@@ -49,6 +49,7 @@ static const struct {
     {ASK("starts"), 0},
     {ASK_WITH("covariance", "\"kind\": \"conditional\", \"terms\": [\"linear(x)\"]"), 0},
     {ASK_WITH("covariance", "\"kind\": \"with_criterion_uncertainty\""), 0},
+    {ASK_WITH("covariance", "\"hyper_equations\": true"), 0},
     {ASK("selection"), 0},
     {ASK("criterion_covariance"), 0},
     {ASK_WITH("linear_combinations",
@@ -361,6 +362,13 @@ int main(void) {
           ASK_WITH("linear_combinations",
                    "\"combinations\": [[{\"equation\": \"mu\", \"term\": \"linear(x)\", \"name\": \"x\"}]]"),
           NULL, LAPLACE_INVALID_TEXT, "weight");
+  refused(one, 1,
+          ASK_WITH("linear_combinations",
+                   "\"combinations\": [[{\"equation\": \"mu\", \"term\": \"linear(x)\", \"name\": \"sd\", \"of_term\": \"intercept\", "
+                   "\"label\": \"intercept\", \"weight\": 1}]]"),
+          NULL, LAPLACE_UNKNOWN_NAME, "has an equation");
+  refused(one, 1, ASK_WITH("covariance", "\"kind\": \"conditional\", \"hyper_equations\": true"), NULL, LAPLACE_NOT_APPLICABLE,
+          "their equations");
   refused(one, 1, ASK_WITH("coefficients", "\"covariance\": \"joint\""), NULL, LAPLACE_INVALID_TEXT, "conditional");
   refused(one, 1, ASK("component_probabilities"), NULL, LAPLACE_NOT_APPLICABLE, "no components");
   refused(one, 1, ASK("state_probabilities"), NULL, LAPLACE_NOT_APPLICABLE, "no components");

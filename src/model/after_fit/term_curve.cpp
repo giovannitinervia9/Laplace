@@ -271,7 +271,8 @@ constexpr double largest_part_of_finite_sum = 1e-4, smallest_part_with_digits = 
 
 namespace {
 
-// The variances of sums of coordinates, a row of weights each, and the covariances of two sums.
+// The variances of sums of coordinates, a row of weights each, and the covariances of two sums. A place above those of the
+// coordinates is a number on the criterion, u[place - x.size()]: a coefficient of an equation of a hyperparameter.
 class variances_of_sums {
  public:
   struct sum_variance {
@@ -289,7 +290,17 @@ class variances_of_sums {
     std::vector<std::pair<int, double>> infinite;
     bool exists = true;
     sum_variance out{.with_u = joint_};
+    const std::size_t N = f_.x.size();
+    numbers in_u;  // the part in the numbers on the criterion themselves
     for (const auto& [j, a] : row) {
+      if (static_cast<std::size_t>(j) >= N) {
+        if (in_u.empty()) in_u.resize(f_.u.size(), 0.0);
+        const std::size_t r = static_cast<std::size_t>(j) - N;
+        in_u[r] = a;
+        // left at the end of its domain, and not on the way of a sum that can be finite
+        if (a != 0.0 && f_.criterion_covariance[r * (f_.u.size() + 1)] == 0.0 && !reaches_end(f_.equation_ends, r)) exists = false;
+        continue;
+      }
       const auto& role = f_.roles[static_cast<std::size_t>(j)];
       const bool in_u = std::ranges::binary_search(f_.on_criterion, j);
       if (in_u) out.with_u = true;  // where its weight is zero too: one kind for all the rows
@@ -298,6 +309,7 @@ class variances_of_sums {
       else exists = exists && !std::isnan(error[static_cast<std::size_t>(j)]);
       if (!in_u) out.integrated = true;
     }
+    if (reaches_end(f_.equation_ends, in_u)) exists = false;
     if (!exists || (out.with_u && f_.mode_derivative.empty())) return out;
     if (out.integrated && !curvature_ && !no_curvature_) try {
         curvature_.emplace(f_);
@@ -320,18 +332,27 @@ class variances_of_sums {
     return out;
   }
 
-  // P w
+  // P w, zero in the places of the numbers on the criterion
   numbers inverse_times(const weights& row) const {
-    numbers w(f_.x.size(), 0.0);
-    for (const auto& [j, a] : row) w[static_cast<std::size_t>(j)] = a;
-    return curvature_->inverse_times(std::move(w));
+    const std::size_t N = f_.x.size();
+    numbers w(N, 0.0);
+    for (const auto& [j, a] : row)
+      if (static_cast<std::size_t>(j) < N) w[static_cast<std::size_t>(j)] = a;
+    w = curvature_->inverse_times(std::move(w));
+    w.resize(N + f_.u.size(), 0.0);
+    return w;
   }
 
-  // J' w
+  // J' w, plus the weights of the numbers on the criterion
   numbers slope(const weights& row) const {
+    const std::size_t N = f_.x.size();
     numbers out(f_.u.size(), 0.0);
-    for (std::size_t a = 0; a < out.size(); ++a)
-      for (const auto& [j, w] : row) out[a] += w * f_.mode_derivative[a * f_.x.size() + static_cast<std::size_t>(j)];
+    for (const auto& [place, w] : row) {
+      const auto j = static_cast<std::size_t>(place);
+      if (j >= N) out[j - N] += w;
+      else
+        for (std::size_t a = 0; a < out.size(); ++a) out[a] += w * f_.mode_derivative[a * N + j];
+    }
     return out;
   }
 

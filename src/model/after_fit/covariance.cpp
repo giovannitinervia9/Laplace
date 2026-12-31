@@ -27,6 +27,10 @@ using texts = std::vector<std::string>;
   throw model_error(model_error_code::not_applicable, {}, sentence, remedy);
 }
 
+const char* const known_hyperparameters =
+    "the covariance of kind `conditional` takes the hyperparameters as known, and with them the coefficients of their equations";
+const char* const other_kind = "Ask for the covariance of kind `with_criterion_uncertainty`";
+
 void check_converged(const fitted_model_data& f) {
   if (f.certificate.state == certificate_state::not_converged)
     refuse("the fit has not converged, so its estimates have no covariance", "The certificate of the fit says where it ended");
@@ -88,7 +92,7 @@ double coefficient_curvature::quadratic_form(const std::map<int, double>& w) {
   if (!has_selected_inverse_) has_selected_inverse_ = factor_.compute_selected_inverse();
   std::vector<std::pair<int, double>> read;
   for (const auto& [j, v] : w)
-    if (v != 0.0 && !left_out_[static_cast<std::size_t>(j)]) read.emplace_back(j, v);
+    if (v != 0.0 && static_cast<std::size_t>(j) < left_out_.size() && !left_out_[static_cast<std::size_t>(j)]) read.emplace_back(j, v);
   try {
     double sum = 0.0;
     for (std::size_t a = 0; a < read.size(); ++a)
@@ -116,12 +120,13 @@ std::vector<std::pair<std::size_t, double>> shown_weights(const fitted_model_dat
 
 }  // namespace detail_fit
 
-named_covariance fitted_model::covariance(covariance_kind kind, const std::vector<std::string>& terms) const {
+named_covariance fitted_model::covariance(covariance_kind kind, const std::vector<std::string>& terms, bool hyper_equations) const {
   const fitted_model_data& f = *data_;
   refuse_break_points(f, "the covariance of the integrated coefficients",
                       "The covariance of the numbers on the criterion has that of the shared coefficients and of the "
                       "hyperparameters");
   check_converged(f);
+  if (hyper_equations && kind == covariance_kind::conditional) refuse(known_hyperparameters, other_kind);
   const bool with_u = kind == covariance_kind::with_criterion_uncertainty && !f.u.empty();
   if (with_u && (f.mode_derivative.empty() || f.criterion_covariance.empty()))
     refuse("the fit lacks the mode derivative or the covariance of the numbers on the criterion",
@@ -135,7 +140,7 @@ named_covariance fitted_model::covariance(covariance_kind kind, const std::vecto
                             detail_names::listed_names({known.begin(), known.end()}, t));
     }
   std::vector<std::size_t> asked;
-  texts equations, names, labels;
+  texts equations, names, labels, hypers, of_terms;
   numbers error;  // with the numbers on the criterion taken as known: NaN for a coefficient without a variance
   for (std::size_t j = 0; j < f.x.size(); ++j) {
     const lowered_coordinate& c = f.lowered.coordinates[j];
@@ -144,6 +149,18 @@ named_covariance fitted_model::covariance(covariance_kind kind, const std::vecto
     if (!terms.empty() && std::ranges::find(terms, c.term) == terms.end()) continue;
     asked.push_back(j), error.push_back(f.conditional_errors[j]);
     equations.push_back(c.equation), names.push_back(c.term), labels.push_back(c.label);
+    hypers.emplace_back(), of_terms.emplace_back();
+  }
+  for (std::size_t r = 0; hyper_equations && r < f.penalties.coordinates.size(); ++r) {
+    const penalty_coordinate& c = f.penalties.coordinates[r];
+    const penalized_block& b = f.penalties.blocks[static_cast<std::size_t>(c.block)];
+    if (!c.coefficient || (!terms.empty() && std::ranges::find(terms, b.term) == terms.end())) continue;
+    const auto k = static_cast<std::size_t>(c.hyperparameter);
+    const equation_column& col = *std::ranges::find(b.sources[k].equation, static_cast<int>(r), &equation_column::coordinate);
+    asked.push_back(f.x.size() + r);
+    error.push_back(f.criterion_covariance[r * (f.u.size() + 1)] != 0.0 && !detail_fit::reaches_end(f.equation_ends, r) ? 0.0 : nan);
+    equations.push_back(b.equation), names.push_back(b.term), labels.push_back(col.label);
+    hypers.push_back(detail_fit::hyperparameter_label(b, k)), of_terms.push_back(col.term);
   }
   if (asked.empty())
     refuse(with_u ? "the coefficients asked for are held, so they have no covariance"
@@ -151,13 +168,17 @@ named_covariance fitted_model::covariance(covariance_kind kind, const std::vecto
            with_u ? "" : "The covariance of kind `with_criterion_uncertainty` has those on the criterion too");
 
   const std::size_t n = asked.size();
-  named_covariance out{result_table({{"equation", equations}, {"term", names}, {"label", labels}}), square(n)};
+  named_covariance out{hyper_equations ? result_table({{"equation", equations}, {"term", names}, {"label", labels},
+                                                       {"name", hypers}, {"of_term", of_terms}})
+                                       : result_table({{"equation", equations}, {"term", names}, {"label", labels}}),
+                       square(n)};
   const auto exists = [&](std::size_t a) { return !std::isnan(error[a]); };
   if (std::ranges::all_of(error, [](double e) { return std::isnan(e); })) return out;
   const detail_fit::coefficient_curvature curvature(f);
+  // empty for a coefficient of an equation, which is a number on the criterion itself
   std::vector<std::vector<std::pair<std::size_t, double>>> weights(n);
   for (std::size_t a = 0; a < n; ++a)
-    if (exists(a)) weights[a] = detail_fit::shown_weights(f, asked[a]);
+    if (exists(a) && asked[a] < f.x.size()) weights[a] = detail_fit::shown_weights(f, asked[a]);
   std::vector<numbers> slopes, w_slopes;
   if (with_u) {
     const std::size_t N = f.x.size(), A = f.u.size();
@@ -165,6 +186,7 @@ named_covariance fitted_model::covariance(covariance_kind kind, const std::vecto
     for (std::size_t a = 0; a < n; ++a) {
       if (!exists(a)) continue;
       slopes[a].assign(A, 0.0);
+      if (asked[a] >= N) slopes[a][asked[a] - N] = 1.0;
       for (std::size_t r = 0; r < A; ++r)
         for (const auto& [j, v] : weights[a]) slopes[a][r] += v * f.mode_derivative[r * N + j];
       w_slopes[a].assign(A, 0.0);
@@ -193,6 +215,26 @@ combination_estimates fitted_model::linear_combinations(const std::vector<std::v
                                                         std::optional<covariance_kind> asked) const {
   const fitted_model_data& f = *data_;
   const covariance_kind kind = detail_fit::error_kind(f, asked);
+  // the place of the coefficient of an equation of a hyperparameter, and its value
+  const auto find_of_hyper = [&](const weighted_coefficient& w) {
+    if (kind == covariance_kind::conditional) refuse(known_hyperparameters, other_kind);
+    texts known;
+    for (const penalized_block& b : f.penalties.blocks)
+      for (std::size_t k = 0; k < b.sources.size(); ++k)
+        for (const equation_column& c : b.sources[k].equation) {
+          if (c.label.empty() || b.equation != w.equation || b.term != w.term) continue;
+          const std::string name = detail_fit::hyperparameter_label(b, k);
+          if (name == w.name && c.term == w.of_term && c.label == w.label)
+            return std::pair(c.coordinate, c.coordinate < 0 ? c.value : f.u[static_cast<std::size_t>(c.coordinate)]);
+          known.push_back(name + ", " + c.term + ", " + c.label);
+        }
+    const std::string asked_for = w.name + ", " + w.of_term + ", " + w.label;
+    const std::string owner = detail_fit::owner_text(w.equation, w.term);
+    throw model_error(model_error_code::unknown_name, {.parameter = w.equation, .term = w.term},
+                      known.empty() ? "no hyperparameter of " + owner + " has an equation"
+                                    : "no equation of a hyperparameter of " + owner + " has the coefficient " + quoted(asked_for) +
+                                          "; they have " + detail_names::listed_names(known, asked_for));
+  };
   const auto find = [&](const weighted_coefficient& w) {
     texts labels;
     for (std::size_t j = 0; j < f.x.size(); ++j) {
@@ -212,11 +254,18 @@ combination_estimates fitted_model::linear_combinations(const std::vector<std::v
     double sum = 0.0;
     std::map<int, double> row;
     for (const weighted_coefficient& w : combination) {
-      const std::size_t j = find(w);
+      const bool of_hyper = !w.of_term.empty() || !w.label.empty();
+      const auto [r, value] = of_hyper ? find_of_hyper(w) : std::pair(-1, 0.0);
+      const std::size_t j = of_hyper ? 0 : find(w);
       if (!std::isfinite(w.weight))
         throw model_error(model_error_code::invalid_number, {.parameter = w.equation, .term = w.term},
                           "the weight of the coefficient " + quoted(w.name) + " is not a finite number");
       if (w.weight == 0.0) continue;
+      if (of_hyper) {
+        sum += w.weight * value;
+        if (r >= 0) row[static_cast<int>(f.x.size()) + r] += w.weight;  // a held one has variance zero
+        continue;
+      }
       sum += w.weight * shown[j];
       for (const auto& [i, v] : detail_fit::shown_weights(f, j)) row[static_cast<int>(i)] += w.weight * v;
     }

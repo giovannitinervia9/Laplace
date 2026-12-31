@@ -47,13 +47,25 @@ The coefficients are those that `coefficient_table()` shows. A constant that is 
 
 `terms` restricts the matrix to some terms, by the names of the column `term`; a name takes the term in every equation that has it. The matrix has 8 bytes per entry, so a model with many levels needs this argument. A penalty on sums of coefficients with one of the sums at its kink is refused.
 
+With the third argument `hyper_equations` equal to `true`, the matrix also has the coefficients of the equations of the hyperparameters, in rows after the others. `names` then has two more columns: `name`, the hyperparameter, such as `sd[1]`, and `of_term`, the term in its equation, while `label` is the coefficient. These coefficients are numbers on the criterion, so their block is that of \f$W\f$, and their covariances with the other coefficients are \f$J W\f$. A call with `conditional`, which takes the hyperparameters as known, is refused.
+
 ## Sums of coefficients
 
 \ref laplace::model::fitted_model::linear_combinations "linear_combinations(combinations, kind)" takes a list of sums. Each sum is a list of \ref laplace::model::weighted_coefficient "weighted_coefficient" (`equation`, `term`, `name`, `weight`), with the names of `coefficient_table()`. With \f$A\f$ the matrix of the weights, one row for each sum, and \f$C\f$ the matrix of `covariance()` with the same kind, it gives the estimates and \f$A C A^\top\f$. The matrix has the size of the sums, whatever the number of coefficients. A held coefficient has variance zero there, and a weight of zero reads nothing.
 
+A sum can also have coefficients of the equations of the hyperparameters, beside those of the model or alone. Such a coefficient has the hyperparameter as `name`, and the members `of_term` and `label`, as in `hyper_table()`:
+
+```cpp
+// the effect of x on the mean minus twice the difference between the groups in the log of the standard deviation
+f.linear_combinations({{{"mu", "linear(x)", "x", 1.0},
+                        {"", "u", "sd[1]", -2.0, "linear(treated)", "treated"}}});
+```
+
+Its value is on the free scale of the hyperparameter. With `conditional` it is refused.
+
 With `conditional`, a sum that reads a coefficient on the criterion has its variance from \f$P + J W J^\top\f$, and so has the covariance of two such sums. Every other entry is computed from \f$P\f$ alone. With break-points of each subject the kind is `conditional` only, which is then the default.
 
-Coefficients that go to infinity have NaN in `covariance()`, yet a sum of them can be finite. An example is the constant plus the effect of the second level when the first level of a factor has only zeros. Such a sum has a variance here by the rule for `predict()`, which is explained on \ref model_fit "the page of the fit". A sum that is not finite, or that reads another coefficient without a standard error, has a row and a column of NaN, while the other sums keep theirs.
+Coefficients that go to infinity have NaN in `covariance()`, yet a sum of them can be finite. An example is the constant plus the effect of the second level when the first level of a factor has only zeros. Such a sum has a variance here by the rule for `predict()`, which is explained on \ref model_fit "the page of the fit". A sum that is not finite, or that reads another coefficient without a standard error, has a row and a column of NaN, while the other sums keep theirs. The same holds for the coefficients of an equation of a hyperparameter with the state `infinite`: the constant and the difference of a group can both go to infinity, while their sum, the logarithm of the standard deviation of that group, has a variance.
 
 ## The covariance of the numbers on the criterion
 

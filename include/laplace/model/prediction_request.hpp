@@ -144,12 +144,15 @@ struct named_covariance {
 };
 
 /// \ingroup model_after_fit
-/// \brief A coefficient and what multiplies it in a sum, by the names that fitted_model::coefficient_table() prints.
+/// \brief A coefficient and what multiplies it in a sum, by the names that fitted_model::coefficient_table() prints, or, for a
+/// coefficient of an equation of a hyperparameter, by those of fitted_model::hyper_table().
 struct weighted_coefficient {
   std::string equation;  ///< the equation; empty for a block
   std::string term;      ///< the identifier of the term, or the name of the block
-  std::string name;      ///< the label of the coefficient
+  std::string name;      ///< the label of the coefficient, or the hyperparameter whose equation has it, such as `sd[1]`
   double weight = 1.0;   ///< zero: the coefficient is not read
+  std::string of_term{}; ///< the term in the equation of the hyperparameter; empty: a coefficient of the model
+  std::string label{};   ///< the label of the coefficient in that equation; empty: a coefficient of the model
 };
 
 /// \ingroup model_after_fit

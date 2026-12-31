@@ -107,6 +107,13 @@ TEST_CASE("equation of a hyperparameter: the correlation with an effect that goe
     CHECK(value_of(f, "free_estimate", "correlation", label) == 0.0);
     CHECK(state_of(f, "correlation", label) == "boundary");
   }
+  // left at 0, so without a variance, in a matrix and in a sum
+  const lm::named_covariance all = f.covariance(lm::covariance_kind::with_criterion_uncertainty, {}, true);
+  const std::size_t n = all.names.row_count();
+  CHECK(std::isnan(all.values.back()));
+  CHECK(std::isnan(f.linear_combinations({{{all.names.text("equation")[n - 1], all.names.text("term")[n - 1],
+                                            all.names.text("name")[n - 1], 1.0, all.names.text("of_term")[n - 1],
+                                            all.names.text("label")[n - 1]}}}).covariance[0]));
   const lm::result_table h = f.hyper_value_table();
   for (std::size_t i = 0; i < h.row_count(); ++i)
     if (h.text("name")[i] == "correlation") {

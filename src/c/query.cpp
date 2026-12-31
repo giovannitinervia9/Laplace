@@ -224,8 +224,10 @@ tables covariance(json_object& request, const question_context& c) {
   std::vector<std::string> terms;
   if (const auto at = request.find("terms"))
     for (const json_node& one : read_elements(*at)) terms.push_back(read_text(one));
+  const auto equations = request.find("hyper_equations");
+  const bool with_equations = equations && read_bool(*equations);
   request.finish();
-  return covariance_tables(c.fit().covariance(kind, terms));
+  return covariance_tables(c.fit().covariance(kind, terms, with_equations));
 }
 
 tables linear_combinations(json_object& request, const question_context& c) {
@@ -235,7 +237,7 @@ tables linear_combinations(json_object& request, const question_context& c) {
     for (const json_node& one : read_elements(combination)) {
       json_object w(one);
       sum.push_back({text_or_empty(w, "equation"), text_or_empty(w, "term"), text_or_empty(w, "name"),
-                     read_number(w.at("weight"))});
+                     read_number(w.at("weight")), text_or_empty(w, "of_term"), text_or_empty(w, "label")});
       w.finish();
     }
   }

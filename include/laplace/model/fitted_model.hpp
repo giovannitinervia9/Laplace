@@ -254,9 +254,12 @@ class fitted_model {
   result_table effect_table(std::optional<covariance_kind> kind = {}) const;
   /// \brief The hyperparameters, one row for each block of coefficients that reads one.
   ///
-  /// Columns: `equation`, `term`, `part`, `name`, `estimate`, `standard_error`, `free_estimate`, `free_standard_error`,
-  /// `state` (`estimated`, `held`, `chosen` among candidates or `boundary`) and `shared_name`. The standard errors do not
-  /// count that a value was chosen.
+  /// Columns: `equation`, `term`, `part`, `name`, `of_term`, `label`, `estimate`, `standard_error`, `free_estimate`,
+  /// `free_standard_error`, `state` (`estimated`, `held`, `chosen` among candidates, `boundary` or `infinite`) and
+  /// `shared_name`. A hyperparameter with an equation has a row for each coefficient, on the free scale: `of_term` is its term
+  /// in the equation and `label` its name; both are empty in the other rows. `infinite` is a coefficient that goes to
+  /// infinity, because the hyperparameter reaches the end of its domain at some levels. The standard errors do not count
+  /// that a value was chosen.
   const result_table& hyper_table() const;
   /// \brief The hyperparameters with an equation, evaluated at each level of the data of the fit, with Wald intervals.
   ///
@@ -423,14 +426,19 @@ class fitted_model {
   /// criterion: with \f$P\f$ the conditional one, zero for a coefficient on the criterion, \f$W\f$ criterion_covariance() and
   /// \f$J\f$ the derivative of the coefficients in the numbers on the criterion, it is \f$P + J W J^\top\f$. The two are
   /// equal when nothing is on the criterion. A coefficient without a standard error in coefficient_table() has NaN.
+  /// With `hyper_equations` the coefficients of the equations of the hyperparameters come after the others, as numbers on the
+  /// criterion, and `names` has two more columns: `name`, the hyperparameter, and `of_term`, the term in its equation, both
+  /// empty in the other rows. Such a coefficient without a standard error in hyper_table() has NaN; a held one has no row.
   /// \param kind What is taken as known.
   /// \param terms The terms, as coefficient_table() names them, in any equation; empty: all.
-  /// \throw laplace::model::model_error If the fit has not converged, if the coefficients asked for are all held or, with
+  /// \param hyper_equations Whether the matrix has the coefficients of the equations of the hyperparameters, those of the
+  ///   blocks of `terms` when it is not empty.
+  /// \throw laplace::model::model_error For `hyper_equations` with `conditional`, if the fit has not converged, if the coefficients asked for are all held or, with
   ///   `conditional`, on the criterion, if a sum of coefficients is at a kink, or if `with_criterion_uncertainty` lacks the
   ///   mode derivative or criterion_covariance() (code `not_applicable`); for an unknown term (`unknown_name`); for a matrix that does not fit
   ///   in memory (`capacity_exceeded`).
   named_covariance covariance(covariance_kind kind = covariance_kind::with_criterion_uncertainty,
-                              const std::vector<std::string>& terms = {}) const;
+                              const std::vector<std::string>& terms = {}, bool hyper_equations = false) const;
   /// \brief Sums of coefficients, each multiplied by a weight, and the covariance matrix of the sums.
   ///
   /// `estimates` has the columns `estimate` and `covariance`, the kind used. The matrix is \f$A C A^\top\f$, with \f$A\f$ the
@@ -440,12 +448,17 @@ class fitted_model {
   /// and a column of NaN; so have all the sums when the fit has not converged, or lacks what the kind needs. With
   /// `conditional`, a sum that reads a coefficient on the criterion has the variance of the other kind, and the covariance of
   /// two such sums counts the numbers on the criterion too.
+  ///
+  /// A sum can also have coefficients of the equations of hyperparameters, named with `of_term` and `label`, beside the
+  /// coefficients of the model. Those that go to infinity have a variance in a sum that they leave finite, as the constant and
+  /// the difference of a group in the standard deviation of that group.
   /// \param combinations The sums. A coefficient given twice in one has the sum of its weights.
   /// \param kind What is taken as known; not set: `conditional` with break-points of each subject, otherwise
   ///   `with_criterion_uncertainty`.
   /// \throw laplace::model::model_error For an unknown name (code `unknown_name`), a weight that is not finite
   ///   (`invalid_number`), a matrix that does not fit in memory (`capacity_exceeded`), and `with_criterion_uncertainty` with
-  ///   break-points of each subject (`not_applicable`).
+  ///   break-points of each subject or a coefficient of the equation of a hyperparameter with `conditional`
+  ///   (`not_applicable`).
   combination_estimates linear_combinations(const std::vector<std::vector<weighted_coefficient>>& combinations,
                                             std::optional<covariance_kind> kind = {}) const;
   /// \brief The covariance of the numbers on the criterion: the hyperparameters on their free scale, then the coefficients.
