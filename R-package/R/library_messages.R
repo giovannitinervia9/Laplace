@@ -264,8 +264,12 @@ library_sentences <- c(
     "With `beta` below 1 the likelihood is not smooth where a response equals its mean, and the fit can stop there",
   "it has no curve" = "there is no curve to estimate",
   "(the)? ?engine refused the model, which the checks should have done: " = "",
-  "the copula `student` joins the columns of a response; the coordinates of a block are joined by `gaussian`" =
-    "`student_t_copula()` cannot join random effects in this version. Use `gaussian_copula()`",
+  # `names_of_model()` has already written the block as in R
+  "The levels of (the )?(`[^`]+`) have a median of ([0-9.e+]+) rows[.] With fewer than ([0-9]+) .*" =
+    "The levels of the block \\2 have a median of \\3 rows. With fewer than \\4, `nu` of `student_t_copula()` can be estimated much too large, and `AIC()` can choose `gaussian_copula()` when the effects follow `student_t_copula()`. More levels do not change this.",
+  "the two models have different declared values, blocks of coefficients or recursions" =
+    "the two models have different blocks of random effects, `gas()` terms or shared curves",
+  "Write the effects as terms of the equations, as with random_term" = "Compare them with `AIC()`",
   "the law of the response has no hidden states" = "the model has no hidden states: its distrib is not a `hidden_markov_distrib()`",
   "the law of the response has no components" = "the model has no components: its distrib is not a `mixture_distrib()`",
   "the components of the response are hidden states" = "the model has hidden states, and not components",
@@ -290,11 +294,15 @@ library_sentences <- c(
   "a hyperparameter has candidate values, and with a break-point term no choice among them is made in this version" =
     "`lasso()` and the other terms that choose their penalty on a path cannot be used with break-points in this version",
   "its coordinates are joined by a coupling, which has no compiled penalty in this version" =
-    "effects joined by `gaussian_copula()` must all be normal in this version",
+    "effects joined by a copula must all be normal in this version",
   "its law is `gamma1` transformed by `log`, so its exponential must multiply a parameter, and the link of `([^`]+)` is `([a-z0-9_]+)`" =
     "a term with `gamma1_distrib()` needs an equation with `log_link()`, and `\\1` has `\\2_link()`",
   "its law is `gamma1` transformed by `log`, so its exponential must multiply a parameter, and `([^`]+)` is not the equation of a parameter of the law of the response" =
     "a term with `gamma1_distrib()` can be only in the equation of a parameter of the distrib of the response, and `\\1` is not one",
+  "the variance of its effects changes with the level, and the score test holds for one variance. Use a likelihood ratio test against the fit without this term" =
+    "random effects whose standard deviation has an equation have no test here. Give `anova()` also the model without them",
+  "an estimate of the term goes to infinity, where a Wald test does not see its effect. Use a likelihood ratio test against the fit without this term" =
+    "a coefficient that goes to infinity has no Wald test. Give `anova()` also the model without its term",
   "`(.*)` is a share, which depends on the equations of all the shares, and cannot be read in this version" =
     "an equation cannot read `\\1`, which depends on the equations of all the probabilities of its kind",
   "`gamma1` transformed by `log` is the law of the coefficients themselves, and takes no (weights|differences)" =
@@ -310,7 +318,7 @@ library_sentences <- c(
   "a coupling joins at most ([0-9]+) coordinates, and here there are ([0-9]+)" =
     "a copula joins at most \\1 random effects of a level, and here there are \\2",
   "`([a-z0-9_]+)` cannot be joined by a coupling: its density has a kink" =
-    "effects with `\\1_distrib()` cannot be joined by `gaussian_copula()`, because its density has a kink",
+    "effects with `\\1_distrib()` cannot be joined by a copula, because its density has a kink",
   "Use a smooth law, such as `logistic` or `student_t1`" = "Use another distrib, such as `logistic_distrib()` or `student_t1_distrib()`",
   "Give it one value, or let the fit estimate it" = "Give the term one value of `lambda`, or use `ridge()`",
   "a model with a break-point term takes no smooth and no penalized term in this version" =

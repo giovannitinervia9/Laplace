@@ -722,6 +722,8 @@ describe_smooth <- function(tm, name, root, book) {
 
 is_standard_gaussian <- function(d) d@name == "gaussian1" && identical(d@held, c(mu = 0))
 
+is_plain_gaussian <- function(d) is_standard_gaussian(d) && length(other_links(d)) == 0L
+
 describe_random_term <- function(tm, name, root, book) {
   v <- tm@values
   if (!is.null(v$block)) {
@@ -767,6 +769,15 @@ describe_random_term <- function(tm, name, root, book) {
     members(
       by = v$grouping, coordinates = lapply(columns, function(col) list(name = col)), law = describe_law(v$distrib, name),
       hyper = c(hyper_settings(v, name, book, as_library), hyper_equations(v, name, root, book, as_library, name))
+    )
+  } else if (v$distrib_mode == "univariate" && (length(columns) == 1L || is_plain_gaussian(v$distrib))) {
+    # the law of the term without equations, so that the library can compare the two models
+    plain <- is_plain_gaussian(v$distrib)
+    rename <- if (plain) function(x) sub("^sigma", "sd", as_library(x)) else function(x) sub("\\[.*$", "", x)
+    members(
+      by = v$grouping, coordinates = lapply(columns, function(col) list(name = col)),
+      law = if (!plain) describe_law(v$distrib, name) else members(name = "mvgaussian", structure = if (length(columns) > 1L) list(name = "diagonal")),
+      hyper = c(hyper_settings(v, name, book, rename), hyper_equations(v, name, root, book, rename, name))
     )
   } else {
     members(

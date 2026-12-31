@@ -59,7 +59,8 @@ coefficients of a factor together, and let \eqn{V} be their covariance matrix fr
 The test statistic is \eqn{\hat{b}^\top V^{-1} \hat{b}}, which is compared with a chi-squared distribution whose
 degrees of freedom equal the number of coefficients in \eqn{\hat{b}} (Wald, 1943).
 Intercepts and coefficients held by \code{fixed} in \code{\link{laplace_model}} are not tested.
-The terms of the equations in \code{subformulas} have the same test.
+The terms of the equations in \code{subformulas}, and those of the equation of a hyperparameter, have the same test.
+The random effects of that term have none, so their row is \code{NA}: compare the model with one that does not have them.
 When a model includes an interaction, the test of a main effect depends on the contrasts of the factors and on where
 the other interacting variable is \code{0}.
 }

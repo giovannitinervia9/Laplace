@@ -1061,15 +1061,36 @@ test_that("the average over Student t effects is infinite with a log link and fi
   expect_false(anyNA(simulate(h, nsim = 2, seed = 1, effects = simulated_effects())))
 })
 
-test_that("a Student t copula of random effects is refused in plain words", {
+test_that("a Student t copula joins random effects: the Gaussian one for a large `nu`, and `nu` from the data", {
   skip_without_library()
-  d <- data.frame(g = gl(20, 10), x = stats::rnorm(200), y = stats::rnorm(200))
-  m <- laplace_model(
-    response = y, distrib = gaussian1_distrib(),
-    formula = list(mu ~ 1 + random(1 | g, block = "u") + random(0 + x | g, block = "u")),
-    blocks = list(joint_random(block = "u", distrib = student_t_copula()))
-  )
-  expect_error(laplace(model = m, data = d), "`student_t_copula()` cannot join random effects in this version", fixed = TRUE)
+  set.seed(3)
+  a <- stats::rnorm(200)
+  scores <- cbind(a, 0.6 * a + 0.8 * stats::rnorm(200)) * sqrt(4 / stats::rchisq(200, 4))
+  u <- stats::qnorm(stats::pt(scores, 4))
+  d <- data.frame(g = gl(200, 20), x = stats::rnorm(4000))
+  d$y <- 1 + d$x + u[d$g, 1L] + 0.5 * u[d$g, 2L] * d$x + stats::rnorm(4000, sd = 0.5)
+  joined <- function(distrib, hyper = NULL) {
+    laplace(
+      model = laplace_model(
+        response = y, distrib = gaussian1_distrib(),
+        formula = list(mu ~ 1 + x + random(1 | g, block = "u") + random(0 + x | g, block = "u")),
+        blocks = joint_random(block = "u", distrib = distrib, hyper = hyper)
+      ),
+      data = d
+    )
+  }
+  gaussian <- joined(gaussian_copula())
+  expect_equal(as.numeric(logLik(joined(student_t_copula(), c(nu = 1e8)))), as.numeric(logLik(gaussian)), tolerance = 1e-7)
+  f <- joined(student_t_copula())
+  t <- ask_fit(f, "hyperparameters")$hyperparameters
+  expect_lt(abs(log(t$estimate[t$name == "nu"] / 4)), 2 * t$standard_error[t$name == "nu"] / t$estimate[t$name == "nu"])
+  expect_equal(attr(logLik(f), "df"), attr(logLik(gaussian), "df") + 1)
+  expect_lt(AIC(f), AIC(gaussian))
+  # the note is in convergence() and not in the other prints
+  note <- "With fewer than 40, `nu` of `student_t_copula()` can be estimated much too large"
+  expect_match(convergence(f)@events$text, note, fixed = TRUE, all = FALSE)
+  expect_false(any(grepl("fewer than", utils::capture.output(print(f), print(summary(f))))))
+  expect_error(anova(gaussian, f), "different blocks of random effects", fixed = TRUE)
 })
 
 test_that("the example of joint_random()", {

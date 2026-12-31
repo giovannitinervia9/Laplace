@@ -461,7 +461,7 @@ effect_degrees <- function(f, t) {
 # The entries of the free covariance matrix of random effects as the square roots of its diagonal, `sd`, and `cor`: rows
 # added below those of the table, for the print alone. With `level`, `rows` have their intervals.
 with_sd_and_cor <- function(rows, f, level = NULL) {
-  entry <- grepl(":covariance[", rows$name, fixed = TRUE)
+  entry <- grepl(":covariance[", rows$name, fixed = TRUE) & !endsWith(rows$name, " (Cholesky scale)")
   if (!any(entry)) return(rows)
   owner <- sub(":covariance\\[.*$", "", rows$name)
   t <- ask_fit(f, "correlations")$correlations

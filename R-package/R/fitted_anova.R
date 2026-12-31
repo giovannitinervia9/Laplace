@@ -41,7 +41,8 @@
 #' The test statistic is \eqn{\hat{b}^\top V^{-1} \hat{b}}, which is compared with a chi-squared distribution whose
 #' degrees of freedom equal the number of coefficients in \eqn{\hat{b}} (Wald, 1943).
 #' Intercepts and coefficients held by `fixed` in \code{\link{laplace_model}} are not tested.
-#' The terms of the equations in `subformulas` have the same test.
+#' The terms of the equations in `subformulas`, and those of the equation of a hyperparameter, have the same test.
+#' The random effects of that term have none, so their row is `NA`: compare the model with one that does not have them.
 #' When a model includes an interaction, the test of a main effect depends on the contrasts of the factors and on where
 #' the other interacting variable is `0`.
 #'
@@ -127,6 +128,20 @@ warn_no_test <- function(why, where) {
   }
 }
 
+# `mu:random(1 | g):sigma:treated` for the term `linear(treated)` of the library in its equation `mu:random(1 | g).sigma`, and the
+# effects themselves, a block without an equation. NA for a constant, and for a block of the user.
+term_of_equation <- function(f, equation, term) {
+  owner <- names(f@names$hyper_names)
+  if (!nzchar(equation) && term %in% setdiff(owner, names(f@model@blocks))) return(term)
+  owner <- owner[startsWith(equation, paste0(owner, "."))]
+  if (length(owner) == 0L || term == "intercept") return(NA_character_)
+  owner <- owner[which.max(nchar(owner))]
+  row <- data.frame(equation = "", term = owner, part = "", name = substring(equation, nchar(owner) + 2L), state = "")
+  path <- hyperparameter_paths(row, f@names)$path
+  labels <- names(f@data$linear[[path]]$names)
+  paste0(path, ":", labels[match(term, paste0("linear(", labels, ")"))])
+}
+
 # A test of each term of one model, with all the others in it: Wald's for the terms without a penalty, whose columns have
 # one coefficient each in R and are one term of the library, and that of the library for the others.
 term_tests <- function(f, where) {
@@ -149,18 +164,21 @@ term_tests <- function(f, where) {
   }))
   linear <- do.call(rbind, linear[!vapply(linear, is.null, TRUE)])
   # ponytail: the libraries before the question `term_tests` do not know it; remove when the package needs one that does
-  t <- if (length(f@names$terms) > 0L) {
+  t <- if (length(f@names$terms) + length(f@names$hyper_names) > 0L) {
     tryCatch(ask_fit(f, "term_tests", where = where)$term_tests, laplace_error_invalid_text = function(e) {
       stop_laplace(
-        "not_available", paste0("the test of `", f@names$terms[[1L]], "` is not in this version."),
+        "not_available", paste0("the test of `", c(f@names$terms, names(f@names$hyper_names))[[1L]], "` is not in this version."),
         "Give the model without the term too: `anova(smaller, larger)`.", where
       )
     })
   }
-  use <- which(term_key(t$equation, t$term) %in% names(f@names$terms))
+  # the terms of the library, and those of the equations of hyperparameters
+  name <- unname(f@names$terms[term_key(t$equation, t$term)])
+  other <- which(is.na(name))
+  name[other] <- vapply(other, function(i) term_of_equation(f, t$equation[i], t$term[i]), "")
+  use <- which(!is.na(name))
   of_library <- data.frame(
-    statistic = t$statistic[use], df = t$reference_degrees_of_freedom[use], p = t$p_value[use],
-    row.names = unname(f@names$terms[term_key(t$equation, t$term)[use]])
+    statistic = t$statistic[use], df = t$reference_degrees_of_freedom[use], p = t$p_value[use], row.names = name[use]
   )
   warn_no_test(t$no_test_because[use], where)
   bends <- setdiff(unname(unlist(Filter(function(name) isTRUE(break_point_term(f@data$model, name)$fn %in% c("seg", "jump", "jseg")), f@names$terms))), rownames(of_library))

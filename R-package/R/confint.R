@@ -453,6 +453,7 @@ estimate_rows <- function(f, level, covariance, where) {
   out$precision <- c(rep(FALSE, n), paths$precision)
   # the correlations of the pairs, with `first` where the number of the library is that of the pair itself
   hyper <- with_matrix_entries(hyper, paths, f)
+  paths$pair <- paths$pair | paths$partial
   out$pair <- c(rep(FALSE, n), paths$pair | paths$covariance)
   out$first <- c(rep(FALSE, n), paths$pair) & !grepl(" given ", c(rep("", n), pair_links(f, paths$path)))
   i <- which(paths$pair | paths$covariance)

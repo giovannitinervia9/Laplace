@@ -508,6 +508,34 @@ test_that("the start of `gas()` can change with the explanatory variables of a s
   expect_error(started(estimated_init(formula = ~ 1 + time)), "do not tell its coefficients apart.\n  Leave a term out.", fixed = TRUE)
 })
 
+test_that("the coefficients of `gas()` have equations: a factor of the series gives the fits of its levels", {
+  skip_without_library()
+  set.seed(5)
+  d <- expand.grid(time = 1:30, id = factor(1:40))
+  d$w <- stats::runif(1200)
+  d$kind <- factor(ifelse(as.integer(d$id) <= 20, "a", "b"))
+  d$n <- stats::rpois(1200, exp(1 + unlist(tapply(stats::rnorm(1200, sd = 0.5), d$id, stats::filter, c(0.5, 0.3), "recursive"))))
+  fit <- function(equation, data = d) {
+    laplace(model = laplace_model(response = n, distrib = poisson_distrib(), formula = list(equation)), data = data)
+  }
+  # with two lags, four equations, the most that a model with gas() can have
+  for (lags in 1:2) {
+    apart <- vapply(split(d, d$kind), function(k) {
+      as.numeric(logLik(fit(eval(bquote(mu ~ 1 + gas(time = time, by = id, q = .(lags)))), droplevels(k))))
+    }, 0)
+    f <- fit(eval(bquote(
+      mu ~ 1 + kind + gas(time = time, by = id, q = .(lags), subformulas = list(kappa ~ 1 + kind, xi ~ 1 + kind))
+    )))
+    expect_equal(as.numeric(logLik(f)), sum(apart), tolerance = 1e-6)
+  }
+  # an equation without a constant, and one with random effects
+  none <- fit(mu ~ 1 + gas(time = time, by = id, subformulas = list(kappa ~ 0 + w)))
+  expect_identical(names(coef(none))[2L], "mu:gas():kappa[1]:w")
+  expect_identical(convergence(none)@state, "converged")
+  random <- fit(mu ~ 1 + gas(time = time, by = id, subformulas = list(kappa ~ 1 + random(1 | id))))
+  expect_identical(unique(random_effects(random)$parameter), "mu:gas():kappa[1]")
+})
+
 test_that("the start of `gas()` has random effects, with the likelihood computed by hand", {
   skip_without_library()
   set.seed(1)

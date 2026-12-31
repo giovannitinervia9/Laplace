@@ -65,8 +65,10 @@ test_that("a block of terms, and a term that the library needs as a block", {
   b <- names_of(mu ~ 1 + random(1 | g, subformulas = list(sigma ~ 1)))
   term <- "mu:random(1 | g)"
   expect_identical(paths(b, "", term, c("g[a], 1", "g[c, x], 1")), paste0(term, ":(Intercept)[", c("a", "c, x"), "]"))
-  expect_identical(paths(b, paste0(term, ".1.sigma"), "intercept", "intercept"), paste0(term, ":sigma:(Intercept)"))
-  expect_identical(nrow(hyper(b, "", term, c("1.sigma", "sigma"))), 0L)  # the library writes the second
+  expect_identical(paths(b, paste0(term, ".sd"), "intercept", "intercept"), paste0(term, ":sigma:(Intercept)"))
+  expect_identical(nrow(hyper(b, "", term, c("sd", "sd[1]"))), 0L)  # the library writes the second
+  b <- names_of(mu ~ 1 + random(1 | g, distrib = logistic_distrib(), subformulas = list(sigma ~ 1)))
+  expect_identical(paths(b, paste0(term, ".sigma"), "intercept", "intercept"), paste0(term, ":sigma:(Intercept)"))
 })
 
 test_that("equations inside terms", {

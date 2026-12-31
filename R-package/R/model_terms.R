@@ -213,6 +213,9 @@ NULL
 #' A factor before `|` creates one random effect per contrast column in `1 + sex | id`, and one per level in
 #' `0 + sex | id`.
 #' For a distrib on \eqn{(-\infty, \infty)}, the location is fixed at `0` unless held with \code{\link{fixed_distrib}}.
+#' With `sigma ~ 1 + teaching` in `subformulas`, the standard deviation of the effects of hospitals is not the same in
+#' teaching hospitals and in the others; \code{\link{summary.laplace_fit}} shows the coefficients of these equations, and
+#' \code{\link{hyperparameter_values}} gives the standard deviations and correlations that follow from them.
 #'
 #' With \code{\link{gamma1_distrib}}, the distrib is that of \eqn{\exp(u_g)}, where \eqn{u_g} is the effect added to the
 #' equation.
@@ -1567,6 +1570,12 @@ NULL
 #' \eqn{h_1} takes that starting value and, if the parameter's equation has an intercept, that intercept becomes part
 #' of \eqn{\omega_t} and is no longer added to the linear predictor.
 #' When a coefficient has a subformula, lag \eqn{j} uses the coefficient evaluated at time \eqn{t + 1 - j}.
+#' A model with `gas()` can have at most four equations, counting those of the parameters of the distrib and those of the
+#' coefficients `kappa[...]` and `xi[...]` with a subformula. When one own `xi[j]` of a term with `q > 1` has a
+#' subformula, every own `xi[j]` of that term counts.
+#' If the own `xi[j]` of a term with `q > 1` change from row to row, nothing ensures that the level stays bounded.
+#' With `q > 1` the likelihood can also have several maxima: compare the log-likelihood of fits from different `start`
+#' values.
 #' The dynamic level \eqn{h_{t+1}} at step \eqn{t + 1} follows
 #' \deqn{
 #'   h_{t+1} = \omega_t + \sum_{j=1}^{q} \xi_j h_{t+1-j} + \sum_{j=1}^{p} \kappa_j s_{t+1-j}

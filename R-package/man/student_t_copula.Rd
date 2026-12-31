@@ -39,6 +39,11 @@ In \code{\link{laplace_model}}, it joins the distribs of several responses \code
 \code{\link{joint_random}}, it joins the laws of random effects in a block.
 }
 \details{
+For random effects with fewer than about 40 rows for each level, \code{nu} can be estimated much too large, and
+\code{\link{AIC.laplace_fit}} can choose \code{gaussian_copula()} when the effects follow \code{student_t_copula()}.
+More levels do not change this. \code{\link{joint_random}} gives the numbers, and \code{\link{convergence}} says when a
+fit is in this case.
+
 With Student scores \eqn{z_k = T_\nu^{-1}\bigl(F_k(y_k; \theta_k)\bigr)}, where \eqn{T_\nu} and \eqn{t_\nu} are
 the cumulative distribution function and density of the standard Student t distribution with \eqn{\nu > 0} degrees
 of freedom, and \eqn{t_d(\cdot; R, \nu)} is the \eqn{d}-variate Student t density with location \eqn{0} and scale

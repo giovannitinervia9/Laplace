@@ -104,7 +104,7 @@ test_that("the facts of an error say what cannot be used together, and count wha
 test_that("a copula of effects that are not normal is refused in plain words", {
   expect_identical(
     laplace:::plain_words("its coordinates are joined by a coupling, which has no compiled penalty in this version"),
-    "effects joined by `gaussian_copula()` must all be normal in this version"
+    "effects joined by a copula must all be normal in this version"
   )
 })
 
@@ -115,7 +115,7 @@ test_that("what a copula of effects cannot join is said in plain words", {
   )
   expect_identical(
     laplace:::plain_words("`laplace1` cannot be joined by a coupling: its density has a kink"),
-    "effects with `laplace1_distrib()` cannot be joined by `gaussian_copula()`, because its density has a kink"
+    "effects with `laplace1_distrib()` cannot be joined by a copula, because its density has a kink"
   )
 })
 
@@ -128,6 +128,26 @@ test_that("a gamma effect without a log link is refused in plain words", {
   expect_identical(
     laplace:::plain_words(paste0(said, "`rate` is not the equation of a parameter of the law of the response")),
     "a term with `gamma1_distrib()` can be only in the equation of a parameter of the distrib of the response, and `rate` is not one"
+  )
+})
+
+test_that("a hyperparameter with an equation at the end of its domain has its name in R", {
+  book <- list(hyper_names = list("mu:random(1 | g)" = data.frame(
+    library = "1.sigma", path = "mu:random(1 | g):sigma", equation = TRUE, precision = FALSE, link = "log link"
+  )))
+  f <- fit_class(names = book)
+  expect_identical(
+    name_equations_at_end("Boundary estimates: `mu:random(1 | g)`, `sigma for the levels `1`, `2`, `3` and 27 others`.", f),
+    "Boundary estimates: `mu:random(1 | g):sigma` for the levels `1`, `2`, `3` and 27 others."
+  )
+  expect_identical(
+    name_equations_at_end("Boundary estimates: `mu:random(1 | g)`, `sigma for the level `b``.", f),
+    "Boundary estimates: `mu:random(1 | g):sigma` for the level `b`."
+  )
+  f@names$hyper_names[[1L]]$library <- "sd"
+  expect_identical(
+    name_equations_at_end("Boundary estimates: `mu:random(1 | g)`, `sd[1] for every level`.", f),
+    "Boundary estimates: `mu:random(1 | g):sigma` for every level."
   )
 })
 

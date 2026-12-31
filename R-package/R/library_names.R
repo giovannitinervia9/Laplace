@@ -56,7 +56,7 @@ note_hyper <- function(v, owner, block, rename, book) {
     is_equation <- nms %in% names(v$subformulas)
     known <- data.frame(
       library = without_spaces(in_library), path = paste0(owner, ":", nms), equation = is_equation,
-      precision = nms == "precision", row.names = NULL
+      precision = nms == "precision", link = vapply(nms, function(nm) if (nm %in% names(v$params)) paste0(v$params[[nm]], "") else "", ""), row.names = NULL
     )
     book$hyper_names[[block]] <- unique(rbind(book$hyper_names[[block]], known))
   }
@@ -138,7 +138,11 @@ paths_of_effects <- function(label, effects, in_block) {
 # the precision where the library has the standard deviation. The tables leave out the rows with `equation`.
 hyperparameter_paths <- function(table, book) {
   owner <- ifelse(nzchar(table$equation), book$terms[term_key(table$equation, table$term)], table$term)
-  out <- data.frame(path = character(nrow(table)), equation = logical(nrow(table)), precision = logical(nrow(table)))
+  out <- data.frame(
+    path = character(nrow(table)), equation = logical(nrow(table)), precision = logical(nrow(table)),
+    # a coefficient of the equation of a hyperparameter, which has a row of its own
+    coefficient = nzchar(table$of_term %||% character(nrow(table)))
+  )
   for (i in seq_len(nrow(table))) {
     smooth <- if (!is.na(owner[i])) book$smooths[[owner[i]]]
     known <- if (!is.na(owner[i])) book$hyper_names[[owner[i]]]
@@ -161,12 +165,45 @@ hyperparameter_paths <- function(table, book) {
     if (length(at) == 0L || is.na(at)) {
       no_name("the hyperparameter `", table$name[i], "`, term `", table$term[i], "`, equation `", table$equation[i], "`,")
     }
-    out[i, ] <- known[at, c("path", "equation", "precision")]
+    out[i, c("path", "equation", "precision")] <- known[at, c("path", "equation", "precision")]
+    if (out$coefficient[i]) {
+      out$path[i] <- paths_of_term(book$equations[[out$path[i]]], table$of_term[i], table$label[i], book)
+      out$equation[i] <- FALSE
+    }
   }
+  # Where a number of a matrix has an equation, the matrix is not one, and the others keep the meaning of the numbers of the
+  # library: a correlation given the first columns, or a number of the Cholesky factor of a covariance matrix.
+  indexed <- sub("^(correlation|covariance)\\[[0-9]+\\]$", "\\1", table$name)
+  key <- paste(owner, table$part, indexed, sep = "\r")
+  apart <- indexed != table$name & !out$coefficient & !out$equation & key %in% key[out$coefficient | out$equation]
+  for (i in which(apart)) {
+    link <- with(book$hyper_names[[owner[i]]], link[match(out$path[i], path)])
+    out$path[i] <- paste0(sub(", .*$", "", equation_title(gsub(", ", "\r", out$path[i], fixed = TRUE), link)), if (indexed[i] == "covariance") " (Cholesky scale)")
+    out$path[i] <- gsub("\r", ", ", out$path[i], fixed = TRUE)
+  }
+  out$partial <- apart & indexed == "correlation"
   # one of the correlations of a pair among several, which the library estimates through other numbers
-  out$covariance <- grepl("^covariance\\[[0-9]+\\]$", table$name)
-  out$pair <- grepl("^correlation\\[[0-9]+\\]$", table$name)
+  out$covariance <- grepl("^covariance\\[[0-9]+\\]$", table$name) & !out$coefficient & !apart
+  out$pair <- grepl("^correlation\\[[0-9]+\\]$", table$name) & !out$coefficient & !apart
   out
+}
+
+# The coefficients of the equations of hyperparameters, from the hyperparameters of a plan: their paths in R, and the
+# parameter, the term and the label by which the library takes their values.
+equation_places <- function(hyper, request) {
+  book <- request$names
+  of <- function(i, path) {
+    linear <- request$data$linear[[path]]
+    names <- setdiff(unlist(linear$names, use.names = FALSE), linear$left_out)
+    label <- c("(Intercept)" = "intercept", book$tables[[path]])[names]
+    label <- ifelse(is.na(label), names, label)
+    data.frame(
+      path = paste0(path, ":", names), parameter = hyper$equation[i], term = hyper$term[i],
+      label = paste0(ifelse(nzchar(hyper$part[i]), paste0(hyper$part[i], ", "), ""), hyper$name[i], ": ", label)
+    )
+  }
+  paths <- hyperparameter_paths(hyper, book)
+  do.call(rbind, lapply(which(paths$equation & nzchar(hyper$equation_terms)), function(i) of(i, paths$path[i])))
 }
 
 # The hyperparameters of the library in the words of R: a table with `name`, `estimate`, `se`, `free_estimate`, `free_se`
@@ -183,7 +220,7 @@ hyperparameter_rows <- function(table, book) {
   out$se[p] <- 2 * table$standard_error[p] / sd^3
   out$free_estimate[p] <- -2 * log(sd)
   out$free_se[p] <- 2 * table$standard_error[p] / sd
-  out <- out[!paths$equation & !duplicated(out$name), ]
+  out <- out[!paths$equation & !paths$coefficient & !duplicated(out$name), ]
   rownames(out) <- NULL
   out
 }

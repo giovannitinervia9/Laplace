@@ -28,13 +28,27 @@
 #' The parameters `cor[a, b]` are the correlations of these scores.
 #' They are the correlations of the effects only when both effects are normal.
 #'
+#' With \code{\link{student_t_copula}} the scores are \eqn{t_{gk} = T_\nu^{-1}\bigl(F_k(u_{gk})\bigr)}, where \eqn{T_\nu} is
+#' the cumulative distribution function of the Student t distribution with `nu` degrees of freedom, and they follow a
+#' multivariate Student t distribution with the correlation matrix `cor`.
+#' Large effects of a level then occur together more often than with \code{\link{gaussian_copula}}, so the effects are not
+#' independent when `cor` is 0.
+#' With few rows for each level the estimate of `nu` can be much too large, and \code{\link{AIC.laplace_fit}} can choose
+#' `gaussian_copula()` when the effects follow `student_t_copula()`.
+#' In simulations with a Gaussian response, 400 levels and `nu = 4`, it did so in 82 per cent of the samples with 10 rows
+#' for each level, in 44 per cent with 20 rows and in 8 per cent with 40 rows.
+#' The estimated correlation was on average within 0.02 of the true one, a little low.
+#' More levels do not change this, and more rows for each level do.
+#' With 4 rows for each level the data themselves say little about `nu`, whatever the method.
+#' With few rows and a small `nu` the fit can also take a minute and end without converging: hold `nu` at a larger value,
+#' such as `hyper = c(nu = 8)`, or use `gaussian_copula()`.
+#'
 #' @param block Non-empty character string naming the block, matching the `block` argument of `random()` terms in the
 #'   model. It has no default. The name `"copula"` is refused here, and the name of a parameter or the label of a term is
 #'   refused by \code{\link{laplace_model}}.
 #' @param distrib Joint law: \code{\link{gaussian_copula}}, \code{\link{student_t_copula}},
 #'   \code{\link{mvgaussian1_distrib}}, or \code{\link{mvstudent_t1_distrib}}. Precision distribs are refused here,
-#'   \code{\link{mvpowerexp1_distrib}} is refused by \code{\link{laplace_model}}, and `student_t_copula()` is refused
-#'   when fitting. A copula with `margins` or held parameters, a vector distrib with \code{\link{graph_matrix}} or
+#'   and \code{\link{mvpowerexp1_distrib}} is refused by \code{\link{laplace_model}}. A copula with `margins` or held parameters, a vector distrib with \code{\link{graph_matrix}} or
 #'   \code{\link{factor_matrix}}, and a named list passed to `link_mu`, `link_sd` or `link_scale` are also refused.
 #' @param subformulas List of two-sided formulas for parameters of a vector `distrib`, or `NULL`. With `NULL`, each
 #'   parameter has an intercept only. A formula outside a list is refused, and when `distrib` is a copula, `subformulas`

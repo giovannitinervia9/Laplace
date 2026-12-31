@@ -361,9 +361,10 @@ check_all_given <- function(request, plan, where) {
   drawn <- coefficient_kinds(plan$coefficients, request) == "random effects"
   own <- plan$coefficients[!drawn, ]
   hyper <- plan$hyperparameters
-  hyper$path <- hyperparameter_paths(hyper, request$names)$path
-  needed <- unique(c(coefficient_paths(own, request$names), hyper$path[
-    hyper$state == "estimate" & term_key(hyper$equation, hyper$term) %in% term_key(plan$coefficients$equation, plan$coefficients$term)[drawn]
+  paths <- hyperparameter_paths(hyper, request$names)
+  needed <- unique(c(coefficient_paths(own, request$names), equation_places(hyper, request)$path, paths$path[
+    hyper$state == "estimate" & !paths$equation &
+      term_key(hyper$equation, hyper$term) %in% term_key(plan$coefficients$equation, plan$coefficients$term)[drawn]
   ]))
   absent <- setdiff(needed, names(request$start))
   if (length(absent) == 0L) return(invisible(NULL))

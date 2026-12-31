@@ -80,6 +80,9 @@ conditional_covariance <- function() {
 #' Returns the covariance matrix of the estimates produced by \code{\link{coef.laplace_fit}}.
 #'
 #' The matrix excludes coefficients that are held or left out.
+#' It also excludes coefficients of the equations of hyperparameters (smoothing parameters, standard deviations of random
+#' effects, and other penalty parameters), such as `sigma ~ 1 + treated` in the `subformulas` of \code{\link{random}}.
+#' \code{\link{summary.laplace_fit}} shows the standard errors of the coefficients of those equations.
 #'
 #' Let \eqn{\mathcal{I}} be the observed information of the log-likelihood at the estimates, and let \eqn{H_S} be the
 #' Hessian of the penalties.
@@ -147,7 +150,8 @@ S7::method(vcov, fit_class) <- function(object, ..., all = FALSE, covariance = f
   check_converged(object, where)
   rows <- coefficient_rows(object)
   if (!all) rows <- rows[!is_smooth_or_effect(rows, object), ]
-  rows <- rows[!(rows$state %in% c("held", "left_out")), ]
+  # the library has no covariance between the coefficients of the model and those of the equations of hyperparameters
+  rows <- rows[!(rows$state %in% c("held", "left_out")) & !(rows$of_hyper %in% TRUE), ]
   full <- covariance@name == "full_covariance"
   if (!full) rows <- rows[rows$role != "on_criterion", ]
   if (nrow(rows) == 0L) return(long_covariance(matrix(numeric(0), 0L, 0L), long))
@@ -202,7 +206,7 @@ check_converged <- function(f, where) {
 has_criterion <- function(f) {
   any(ask_fit(f, "coefficients")$coefficients$role == "on_criterion") ||
     (value_of_row(ask_fit(f, "certificate")$summary, "route") == "marginal_criterion" &&
-       any(ask_fit(f, "hyperparameters")$hyperparameters$state %in% c("estimated", "boundary")))
+       any(ask_fit(f, "hyperparameters")$hyperparameters$state %in% c("estimated", "boundary", "infinite")))
 }
 
 # ---------------------------------------------------------------- the likelihood and the criteria
@@ -328,6 +332,9 @@ print.laplace_logLik <- function(x, ...) {
 #' `te()` smooths (with the same variables, `by` variable, basis, and `k`) among smooths that have a `by` variable or an
 #' unpenalized null space larger than a constant (all except cyclic, Fourier, and order-1 smooths), because integrating
 #' that null space adds a basis-dependent constant.
+#'
+#' With few rows for each level, the comparison of \code{\link{gaussian_copula}} and \code{\link{student_t_copula}} for
+#' random effects can choose the first when the second is true: see \code{\link{joint_random}}.
 #'
 #' @section Usage:
 #' ```r
@@ -545,7 +552,7 @@ response_of <- function(f) {
 
 free_names <- function(f) {
   rows <- coefficient_rows(f)
-  rows$name[!nzchar(rows$owner) & rows$state != "left_out"]
+  rows$name[!nzchar(rows$owner) & rows$state != "left_out" & !rows$of_hyper]
 }
 
 # The smooths that leave more than a constant without a penalty, each with its basis. The restricted likelihood has the

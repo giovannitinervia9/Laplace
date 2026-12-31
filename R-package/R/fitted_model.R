@@ -27,7 +27,8 @@ ask_fits <- function(fits, question, ..., data = NULL, where = NULL) {
 
 # The coefficients of a fit, in the order of the model: `name`, `estimate`, `se`, `role`, `state`, `held_because`, and
 # `owner`, the path of the term of a smooth, of an effect or of a penalized coefficient, or "" in a linear part. One left
-# out because it is a combination of others has no estimate and the state `left_out`.
+# out because it is a combination of others has no estimate and the state `left_out`. Those of the equations of
+# hyperparameters are marked in `of_hyper`: the library has them among the hyperparameters.
 coefficient_rows <- function(f, covariance = NULL) {
   table <- ask_fit(f, "coefficients", covariance = covariance)$coefficients
   out <- data.frame(
@@ -37,7 +38,9 @@ coefficient_rows <- function(f, covariance = NULL) {
   of_term <- !(paste0(f@names$terms[term_key(table$equation, table$term)]) == "NA")
   effect <- !nzchar(table$equation) & !(table$term %in% names(f@names$columns))
   out$owner <- ifelse(of_term, f@names$terms[term_key(table$equation, table$term)], "")
+  out$of_hyper <- FALSE
   if (any(effect)) out$owner[effect] <- owners_of_effects(out$name[effect], f)
+  out <- rbind(out, equation_coefficients(f))
   quantities <- quantities_with_data(f@data)
   shared <- shared_seconds(f@data$model)
   by_owner <- split(seq_len(nrow(out)), factor(out$owner, levels = unique(out$owner)))
@@ -69,6 +72,20 @@ coefficient_rows <- function(f, covariance = NULL) {
   rows <- rbind(rows, out[start_of_recursion, ])
   rownames(rows) <- NULL
   rows
+}
+
+# The coefficients of the equations of hyperparameters, as rows of coefficient_rows().
+equation_coefficients <- function(f) {
+  t <- ask_fit(f, "hyperparameters")$hyperparameters
+  paths <- hyperparameter_paths(t, f@names)
+  t <- t[paths$coefficient, ]
+  if (nrow(t) == 0L) return(NULL)
+  state <- t$state
+  state[state == "infinite"] <- ifelse(t$estimate[state == "infinite"] > 0, "to_plus_infinity", "to_minus_infinity")
+  data.frame(
+    name = paths$path[paths$coefficient], estimate = t$estimate, se = t$standard_error,
+    role = ifelse(state == "held", "held", "on_criterion"), state = state, held_because = "", term = t$of_term, owner = "", of_hyper = TRUE
+  )
 }
 
 # The quantities that are another one: coefficients, whole terms, whole equations.
@@ -111,6 +128,8 @@ is_smooth_or_effect <- function(rows, f) {
 #' A coefficient whose column is a linear combination of earlier columns is left out of the fit and has estimate `NA`.
 #' A coefficient that is shared across parameters appears once under its first name.
 #' Coefficients of penalized terms, such as `mu:lasso(X):X1`, are included by default.
+#' Coefficients of the equations of hyperparameters (smoothing parameters, standard deviations of random effects, and
+#' other penalty parameters), such as `mu:random(1 | id):sigma:treated`, are also included by default.
 #' With `all = TRUE`, the returned vector also includes smooth basis coefficients, such as `mu:s(age):unpenalized[1]`
 #' for the unpenalized part and `mu:s(age):basis[1]` for the others.
 #' With `all = TRUE`, it also includes random effects of groups, such as `mu:random(1 | id):(Intercept)[a]` for level
@@ -351,6 +370,7 @@ names_of_model <- function(sentence, f, where) {
     for (i in order(-nchar(said))) sentence <- gsub(said[i], paste0("`", path[i], "`"), sentence, fixed = TRUE)
   }
   sentence <- plain_words(sentence)
+  sentence <- name_equations_at_end(sentence, f)
   if (!any(grepl("equation of `|, `|, [a-z]+`", sentence))) return(sentence)
   hyper <- ask_fit(f, "hyperparameters", where = where)$hyperparameters
   path <- hyperparameter_paths(hyper, f@names)$path
@@ -360,6 +380,24 @@ names_of_model <- function(sentence, f, where) {
                    sprintf("`%s, %s, %s`", hyper$equation[i], hyper$term[i], name[i]),
                    if (!nzchar(hyper$equation[i])) sprintf("`%s`, `%s`", hyper$term[i], name[i]))) {
       sentence <- gsub(said, paste0("`", path[i], "`"), sentence, fixed = TRUE)
+    }
+  }
+  sentence
+}
+
+# "`mu:random(1 | g)`, `sigma for the levels `1`, `2` and 5 others`" of the library, the levels where a hyperparameter with an
+# equation is at the end of its domain, as "`mu:random(1 | g):sigma` for the levels `1`, `2` and 5 others".
+name_equations_at_end <- function(sentence, f) {
+  for (owner in names(f@names$hyper_names)) {
+    known <- f@names$hyper_names[[owner]]
+    bare <- if (sum(known$equation) == 1L) sub("^.*\\.", "", known$library) else known$library
+    # with one coordinate the library writes `sd[1]` for `sd`
+    alone <- paste0(known$library, "[1]")
+    for (i in which(known$equation)) {
+      for (nm in unique(c(known$library[i], bare[i], alone[i]))) {
+        said <- paste0("`\\Q", owner, "\\E`, `\\Q", nm, "\\E`? for (every level|the levels? `[^`]*`(?:, `[^`]*`)*(?: and [0-9]+ others)?)`?")
+        sentence <- gsub(said, paste0("`", gsub("\\", "\\\\", known$path[i], fixed = TRUE), "` for \\1"), sentence, perl = TRUE)
+      }
     }
   }
   sentence
@@ -427,6 +465,9 @@ fitted_hyperparameters <- function(f) {
 # logarithm.
 with_matrix_entries <- function(table, paths, f) {
   table <- with_correlations(table, paths$pair, f)
+  p <- paths$partial
+  table$estimate[p] <- tanh(table$free_estimate[p])
+  table$standard_error[p] <- table$free_standard_error[p] * (1 - table$estimate[p]^2)
   if (!any(paths$covariance)) return(table)
   t <- tryCatch(ask_fit(f, "criterion_covariance"), laplace_error = function(e) NULL)
   key <- function(x) paste(x$equation, x$term, sep = "\r")
@@ -480,7 +521,13 @@ said_of_state <- function(state) ifelse(state == "held", " (held)", "")
 # with_sd_and_cor().
 printed_hyper <- function(v, path, values, out) {
   written <- setdiff(names(v$params), out)
-  entry <- without_index(written) == "covariance"
+  known <- substring(values$hyper$name, nchar(path) + 2L)[startsWith(values$hyper$name, paste0(path, ":"))]
+  # `cor[b, c | a]` and `covariance[a] (Cholesky scale)`, in a matrix where another number has an equation
+  written <- vapply(written, function(nm) {
+    other <- known[startsWith(known, paste0(nm, " (")) | startsWith(known, sub("]$", " | ", nm))]
+    if (nm %in% known || length(other) == 0L) nm else other[1L]
+  }, "", USE.NAMES = FALSE)
+  entry <- startsWith(written, "covariance") & !endsWith(written, " (Cholesky scale)")
   if (!any(entry)) return(written)
   of <- function(kind) grep(paste0(path, ":", kind, "["), values$hyper$name, fixed = TRUE)
   c(substring(values$hyper$name[c(of("sd"), of("cor"))], nchar(path) + 2L), written[!entry])

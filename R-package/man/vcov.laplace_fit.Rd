@@ -36,6 +36,9 @@ Returns the covariance matrix of the estimates produced by \code{\link{coef.lapl
 }
 \details{
 The matrix excludes coefficients that are held or left out.
+It also excludes coefficients of the equations of hyperparameters (smoothing parameters, standard deviations of random
+effects, and other penalty parameters), such as \code{sigma ~ 1 + treated} in the \code{subformulas} of \code{\link{random}}.
+\code{\link{summary.laplace_fit}} shows the standard errors of the coefficients of those equations.
 
 Let \eqn{\mathcal{I}} be the observed information of the log-likelihood at the estimates, and let \eqn{H_S} be the
 Hessian of the penalties.

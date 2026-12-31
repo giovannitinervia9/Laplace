@@ -18,8 +18,7 @@ refused by \code{\link{laplace_model}}.}
 
 \item{distrib}{Joint law: \code{\link{gaussian_copula}}, \code{\link{student_t_copula}},
 \code{\link{mvgaussian1_distrib}}, or \code{\link{mvstudent_t1_distrib}}. Precision distribs are refused here,
-\code{\link{mvpowerexp1_distrib}} is refused by \code{\link{laplace_model}}, and \code{student_t_copula()} is refused
-when fitting. A copula with \code{margins} or held parameters, a vector distrib with \code{\link{graph_matrix}} or
+and \code{\link{mvpowerexp1_distrib}} is refused by \code{\link{laplace_model}}. A copula with \code{margins} or held parameters, a vector distrib with \code{\link{graph_matrix}} or
 \code{\link{factor_matrix}}, and a named list passed to \code{link_mu}, \code{link_sd} or \code{link_scale} are also refused.}
 
 \item{subformulas}{List of two-sided formulas for parameters of a vector \code{distrib}, or \code{NULL}. With \code{NULL}, each
@@ -63,6 +62,21 @@ The normal scores \eqn{z_{gk} = \Phi^{-1}\bigl(F_k(u_{gk})\bigr)} of level \eqn{
 correlation matrix of the copula.
 The parameters \code{cor[a, b]} are the correlations of these scores.
 They are the correlations of the effects only when both effects are normal.
+
+With \code{\link{student_t_copula}} the scores are \eqn{t_{gk} = T_\nu^{-1}\bigl(F_k(u_{gk})\bigr)}, where \eqn{T_\nu} is
+the cumulative distribution function of the Student t distribution with \code{nu} degrees of freedom, and they follow a
+multivariate Student t distribution with the correlation matrix \code{cor}.
+Large effects of a level then occur together more often than with \code{\link{gaussian_copula}}, so the effects are not
+independent when \code{cor} is 0.
+With few rows for each level the estimate of \code{nu} can be much too large, and \code{\link{AIC.laplace_fit}} can choose
+\code{gaussian_copula()} when the effects follow \code{student_t_copula()}.
+In simulations with a Gaussian response, 400 levels and \code{nu = 4}, it did so in 82 per cent of the samples with 10 rows
+for each level, in 44 per cent with 20 rows and in 8 per cent with 40 rows.
+The estimated correlation was on average within 0.02 of the true one, a little low.
+More levels do not change this, and more rows for each level do.
+With 4 rows for each level the data themselves say little about \code{nu}, whatever the method.
+With few rows and a small \code{nu} the fit can also take a minute and end without converging: hold \code{nu} at a larger value,
+such as \code{hyper = c(nu = 8)}, or use \code{gaussian_copula()}.
 }
 \examples{
 joint_random(block = "u", distrib = gaussian_copula())

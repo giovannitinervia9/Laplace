@@ -8,6 +8,8 @@
 #' Coefficients are on the link scale of their equation.
 #' Coefficients of smooths and random effects of groups can appear in a combination, whereas hyperparameters (smoothing
 #' parameters, standard deviations of random effects, and other penalty parameters) cannot.
+#' The coefficients of the equation of a hyperparameter can appear, but not together with random effects, coefficients of
+#' smooths or, after \code{\link{reml}}, coefficients of the mean.
 #' A coefficient held by `fixed` in \code{\link{laplace_model}} enters with its held value and zero variance and
 #' covariance.
 #' A coefficient left out because its column is a linear combination of earlier columns has no estimate and is refused.
@@ -100,6 +102,16 @@ linear_combination <- function(object, combinations, level = 0.95, covariance = 
       where = where, argument = "combinations"
     )
   }
+  # the library has the covariance of the numbers on the criterion only, those of the equations of hyperparameters among them
+  of_hyper <- rows$of_hyper & state != "held"
+  integrated <- used[state != "held" & rows$role != "on_criterion"]
+  if (any(of_hyper) && length(integrated) > 0L) {
+    stop_laplace(
+      "not_available", paste0(
+        "`linear_combination()` cannot read `", used[of_hyper][1L], "`, a coefficient of the equation of a hyperparameter, together with `", integrated[1L], "`."
+      ), "Ask for them in two calls.", where, "combinations"
+    )
+  }
   outside <- used[state != "held" & rows$role == "on_criterion"]
   if (covariance@name == "conditional_covariance" && length(outside) > 0L) {
     stop_laplace(
@@ -130,6 +142,10 @@ combination_covariance <- function(f, weights, covariance, where) {
   if (length(sums) == 0L) return(v)
   known <- ask_fit(f, "coefficients")$coefficients
   known <- known[match(colnames(weights), coefficient_paths(known, f@names)), ]
+  if (anyNA(known$term)) {
+    v[sums, sums] <- combinations_on_criterion(f, weights[sums, , drop = FALSE], where)
+    return(v)
+  }
   asked <- lapply(unname(sums), function(i) {
     lapply(unname(which(weights[i, ] != 0)), function(j) {
       list(equation = known$equation[j], term = known$term[j], name = known$label[j], weight = weights[[i, j]])
@@ -145,6 +161,29 @@ combination_covariance <- function(f, weights, covariance, where) {
   values[is.nan(values)] <- NA_real_
   v[sums, sums] <- values
   v
+}
+
+# The same from the covariance of the numbers on the criterion, where the coefficients of the equations of hyperparameters are.
+combinations_on_criterion <- function(f, weights, where) {
+  t <- ask_fit(f, "criterion_covariance", where = where)
+  hyper <- nzchar(t$names$of_term)
+  path <- rep(NA_character_, nrow(t$names))
+  of <- t$names
+  of$part <- of$state <- ""
+  of$name <- sub(": .*$", "", of$name)
+  path[hyper] <- hyperparameter_paths(of[hyper, ], f@names)$path
+  known <- ask_fit(f, "coefficients")$coefficients
+  key <- function(equation, term, label) paste(equation, term, label, sep = "\r")
+  at <- match(key(t$names$equation, t$names$term, t$names$name), key(known$equation, known$term, known$label))
+  path[!is.na(at)] <- coefficient_paths(known[at[!is.na(at)], ], f@names)
+  values <- as.matrix(t$values)[match(colnames(weights), path), match(colnames(weights), path), drop = FALSE]
+  # a combination that reads a number without a variance has none
+  lost <- is.na(diag(values))
+  values[is.na(values)] <- 0
+  out <- weights %*% values %*% t(weights)
+  none <- rowSums(weights[, lost, drop = FALSE] != 0) > 0
+  out[none, ] <- out[, none] <- NA_real_
+  out
 }
 
 # The matrix of the weights, a row for each combination and a column for each coefficient.

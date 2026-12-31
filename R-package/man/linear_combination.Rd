@@ -46,6 +46,8 @@ Let \eqn{\hat{b}} be the vector of coefficient estimates from \code{\link{coef.l
 Coefficients are on the link scale of their equation.
 Coefficients of smooths and random effects of groups can appear in a combination, whereas hyperparameters (smoothing
 parameters, standard deviations of random effects, and other penalty parameters) cannot.
+The coefficients of the equation of a hyperparameter can appear, but not together with random effects, coefficients of
+smooths or, after \code{\link{reml}}, coefficients of the mean.
 A coefficient held by \code{fixed} in \code{\link{laplace_model}} enters with its held value and zero variance and
 covariance.
 A coefficient left out because its column is a linear combination of earlier columns has no estimate and is refused.

@@ -58,6 +58,9 @@ On the restricted marginal likelihood, they must also share the same unpenalized
 \code{te()} smooths (with the same variables, \code{by} variable, basis, and \code{k}) among smooths that have a \code{by} variable or an
 unpenalized null space larger than a constant (all except cyclic, Fourier, and order-1 smooths), because integrating
 that null space adds a basis-dependent constant.
+
+With few rows for each level, the comparison of \code{\link{gaussian_copula}} and \code{\link{student_t_copula}} for
+random effects can choose the first when the second is true: see \code{\link{joint_random}}.
 }
 \section{Usage}{
 

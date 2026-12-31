@@ -234,7 +234,9 @@ check_model <- function(model, data, weights = NULL, outer_criterion = ml(inform
   check_class(
     route = value_of_row(plan$summary, "route"), reason = value_of_row(plan$summary, "route_reason"),
     counts = model_counts(plan, request, hyper),
-    coefficients = data.frame(name = coefficient_paths(plan$coefficients, request$names)),
+    coefficients = data.frame(
+      name = c(coefficient_paths(plan$coefficients, request$names), equation_places(plan$hyperparameters, request)$path)
+    ),
     hyperparameters = data.frame(
       name = hyper$name, state = c(estimate = "estimated", hold = "held", candidates = "chosen on a path")[hyper$state], row.names = NULL
     ), sizes = plan$counts, options = plan$summary,
@@ -245,12 +247,14 @@ check_model <- function(model, data, weights = NULL, outer_criterion = ml(inform
 # What the model has to estimate, a row for each kind of thing; the rows with an indent divide the one above.
 model_counts <- function(plan, request, hyper) {
   row <- function(what, count, detail = "") data.frame(what = what, count = count, detail = detail)
-  k <- coefficient_kinds(plan$coefficients, request)
+  equations <- equation_places(plan$hyperparameters, request)
+  k <- c(coefficient_kinds(plan$coefficients, request), rep("of equations of hyperparameters", NROW(equations)))
   by_kind <- table(factor(k, levels = unique(k)))
   state <- hyper$state[!duplicated(hyper$name)]
   others <- c(sum(state == "hold"), sum(state == "candidates"))
   # the library counts the hyperparameters and the coefficients that its outer search moves
-  outer <- plan$counts$count[plan$counts$what == "numbers on the criterion"] - sum(plan$hyperparameters$state == "estimate")
+  outer <- plan$counts$count[plan$counts$what == "numbers on the criterion"] -
+    sum(plan$hyperparameters$state == "estimate" & !hyperparameter_paths(plan$hyperparameters, request$names)$equation)
   outer <- if (value_of_row(plan$summary, "route") == "marginal_criterion") max(0, outer) else 0
   m <- request$data$model
   breaks <- 0L
@@ -275,10 +279,12 @@ coefficient_kinds <- function(table, request) {
   own <- book$terms[term_key(table$equation, table$term)]
   of_block <- !nzchar(table$equation) & !(table$term %in% names(book$columns))
   random_blocks <- names(Filter(function(b) b$kind == "random", request$data$model@blocks))
+  own_blocks <- setdiff(names(book$effects), names(request$data$model@blocks))
   kind <- ifelse(is.na(own), "without a penalty", "penalized")
   kind[own %in% names(book$smooths)] <- "of smooths"
   kind[grepl(":random(", own, fixed = TRUE) | own %in% names(Filter(length, book$effects))] <- "random effects"
-  kind[of_block] <- ifelse(table$term[of_block] %in% random_blocks, "random effects", "penalized")
+  # a term whose hyperparameters have equations is a block for the library
+  kind[of_block] <- ifelse(table$term[of_block] %in% c(random_blocks, own_blocks), "random effects", "penalized")
   kind
 }
 
@@ -299,12 +305,12 @@ options_with_start <- function(request, plan, where) {
 values_at_places <- function(request, plan, where, argument, word) {
   hyper <- plan$hyperparameters
   hyper$path <- hyperparameter_paths(hyper, request$names)$path
-  places <- data.frame(
+  places <- rbind(equation_places(hyper, request), data.frame(
     path = c(coefficient_paths(plan$coefficients, request$names), hyper$path),
     parameter = c(plan$coefficients$equation, hyper$equation),
     term = c(plan$coefficients$term, hyper$term),
     label = c(plan$coefficients$label, paste0(ifelse(nzchar(hyper$part), paste0(hyper$part, ", "), ""), hyper$name))
-  )
+  ))
   paths <- hyperparameter_paths(hyper, request$names)
   request$start <- with_free_correlations(request$start, hyper, paths$pair, where, argument)
   request$start <- with_free_correlations(request$start, hyper, paths$covariance, where, argument, "covariance matrix", cholesky_numbers)
@@ -319,6 +325,7 @@ values_at_places <- function(request, plan, where, argument, word) {
     value <- request$start[[nm]]
     lapply(rows, function(i) {
       precision <- identical(sub("^.*:", "", nm), "precision")
+      if (nm %in% paths$path[paths$partial]) value <- atanh(value)
       c(as.list(places[i, c("parameter", "term", "label")]), list(value = if (precision) 1 / sqrt(value) else value))
     })
   })

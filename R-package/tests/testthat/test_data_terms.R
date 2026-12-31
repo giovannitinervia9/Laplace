@@ -138,7 +138,7 @@ test_that("an equation without brackets is for every column, each with its own c
     formula = list(mu ~ 1 + random(1 + x | id, correlated = FALSE, subformulas = list(sigma ~ 1 + big)))
   )
   expect_identical(
-    jsonlite::fromJSON(description_text(m), simplifyVector = FALSE)$blocks[[1L]]$hyper, list("1.sigma" = eq, "x.sigma" = eq)
+    jsonlite::fromJSON(description_text(m), simplifyVector = FALSE)$blocks[[1L]]$hyper, list("sd[1]" = eq, "sd[x]" = eq)
   )
 })
 

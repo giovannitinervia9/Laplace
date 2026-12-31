@@ -81,6 +81,9 @@ Combinations of two columns are written \code{a:b}, so classes within schools ar
 A factor before \code{|} creates one random effect per contrast column in \code{1 + sex | id}, and one per level in
 \code{0 + sex | id}.
 For a distrib on \eqn{(-\infty, \infty)}, the location is fixed at \code{0} unless held with \code{\link{fixed_distrib}}.
+With \code{sigma ~ 1 + teaching} in \code{subformulas}, the standard deviation of the effects of hospitals is not the same in
+teaching hospitals and in the others; \code{\link{summary.laplace_fit}} shows the coefficients of these equations, and
+\code{\link{hyperparameter_values}} gives the standard deviations and correlations that follow from them.
 
 With \code{\link{gamma1_distrib}}, the distrib is that of \eqn{\exp(u_g)}, where \eqn{u_g} is the effect added to the
 equation.
