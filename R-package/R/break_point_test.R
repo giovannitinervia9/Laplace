@@ -212,7 +212,7 @@ break_point_test <- function(object, term = NULL, npsi = NULL, test = NULL) {
       one_break_point_test(object, name, v, k, method, where)
     }))
   })
-  do.call(rbind, rows)
+  printed_table(do.call(rbind, rows), "Tests for the number of break-points")
 }
 
 # The values of the term with break-points of this path, and the path of its equation.

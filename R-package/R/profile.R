@@ -114,8 +114,9 @@ S7::method(profile, fit_class) <- function(fitted, ..., parameter, level = 0.95,
 
 S7::method(print, profile_class) <- function(x, ...) {
   cat("Profile of the log-likelihood along `", x@parameter, "`, ", counted(nrow(x@points), "value"), "\n", sep = "")
-  cat("Likelihood ratio interval, level ", format(x@level), ":\n", sep = "")
-  print(x@interval, row.names = FALSE)
+  print(printed_table(
+    x@interval, paste0(format(100 * x@level), "% confidence interval, likelihood ratio")
+  ))
   invisible(x)
 }
 

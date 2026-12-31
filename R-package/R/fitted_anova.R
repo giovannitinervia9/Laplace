@@ -55,6 +55,8 @@
 #'   With two or more models, a data frame with one row per model and columns `log_likelihood`, `df`, `statistic`, `p`, and
 #'   `reference`, which names the reference distribution under the smaller model. The first row has `NA` for `statistic`
 #'   and `p`, and `""` for `reference`.
+#'   With one model, `seg()`, `jump()`, and `jseg()` have a row without a test, because their test is
+#'   \code{\link{break_point_test}}.
 #' @references
 #' Wald, A. (1943). Tests of statistical hypotheses concerning several parameters when the number of observations is
 #'   large. *Transactions of the American Mathematical Society*, 54(3), 426--482. \doi{10.1090/s0002-9947-1943-0012401-3}
@@ -104,11 +106,12 @@ S7::method(anova, fit_class) <- function(object, ...) {
   })
   of_tests <- function(name, none) c(none, vapply(tests, function(t) t[[name]], none))
   warn_no_test(of_tests("no_p_value_because", ""), where)
-  data.frame(
+  kind <- unique(unlist(lapply(rows, function(r) if (!r$only_one) r$likelihood)))
+  printed_table(data.frame(
     log_likelihood = vapply(rows, function(r) r$log_likelihood, 0)[order], df = vapply(rows, function(r) r$df, 0)[order],
     statistic = of_tests("statistic", NA_real_), p = of_tests("p_value", NA_real_), reference = of_tests("reference", ""),
     row.names = make.unique(names)
-  )
+  ), paste0("Likelihood ratio tests", if (length(kind) == 1L) paste0(", ", kind, " log-likelihood")))
 }
 
 warn_no_test <- function(why, where) {
@@ -155,6 +158,73 @@ term_tests <- function(f, where) {
     row.names = unname(f@names$terms[term_key(t$equation, t$term)[use]])
   )
   warn_no_test(t$no_test_because[use], where)
-  rbind(data.frame(statistic = numeric(0), df = numeric(0), p = numeric(0)),
-        if (!is.null(linear)) stats::setNames(linear, c("statistic", "df", "p")), if (length(use) > 0L) of_library)
+  bends <- setdiff(unname(unlist(Filter(function(name) isTRUE(break_point_term(f@data$model, name)$fn %in% c("seg", "jump", "jseg")), f@names$terms))), rownames(of_library))
+  out <- rbind(
+    data.frame(statistic = numeric(0), df = numeric(0), p = numeric(0)),
+    if (!is.null(linear)) stats::setNames(linear, c("statistic", "df", "p")), if (length(use) > 0L) of_library,
+    if (length(bends) > 0L) data.frame(statistic = NA_real_, df = NA_real_, p = NA_real_, row.names = bends)
+  )
+  first <- function(x) sub(":.*$", "", x)
+  out <- out[order(match(first(rownames(out)), unique(first(names(f@data$linear))))), ]
+  notes <- ifelse(rownames(out) %in% bends, "no test: use break_point_test()", ifelse(is.na(out$p), "no test", ""))
+  printed_table(out, "Tests of the terms, each with all the others in the model", stats::setNames(notes, rownames(out)))
+}
+
+# A data frame that prints as the tables of summary(), and so do some of its rows. With other columns it prints as a data frame.
+printed_table <- function(table, title, notes = NULL) {
+  structure(table, title = title, notes = notes, class = c("laplace_table", "data.frame"))
+}
+
+#' @exportS3Method base::print
+print.laplace_table <- function(x, ...) {
+  plain <- as.data.frame(x)
+  class(plain) <- "data.frame"
+  title <- attr(x, "title")
+  intervals <- all(c("parameter", "estimate", "piece", "lower", "upper", "state") %in% names(x))
+  bends <- all(c("term", "npsi_null", "npsi_alternative", "psi", "statistic", "p", "test", "nsim_used") %in% names(x))
+  if (is.null(title) || nrow(x) == 0L || !(intervals || bends || all(c("statistic", "df", "p") %in% names(x)))) {
+    attr(plain, "title") <- attr(plain, "notes") <- NULL
+    print(plain, ...)
+    return(invisible(x))
+  }
+  number <- function(v, digits, of = seq_along(v)) {
+    out <- character(length(v))
+    for (g in split(seq_along(v), of)) out[g] <- decimals(v[g], digits)
+    ifelse(is.na(v), "", trimws(out))
+  }
+  p_values <- function(p) ifelse(is.na(p), "", vapply(p, format.pval, "", digits = 2L, eps = 1e-16))
+  if (intervals) {
+    # the numbers of one equation, or of one term, have the same decimals
+    of <- ifelse(grepl("^[^:]*:.*\\(.*\\):", x$parameter), sub(":[^:]*$", "", x$parameter), sub(":.*$", "", x$parameter))
+    left <- paste0(x$parameter, ifelse(x$parameter %in% x$parameter[x$piece > 1L], paste0(", piece ", x$piece), ""))
+    cells <- list(estimate = number(x$estimate, 4L, of), lower = number(x$lower, 4L, of), upper = number(x$upper, 4L, of))
+    text <- list(ifelse(x$state == "found", "", x$state))
+  } else if (bends) {
+    each <- seq_len(nrow(x))
+    left <- x$term
+    cells <- list(
+      `break-points` = paste(x$npsi_null, "vs", x$npsi_alternative), statistic = number(x$statistic, 4L, each), p = p_values(x$p),
+      psi = number(x$psi, 4L)
+    )
+    # the test is in the title when it is the same for all the rows
+    how <- paste0(x$test, "()", ifelse(is.na(x$nsim_used), "", paste0(", ", x$nsim_used, " samples")))
+    same <- length(unique(how)) == 1L
+    if (same) title <- paste0(title, ", ", how[1L])
+    text <- list(if (same) rep("", nrow(x)) else how)
+  } else {
+    left <- rownames(x)
+    each <- seq_len(nrow(x))
+    cells <- list(
+      `log-likelihood` = if (!is.null(x$log_likelihood)) trimws(format(x$log_likelihood, digits = 7L)), df = number(x$df, 4L, each),
+      statistic = number(x$statistic, 4L, each), p = p_values(x$p)
+    )
+    cells <- if (is.null(x$log_likelihood)) cells[c("statistic", "df", "p")] else cells
+    text <- if (is.null(x$reference)) list(unname(attr(x, "notes")[rownames(x)])) else list(reference = x$reference)
+  }
+  columns <- c(
+    list(format(c("", left))), lapply(names(cells), function(nm) format(c(nm, trimws(cells[[nm]])), justify = "right")),
+    list(c(if (is.null(names(text))) "" else names(text), text[[1L]]))
+  )
+  cat(title, "", sub(" +$", "", paste0("  ", do.call(paste, c(columns, sep = "  ")))), sep = "\n")
+  invisible(x)
 }

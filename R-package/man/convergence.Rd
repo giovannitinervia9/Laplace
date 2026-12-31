@@ -43,7 +43,7 @@ The slot \verb{@searches} has one row for the search over the coefficients and, 
 over the hyperparameters and any unpenalized coefficients estimated together with them.
 Printing shows the convergence state, \verb{@reason}, and for each search (labeled \code{"maximization of the marginal likelihood"}
 or \code{"maximization of the likelihood over the coefficients"}) the number of steps and the gain expected from another
-step alongside its tolerance limit.
+step alongside its tolerance limit. The number of steps is left out when it is 0: the search started at the estimates.
 }
 \examples{
 \dontrun{

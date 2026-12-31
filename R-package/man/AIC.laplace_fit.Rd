@@ -23,6 +23,7 @@ effects. Ignored when \code{marginal = TRUE}. The default is \code{TRUE}.}
 \value{
 A single number when only \code{object} is given, or a data frame with one row per fit and columns \code{likelihood}, \code{df},
 and \code{AIC} when several fits are given.
+\code{likelihood} is \code{""} for a model without random effects and smooths, which has only one likelihood.
 }
 \description{
 Returns the Akaike information criterion (AIC) for one or more models fitted by \code{\link{laplace}}.

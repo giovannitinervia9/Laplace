@@ -340,6 +340,7 @@ print.laplace_logLik <- function(x, ...) {
 #'
 #' @return A single number when only `object` is given, or a data frame with one row per fit and columns `likelihood`, `df`,
 #'   and `AIC` when several fits are given.
+#'   `likelihood` is `""` for a model without random effects and smooths, which has only one likelihood.
 #' @references
 #' Akaike, H. (1974). A new look at the statistical model identification. *IEEE Transactions on Automatic Control*, 19(6),
 #'   716--723. \doi{10.1109/tac.1974.1100705}
@@ -422,6 +423,7 @@ S7::method(AIC, fit_class) <- function(object, ..., k = 2, marginal = TRUE, corr
 #'
 #' @return A single number when only `object` is given, or a data frame with one row per fit and columns `likelihood`, `df`,
 #'   and `BIC` when several fits are given.
+#'   `likelihood` is `""` for a model without random effects and smooths, which has only one likelihood.
 #' @references
 #' Schwarz, G. (1978). Estimating the dimension of a model. *The Annals of Statistics*, 6(2), 461--464.
 #'   \doi{10.1214/aos/1176344136}
@@ -498,7 +500,7 @@ criterion_of_fits <- function(fits, names, column, where, row_of, price_of) {
   }
   check_comparable(fits, names, rows, where)
   out <- data.frame(
-    likelihood = vapply(rows, function(r) r$likelihood, ""), df = vapply(rows, function(r) r$df, 0), value = value,
+    likelihood = vapply(rows, function(r) if (r$only_one) "" else r$likelihood, ""), df = vapply(rows, function(r) r$df, 0), value = value,
     row.names = make.unique(names)
   )
   names(out)[3L] <- column

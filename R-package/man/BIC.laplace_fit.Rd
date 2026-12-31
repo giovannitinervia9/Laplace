@@ -19,6 +19,7 @@ likelihood given their estimates. Models without random effects or smooth terms 
 \value{
 A single number when only \code{object} is given, or a data frame with one row per fit and columns \code{likelihood}, \code{df},
 and \code{BIC} when several fits are given.
+\code{likelihood} is \code{""} for a model without random effects and smooths, which has only one likelihood.
 }
 \description{
 Returns the Bayesian information criterion (BIC) for one or more models fitted by \code{\link{laplace}}.

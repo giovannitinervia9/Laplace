@@ -22,5 +22,11 @@ test_that("the test of a term without a penalty is Wald's, with all the other te
   # a coefficient that is held is not tested
   held <- of(formula = list(mu ~ 1 + x + h), fixed = c("mu:x" = 1))
   expect_identical(rownames(anova(held)), "mu:h")
+  shown <- utils::capture.output(print(anova(g)))
+  expect_identical(shown[1:2], c("Tests of the terms, each with all the others in the model", ""))
+  expect_match(shown[3L], "^ +statistic +df +p$")
+  expect_match(shown[4L], "^  mu:x +[0-9.]+ +1 +[<0-9.e-]+$")
+  # a part of the table is a data frame like any other
+  expect_identical(utils::capture.output(print(anova(g)["p"])), utils::capture.output(print(data.frame(p = anova(g)$p, row.names = rownames(anova(g))))))
   expect_equal(nrow(anova(of(formula = list(mu ~ 1)))), 0L)
 })

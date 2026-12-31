@@ -291,7 +291,7 @@ refuse_dots <- function(fn, ...) {
 #' over the hyperparameters and any unpenalized coefficients estimated together with them.
 #' Printing shows the convergence state, `@reason`, and for each search (labeled `"maximization of the marginal likelihood"`
 #' or `"maximization of the likelihood over the coefficients"`) the number of steps and the gain expected from another
-#' step alongside its tolerance limit.
+#' step alongside its tolerance limit. The number of steps is left out when it is 0: the search started at the estimates.
 #'
 #' @param object A model fitted by \code{\link{laplace}}.
 #'
@@ -391,9 +391,9 @@ S7::method(print, convergence_class) <- function(x, ...) {
   for (i in seq_len(nrow(s))) {
     lines <- c(lines, paste0(
       "maximization of the ", if (s$search[i] == "criterion") "marginal likelihood" else "likelihood over the coefficients", ": ",
-      counted(s$iterations[i], "step"), if (!is.na(s$decrement[i])) {
-        paste0(", gain expected from another step ", format(s$decrement[i], digits = 2L), " (limit ", format(s$tolerance[i], digits = 2L), ")")
-      }
+      paste(c(if (s$iterations[i] > 0 || is.na(s$decrement[i])) counted(s$iterations[i], "step"), if (!is.na(s$decrement[i])) {
+        paste0("gain expected from another step ", format(s$decrement[i], digits = 2L), " (limit ", format(s$tolerance[i], digits = 2L), ")")
+      }), collapse = ", ")
     ))
   }
   if (x@starts > 1) lines <- c(lines, paste("starts tried:", x@starts))

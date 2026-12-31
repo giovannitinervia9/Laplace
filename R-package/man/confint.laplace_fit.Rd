@@ -27,6 +27,7 @@ refused in that case, and for hyperparameters and coefficients not integrated ou
 \value{
 A data frame with columns \code{parameter}, \code{estimate}, \code{piece}, \code{lower}, \code{upper}, and \code{state}. \code{piece} is \code{1}, except
 for a break-point position whose accepted values form more than one interval: these rows are numbered from \code{1}.
+It is printed with four digits, and \code{piece} and \code{state} are printed only where they are not \code{1} and \code{"found"}.
 }
 \description{
 Computes confidence intervals for estimates of a model fitted by \code{\link{laplace}}.

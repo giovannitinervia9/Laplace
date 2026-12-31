@@ -82,6 +82,8 @@ test_that("anova() between fitted models", {
   small <- laplace(model = make(list(mu ~ 1 + random(1 | g))), data = d)
   large <- laplace(model = make(list(mu ~ 1 + x + random(1 | g))), data = d)
   t <- anova(large, small)
+  expect_match(utils::capture.output(print(t))[1L], "^Likelihood ratio tests")
+  expect_match(utils::capture.output(print(t))[4L], "^  small +-[0-9.]+ +[0-9]+$")
   expect_identical(rownames(t), c("small", "large"))
   expect_equal(t$statistic[2L], 2 * as.numeric(logLik(large) - logLik(small)), tolerance = 1e-10)
   expect_equal(t$p[2L], stats::pchisq(t$statistic[2L], 1, lower.tail = FALSE), tolerance = 1e-8)
@@ -105,6 +107,15 @@ test_that("probabilities of components and hidden states", {
   for (i in 2:300) s[i] <- if (stats::runif(1) < 0.1) 3L - s[i - 1L] else s[i - 1L]
   e <- data.frame(t = 1:300, y = stats::rpois(300, c(2, 6)[s]), id = gl(30, 10))
   a <- laplace(model = make(list(mu ~ 1), distrib = mixture_distrib(distrib = poisson_distrib(), components = 2)), data = e, seed = 1)
+  # the library has no table of intervals with constant weights
+  se <- sqrt(diag(vcov(a)))
+  ends <- confint(a)
+  expect_identical(ends$parameter, names(coef(a)))
+  expect_identical(utils::capture.output(print(ends))[1:2], c("95% confidence intervals, Wald", ""))
+  expect_match(utils::capture.output(print(ends))[3L], "^ +estimate +lower +upper$")
+  expect_equal(ends$lower, unname(coef(a) - stats::qnorm(0.975) * se[names(coef(a))]))
+  expect_equal(ends$upper, unname(coef(a) + stats::qnorm(0.975) * se[names(coef(a))]))
+  expect_equal(confint(a, parm = "mu[1]:(Intercept)", test = lr_test())$state, "found")
   # summary() has the weight of each component, with the interval that predict() gives to the first
   lines <- summary(a, level = 0.9)@lines
   at <- match(ruled("weights of the components"), lines)
@@ -166,4 +177,21 @@ test_that("a transformed response has the predictions of its law", {
   expect_identical(names(fitted(f)), c("mu", "sigma"))
   p <- predict(f, newdata = d[1:3, ], interval = confidence_interval())
   expect_true(all(p$mu.lower < p$mu & p$mu < p$mu.upper))
+})
+
+test_that("the intervals made here, where the library refuses its table, are those of the library", {
+  skip_without_library()
+  d <- grouped()
+  fits <- list(
+    laplace(model = make(list(mu ~ 1 + x + random(1 + x | g), sigma ~ 1 + z)), data = d),
+    laplace(model = make(list(mu ~ 1 + s(x) + random(1 | g))), data = d)
+  )
+  tables <- lapply(fits, confint)
+  ask <- ask_fit
+  refused <- function(f, what, ...) {
+    if (what == "wald_intervals") stop_laplace("not_applicable", "the map `alr` takes all the shares together.")
+    ask(f, what, ...)
+  }
+  local_mocked_bindings(ask_fit = refused)
+  for (i in 1:2) expect_equal(confint(fits[[i]]), tables[[i]], tolerance = 1e-10)
 })

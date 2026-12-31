@@ -90,7 +90,17 @@ penalty_path <- function(object) {
 S7::method(print, path_class) <- function(x, ...) {
   p <- x@points
   cat("Path of ", paste0("`", x@strengths, "`", collapse = " and "), ", ", counted(nrow(p), "point"), ", chosen by ", x@criterion, "()\n", sep = "")
-  print(p[p$chosen, ], row.names = FALSE)
+  p <- p[p$chosen, ][1L, ]
+  words <- c(nonzero = "nonzero coefficients", log_likelihood = "log-likelihood")
+  names <- setdiff(names(p), c("chosen", "se", "state"))
+  digits <- ifelse(names %in% x@strengths, 4L, 7L)
+  numbers <- vapply(seq_along(names), function(i) decimals(p[[names[i]]], digits[i]), "")
+  if (!is.null(p$se) && !is.na(p$se)) {
+    at <- match(x@criterion, names)
+    numbers[at] <- paste0(numbers[at], " (se ", decimals(p$se, 4L), ")")
+  }
+  cat("", paste0("  ", format(ifelse(names %in% names(words), words[names], names)), "  ", numbers), sep = "\n")
+  if (p$state != "converged") cat("  state: ", p$state, "\n", sep = "")
   invisible(x)
 }
 

@@ -15,6 +15,8 @@ With one model, a data frame with one row per term, named like \code{mu:age}, an
 With two or more models, a data frame with one row per model and columns \code{log_likelihood}, \code{df}, \code{statistic}, \code{p}, and
 \code{reference}, which names the reference distribution under the smaller model. The first row has \code{NA} for \code{statistic}
 and \code{p}, and \code{""} for \code{reference}.
+With one model, \code{seg()}, \code{jump()}, and \code{jseg()} have a row without a test, because their test is
+\code{\link{break_point_test}}.
 }
 \description{
 Compares two or more nested models fitted by \code{\link{laplace}} using likelihood ratio tests.

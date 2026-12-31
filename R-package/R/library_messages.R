@@ -194,6 +194,8 @@ library_sentences <- c(
   "The criterion has a minimum at the estimate" = "The marginal likelihood has its maximum at the estimates",
   "The penalized likelihood has a maximum at the estimate" = "The likelihood has its maximum at the estimates",
   "The (restricted likelihood|likelihood) has a maximum at the estimate" = "The \\1 has its maximum at the estimates",
+  "The search over (.*) ended with the status `iteration_budget` after ([0-9]+ steps?)" =
+    "The search for \\1 stopped after \\2, the limit `max_iterations` of `laplace_control()`",
   "The search over (.*) ended with the status (.*) after" = "The search for \\1 stopped (\\2) after",
   "or give the coefficients the role `integrated`, and starts by hand" = "or use `outer_criterion = reml()`",
   " \\(row_model_start_value: .* which has no intercept to start from; give x0\\)" = ", because the equation of a coefficient of `gas()` has no constant",

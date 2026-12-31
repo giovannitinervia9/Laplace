@@ -271,6 +271,7 @@ satterthwaite_df <- function() {
 #'
 #' @return A data frame with columns `parameter`, `estimate`, `piece`, `lower`, `upper`, and `state`. `piece` is `1`, except
 #'   for a break-point position whose accepted values form more than one interval: these rows are numbered from `1`.
+#'   It is printed with four digits, and `piece` and `state` are printed only where they are not `1` and `"found"`.
 #' @references
 #' Wald, A. (1943). Tests of statistical hypotheses concerning several parameters when the number of observations is
 #'   large. *Transactions of the American Mathematical Society*, 54(3), 426--482. \doi{10.1090/s0002-9947-1943-0012401-3}
@@ -357,10 +358,15 @@ S7::method(confint, fit_class) <- function(object, parm = NULL, level = 0.95, ..
   known <- ifelse(kept, match(rows$name, positions$name), NA)
   ends <- c("lower", "upper", "lower_state", "upper_state")
   search <- !kept & !nzchar(none) & (by_fits || by_t)
+  kind <- c(wald_test = "Wald", lr_test = "likelihood ratio", score_test = "score", gradient_test = "gradient")[[test@name]]
+  if (by_t) kind <- paste0(kind, ", satterthwaite_df()") else if (covariance@name != "full_covariance") kind <- paste0(kind, ", ", covariance@name, "()")
   if (by_default) {
     # a position with a jump has no Wald interval
     search <- !kept & (of_groups | (rows$name %in% common & is.na(rows$lower) & !isTRUE(object@data$without_rows)))
     test <- lr_test()
+  }
+  if (by_default && any(search | kept)) {
+    kind <- if (all(search | kept)) "likelihood ratio" else "Wald (likelihood ratio for the positions of the break-points)"
   }
   rows[nzchar(none), c("lower", "upper")] <- NA_real_
   rows[nzchar(none), c("lower_state", "upper_state")] <- none[nzchar(none)]
@@ -375,7 +381,7 @@ S7::method(confint, fit_class) <- function(object, parm = NULL, level = 0.95, ..
     rows[back, c("lower", "upper")] <- tanh(rows[back, c("lower", "upper")])
     rows <- rows[order(at), ]
   }
-  interval_table(rows, rows[ends])
+  printed_table(interval_table(rows, rows[ends]), paste0(format(100 * level), "% confidence intervals, ", kind))
 }
 
 # The positions of break-points that are one number for all the rows, by their names.
@@ -430,7 +436,7 @@ estimate_rows <- function(f, level, covariance, where) {
   paths <- hyperparameter_paths(hyper, f@names)
   # with break-points of each group every shared number is estimated with the hyperparameters: the two covariances are one
   if (covariance@name == "full_covariance" && !is.null(position_intervals(f, where))) covariance <- conditional_covariance()
-  all <- ask_fit(f, "wald_intervals", interval = library_wald(level, covariance), where = where)$intervals
+  all <- wald_table(f, hyper, level, covariance, where)
   # the coefficients come first, then the hyperparameters, then the parameters that are one number
   n <- nrow(table)
   h <- nrow(hyper)
@@ -464,6 +470,26 @@ estimate_rows <- function(f, level, covariance, where) {
   out <- out[order(match(out$name, c(ours, paths$path))), ]
   rownames(out) <- NULL
   out
+}
+
+# The Wald intervals of the library.
+# ponytail: it refuses the whole table of a law whose probabilities are constant, such as the weights of a mixture. The table
+# is then made here from the standard errors; remove when the library gives it (R76 of the design).
+wald_table <- function(f, hyper, level, covariance, where) {
+  asked <- library_wald(level, covariance)
+  tryCatch(ask_fit(f, "wald_intervals", interval = asked, where = where)$intervals, laplace_error_not_applicable = function(e) {
+    if (!grepl("`alr`", conditionMessage(e), fixed = TRUE)) stop(e)
+    table <- ask_fit(f, "coefficients", covariance = asked$covariance, where = where)$coefficients
+    half <- stats::qnorm((1 + level) / 2) * table$standard_error
+    hyper <- with_intervals(cbind(hyper, free_se = hyper$free_standard_error, se = hyper$standard_error), level)
+    upper <- c(table$estimate + half, hyper$upper)
+    state <- ifelse(is.na(upper), "no_estimate", "found")
+    data.frame(
+      equation = c(table$equation, hyper$equation), term = c(table$term, hyper$term), name = c(table$label, hyper$name),
+      estimate = c(table$estimate, hyper$estimate), lower = c(table$estimate - half, hyper$lower), upper = upper,
+      lower_state = state, upper_state = state
+    )
+  })
 }
 
 # The link of each hyperparameter, by its path, as the print of the model has it.
