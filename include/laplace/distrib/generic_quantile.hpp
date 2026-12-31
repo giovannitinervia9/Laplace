@@ -95,7 +95,7 @@ LAPLACE_HD double quantile_root_log(const D& d, double t, bool upper) {
     const bool fin = right ? hi_fin : lo_fin;
     const double e = right ? hi_end : lo_end;
     double step = s, m = 1.0;
-    for (int it = 0; it < 64; ++it) {
+    for (int it = 0; it < 1100; ++it) {  // as many doublings as doubles have: a Cauchy tail at log p = -600 is at 1e260
       double nx;
       if (fin) {
         nx = e - (e - x) * math::exp(-0.69314718055994530942 * m);  // (e - x) 2^-m from e

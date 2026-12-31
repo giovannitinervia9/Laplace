@@ -450,9 +450,13 @@ class fitted_model {
   result_table residual_table(residual_kind kind = residual_kind::quantile, std::uint64_t seed = 1) const;
   /// \brief Draws of the response on the rows of a table.
   ///
-  /// By default every draw has new effects of the levels of the groupings, drawn from their law, which must be Gaussian with mean zero, at the
-  /// estimates of its hyperparameters. The other coefficients, those of the smooths and of the penalized terms without a
-  /// grouping included, stay at their estimates. With latent classes each level has one class in a draw.
+  /// By default every draw has new effects of the levels of the groupings, drawn from their law at the estimates of its
+  /// parameters. The law of an effect can be Gaussian (alone or joint with a covariance matrix), `gaussian1`, `gaussian2`,
+  /// `gaussian3`, `student_t1`, `student_t2`, `logistic`, `cauchy`, `gumbel`, `skewnormal` or `pseudohuber`, different for
+  /// each effect of a level and with a location that need not be zero. Each effect is drawn from a normal score \f$z\f$ as
+  /// \f$b = F^{-1}(\Phi(z))\f$, where \f$F\f$ is its distribution function and \f$\Phi\f$ is the standard normal distribution
+  /// function. The other coefficients, those of the smooths and of the penalized terms without a grouping included, stay at
+  /// their estimates. With latent classes each level has one class in a draw.
   ///
   /// The response is that before censoring, within the window of the row where `data` has the columns of its limits. A draw
   /// does not depend on the number of draws, nor on the number of threads.
@@ -463,8 +467,10 @@ class fitted_model {
   /// \param request Which effects, and what to do with missing values.
   /// \return A column `draw[1]`, `draw[2]`, ... for each draw, or `draw[1](<column>)` for each column of a vector response, with a
   ///   row for each row of `data`.
-  /// \throw laplace::model::model_error What predict() refuses; new effects of another law, or a law without draws
-  ///   (`not_applicable`); new effects with more levels than the fit has (`unsupported_combination`); no draws (`invalid_number`).
+  /// \throw laplace::model::model_error What predict() refuses; new effects with a law that has kinks (such as `laplace1`),
+  ///   with a joint Student t or power exponential law, or with explanatory variables in its law, or a response law without
+  ///   draws (`not_applicable`); new effects with more levels than the fit has (`unsupported_combination`); no draws
+  ///   (`invalid_number`).
   result_table simulate(const data_table& data, int draws, std::uint64_t seed, const simulation_request& request = {}) const;
   /// \brief The law of each row of new data, one row for each of them, in their order.
   ///

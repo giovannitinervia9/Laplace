@@ -6,21 +6,26 @@
 #include <laplace/distrib/gaussian1.hpp>
 #include <laplace/distrib/gaussian2.hpp>
 #include <laplace/distrib/gaussian3.hpp>
+#include <laplace/distrib/generic_quantile.hpp>
 #include <laplace/distrib/gumbel.hpp>
 #include <laplace/distrib/logistic.hpp>
 #include <laplace/distrib/pseudohuber.hpp>
 #include <laplace/distrib/skewnormal.hpp>
 #include <laplace/distrib/student_t1.hpp>
 #include <laplace/distrib/student_t2.hpp>
+#include <laplace/math/bessel_k.hpp>
+#include <laplace/math/normal.hpp>
+#include <laplace/math/quadrature.hpp>
 #include <laplace/model/block_penalties.hpp>
 
 #include "../map_values.hpp"
 #include "../name_list.hpp"
 
 #include <algorithm>
-#include <limits>
+#include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -53,17 +58,72 @@ std::vector<double> law_start(double sd) {
   return natural;
 }
 
+// The value whose tail on the side of a normal score has the probability of that score's own tail.
+template <class D>
+double value_of_score(const D& law, double score) {
+  return score <= 0.0 ? distrib::distrib_quantile_from_log(law, math::log_Phi(score))
+                      : distrib::distrib_quantile_from_log_upper(law, math::log_Phi(-score));
+}
+
+// The root of the generic route takes 30 ms and more, because the law has no cumulative function in closed form. Here, with
+// x = sqrt(nu) and sqrt(R) z = x sinh(t), the upper tail at z is int_t^inf cosh(v) exp(-x cosh(v)) dv / (2 K_1(x)). Its
+// logarithm is concave in z, so Newton's steps from the centre are past the root after the first and then fall to it.
+double value_of_score(const distrib::pseudohuber_distrib& law, double score) {
+  if (!(score != 0.0)) return law.mu;
+  const double x = std::sqrt(law.nu), slope = std::sqrt(law.bessel_ratio()) / x;
+  const double target = math::log_Phi(-std::fabs(score)) + std::log(2.0) + math::log_bessel_k_scaled(1.0, x);
+  double z = 0.0;
+  for (int step = 0; step < 100; ++step) {
+    const double sinh_t = slope * z, cosh_t = std::hypot(1.0, sinh_t), t = std::asinh(sinh_t);
+    const double end = std::acosh(cosh_t + 45.0 / x);  // exp(-45) of the integrand is left out
+    const double tail =
+        math::quad::gauss_legendre_quad<64>([&](double v) { return std::cosh(v) * std::exp(-x * (std::cosh(v) - cosh_t)); }, t, end);
+    const double move = (std::log(tail) - x * sinh_t * sinh_t / (1.0 + cosh_t) - target) * tail / slope;
+    z += move;
+    if (!(std::fabs(move) > 1e-13 * z)) break;
+  }
+  return law.mu + std::copysign(law.sigma * z, score);
+}
+
+// The value of an effect from its normal score, by the logarithm of the nearer tail. A law whose parameters include no
+// location takes `natural` as it is.
+template <class D>
+double law_quantile(double location, const std::vector<double>& natural, double score) {
+  std::array<double, static_cast<std::size_t>(D::n_params)> theta{};
+  const std::size_t first = natural.size() < theta.size() ? 1 : 0;
+  if (natural.size() + first != theta.size())
+    throw model_error(code::length_mismatch, {}, "effect_quantile: " + std::to_string(natural.size()) + " parameters given");
+  if (first == 1) theta[0] = location;
+  std::ranges::copy(natural, theta.begin() + static_cast<std::ptrdiff_t>(first));
+  const D law = distrib::distrib_with_params(D{}, theta.data());
+  return value_of_score(law, score);
+}
+
+// What a law of one number gives to the effects: a new law is one row of known_effect_laws().
+struct effect_law_functions {
+  std::vector<double> (*start)(double sd);  // the natural values, without the location, from which the search starts
+  double (*quantile)(double location, const std::vector<double>& natural, double score);
+};
+
+template <class D>
+constexpr effect_law_functions functions_of{law_start<D>, law_quantile<D>};
+
+const std::map<std::string, effect_law_functions>& known_effect_laws() {
+  using namespace distrib;
+  static const std::map<std::string, effect_law_functions> laws = {
+      {"cauchy", functions_of<cauchy_distrib>},           {"gaussian1", functions_of<gaussian1_distrib>},
+      {"gaussian2", functions_of<gaussian2_distrib>},     {"gaussian3", functions_of<gaussian3_distrib>},
+      {"gumbel", functions_of<gumbel_distrib>},           {"logistic", functions_of<logistic_distrib>},
+      {"pseudohuber", functions_of<pseudohuber_distrib>}, {"skewnormal", functions_of<skewnormal_distrib>},
+      {"student_t1", functions_of<student_t1_distrib>},   {"student_t2", functions_of<student_t2_distrib>}};
+  return laws;
+}
+
 // The natural values, without the location, of a law whose parameters can be estimated.
 std::vector<double> natural_start(const std::string& law, double sd) {
-  using namespace distrib;
-  static const std::map<std::string, std::vector<double> (*)(double)> starts = {
-      {"cauchy", law_start<cauchy_distrib>},           {"gaussian1", law_start<gaussian1_distrib>},
-      {"gaussian2", law_start<gaussian2_distrib>},     {"gaussian3", law_start<gaussian3_distrib>},
-      {"gumbel", law_start<gumbel_distrib>},           {"logistic", law_start<logistic_distrib>},
-      {"pseudohuber", law_start<pseudohuber_distrib>}, {"skewnormal", law_start<skewnormal_distrib>},
-      {"student_t1", law_start<student_t1_distrib>},   {"student_t2", law_start<student_t2_distrib>}};
-  const auto at = starts.find(law);
-  return at == starts.end() ? std::vector<double>{} : at->second(sd);
+  const auto& laws = known_effect_laws();
+  const auto at = laws.find(law);
+  return at == laws.end() ? std::vector<double>{} : at->second.start(sd);
 }
 
 // ---------------------------------------------------------------- matrices
@@ -205,6 +265,16 @@ double hyperparameter_natural_derivative(const block_hyperparameter& h, double f
 double hyperparameter_engine_value(const block_hyperparameter& h, double natural) {
   if (h.outer_map == h.default_link) return natural;
   return scalar_bijector_of(h.outer_map).inverse(hyperparameter_free_value(h, natural));
+}
+
+bool has_effect_quantile(const std::string& law) { return known_effect_laws().contains(law); }
+
+double effect_quantile(const std::string& law, double location, const std::vector<double>& natural, double score) {
+  const auto& laws = known_effect_laws();
+  const auto at = laws.find(law);
+  if (at == laws.end())
+    throw model_error(code::not_applicable, {}, "the law " + detail_names::quoted(law) + " has no quantile for an effect");
+  return at->second.quantile(location, natural, score);
 }
 
 std::vector<double> block_start_values(const block_law_table& t, const std::vector<double>& sd,

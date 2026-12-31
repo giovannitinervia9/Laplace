@@ -24758,6 +24758,33 @@ The variance was estimated at zero, with p-value 1, in 200 (reml) and 215 (ml) o
 **Tests.** The mean of a Poisson law with a line of random effects against its closed form, within 5.5e-16, its standard error within 2.3e-16; a Bernoulli probability against Simpson's rule on 4000 intervals, within 2.3e-15; a mean and a scale with joint effects within 2.3e-16. For a curve with two random parameters the mean over draws is within four simulation errors of the closed form, and these are below 2 per cent of it.
 
 **Open.** Effects with a Gaussian law, the same for every level. The errors do not carry the uncertainty of S.
+## Effects drawn from any smooth law of one number (2026-12-30)
+
+**What.** `effect_quantile()` of `src/model/block_laws/block_values.cpp` gives the value b = F^-1(Phi(z)) of an effect with cumulative function F from its normal score z, for gaussian1, gaussian2, gaussian3, student_t1, student_t2, logistic, cauchy, gumbel, skewnormal and pseudohuber. `simulate()` draws new effects with it: the scores of a level are Gaussian with the correlation of its block, the identity when the laws are independent.
+
+**Route.** The logarithm of the probability of the tail nearer to z is log Phi(-|z|), and the quantile starts from that logarithm, so a far score loses nothing to a probability near one. The laws without a closed quantile go through the root of the log cumulative function in `generic_quantile.hpp`.
+
+**A bracket that was too short.** That root doubled its bracket at most 64 times, a distance of about 1e19 scales. A Student t tail with 4 degrees of freedom at log p = -617 is at 1e67, and the value returned was 1.8e21, whose log tail is -196. The bracket now doubles until it holds the root or reaches the largest double.
+
+**pseudohuber.** Its cumulative function is an adaptive integral, and one quantile took 24 to 180 milliseconds, on one thread. With x = sqrt(nu), R the Bessel ratio of the law and sqrt(R) (b - mu) / sigma = x sinh(t), the upper tail is
+
+    S = int_t^inf cosh(v) exp(-x cosh(v)) dv / (2 K_1(x)).
+
+It is computed by 64 Gauss-Legendre points up to the v where the integrand has lost a factor exp(-45), with exp(-x cosh(t)) taken out. log S is concave in b, so Newton's steps on log S = log Phi(-|z|) from the centre pass the root at most once and then fall to it. One value takes 10 to 30 microseconds for nu from 1e-6 to 1e6.
+
+**Measured.** gcc, the logarithm of the tail at the value against log Phi(-|z|), scores 0, 0.3, 2, 6, 12 and 35 of both signs, locations 0 and -1.3. The cumulative functions are those of the laws; that of pseudohuber is the adaptive integral, independent of the rule above.
+
+| Law | Largest relative error |
+|---|---|
+| gaussian1, gaussian2, gaussian3 | 3.8e-16 |
+| student_t1, student_t2 | 2.4e-16 |
+| logistic, cauchy | 3.1e-16 |
+| gumbel | 9.3e-16 |
+| skewnormal | 5.6e-16 |
+| pseudohuber | 7.6e-16 |
+
+**Tests.** `tests/model/test_simulation_effect_laws.cpp`: the values above, bound 1e-14; 40000 effects of each law against five of its quantiles, within 4.5 standard errors of the share; two effects of a level with laws of their own, and the correlation of their scores.
+
 ## A held coordinate that the marginal criterion counts, and a jump under REML (2026-12-27)
 
 **What.** `laplace_marginal_criterion::count_held_coordinates()` names coordinates that stay at their value in the inner fit and enter the determinant. With I the free coordinates, C the counted ones and D = I and C together, the criterion becomes F(x^) + log|H_DD| / 2 - (|D| / 2) log(2 pi): the mode and its derivatives solve with H_II as before, the determinant and its derivatives read H_DD. An empty list gives the criterion of before, to the last bit.

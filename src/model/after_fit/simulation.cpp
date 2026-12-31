@@ -33,7 +33,7 @@ constexpr std::uint64_t of_effects = 0xa0761d6478bd642fULL, of_classes = 0xe7037
 // The law of the effects of a block, ready to be drawn.
 struct effect_law {
   const penalized_block* block;
-  numbers root;  // by rows: the lower factor of the covariance of a level
+  level_law law;
 };
 
 // Writes new effects in `x`; draw `s` reads the uniform numbers of its own indices.
@@ -41,16 +41,14 @@ void draw_effects(const std::vector<effect_law>& laws, std::uint64_t seed, std::
   std::uint64_t copies = 0;
   for (const effect_law& l : laws) copies += l.block->replicates.size();
   std::uint64_t index = s * copies;
-  numbers z;
+  numbers z, effects;
   for (const effect_law& l : laws)
     for (const std::vector<int>& r : l.block->replicates) {
       distrib::counter_uniform_source source{seed ^ of_effects, index++};
       z.resize(r.size());
       for (double& v : z) v = math::Phi_inv(distrib::open_unit_uniform(source));
-      for (std::size_t i = 0; i < r.size(); ++i) {
-        double& v = x[static_cast<std::size_t>(r[i])] = 0.0;
-        for (std::size_t j = 0; j <= i; ++j) v += l.root[i * r.size() + j] * z[j];
-      }
+      effects_of_level(l.law, z, effects);
+      for (std::size_t i = 0; i < r.size(); ++i) x[static_cast<std::size_t>(r[i])] = effects[i];
     }
 }
 
@@ -175,8 +173,7 @@ result_table fitted_model::simulate(const data_table& data, int draws, std::uint
   if (request.effects == simulated_effects::drawn) {
     for (const penalized_block& b : f.penalties.blocks)
       if (!b.replicates.empty() && !b.replicates.front().empty() && is_effect_of_level(f.lowered, b.replicates.front().front()))
-        effects.push_back({&b, factor_of(covariance_of_level(f, b, "drawn from their law", "Simulate with the effects of the fit"),
-                                         b.replicates.front().size())});
+        effects.push_back({&b, law_of_level(f, b, "drawn from their law", "Simulate with the effects of the fit")});
     std::size_t with_law = 0, all = 0;
     for (const effect_law& l : effects) with_law += l.block->replicates.size() * l.block->replicates.front().size();
     for (const lowered_grouping& g : f.lowered.groupings)

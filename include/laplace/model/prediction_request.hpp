@@ -120,7 +120,7 @@ struct prediction_request {
 /// \ingroup model_after_fit
 /// \brief Which effects of the levels of the groupings a simulation has.
 enum class simulated_effects {
-  drawn,  ///< new ones at each draw, from their law at the estimates of its hyperparameters; it must be Gaussian
+  drawn,  ///< new ones at each draw, from their law at the estimates of its parameters
   fitted  ///< those of the fit, at every draw
 };
 

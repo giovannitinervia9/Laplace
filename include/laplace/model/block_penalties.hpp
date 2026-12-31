@@ -5,6 +5,7 @@
 // names no penalty type.
 #pragma once
 
+#include <string>
 #include <vector>
 
 #include <laplace/bijector/scalar.hpp>
@@ -155,5 +156,22 @@ std::vector<double> standard_deviation_d1_of_block(const block_law_table& table,
 /// \throw laplace::model::model_error If the law has another form, a length is wrong, the matrix is not positive
 /// definite, or it is a Student t with `nu` of 2 or less, which has no finite standard deviations.
 void set_block_covariance(const block_law_table& table, const block_covariance& covariance, std::vector<double>& free);
+
+/// \ingroup model_block_laws
+/// \brief Whether effect_quantile() knows a law of an effect.
+/// \param law A name of block_law_entry::law.
+/// \return True when effect_quantile() accepts `law`.
+bool has_effect_quantile(const std::string& law);
+
+/// \ingroup model_block_laws
+/// \brief The value \f$F^{-1}(\Phi(z))\f$ of an effect with the law \f$F\f$ whose normal score is \f$z\f$.
+/// \param law A name of block_law_entry::law.
+/// \param location The location of the law.
+/// \param natural Its parameters after the location, on their natural scale, in the order of its hyperparameters.
+/// \param score The normal score \f$z\f$.
+/// \return The quantile \f$F^{-1}(\Phi(z))\f$.
+/// \throw laplace::model::model_error With code not_applicable if has_effect_quantile() does not know `law`, or
+/// length_mismatch if `natural` does not have the number of parameters that `law` takes.
+double effect_quantile(const std::string& law, double location, const std::vector<double>& natural, double score);
 
 }  // namespace laplace::model

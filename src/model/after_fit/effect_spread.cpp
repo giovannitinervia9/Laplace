@@ -14,6 +14,37 @@
 
 namespace laplace::model::detail_fit {
 
+namespace {
+
+struct refusal {
+  const penalized_block& b;
+  const std::string& asked;
+  const std::string& remedy;
+  [[noreturn]] void operator()(const std::string& why) const {
+    throw model_error(model_error_code::not_applicable, {.parameter = b.equation, .term = b.term},
+                      "the effects cannot be " + asked + ", because " + why + ", which is not in this version", remedy);
+  }
+};
+
+void check_level_law(const penalized_block& b, const refusal& refuse) {
+  const block_law_table& t = b.table;
+  if (t.matrices > 0 || t.difference_order > 0) refuse("the effects of different levels depend on each other");
+  if (!t.weights.empty()) refuse("the law is that of the effects times given numbers");
+  if (std::ranges::any_of(b.sources, [](const hyperparameter_source& s) { return !s.equation.empty(); }))
+    refuse("the law has explanatory variables");
+}
+
+numbers free_values(const fitted_model_data& f, const penalized_block& b) {
+  const block_law_table& t = b.table;
+  numbers free;
+  for (std::size_t k = 0; k < t.hyperparameters.size(); ++k)
+    free.push_back(b.sources[k].coordinate >= 0 ? f.u[static_cast<std::size_t>(b.sources[k].coordinate)]
+                                                : hyperparameter_free_value(t.hyperparameters[k], *b.sources[k].value));
+  return free;
+}
+
+}  // namespace
+
 numbers factor_of(numbers v, std::size_t n) {
   for (std::size_t j = 0; j < n; ++j) {
     const double before = v[j * n + j];
@@ -35,14 +66,8 @@ bool is_effect_of_level(const lowered_model& low, int coordinate) {
 
 numbers covariance_of_level(const fitted_model_data& f, const penalized_block& b, const std::string& asked, const std::string& remedy) {
   const block_law_table& t = b.table;
-  const auto refuse = [&](const std::string& why) {
-    throw model_error(model_error_code::not_applicable, {.parameter = b.equation, .term = b.term},
-                      "the effects cannot be " + asked + ", because " + why + ", which is not in this version", remedy);
-  };
-  if (t.matrices > 0 || t.difference_order > 0) refuse("the effects of different levels depend on each other");
-  if (!t.weights.empty()) refuse("the law is that of the effects times given numbers");
-  if (std::ranges::any_of(b.sources, [](const hyperparameter_source& s) { return !s.equation.empty(); }))
-    refuse("the law has explanatory variables");
+  const refusal refuse{b, asked, remedy};
+  check_level_law(b, refuse);
   const std::size_t d = t.coordinates.size();
   const bool matrix = t.laws.size() == 1 && t.laws.front().form == block_law_form::elliptical &&
                       (t.laws.front().law == "mvgaussian1" || t.laws.front().law == "mvgaussian2");
@@ -53,10 +78,7 @@ numbers covariance_of_level(const fitted_model_data& f, const penalized_block& b
   for (const block_law_entry& e : t.laws)
     if (std::ranges::any_of(e.location, [](double m) { return m != 0.0; })) refuse("the law has a mean other than zero");
 
-  numbers free;
-  for (std::size_t k = 0; k < t.hyperparameters.size(); ++k)
-    free.push_back(b.sources[k].coordinate >= 0 ? f.u[static_cast<std::size_t>(b.sources[k].coordinate)]
-                                                : hyperparameter_free_value(t.hyperparameters[k], *b.sources[k].value));
+  const numbers free = free_values(f, b);
   numbers v(d * d, 0.0);
   if (apart) {
     for (std::size_t i = 0; i < d; ++i) {
@@ -69,6 +91,51 @@ numbers covariance_of_level(const fitted_model_data& f, const penalized_block& b
   for (std::size_t i = 0; i < d; ++i)
     for (std::size_t j = 0; j < d; ++j) v[i * d + j] = c.sd[i] * c.sd[j] * c.correlation[i * d + j];
   return v;
+}
+
+level_law law_of_level(const fitted_model_data& f, const penalized_block& b, const std::string& asked, const std::string& remedy) {
+  const block_law_table& t = b.table;
+  const refusal refuse{b, asked, remedy};
+  const std::size_t d = t.coordinates.size(), L = t.laws.size();
+  const bool quantile = (L == 1 || L == d) && std::ranges::all_of(t.laws, [](const block_law_entry& e) {
+                          return e.form == block_law_form::independent && e.constants.empty() && has_effect_quantile(e.law);
+                        });
+  const bool gaussian_zero = L == d && t.hyperparameters.size() == d && std::ranges::all_of(t.laws, [](const block_law_entry& e) {
+                               return e.law == "gaussian1" && std::ranges::all_of(e.location, [](double m) { return m == 0.0; });
+                             });
+  if (!quantile || gaussian_zero) {
+    check_level_law(b, refuse);
+    for (const block_law_entry& e : t.laws)
+      if (e.law != "mvgaussian1" && e.law != "mvgaussian2" && !has_effect_quantile(e.law))
+        refuse("their law is " + detail_names::quoted(e.law));
+    return {factor_of(covariance_of_level(f, b, asked, remedy), d)};
+  }
+  check_level_law(b, refuse);
+  const numbers free = free_values(f, b);
+  std::vector<numbers> natural_of_law(L);
+  for (std::size_t k = 0; k < t.hyperparameters.size(); ++k) {
+    const block_hyperparameter& h = t.hyperparameters[k];
+    if (h.law >= 0 && static_cast<std::size_t>(h.law) < L)  // the others are those of the correlations
+      natural_of_law[static_cast<std::size_t>(h.law)].push_back(hyperparameter_natural_value(h, free[k]));
+  }
+  level_law out{factor_of(score_correlation_of_block(t, free), d)};
+  for (std::size_t i = 0; i < d; ++i) {
+    const std::size_t l = L == 1 ? 0 : i;
+    const block_law_entry& e = t.laws[l];
+    out.laws.push_back(e.law);
+    out.location.push_back(e.location.empty() ? 0.0 : e.location[L == 1 ? i : 0]);
+    out.natural.push_back(natural_of_law[l]);
+  }
+  return out;
+}
+
+void effects_of_level(const level_law& law, const numbers& z, numbers& effects) {
+  const std::size_t n = z.size();
+  effects.assign(n, 0.0);
+  for (std::size_t i = 0; i < n; ++i)
+    for (std::size_t j = 0; j <= i; ++j) effects[i] += law.root[i * n + j] * z[j];
+  if (!law.laws.empty())
+    for (std::size_t i = 0; i < n; ++i) effects[i] = effect_quantile(law.laws[i], law.location[i], law.natural[i], effects[i]);
 }
 
 effect_spread spread_of_effects(const fitted_model_data& f, const lowered_model& low, std::size_t rows) {

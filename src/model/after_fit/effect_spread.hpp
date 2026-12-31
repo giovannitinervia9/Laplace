@@ -22,6 +22,20 @@ effect_spread spread_of_effects(const fitted_model_data& f, const lowered_model&
 // cannot be `asked` ("averaged over their law"), with a remedy.
 numbers covariance_of_level(const fitted_model_data& f, const penalized_block& b, const std::string& asked, const std::string& remedy);
 
+// The law of the effects of one level, ready to be drawn.
+struct level_law {
+  numbers root;  // by rows: the lower factor of the covariance of the effects or, with `laws`, of the correlation of their normal scores
+  std::vector<std::string> laws{};  // by effect; empty: the effects are Gaussian with mean zero
+  numbers location{};               // by effect, with `laws`
+  std::vector<numbers> natural{};   // by effect, with `laws`: its parameters after the location
+};
+
+// As covariance_of_level(), for any law with effect_quantile().
+level_law law_of_level(const fitted_model_data& f, const penalized_block& b, const std::string& asked, const std::string& remedy);
+
+// The effects of a level from as many independent standard normal numbers.
+void effects_of_level(const level_law& law, const numbers& z, numbers& effects);
+
 // A factor of a covariance matrix by rows, below the diagonal: a direction without variance has a column of zeros.
 numbers factor_of(numbers v, std::size_t n);
 

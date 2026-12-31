@@ -342,13 +342,13 @@ A law of several numbers, a response with a Box-Cox transform, `effects = averag
 const lm::result_table s = f.simulate(data, 100, 1);  // 100 columns draw[1], draw[2], ..., and draw[1](y1) for a vector response
 \endcode
 
-- By default (`simulated_effects::drawn`), each draw has new effects of the levels from their Gaussian law at the estimates of its standard deviations and correlations; rows of the same level share them. `simulated_effects::fitted` keeps the effects of the fit. In both, the other coefficients, including smooths and penalized terms without a grouping, stay at their estimates, so the draws do not contain the uncertainty of the estimates.
+- By default (`simulated_effects::drawn`), each draw has new effects of the levels from their law at the estimates of its parameters; rows of the same level share them. The law of an effect can be Gaussian, alone or joint with a covariance matrix, or one of `gaussian1`, `gaussian2`, `gaussian3`, `student_t1`, `student_t2`, `logistic`, `cauchy`, `gumbel`, `skewnormal` and `pseudohuber`. It may differ for each effect of a level, and its location need not be zero. Each effect is drawn from a normal score \f$z\f$ as \f$b = F^{-1}(\Phi(z))\f$, where \f$F\f$ is the distribution function of that effect's law and \f$\Phi\f$ is the standard normal distribution function. The scores of a level whose laws are joined by a Gaussian coupling have the correlation of the coupling. `simulated_effects::fitted` keeps the effects of the fit. In both, the other coefficients, including smooths and penalized terms without a grouping, stay at their estimates, so the draws do not contain the uncertainty of the estimates.
 - With latent classes, each level has one class in a draw.
 - The response is that before censoring. It stays within the limits of a row when `data` has the columns of `entry` and `exit`.
 - A draw depends on `seed` and on its number only: the first draws are the same when more are asked, and with any number of threads.
 - With new effects, `data` can have levels that the fit does not have, at most as many levels as the fit.
 
-Refusals include new effects whose law is not Gaussian with mean zero or has explanatory variables, a law without draws, and a Box-Cox or Yeo-Johnson response. What `predict()` refuses, such as recursions and hidden states, is refused as well.
+Refusals include new effects with a law that has kinks such as `laplace1`, with a joint Student t or power exponential law, or with explanatory variables in its law. A response law without draws and a Box-Cox or Yeo-Johnson response are refused as well, together with what `predict()` refuses, such as recursions and hidden states.
 
 ### Without a fit
 

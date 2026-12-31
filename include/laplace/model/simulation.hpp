@@ -17,8 +17,9 @@ namespace laplace::model {
 /// The result is that of fitted_model::simulate() for a fit with these estimates. The names and the scales of `values` are
 /// those of start_from(): a coefficient on the scale of its equation, a hyperparameter on its natural scale. Every coefficient
 /// that the description does not hold needs a value, those of the smooths included. With simulated_effects::drawn, the
-/// default, the effects of the levels need none and one that is given is not read, but every hyperparameter of their law
-/// needs its value. With simulated_effects::fitted the effects are those of `values`.
+/// default, the effects of the levels need none and one that is given is not read, but every parameter of their law that is
+/// not held needs its value; the laws accepted and refused are those of fitted_model::simulate(). With simulated_effects::fitted
+/// the effects are those of `values`.
 ///
 /// `data` needs no column of the response, and the values of one that is there are not read, except the labels of a factor
 /// that gives the categories. The columns of the limits of a row are read when they are there. Censoring and the weights have
