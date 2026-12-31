@@ -26787,3 +26787,21 @@ Other checks, as the test asks them: a Gaussian response with 3 points gives the
 The two programs make the same choice in all 200 cases. Where the integral has nu of at least 2, the gain in log-likelihood of the Student t copula differs by at most 7.7e-3 with 10 rows and 1.0e-3 with 20. In 3 samples of each size the integral has nu below 2: there the fit stands at 2, and the gain is smaller by at most 0.22 and 0.52. The change with 19 x 19 points is at most 6.4e-3. The median time of the fit with the Student t copula was 24 and 26 s by points, 3.9 and 2.1 s by Laplace, at 2 threads, five fits at a time and other builds running.
 
 CUDA was not run.
+## Likelihood ratio test of random effects with different covariance matrices (2026-12-31)
+
+`likelihood_ratio_test()` refused two models whose random effects had other structures, as an intercept and a slope that are independent against the same with a covariance. Gaussian effects are now compared by their covariance matrices: diagonal, one variance in common, or without restrictions. The matrix of the smaller model must be a special case of that of the larger one, with zeros for the effects that it does not have. With d parameters more and no new variance the law is chi-squared(d); with one new variance and c other new parameters it is 0.5 chi-squared(c) + 0.5 chi-squared(c + 1).
+
+**Simulated samples of the smaller model**, 400 for each row, 40 groups of 6 rows, maximum of the restricted likelihood, residual standard deviation 1. The p-values below a level q should be a share q; the standard error of the share is 0.011 at 0.05 and 0.020 at 0.2.
+
+| smaller | larger | law | below 0.05 | below 0.2 |
+|---|---|---|---|---|
+| intercept | intercept and slope, unrestricted | 0.5 chi-squared(1) + 0.5 chi-squared(2) | 0.053 | 0.190 |
+| intercept and slope, diagonal | unrestricted | chi-squared(1) | 0.070 | 0.195 |
+| intercept and slope, one variance | diagonal | chi-squared(1) | 0.045 | 0.190 |
+| intercept and slope, one variance | unrestricted | chi-squared(2) | 0.055 | 0.238 |
+
+All the fits converged. In one sample of the second row a variance of the smaller model was estimated at 0, and the test gave no p-value, as it now does whenever a variance of these effects ends at 0 or a correlation at an end of its domain. Before, an intercept with variance 0 against an intercept and a slope had a p-value from the mixture, which holds only when that variance is not 0 in truth.
+
+**Against formulas.** The p-values of ten pairs of models, by restricted and by maximum likelihood, are those of the chi-squared tails written in the test within 1e-12. Two independent effects in one term or in two give the same criterion, and so do two effects of the mean and of the logarithm of the standard deviation joined by a Gaussian copula and by a Gaussian law of the block.
+
+**Limits.** Structures with a correlation of another form, laws that are not Gaussian, and effects with a number that is held, shared or has an equation are compared only when they are written in the same way in both models. CUDA was not run.

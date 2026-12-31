@@ -330,8 +330,8 @@ bool contains(const random_content& larger, const random_content& smaller) {
          std::ranges::all_of(smaller.columns, [&](const std::string& c) { return std::ranges::count(larger.columns, c) != 0; });
 }
 
-added_effects compare_effects(const std::vector<effects_term>& smaller, std::vector<effects_term> larger) {
-  added_effects out;
+// `out` has what the larger model adds in the effects compared by their structure.
+added_effects compare_effects(const std::vector<effects_term>& smaller, std::vector<effects_term> larger, added_effects out) {
   const auto add = [&](const effects_term& t, std::size_t columns, int estimated, bool joined) {
     if (columns == 0) return;
     ++out.variances, out.covariances += estimated - 1;
@@ -718,6 +718,121 @@ pair_comparison compare_law_pair(const fitted_model_data& s, const fitted_model_
   return out;
 }
 
+// What the covariance matrix of the effects of a level can be, when all its parameters are estimated.
+enum class covariance_kind_of_effects { diagonal, common_scale, unstructured };
+
+// None: the law is not Gaussian around zero, or has another structure, an equation, or a number that is held, chosen or shared.
+// The matrix of one effect is unstructured.
+std::optional<covariance_kind_of_effects> covariance_of(const penalized_block& b, const std::vector<int>& counts) {
+  using enum covariance_kind_of_effects;
+  const block_law_table& t = b.table;
+  const std::size_t p = t.coordinates.size();
+  if (t.difference_order != 0 || !t.weights.empty() || t.matrices != 0 || b.replicate_labels.empty() || has_student_coupling(t) ||
+      reads_shared_coordinate(b, counts) ||
+      std::ranges::any_of(b.sources, [](const hyperparameter_source& s) { return !s.equation.empty() || s.coordinate < 0; }) ||
+      std::ranges::any_of(t.laws, [](const block_law_entry& e) { return std::ranges::any_of(e.location, [](double v) { return v != 0.0; }); }))
+    return {};
+  // with two effects every structure of one free correlation is this one
+  const auto full = [&](const structure_description& correlation) {
+    return correlation.name != "factor" && t.hyperparameters.size() == p * (p + 1) / 2;
+  };
+  const block_law_entry& first = t.laws.front();
+  if (t.laws.size() == 1 && first.form == block_law_form::elliptical && first.law.starts_with("mvgaussian")) {
+    const structure_description& s = first.structure;
+    if (p == 1) return t.hyperparameters.size() == 1 ? std::optional(unstructured) : std::nullopt;
+    if (s.name == "diagonal") return diagonal;
+    if (s.name == "scaled_identity") return common_scale;
+    if (s.name == "unstructured" || (s.name == "scaled" && full(s.correlation.front()))) return unstructured;
+    return {};
+  }
+  if (!std::ranges::all_of(t.laws, [](const block_law_entry& e) { return e.law == "gaussian1" || e.law == "gaussian2" || e.law == "gaussian3"; }))
+    return {};
+  if (p == 1) return unstructured;
+  if (t.laws.size() == 1) return common_scale;
+  if (!t.score_correlation) return diagonal;
+  return full(*t.score_correlation) ? std::optional(unstructured) : std::nullopt;
+}
+
+std::string law_text(const law_of_effects& e) { return e.term ? term_text(*e.term) : "of the block " + quoted(e.name); }
+
+struct structure_comparison {
+  added_effects added;
+  std::vector<const law_of_effects*> smaller, larger;  // compared here
+};
+
+// Gaussian effects of one grouping whose covariance matrix in the smaller model is a special case of that in the larger one, where
+// the effects that the smaller model does not have are zero. Effects of several laws of the smaller model that are in one law of the
+// larger one are independent. Whatever is written in the same way in both models is left to the comparison of terms and of blocks.
+structure_comparison compare_structures(const fitted_model_data& s, const fitted_model_data& l, std::vector<const law_of_effects*> smaller,
+                                        std::vector<const law_of_effects*> larger, const std::vector<int>& s_counts,
+                                        const std::vector<int>& l_counts) {
+  using enum covariance_kind_of_effects;
+  const auto as_written = [&](const law_of_effects& a, const law_of_effects& b) {
+    if (a.factor != b.factor || (a.term == nullptr) != (b.term == nullptr)) return false;
+    if (!a.term) return a.name == b.name && s.description.content().blocks.at(a.name) == l.description.content().blocks.at(b.name);
+    if (a.term->equation != b.term->equation) return false;
+    const auto &x = std::get<random_content>(a.term->source->content), &y = std::get<random_content>(b.term->source->content);
+    return x.columns.size() == y.columns.size() && contains(y, x);
+  };
+  for (auto a = smaller.begin(); a != smaller.end();) {
+    const auto b = std::ranges::find_if(larger, [&](const law_of_effects* e) { return as_written(**a, *e); });
+    if (b == larger.end()) {
+      ++a;
+      continue;
+    }
+    larger.erase(b), a = smaller.erase(a);
+  }
+
+  structure_comparison out;
+  for (const law_of_effects* e : larger) {
+    std::vector<const law_of_effects*> inside;
+    for (const law_of_effects* a : smaller)
+      if (a->factor == e->factor && std::ranges::all_of(a->read, [&](const auto& c) { return std::ranges::find(e->read, c) != e->read.end(); }))
+        inside.push_back(a);
+    if (inside.empty()) continue;
+    const auto kind = covariance_of(*e->block, l_counts);
+    const auto parameters = [](covariance_kind_of_effects k, std::size_t p) {
+      return static_cast<int>(k == diagonal ? p : k == common_scale ? 1 : p * (p + 1) / 2);
+    };
+    const std::size_t size = e->read.size();
+    std::size_t columns = 0;
+    int estimated = 0;
+    bool unread = false, at_end = false;
+    for (const law_of_effects* a : inside) {
+      const auto own = covariance_of(*a->block, s_counts);
+      if (!kind || !own) {
+        // the same options with more columns: the comparison of terms says why there is no p-value
+        if (a->term && e->term && contains(std::get<random_content>(e->term->source->content), std::get<random_content>(a->term->source->content))) {
+          unread = true;
+          continue;
+        }
+        throw not_comparable("the effects " + law_text(*a) + " of the smaller model and " + law_text(*e) +
+                                 " of the larger one have laws that are not written in the same way, and these are compared only for Gaussian "
+                                 "effects whose numbers are all estimated, with the structure `diagonal`, `scaled_identity` or `unstructured`");
+      }
+      const std::size_t p = a->read.size();
+      const bool nested = *kind == unstructured || (p == 1 && *kind == diagonal) || (*kind == diagonal && *own != unstructured) ||
+                          (*kind == common_scale && *own == common_scale && p == size);
+      if (!nested)
+        throw not_comparable("the effects " + law_text(*a) + " of the smaller model are not a special case of " + law_text(*e) +
+                             " of the larger one, whose effects have " +
+                             (*kind == diagonal ? "no covariances" : "one variance in common"));
+      columns += p, estimated += parameters(*own, p);
+      at_end = at_end || at_domain_end(s, *a->block);
+    }
+    if (unread) continue;
+    const int variances = static_cast<int>(size - columns), more = parameters(*kind, size) - estimated;
+    out.added.variances += variances, out.added.covariances += more - variances;
+    if (variances > 1) out.added.unknown = "the effects " + law_text(*e) + " add more than one variance";
+    else if (more > 0 && at_end)
+      out.added.unknown = "the effects " + law_text(*e) + " of the smaller model have a variance at zero or a correlation at an end of its "
+                          "domain, where the statistic has no known law";
+    out.larger.push_back(e);
+    for (const law_of_effects* a : inside) out.smaller.push_back(a), std::erase(smaller, a);
+  }
+  return out;
+}
+
 std::map<std::string, coefficient_block> blocks_without(const std::map<std::string, coefficient_block>& blocks,
                                                         const std::set<std::string>& skip) {
   std::map<std::string, coefficient_block> out;
@@ -811,6 +926,19 @@ result_table likelihood_ratio_test(const fitted_model& smaller, const fitted_mod
       break;
     }
   }
+  const std::vector<int> s_counts = coordinate_reader_counts(s), l_counts = coordinate_reader_counts(l);
+  std::vector<const law_of_effects*> s_rest, l_rest;
+  for (const law_of_effects& e : s_laws)
+    if (std::ranges::none_of(pairs, [&](const auto& pair) { return pair.first == &e; })) s_rest.push_back(&e);
+  for (const law_of_effects& e : l_laws)
+    if (std::ranges::none_of(pairs, [&](const auto& pair) { return pair.second == &e; })) l_rest.push_back(&e);
+  const structure_comparison structures = compare_structures(s, l, std::move(s_rest), std::move(l_rest), s_counts, l_counts);
+  for (const law_of_effects* e : structures.smaller)
+    if (e->term) paired_s_terms.insert(e->term);
+    else paired_s_blocks.insert(e->name);
+  for (const law_of_effects* e : structures.larger)
+    if (e->term) paired_l_terms.insert(e->term);
+    else paired_l_blocks.insert(e->name);
   if (blocks_without(a.blocks, paired_s_blocks) != blocks_without(b.blocks, paired_l_blocks) ||
       a.values != b.values || without_coefficients(a.recursions) != without_coefficients(b.recursions))
     throw not_comparable("the two models have different declared values, blocks of coefficients or recursions",
@@ -894,16 +1022,13 @@ result_table likelihood_ratio_test(const fitted_model& smaller, const fitted_mod
     return out;
   };
   const added_effects effects = compare_effects(filter_effects(of_s.effects, paired_s_terms),
-                                                filter_effects(of_l.effects, paired_l_terms));
+                                                filter_effects(of_l.effects, paired_l_terms), structures.added);
   if (unknown.empty()) unknown = effects.unknown;
   int pair_degrees = 0;
-  if (!pairs.empty()) {
-    const std::vector<int> s_counts = coordinate_reader_counts(s), l_counts = coordinate_reader_counts(l);
-    for (const auto& [sl, ll] : pairs) {
-      const pair_comparison cmp = compare_law_pair(s, l, *sl, *ll, s_counts, l_counts);
-      pair_degrees += cmp.degrees;
-      if (unknown.empty()) unknown = cmp.unknown;
-    }
+  for (const auto& [sl, ll] : pairs) {
+    const pair_comparison cmp = compare_law_pair(s, l, *sl, *ll, s_counts, l_counts);
+    pair_degrees += cmp.degrees;
+    if (unknown.empty()) unknown = cmp.unknown;
   }
   if (s.selection || l.selection) unknown = "a value of a model was chosen among candidates";
 

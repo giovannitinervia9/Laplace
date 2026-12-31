@@ -241,9 +241,21 @@ A number at a boundary counts in \f$A\f$. The part of a smooth that its penalty 
 | no other law of effects | \f$\chi^2_q\f$ |
 | lags of a recursion that both models have | \f$\chi^2_q\f$ |
 | one more variance of the effects of a grouping, with its \f$c\f$ covariances | \f$\frac12 \chi^2_{q+c} + \frac12 \chi^2_{q+c+1}\f$, with \f$\chi^2_0\f$ the number zero |
+| the same effects with a more general covariance matrix, of \f$d\f$ parameters more | \f$\chi^2_{q+d}\f$ |
 | more variances, a smooth or another term | not known: the p-value is NaN, and `no_p_value_because` says why |
 
 The second law is a mixture because the smaller model has the variance at zero, the end of its domain (Self and Liang, 1987; Stram and Lee, 1994). It also assumes that the variances that both models have are not zero in truth. With few levels its p-values are too large. As an example, adding a random slope to a random intercept adds one variance and one covariance, so the law is \f$\frac12 \chi^2_1 + \frac12 \chi^2_2\f$.
+
+Gaussian effects of the same grouping can have different structures in the two models. The matrix of `scaled_identity_structure()`, one variance in common, is a special case of that of `diagonal_structure()`, and both are special cases of the matrix without restrictions. The larger model can also have the effects of several terms of the smaller one in one term, or in one block of coefficients that several equations read. For instance:
+
+| Smaller model | Larger model | Law of \f$\Lambda\f$ |
+|---|---|---|
+| an intercept and a slope, independent | the same with a covariance | \f$\chi^2_1\f$ |
+| three effects with one variance in common | a variance for each | \f$\chi^2_2\f$ |
+| an intercept | an independent slope too | \f$\frac12 \chi^2_0 + \frac12 \chi^2_1\f$ |
+| an intercept and a slope, independent | the same and a second slope, without restrictions | \f$\frac12 \chi^2_3 + \frac12 \chi^2_4\f$ |
+
+Two independent effects written in one term or in two are the same model, and the test has no p-value. This comparison needs that all the numbers of these laws are estimated, without equations and without shared values. Other structures, and laws that are not Gaussian, are compared only when they are written in the same way in both models. When a variance of these effects is estimated at zero in the smaller model, or a correlation at the end of its domain, the p-value is NaN: the laws of the table hold inside the domain.
 
 The coefficients of the linear terms are compared by the names of their columns, so it does not matter how the columns are divided into terms. A coefficient that the smaller model holds at a value, and the larger one estimates, counts in \f$q\f$. Every other term of the smaller model must be written in the same way in the larger one.
 

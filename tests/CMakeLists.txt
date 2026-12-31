@@ -1199,6 +1199,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     model/test_joint_covariance.cpp model/test_linear_combinations.cpp model/test_hyper_equation_combinations.cpp
     model/test_prediction_errors.cpp
     model/test_fit_comparison.cpp
+    model/test_fit_comparison_structures.cpp
     model/test_term_tests.cpp
     model/test_save_tables.cpp model/test_save_structures.cpp model/test_save_damaged.cpp model/test_save_files.cpp
     model/test_save_effect_laws.cpp
