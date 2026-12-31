@@ -76,6 +76,7 @@ A unit is named by a law and a kind, and \ref laplace::model::law_unit_name "law
 | `windowed`, `truncated` | a censored response with a window per row; constant bounds |
 | `transformed` | the law of a transformed variable, for any continuous law but `vonmises`; one unit serves every map |
 | `inflated`, `adjusted` | one point of mass; `inflated` for discrete laws only |
+| `inflatedN`, `adjustedN` | \f$N\f$ points of mass, all of that kind, \f$N\f$ from 2 to 6; no unit has points of both kinds |
 | `mixtureK`, `latentK`, `regimeK` | \f$K\f$ components, latent classes or hidden states, \f$K\f$ from 2 to 6, for hidden states to 4 |
 | `unstructured`, `scaled` | `mvgaussian`, `mvgaussian2`, `mvstudent`, `mvstudent2`, `mvpowerexp` or `mvpowerexp2` with a free matrix, or with `scaled_structure()` or `common_scale_structure()` and `unstructured_correlation()` |
 | `scaledidentity`, `diagonal`, `factor` | any of those six vector laws with `scaled_identity_structure()`, `diagonal_structure()` or `factor_structure()` |

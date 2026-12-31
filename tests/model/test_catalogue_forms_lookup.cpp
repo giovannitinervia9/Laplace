@@ -111,6 +111,8 @@ TEST_CASE("compiled forms: a form that is not compiled") {
   CHECK(unit(law("weibull")) == "weibull-plain");
   CHECK(unit(law("negbin2"), {.capabilities = {.rows = true, .score_recursion = true}}) == "negbin2-recursion");
   CHECK(unit(law("gamma1").inflated_at(2.0).adjusted_at(0)).empty());
+  CHECK(unit(law("gamma1").adjusted_at(0).adjusted_at(10)) == "gamma1-adjusted2");
+  CHECK(unit(law("poisson").inflated_at(0).inflated_at(1).inflated_at(2)) == "poisson-inflated3");
   CHECK(unit(law("poisson").latent_classes(3, {.by = "g"})) == "poisson-latent3");
   CHECK(unit(lm::mvgaussian_distrib(lm::unstructured_structure())) == "mvgaussian-unstructured");
 }

@@ -89,6 +89,10 @@ Each row is a \ref laplace::model::described_parameter "described_parameter". It
 
 Probabilities that share a sum have the link `alr`, the additive log-ratio \f$\log(p / p_0)\f$ of a probability \f$p\f$ to a reference \f$p_0\f$. The reference is the last component for the weights, staying in state \f$j\f$ for the moves from state \f$j\f$, the last state for the first row, and the probability left to the law for several points of mass. With one point of mass the log-ratio is the logit, and the link is `logit_map()`. `alr` is not one of the maps that an equation can be given.
 
+A second point of mass therefore changes what the equation of the first one means. With points \f$c_1, \dots, c_N\f$, let \f$\pi_j\f$ be the probability of the point \f$c_j\f$, \f$\pi_0 = 1 - \pi_1 - \dots - \pi_N\f$ the probability left to the law, and \f$\eta_j\f$ the value of the equation of `mass_at_` followed by \f$c_j\f$:
+\f[ \eta_j = \log\frac{\pi_j}{\pi_0}, \qquad \pi_j = \frac{e^{\eta_j}}{1 + \sum_{k=1}^{N} e^{\eta_k}}. \f]
+With \f$N = 1\f$ this is \f$\log(\pi_1 / (1 - \pi_1))\f$. With more points the denominator leaves out the probability of the other points, so the same coefficient does not compare the point with everything else. The \ref model_lowering "lowering" of a law with more than one point records this among its decisions.
+
 `described_parameters()` refuses with a \ref laplace::model::model_error "model_error" a law that is not in the catalogue, a held or otherwise set parameter that the law does not have, and a point of mass that is given twice or is not finite. For a univariate law it does not check that a property suits the law, and it never checks that a held value is in the domain.
 
 ## The parameters of a vector law

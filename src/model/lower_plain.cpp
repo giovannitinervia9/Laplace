@@ -350,6 +350,15 @@ class plain_lowering {
       free.margins[k].parameters.clear();
     }
     std::vector<described_parameter> table = described_parameters(free, out_.response_coordinates);
+    if (free.atoms.size() > 1) {  // a user who adds a second point must see that the equations change their meaning
+      std::string names;
+      for (const described_parameter& p : table)
+        if (p.role == described_parameter_role::atom_mass && p.component <= 1)
+          names += (names.empty() ? "" : ", ") + quoted(p.name);
+      decide({}, {}, "With more than one point of mass the equations of " + names + " have the link `alr`: each gives the "
+                     "logarithm of the probability of its point over the probability left to the law. With one point it is "
+                     "the logit of the probability.");
+    }
     const bool transformed = detail_shared::transform_name(m_.response->kind) != nullptr;
     if (transformed) table.push_back(detail_lowering::transform_exponent(m_.response->kind));
     engine::row_model_spec& s = out_.spec;

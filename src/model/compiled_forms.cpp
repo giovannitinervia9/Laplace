@@ -214,8 +214,10 @@ std::string law_unit_name(const std::string& law, const distrib_form& form, cons
   else if (form == distrib_form{.windowed = true}) kind = "windowed";
   else if (form == distrib_form{.truncated = true}) kind = "truncated";
   else if (form == distrib_form{.transformed = true}) kind = "transformed";
-  else if (form == distrib_form{.atoms = {atom_kind::inflated}}) kind = "inflated";
-  else if (form == distrib_form{.atoms = {atom_kind::adjusted}}) kind = "adjusted";
+  else if (!form.atoms.empty() && form == distrib_form{.atoms = std::vector(form.atoms.size(), form.atoms[0])}) {
+    kind = form.atoms[0] == atom_kind::inflated ? "inflated" : "adjusted";  // points of one kind
+    if (form.atoms.size() > 1) kind += std::to_string(form.atoms.size());
+  }
   else if (!form.structure.empty() && form == distrib_form{.structure = form.structure}) {
     static constexpr std::pair<std::string_view, std::string_view> structures[] = {
         {"unstructured", "unstructured"},

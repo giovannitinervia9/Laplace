@@ -99,6 +99,12 @@ struct unit_type {
   std::string list = "distrib_list";
 };
 
+std::string points_of_mass_type(const std::string& law, std::string_view kind, int count) {
+  std::string type = "laplace::distrib::atom_mixture_distrib<" + law;
+  for (int k = 0; k < count; ++k) type += ", laplace::distrib::atom_mode::" + std::string(kind);
+  return type + ">";
+}
+
 // the type of a law of one number; `count` is the number at the end of the kind, or 0
 unit_type univariate_type(std::string_view law, std::string_view kind, int count) {
   const std::string d = law_type(law);
@@ -109,6 +115,7 @@ unit_type univariate_type(std::string_view law, std::string_view kind, int count
     if (kind == "mixture") return {mixture};
     if (kind == "latent") return {mixture, "latent_class_distrib_list"};
     if (kind == "regime" && count <= 4) return {mixture, "hidden_chain_distrib_list"};
+    if (kind == "adjusted" || (kind == "inflated" && !continuous)) return {points_of_mass_type(d, kind, count)};
     return {};
   }
   if (kind == "plain") return {d};
@@ -119,8 +126,7 @@ unit_type univariate_type(std::string_view law, std::string_view kind, int count
     return {"laplace::distrib::censored_distrib<laplace::distrib::unit_truncated_distrib<" + d + ">>"};
   if (kind == "truncated" && !angle) return {"laplace::distrib::truncated_distrib<" + d + ">"};
   if (kind == "transformed" && continuous && !angle) return {"laplace::distrib::transformed_distrib<" + d + ">"};
-  if (kind == "adjusted" || (kind == "inflated" && !continuous))
-    return {"laplace::distrib::atom_mixture_distrib<" + d + ", laplace::distrib::atom_mode::" + std::string(kind) + ">"};
+  if (kind == "adjusted" || (kind == "inflated" && !continuous)) return {points_of_mass_type(d, kind, 1)};
   return {};
 }
 

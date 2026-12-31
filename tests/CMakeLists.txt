@@ -1081,7 +1081,7 @@ if(TARGET laplace_formula)
 endif()
 add_test(NAME laplace_tests_model COMMAND laplace_tests_model)
 # the units whose source test_law_unit_source.cpp compares: none of these files is compiled
-set(laplace_compared_units ${LAPLACE_LAW_UNITS_broad} bernoulli-inflated poisson-mixture6 poisson-latent6 poisson-regime4)
+set(laplace_compared_units ${LAPLACE_LAW_UNITS_broad} bernoulli-inflated poisson-inflated6 gamma1-adjusted6 poisson-mixture6 poisson-latent6 poisson-regime4)
 list(FILTER laplace_compared_units EXCLUDE REGEX "-breakpoint$")
 foreach(law IN LISTS LAPLACE_LAWS_CONTINUOUS)
   if(NOT law STREQUAL "vonmises")
@@ -1298,6 +1298,13 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   if("gaussian1-response" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_box_cox.cpp model/test_yeo_johnson_after_fit.cpp)
   endif()
+  list(APPEND laplace_tests_fit_sources model/test_fit_points_of_mass.cpp)
+  foreach(unit IN ITEMS poisson-inflated2 poisson-adjusted2 beta-adjusted2 gamma1-adjusted6)  # those not in the set
+    if(NOT unit IN_LIST LAPLACE_LAW_UNIT_NAMES)
+      laplace_law_unit_source(${unit} written)
+      list(APPEND laplace_tests_fit_sources ${written})
+    endif()
+  endforeach()
   laplace_kokkos_sources(${laplace_tests_fit_sources})
   add_executable(laplace_tests_fit main.cpp model/test_plan_tables.cpp ${laplace_tests_fit_sources})
   target_link_libraries(laplace_tests_fit PRIVATE Laplace::fit Laplace::model Laplace::catalogue Laplace::compiled_laws

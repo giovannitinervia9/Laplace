@@ -324,7 +324,7 @@ Every new row has the response of the first row of the fit in place of its own, 
 
 ## What was chosen
 
-`decisions` lists in sentences what the description does not say: the basis, the interval and the penalty of each smooth, its constraint, the reference level of a factor, the levels without rows, the grouping that comes first, the scaling, the start and the scale of a recursion, constant bounds that became part of the window of the rows, and the whole numbers that a censored row excludes.
+`decisions` lists in sentences what the description does not say: the basis, the interval and the penalty of each smooth, its constraint, the reference level of a factor, the levels without rows, the grouping that comes first, the scaling, the start and the scale of a recursion, constant bounds that became part of the window of the rows, the scale of the equations of several points of mass, and the whole numbers that a censored row excludes.
 
 ## What is refused
 

@@ -1,11 +1,12 @@
 # The units that compile the laws of the catalogue, one per law and form: LAPLACE_LAW_UNIT_SOURCES from LAPLACE_LAW_UNITS.
 # A unit is named <law>-<kind>, for example gamma1-windowed; laplace::model::law_unit_name() writes the same names in the
-# refusals. K stands for a number of components from 2 to 6:
+# refusals. K stands for a number, of components or of points, from 2 to 6:
 #
 #   plain, smooth, response, recursion   the law, for the kind of list of that name
 #   windowed, truncated                  an interval and a window per row; constant bounds
 #   transformed                          the law of a transformed variable: one unit for every map (no set contains it)
 #   inflated, adjusted                   one point of mass
+#   inflatedK, adjustedK                 K points of mass, all of that kind
 #   mixtureK, latentK, regimeK           K components, latent classes per group, states of a hidden chain (K at most 4)
 #   unstructured, scaled                 a vector law with a free matrix, or with one scale per coordinate, or one for all, and
 #                                        correlations
@@ -53,9 +54,10 @@ endforeach()
 foreach(law IN ITEMS poisson negbin1 negbin2 binomial betabinom geometric pig)
   list(APPEND LAPLACE_LAW_UNITS_broad ${law}-inflated ${law}-adjusted)
 endforeach()
-foreach(law IN ITEMS gamma1 lognormal1 weibull)
+foreach(law IN ITEMS gamma1 lognormal1 weibull beta)
   list(APPEND LAPLACE_LAW_UNITS_broad ${law}-adjusted)
 endforeach()
+list(APPEND LAPLACE_LAW_UNITS_broad poisson-inflated2 negbin2-inflated2 beta-adjusted2)
 foreach(law IN ITEMS gaussian1 gamma1 student_t1 poisson negbin2 binomial)
   list(APPEND LAPLACE_LAW_UNITS_broad ${law}-mixture2 ${law}-mixture3 ${law}-latent2 ${law}-latent3)
 endforeach()
@@ -161,7 +163,13 @@ function(laplace_law_unit_source unit variable)
       set(LAW_TYPE "${D}")
     endif()
   elseif(law IN_LIST LAPLACE_LAWS_CONTINUOUS OR law IN_LIST LAPLACE_LAWS_DISCRETE)
-    if(K)
+    if(kind STREQUAL "adjusted" OR (kind STREQUAL "inflated" AND law IN_LIST LAPLACE_LAWS_DISCRETE))
+      if(NOT K)
+        set(K 1)
+      endif()
+      string(REPEAT ", laplace::distrib::atom_mode::${kind}" ${K} modes)
+      set(LAW_TYPE "laplace::distrib::atom_mixture_distrib<${D}${modes}>")
+    elseif(K)
       set(LAW_TYPE "laplace::distrib::finite_mixture_distrib<${D}, ${K}>")
       if(kind STREQUAL "latent")
         set(LAW_LISTS "laplace::engine::latent_class_distrib_list")
@@ -184,8 +192,6 @@ function(laplace_law_unit_source unit variable)
       set(LAW_TYPE "laplace::distrib::truncated_distrib<${D}>")
     elseif(kind STREQUAL "transformed" AND law IN_LIST LAPLACE_LAWS_CONTINUOUS AND NOT law STREQUAL "vonmises")
       set(LAW_TYPE "laplace::distrib::transformed_distrib<${D}>")
-    elseif(kind STREQUAL "adjusted" OR (kind STREQUAL "inflated" AND law IN_LIST LAPLACE_LAWS_DISCRETE))
-      set(LAW_TYPE "laplace::distrib::atom_mixture_distrib<${D}, laplace::distrib::atom_mode::${kind}>")
     elseif(kind STREQUAL "breakpoint")
       set(LAW_TYPE "${D}")
       set(LAW_TEMPLATE break_point_unit)

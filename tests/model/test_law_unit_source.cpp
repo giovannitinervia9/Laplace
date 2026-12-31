@@ -45,7 +45,7 @@ TEST_CASE("law unit source: the text is that of a build") {
 TEST_CASE("law unit source: what is refused") {
   using code = lm::model_error_code;
   for (const std::string unit :
-       {"", "poisson", "-plain", "poisson-", "poisson-Plain", "poisson-response", "poisson-transformed", "gaussian1-inflated",
+       {"", "poisson", "-plain", "poisson-", "poisson-Plain", "poisson-response", "poisson-transformed", "gaussian1-inflated", "gaussian1-inflated2", "poisson-inflated1", "poisson-adjusted7",
         "vonmises-windowed", "vonmises-truncated", "vonmises-transformed", "poisson-mixture", "poisson-mixture0",
         "poisson-mixture1", "poisson-mixture7", "poisson-mixture22", "poisson-regime5", "poisson-plain2", "poisson-plain-plain",
         "mvgaussian-plain", "mvgaussian-scaled2", "multinomial-smooth", "enet-plain", "gaussian_copula-ar1",
