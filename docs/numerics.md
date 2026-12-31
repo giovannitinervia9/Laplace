@@ -26826,3 +26826,30 @@ In the column 1e-12 these directions are kept, and the plan of the fit says that
 **Fits of about 1000 levels** with a constant, two rows for each level and the law across the levels, its standard deviation held: with the numbers 0 and 1e-14 one effect is held and the penalized criterion is the same to the ten digits printed (1344.223036 for the chain, 990.078346 for the five grids), and with the chain it is also that of the model without the constant. With 1e-8 nothing is held and the fit converges.
 
 **Limits.** A law across the levels is fitted only by penalized likelihood with its numbers held, as before. These fits take 30 to 60 s, because the matrix is dense. CUDA was not run.
+
+## The law of the logarithm of a Weibull variable (2026-12-31)
+
+`log_weibull_distrib`: b = log(u), u Weibull with mean exp(m) and shape sigma. With w = b - m, phi(x) = log Gamma(1 + x) / x, h = sigma w + phi(1/sigma) and T = e^h, which is standard exponential, log f = log sigma + h - T and log(1 - F) = -T.
+
+**Why a law of its own.** `gumbel_distrib` is the law of -b: with it every table, start and prediction would have to change the sign of the effect. The Weibull law composed with a logarithm passes through u = e^b, which underflows below b = -745, and every derivative in b would be a sum of derivatives in u.
+
+**One rule for the derivatives.** Every function needed is a function f(h), and h is linear in b and m. The derivative of order N in w and Q in sigma is the sum over i of C(Q, i) N!/(N - i)! sigma^(N - i) times the derivative of order Q - i in sigma of f^(N)(h), by Faa di Bruno. log sigma + phi(1/sigma) is one quantity of `weibull.hpp`, without the cancellation at small sigma; the first derivative in b is -sigma expm1(h), exact near the mode. For log F with T < 1, h is kept apart: log F = h + log exprel(-T).
+
+**Errors.** 10757 values of `tools/reference/distrib_log_weibull.py` (mpmath, from the definitions, at 600 and 700 bits), sigma from 0.1 to 1000, w from -800 to 28; gcc, the same at 1 and 4 threads. The derivatives of log F and log(1 - F) of order q in sigma are multiplied by sigma^q, and order K is measured against the largest derivative of the orders 1 to K. Worst error in ulp:
+
+| quantity | K = 0 | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|---|
+| log-density, J in b with J + K <= 6 | 37 | 51 | 104 | 2290 | 462 | 417 | 888 |
+| log F, T < 1 | 2.3 | 1.1 | 4.8 | 9.9 | 31 | 61 | 342 |
+| log F, T >= 1 | 30 | 74 | 63 | 65 | 99 | 160 | 752 |
+| log(1 - F) | 205 | 144 | 205 | 144 | 204 | 173 | 219 |
+
+The quantile is within 1.5 ulp of max(1, |b|), the mean and the variance within 0.7. The 2290 is a component that passes near zero (sigma = 0.1, w = -14.5, order 3 in b and 3 in sigma). The errors of log(1 - F) are those of e^h with a large |h|.
+
+**Limits.** The reference has no value for 1111 derivatives far below the rest of their function (T is tiny), which the differences do not resolve. CUDA was not run.
+
+## A sum of positive effects in a predictor (2026-12-31)
+
+The node adds to a predictor the terms x e^b, or x e^m (e^b - 1) in the centred form, and its program and derivatives to order 5 are written directly, so that a library without SymEngine has it. Every derivative is one of the terms already computed: e^b and its multiples do not change under differentiation. Against the program that `compile_formula` makes from the text of the same sum, 7 combinations of effects, 200 points, orders 0 to 5: the same nonzero derivatives, values within 2.0e-14 relative. The marginal criterion, its gradient and its Hessian agree within 2.5e-15, also when another formula reads the node and with or without substitution of one formula in the other.
+
+**Plain and centred are one model, by restricted likelihood too.** With the constant integrated the two forms give the same criterion within 3.9e-16, gradient and Hessian within 1.7e-14, and the same estimates within 5.9e-13.

@@ -206,6 +206,8 @@ parent here, in tree order; the module pages define their groups without
 \ingroup distrib_real */
 /** \addtogroup distrib_log_gamma1
 \ingroup distrib_real */
+/** \addtogroup distrib_log_weibull
+\ingroup distrib_real */
 
 /** \defgroup distrib_student_t Student t
 \ingroup distrib_real

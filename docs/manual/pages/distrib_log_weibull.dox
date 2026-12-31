@@ -1,0 +1,74 @@
+/**
+\defgroup distrib_log_weibull Log-Weibull (log-mean, shape)
+\brief Univariate log-Weibull distribution in log-mean and shape, with cancellation-free log-density, closed Fisher information, and cumulative tails.
+
+Defined in `<laplace/distrib/log_weibull.hpp>` as \ref laplace::distrib::log_weibull_distrib "log_weibull_distrib", this module implements the distribution of \f$b = \log u\f$ where \f$u\f$ is Weibull with mean \f$e^m\f$ and shape \f$\sigma > 0\f$. It evaluates the log-density and mixed observation-parameter derivatives to order \f$6\f$, expected Fisher information and its derivatives to order \f$4\f$, cumulative tails and their parameter derivatives to order \f$6\f$, quantiles, moments, regularity metadata, and host starting values. All functions except `start_value()` are marked `LAPLACE_HD` for host and Kokkos device execution; see \ref distrib_core "distrib_core" for the shared interface and `sym_tensor<2, K>` storage. On gcc against mpmath references, log-density derivatives stay within \f$2290\f$ ulp, and cumulative derivatives stay within \f$752\f$ scaled ulp (`log_cdf`) and \f$219\f$ scaled ulp (`log_ccdf`).
+
+## Classic form and regularity
+
+The classic Weibull density of \f$u > 0\f$ with shape \f$\kappa > 0\f$ and scale \f$\lambda > 0\f$ is \f$f_u(u; \kappa, \lambda) = (\kappa/\lambda)(u/\lambda)^{\kappa - 1}\exp(-(u/\lambda)^\kappa)\f$, with mean \f$\lambda\,\Gamma(1 + 1/\kappa)\f$. Substituting \f$u = e^b\f$ (Jacobian \f$e^b\f$), \f$\kappa = \sigma\f$, and \f$\log\lambda = m - \phi(1/\sigma)/\sigma\f$ with \f$\phi(x) = \log\Gamma(1 + x)/x\f$, and setting \f$w = b - m\f$ and \f$h = \sigma w + \phi(1/\sigma)\f$, gives
+\f[
+f(b; m, \sigma) = \sigma \exp\!\left(h - e^h\right), \qquad b \in (-\infty, \infty), \qquad h = \sigma(b - m) + \phi(1/\sigma).
+\f]
+Thus \f$b\f$ is the negative of a Gumbel variable of maxima with scale \f$1/\sigma\f$ and mode \f$m - \phi(1/\sigma)/\sigma\f$ (at \f$h = 0\f$). Parameter `m` (\f$m \in (-\infty, \infty)\f$) is the log-mean of \f$u\f$, whereas the mean of \f$b\f$ is \f$m - (\gamma + \phi(1/\sigma))/\sigma\f$ with Euler's constant \f$\gamma\f$ (DLMF §5.4), and its variance is \f$\pi^2/(6\sigma^2)\f$ (DLMF §5.4). Member `center()` returns \f$m\f$ and `scale()` returns \f$\pi/(\sqrt{6}\,\sigma)\f$.
+
+The law is log-concave in \f$b\f$ on \f$(-\infty, \infty)\f$. Both `m` and `sigma` (\f$(0, \infty)\f$) have `circular = false`, `moves_support = false`, `regularity = infinitely_smooth`, and `cdf_regularity = infinitely_smooth`; `y_regularity = infinitely_smooth`, and `param_kinks()` and `y_kinks()` return `count = 0`.
+
+## Log-density and Fisher information
+
+With \f$T = e^h\f$ (standard exponential under the law), the log-density is \f$\ell(m, \sigma; b) = P(\sigma) + \sigma w - T\f$, where \f$P(\sigma) = \log\sigma + \phi(1/\sigma)\f$ and its derivatives are evaluated as one sum via \ref distrib_weibull "weibull_distrib" to cancel \f$\log\sigma\f$ against \f$\log(1/\sigma)\f$; `logpdf()` returns \f$-\infty\f$ for \f$w = \pm\infty\f$.
+
+For \f$J \ge 0\f$ derivatives in \f$b\f$, \f$A\f$ in \f$m\f$, and \f$q\f$ in \f$\sigma\f$ (\f$K = A + q\f$, \f$J + K \le 6\f$, index \f$q\f$ in `sym_tensor<2, K>`), set \f$N = J + A\f$. By Leibniz's rule on \f$\sigma^N \xi^{(N)}(h)\f$ and Faà di Bruno's formula in \f$\sigma\f$, any smooth \f$\xi(h)\f$ satisfies
+\f[
+\frac{\partial^{N + q} \xi(h)}{\partial b^J \partial m^A \partial \sigma^q} = (-1)^A \sum_{i=0}^{\min(N, q)} \binom{q}{i} \frac{N!}{(N - i)!}\, \sigma^{N - i} \frac{\mathrm{d}^{q - i}}{\mathrm{d}\sigma^{q - i}} \xi^{(N)}(h).
+\f]
+In `logpdf_dy_dk<J, K>(b)`, \f$\xi(h) = -T\f$ (all \f$\xi^{(N)} = -T\f$), adding \f$P^{(q)}(\sigma) + \mathbf{1}_{q = 1} w\f$ when \f$N = 0\f$, adding \f$(-1)^A\f$ when \f$N = 1, q = 1\f$, and setting the \f$N = 1, q = 0\f$ entry directly to \f$(-1)^A (-\sigma\operatorname{expm1}(h))\f$ to avoid cancellation at \f$h = 0\f$.
+
+The expected information is \f$I_{mm} = \sigma^2\f$, \f$I_{m\sigma} = D\f$, and \f$I_{\sigma\sigma} = (D^2 + \pi^2/6)/\sigma^2\f$ with \f$D = \psi(1 + 1/\sigma) - (1 - \gamma)\f$. Because none depends on \f$m\f$, `expected_info()` and `expected_info_dk<K>()` (\f$K \in \{1, \dots, 4\}\f$) copy the pure-\f$\sigma\f$ entries from \ref distrib_weibull "weibull_distrib{1, sigma}".
+
+## Distribution function
+
+Because \f$T = e^h\f$ is standard exponential, \f$F(b) = 1 - e^{-T}\f$ and \f$\log(1 - F(b)) = -T\f$. For `log_cdf()`, \f$\log F(b)\f$ uses \f$h + \log\operatorname{exprel}(-T)\f$ via \ref laplace::math::exprel "exprel()" (\ref exprel "exprel") when \f$T < 1\f$ (keeping \f$h = \log T\f$ exact) and \f$\operatorname{log1p}(-e^{-T})\f$ when \f$T \ge 1\f$.
+
+For \f$K \in \{1, \dots, 6\}\f$, `log_ccdf_dk<K>()` applies the rule above with \f$\xi(h) = -T\f$. Member `log_cdf_dk<K>()` returns zero for \f$T \ge 750\f$, and elsewhere converts the \f$T\f$-derivatives \f$G_j\f$ of \f$\log\operatorname{exprel}(-T)\f$ (\f$T < 1\f$) or \f$\log(1 - e^{-T})\f$ (\f$T \ge 1\f$; see \ref distrib_weibull "weibull_distrib") into \f$h\f$-derivatives through the Stirling numbers of the second kind \f$S(k, j)\f$ (DLMF §26.8):
+\f[
+\xi^{(k)}(h) = \sum_{j=1}^k S(k, j)\, T^j G_j + \mathbf{1}_{k = 1,\, T < 1}, \qquad 1 \le k \le K.
+\f]
+Member `quantile(p)` evaluates \f$m + (\log(-\operatorname{log1p}(-p)) - \phi(1/\sigma))/\sigma\f$ for \f$p \in (0, 1)\f$.
+
+## Accuracy
+
+Measured on gcc (`tests/distrib/test_log_weibull.cpp`) against \f$10757\f$ values in `tests/data/reference/distrib_log_weibull.csv`, generated by `tools/reference/distrib_log_weibull.py` with `mpmath` (The mpmath development team, 2023) from the definitions at \f$600\f$ and \f$700\f$ bits for derivatives (\f$300\f$ and \f$420\f$ bits for quantiles and moments). The grid covers \f$\sigma \in \{0.1, 0.4, 1, 2.5, 30, 1000\}\f$ and \f$w\f$ from \f$-800\f$ to about \f$28\f$ (at \f$\sigma = 0.1\f$); see \ref accuracy "How accuracy is measured" and \ref distrib_core "distrib_core". The CUDA build has not been measured.
+
+Errors in log-density (\f$J + K \le 6\f$) are in ulp of the largest component of order \f$(J, K)\f$. Cumulative values (\f$K = 0\f$) are in ulp of the value, while cumulative derivatives (\f$K \ge 1\f$) scale order-\f$q\f$ \f$\sigma\f$-derivatives by \f$\sigma^q\f$ and measure in ulp of the largest scaled component across orders \f$1\f$ to \f$K\f$. Quantiles and moments use ulp of \f$\max(1, |\mathrm{value}|)\f$. The table reports `measured (bound)`:
+
+| Quantity | \f$K = 0\f$ | \f$K = 1\f$ | \f$K = 2\f$ | \f$K = 3\f$ | \f$K = 4\f$ | \f$K = 5\f$ | \f$K = 6\f$ |
+|---|---|---|---|---|---|---|---|
+| Log-density (\f$J + K \le 6\f$) | 37 (93) | 51 (130) | 104 (260) | 2290 (5800) | 462 (1200) | 417 (1100) | 888 (2300) |
+| \f$\log F\f$, \f$T < 1\f$ | 2.3 (5.8) | 1.1 (2.6) | 4.8 (12) | 9.9 (25) | 31 (77) | 61 (160) | 342 (860) |
+| \f$\log F\f$, \f$T \ge 1\f$ | 30 (74) | 74 (190) | 63 (160) | 65 (170) | 99 (250) | 160 (400) | 752 (1900) |
+| \f$\log(1 - F)\f$ | 205 (520) | 144 (360) | 205 (520) | 144 (360) | 204 (510) | 173 (440) | 219 (550) |
+
+Maxima for `quantile()` and `mean_and_variance()` are \f$1.5\f$ ulp (bound \f$3.6\f$) and \f$0.7\f$ ulp (bound \f$2\f$). The \f$2290\f$ ulp peak is one component passing near zero (\f$\sigma = 0.1\f$, \f$w = -14.5\f$, \f$J = 3\f$, with all three parameter derivatives in \f$\sigma\f$). `logpdf()`, `log_cdf()`, and `log_ccdf()` agree with \ref distrib_weibull "weibull_distrib" at \f$e^b\f$ (the log-density after adding \f$b\f$) within \f$10^{-13}\f$ relative (\f$\sigma \in \{0.5, 1.7, 6\}\f$). Also, `expected_info()` matches score-variance quadrature within \f$10^{-9}\f$ relative, and `expected_info_dk()` and `mean_and_variance_d1()` match central differences within \f$10^{-8}\f$ relative.
+
+## Example
+
+The following host function constructs `log_weibull_distrib{0.0, 0.5}` and prints its log-density, score components, and median:
+
+\code{.cpp}
+#include <cstdio>
+#include <laplace/distrib/log_weibull.hpp>
+
+void print_log_weibull() {
+  const laplace::distrib::log_weibull_distrib d{0.0, 0.5};
+  const auto g = d.logpdf_d1(0.3);
+  std::printf("%g %g %g %g\n", d.logpdf(0.3), g[0], g[1], d.quantile(0.5));
+}
+\endcode
+
+## References
+
+- The mpmath development team (2023), mpmath: a Python library for arbitrary-precision floating-point arithmetic, version 1.3.0, https://mpmath.org
+- NIST Digital Library of Mathematical Functions, §5.4 (Gamma Function), https://dlmf.nist.gov/5.4
+- NIST Digital Library of Mathematical Functions, §26.8 Set Partitions: Stirling Numbers, https://dlmf.nist.gov/26.8
+*/

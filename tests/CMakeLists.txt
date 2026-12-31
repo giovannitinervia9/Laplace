@@ -69,7 +69,7 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_cauchy.cpp
   distrib/test_logistic.cpp
   distrib/test_gumbel.cpp
-  distrib/test_log_gamma1.cpp
+  distrib/test_log_gamma1.cpp distrib/test_log_weibull.cpp
   distrib/test_laplace2.cpp
   distrib/test_conditioning.cpp
   distrib/test_exponential.cpp
@@ -924,7 +924,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_unit_states_three.cpp
   engine/test_law_capabilities_values.cpp
   engine/test_law_capabilities_recursion.cpp
-  engine/test_law_capabilities_smooth.cpp
+  engine/test_law_capabilities_smooth.cpp engine/test_positive_effects.cpp
   sparse/test_selected_inverse.cpp
   sparse/test_supernodal_ldlt.cpp
   formula/test_primitives.cpp
