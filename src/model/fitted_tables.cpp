@@ -221,8 +221,8 @@ struct table_writer {
       const natural_value v = link_value(parameter.link, estimate[j]);
       add(equation, v.value, coefficient_error[j] * std::abs(v.derivative), state[j]);
     }
-    if (low.law.components) {
-      const int K = low.law.components->count;
+    const auto is_mass = [](const lowered_parameter& p) { return p.link.name == "alr" && p.name.starts_with("mass_at_"); };
+    if (low.law.components || std::ranges::any_of(low.parameters, is_mass)) {
       std::set<int> undetermined(o.undetermined.begin(), o.undetermined.end());
       for (const infinite_estimate& e : o.infinite) undetermined.insert(e.coordinate);
       const auto cov_of = [&](int i, int j) -> double {
@@ -253,7 +253,9 @@ struct table_writer {
         }
         return nan;
       };
-      const auto add_ratio_set = [&](const std::vector<std::size_t>& params, const texts& labels, int reference_place) {
+      // without `labels` the rows have the names of the equations, and the reference has none
+      const auto add_ratio_set = [&](const std::vector<std::size_t>& params, texts labels, int reference_place) {
+        const bool named = !labels.empty();
         std::vector<int> coords;
         coords.reserve(params.size());
         numbers ratios;
@@ -264,6 +266,7 @@ struct table_writer {
           d.name = param.name, d.component = param.component, d.to = param.to;
           d.role = param.name == "component_weight" ? described_parameter_role::component_weight
                  : param.name == "transition"       ? described_parameter_role::transition
+                 : is_mass(param)                   ? described_parameter_role::atom_mass
                                                     : described_parameter_role::initial_state;
           const detail_lowering::parameter_source src = detail_lowering::source_of(model.content(), d);
           if (src.terms && src.terms->terms.size() > 1) return;
@@ -280,6 +283,7 @@ struct table_writer {
           if (term == low.terms.end()) return;
           coords.push_back(static_cast<int>(j));
           ratios.push_back(estimate[j]);
+          if (!named) labels.push_back(low.coordinates[j].equation);
         }
         const std::size_t m = coords.size();
         numbers cov(m * m, nan);
@@ -291,8 +295,8 @@ struct table_writer {
             std::ranges::any_of(coords, [&](int j) { return state[static_cast<std::size_t>(j)] == "boundary"; });
         const std::string how = all_held ? "held" : any_boundary ? "boundary" : "estimated";
         if (all_held || any_boundary) std::ranges::fill(est.error, nan);
-        for (int idx = 0; idx < K; ++idx) {
-          const std::size_t at = idx == reference_place ? static_cast<std::size_t>(K - 1)
+        for (int idx = 0; idx < static_cast<int>(labels.size()); ++idx) {
+          const std::size_t at = idx == reference_place ? m
                                : idx < reference_place  ? static_cast<std::size_t>(idx)
                                                         : static_cast<std::size_t>(idx - 1);
           add(labels[static_cast<std::size_t>(idx)], est.value[at], est.error[at], how);
@@ -303,14 +307,19 @@ struct table_writer {
           if (low.parameters[p].name == pname && low.parameters[p].component == comp && low.parameters[p].to == to) return p;
         return std::nullopt;
       };
-      if (low.law.components->kind != component_kind::hidden_states) {
+      std::map<int, std::vector<std::size_t>> masses;  // by component
+      for (std::size_t p = 0; p < low.parameters.size(); ++p)
+        if (is_mass(low.parameters[p])) masses[low.parameters[p].component].push_back(p);
+      for (const auto& [component, params] : masses) add_ratio_set(params, {}, static_cast<int>(params.size()));
+      const int K = low.law.components ? low.law.components->count : 0;
+      if (K > 0 && low.law.components->kind != component_kind::hidden_states) {
         std::vector<std::size_t> params;
         texts labels;
         for (int k = 1; k < K; ++k)
           if (const auto p = find_param("component_weight", k, 0)) params.push_back(*p);
         for (int k = 1; k <= K; ++k) labels.push_back("component_weight[" + std::to_string(k) + "]");
         if (params.size() == static_cast<std::size_t>(K - 1)) add_ratio_set(params, labels, K - 1);
-      } else {
+      } else if (K > 0) {
         for (int a = 1; a <= K; ++a) {
           std::vector<std::size_t> params;
           texts labels;

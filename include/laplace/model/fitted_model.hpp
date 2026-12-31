@@ -253,7 +253,8 @@ class fitted_model {
   /// Columns: `parameter`, `estimate`, `standard_error` and `covariance`, as in coefficient_table(), and `state`
   /// (`estimated`, `held` or `boundary`). A parameter with
   /// an equation for each component has a row for each, such as `mu[2]`. The weights of the components, the moves between
-  /// hidden states and the law of the first state are probabilities, the last weight and staying included.
+  /// hidden states and the law of the first state are probabilities, the last weight and staying included, and so are the
+  /// probabilities of several points of mass, when the equation of each is a constant alone.
   const result_table& constant_parameter_table() const;
   /// \brief The same table with the standard errors of a kind.
   /// \param kind What is taken as known. With `conditional` a probability that reads integrated coefficients and

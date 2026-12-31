@@ -1298,8 +1298,9 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   if("gaussian1-response" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_box_cox.cpp model/test_yeo_johnson_after_fit.cpp)
   endif()
-  list(APPEND laplace_tests_fit_sources model/test_fit_points_of_mass.cpp)
-  foreach(unit IN ITEMS poisson-inflated2 poisson-adjusted2 beta-adjusted2 gamma1-adjusted6)  # those not in the set
+  list(APPEND laplace_tests_fit_sources model/test_fit_points_of_mass.cpp model/test_inference_shares.cpp)
+  foreach(unit IN ITEMS poisson-inflated2 poisson-adjusted2 beta-adjusted2 gamma1-adjusted6
+      poisson-mixture2 poisson-mixture3)  # those not in the set
     if(NOT unit IN_LIST LAPLACE_LAW_UNIT_NAMES)
       laplace_law_unit_source(${unit} written)
       list(APPEND laplace_tests_fit_sources ${written})

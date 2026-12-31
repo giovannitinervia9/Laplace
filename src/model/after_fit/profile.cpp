@@ -76,11 +76,16 @@ moved_number find_number(const fitted_model_data& d, const fitted_quantity& p, b
     if (d.constants.text("state")[static_cast<std::size_t>(row - names.begin())] == "held")
       refuse("the parameter " + quoted(p.equation) + " is held at a value");
     const int j = constant_coordinate(d, p.equation);
-    if (j < 0 && integrated_too) refuse("the parameter " + quoted(p.equation) + " depends on several coefficients");
-    if (j >= 0 && (integrated_too || d.roles[static_cast<std::size_t>(j)] == on_criterion)) {
+    if (j < 0) refuse("the parameter " + quoted(p.equation) + " depends on several coefficients");
+    if (integrated_too || d.roles[static_cast<std::size_t>(j)] == on_criterion) {
       const lowered_coordinate& c = d.lowered.coordinates[static_cast<std::size_t>(j)];
       const lowered_parameter& of = d.lowered.parameters[static_cast<std::size_t>(c.parameters.front())];
-      const auto natural = [link = of.link](double free) { return link_value(link, free).value; };
+      const bool share = of.link.name == "alr";
+      // of two components or states one is a function of one coefficient
+      if (share && (!d.lowered.law.components || d.lowered.law.components->count > 2 || of.name.starts_with("mass_at_")))
+        refuse("the probability " + quoted(p.equation) + " depends on several coefficients",
+               "Ask for its Wald interval, or for the interval of a coefficient");
+      const auto natural = [link = share ? logit_map() : of.link](double free) { return link_value(link, free).value; };
       if (d.roles[static_cast<std::size_t>(j)] == on_criterion) return {of_coefficient(static_cast<std::size_t>(j)), natural};
       return {0, natural, false, j};
     }

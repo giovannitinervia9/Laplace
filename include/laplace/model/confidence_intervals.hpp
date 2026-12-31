@@ -34,6 +34,12 @@ struct usual_statistics {
 /// `upper_likelihood_ratio` (NaN for a Wald interval), and `note` (empty). The standard errors are those of the tables with
 /// the same kind: a request that names none has `covariance_kind::with_criterion_uncertainty`. States: `found`; `no_estimate`,
 /// when a quantity is held, at a kink, at a boundary, or has a NaN standard error (both ends NaN).
+///
+/// The weight of a component, a move between hidden states and the probability of one of several points of mass are
+/// probabilities \f$p\f$ that read several coefficients. With \f$s\f$ the standard error of \f$p\f$ in
+/// constant_parameter_table() and \f$z\f$ the normal quantile, the ends are those of
+/// \f$\operatorname{logit}(p) \pm z\, s / \{p (1 - p)\}\f$, mapped back to probabilities. The table has no row for a
+/// probability whose set has an equation with more than a constant.
 /// \param fit A fit that reached an estimate.
 /// \param request The options; only `wald_statistic` with `wald_reference::chi_squared` is admitted here.
 /// \return One row for each coefficient, hyperparameter and constant parameter of the fit.
@@ -44,6 +50,9 @@ result_table confidence_intervals(const fitted_model& fit, const interval_reques
 
 /// \ingroup model_fits
 /// \brief Confidence intervals for the named quantities of a fit, with any of the four statistics.
+///
+/// A probability that depends on several coefficients, such as a weight among three components, has the Wald interval of the
+/// overload without data, and is refused with the code `not_applicable` by the other statistics.
 ///
 /// Columns: `equation`, `term`, `name`, `estimate`, `lower` and `upper` (on the natural scale, coefficients with the sign
 /// of the description), `covariance`, the kind of a Wald interval and empty for the other statistics, `lower_state`,

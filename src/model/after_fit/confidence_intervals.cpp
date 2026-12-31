@@ -10,6 +10,7 @@
 
 #include <laplace/math/incomplete_inverse.hpp>
 #include <laplace/math/normal.hpp>
+#include <laplace/model/link_value.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -109,6 +110,32 @@ void push_wald(interval_rows& out, const fitted_model_data& d, const fitted_quan
   double lower = natural(free - z * error), upper = natural(free + z * error);
   if (lower > upper) std::swap(lower, upper);
   out.push(q.equation, q.term, q.name, natural(free), lower, upper, "found", "found");
+}
+
+// The row of the constant parameters with a probability that reads the log-ratios of its whole set.
+std::optional<std::size_t> row_of_share(const fitted_model_data& d, const std::string& parameter) {
+  const texts& names = d.constants.text("parameter");
+  const auto row = static_cast<std::size_t>(std::ranges::find(names, parameter) - names.begin());
+  if (row == names.size() || d.constants.text("state")[row] == "held") return std::nullopt;
+  const int j = constant_coordinate(d, parameter);
+  if (j >= 0) {
+    const int p = d.lowered.coordinates[static_cast<std::size_t>(j)].parameters.front();
+    if (d.lowered.parameters[static_cast<std::size_t>(p)].link.name != "alr") return std::nullopt;
+  }
+  return row;
+}
+
+// On the logit of the probability, then mapped.
+void push_share(interval_rows& out, const result_table& constants, std::size_t row, double z) {
+  const std::string& name = constants.text("parameter")[row];
+  const double p = constants.numbers("estimate")[row], error = constants.numbers("standard_error")[row];
+  if (!(error > 0.0)) {
+    out.push(name, "", "", p, nan, nan, "no_estimate", "no_estimate");
+    return;
+  }
+  const double logit = std::log(p) - std::log1p(-p), half = z * error / (p * (1.0 - p));
+  out.push(name, "", "", p, link_value(logit_map(), logit - half).value, link_value(logit_map(), logit + half).value, "found",
+           "found");
 }
 
 // ---------------------------------------------------------------- search of an end
@@ -313,10 +340,8 @@ result_table confidence_intervals(const fitted_model& fit, const interval_reques
   for (std::size_t i = 0; i < parameter.size(); ++i) {
     const double estimate = constants.numbers("estimate")[i], error = constants.numbers("standard_error")[i];
     if (!(error > 0.0)) none(parameter[i], "", "", estimate);
-    else if (constant_coordinate(d, parameter[i]) >= 0)
-      push_wald(out, d, {parameter[i]}, find_number(d, {parameter[i]}, true), errors, z, false);
-    else  // a probability of several coefficients
-      out.push(parameter[i], "", "", estimate, estimate - z * error, estimate + z * error, "found", "found");
+    else if (const auto share = row_of_share(d, parameter[i])) push_share(out, constants, *share, z);
+    else push_wald(out, d, {parameter[i]}, find_number(d, {parameter[i]}, true), errors, z, false);
   }
   out.covariance.assign(out.name.size(), covariance_name(kind));
   return out.table();
@@ -384,7 +409,7 @@ interval_rows intervals_of_numbers(const fitted_model& fit, const data_table& da
 
   const auto* wald = std::get_if<wald_statistic>(&request.statistic);
   // a constant beside smooths is no single number of the criterion, and its Wald interval is that of coefficient_table()
-  std::vector<std::optional<std::size_t>> summed(quantities.size());
+  std::vector<std::optional<std::size_t>> summed(quantities.size()), shares(quantities.size());
   std::vector<moved_number> resolved;
   resolved.reserve(quantities.size());
   for (std::size_t i = 0; i < quantities.size(); ++i) {
@@ -395,7 +420,9 @@ interval_rows intervals_of_numbers(const fitted_model& fit, const data_table& da
         const lowered_coordinate& at = d.lowered.coordinates[j];
         if (d.roles[j] && at.equation == q.equation && at.term == q.term && at.label == q.name) summed[i] = j;
       }
-    resolved.push_back(summed[i] ? moved_number{} : find_number(d, q, true));
+    if (wald && wald->reference == wald_reference::chi_squared && q.term.empty() && q.name.empty())
+      shares[i] = row_of_share(d, q.equation);
+    resolved.push_back(summed[i] || shares[i] ? moved_number{} : find_number(d, q, true));
   }
 
   interval_rows out;
@@ -460,6 +487,10 @@ interval_rows intervals_of_numbers(const fitted_model& fit, const data_table& da
     // Chi-squared Wald
     for (std::size_t i = 0; i < quantities.size(); ++i) {
       const fitted_quantity& q = quantities[i];
+      if (shares[i]) {
+        push_share(out, fit.constant_parameter_table(kind), *shares[i], z);
+        continue;
+      }
       if (!summed[i]) {
         push_wald(out, d, q, resolved[i], errors, z, true);
         continue;
