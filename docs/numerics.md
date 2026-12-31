@@ -26329,7 +26329,46 @@ The library on the 100 Gaussian samples with 10 and 40 rows chooses the same cop
 
 **Small nu with few rows.** The approximation can lose its mode there, and the criterion then falls without a minimum. With 40 groups of 6 rows, a `student_t1` effect on the mean and a `gaussian1` one on log sigma, the fit with nu estimated goes to nu = 2.1, takes 83 to 91 s and ends as not converged; nu held at 4, 8 or 30, and the Gaussian coupling, converge in 0.2 s or less. One of three Poisson samples of 100 groups of 20 rows with small means, a `student_t1` and a `gumbel` effect, did the same at nu = 2.3 after 39 s.
 
-**Limits.** Derivatives stop at order 4, so this coupling cannot be used where order 5 is asked. CUDA was not run.
+**What the approximation does to nu.** Groups with two effects, on the constant and on x, with scales 0.7, correlation 0.5 and a copula that is Gaussian or Student t with nu = 4; the laws of the effects are normal, or Student t with 4 known degrees of freedom. The Laplace approximation on the scale of the effects (minimum of minus the log-likelihood plus P + C) and the integral, by adaptive quadrature with 15 x 15 points, are maximized on the same samples with either copula, nu up to 1000, and AIC chooses. The fits are those of a prototype in Python with the same formulas, which stops where the gradient at the mode of a group is above 1e-6. 100 groups; standard errors in parentheses; two cases have 49 samples, since in one sample each the simulated linear predictor passes the cap of the simulation:
+
+| true copula | response | rows | laws of the effects | samples | wrong choice of AIC: approximation, integral | median nu: approximation, integral | mean error of the correlation, approximation |
+|---|---|---|---|---|---|---|---|
+| Gaussian | Gaussian | 4 | normal | 50 | 0%, 4% | 1000, 1000 | -0.030 (0.021) |
+| Gaussian | Gaussian | 4 | Student t | 50 | 0%, 6% | 1000, 1000 | -0.024 (0.018) |
+| Gaussian | Gaussian | 10 | normal | 50 | 2%, 4% | 1000, 1000 | -0.004 (0.016) |
+| Gaussian | Gaussian | 10 | Student t | 50 | 0%, 10% | 1000, 1000 | -0.006 (0.013) |
+| Gaussian | Poisson | 4 | normal | 50 | 0%, 4% | 1000, 1000 | -0.007 (0.017) |
+| Gaussian | Poisson | 4 | Student t | 50 | 2%, 2% | 1000, 1000 | -0.008 (0.013) |
+| Gaussian | Poisson | 10 | normal | 50 | 4%, 10% | 1000, 1000 | +0.007 (0.013) |
+| Gaussian | Poisson | 10 | Student t | 49 | 2%, 4% | 1000, 1000 | -0.021 (0.012) |
+| Student t | Gaussian | 4 | normal | 50 | 100%, - | 1000, - | -0.011 (0.026) |
+| Student t | Gaussian | 4 | Student t | 50 | 90%, - | 1000, - | -0.010 (0.023) |
+| Student t | Gaussian | 10 | normal | 50 | 90%, 62% | 1000, 3.9 | -0.011 (0.016) |
+| Student t | Gaussian | 10 | Student t | 50 | 64%, 48% | 5.1, 3.7 | -0.014 (0.014) |
+| Student t | Poisson | 4 | normal | 50 | 82%, - | 1000, - | -0.026 (0.018) |
+| Student t | Poisson | 4 | Student t | 49 | 80%, - | 1000, - | -0.019 (0.018) |
+| Student t | Poisson | 10 | normal | 50 | 62%, 52% | 7.0, 4.3 | -0.014 (0.014) |
+| Student t | Poisson | 10 | Student t | 50 | 48%, 40% | 5.2, 4.5 | +0.002 (0.013) |
+
+With a true Gaussian copula the approximation chooses the Student t copula in 5 of 399 samples and the integral in 22: a false small nu is rare. With a true Student t copula the approximation moves nu towards the Gaussian copula. The mean error of its correlation is at most 0.030, and at most 1.7 standard errors.
+
+More groups do not cure this, since the approximation has an error in each group, which adds up as the information does. More rows do. 400 groups, true Student t copula, normal effects, 50 samples a line:
+
+| response | rows | wrong choice of AIC: approximation, integral | median nu: approximation, integral | mean error of the correlation: approximation, integral |
+|---|---|---|---|---|
+| Gaussian | 10 | 82%, 22% | 1000, 3.5 | -0.008 (0.011), +0.010 (0.010) |
+| Gaussian | 20 | 44%, 6% | 5.3, 3.4 | -0.019 (0.007), -0.003 (0.007) |
+| Gaussian | 40 | 8%, 0% | 4.6, 4.2 | -0.005 (0.007), +0.001 (0.007) |
+| Poisson | 40 | 0%, 0% | 3.8, 3.8 | -0.002 (0.006), -0.001 (0.006) |
+
+The approximation makes the correlation a little low: with 20 rows by 0.019 on average, and by 0.017 (standard error 0.002) less than the integral on the same samples.
+
+**With 4 rows the exact likelihood itself can prefer a small nu.** Gaussian response, normal effects, 100 groups, 50 samples, 31 x 31 points and searches from nu = 1.2, 4 and 40: the exact integral puts nu below 1 in 7 samples when nu is 4 and in 2 when the copula is Gaussian, and chooses the Student t copula in 12 and in 2. The quadrature of the tables is not accurate below nu = 1 and its searches start from nu = 4 and 40, so its results with 4 rows and a true Student t copula are left out. For 8 samples with 10 rows and 8 with 40 (400 groups, Gaussian response) the likelihood by a sum over a fine grid, with the other parameters fitted at nu = 0.5, 0.7, 1, 1.5 and 2, is never above the maximum that the quadrature found.
+
+**The library against the prototype.** The criterion of the library and the approximation of the prototype agree within 6.5e-9 (1.2e-13 in relative terms) in 80 values: one sample for each of 20 designs, with the Gaussian copula and with nu = 1.5, 4 and 1000. These are values at fixed parameters, not fits by the library. The library was also fitted to the 100 samples of 400 groups with 10 and with 40 rows and a Gaussian response: AIC chooses the same copula in all of them. In the 69 whose nu is below 1000 the gain in log-likelihood agrees to the 4 digits printed and nu within 0.3 per cent; in the other 31 the library goes on beyond nu = 1000, with a gain at most 0.044 higher.
+
+**Limits.** With few rows a group the estimate of nu is not reliable, whatever the number of groups: a fit that chooses the Gaussian copula is no evidence against a Student t copula. Fits with nu held at a few values can be compared, and in these designs the mean error of the correlation is at most 0.03. Derivatives stop at order 4, so this coupling cannot be used where order 5 is asked. CUDA was not run.
+
 ## Gamma effects on a predictor with a log link (2026-12-30)
 
 An effect b of a group whose exponential u multiplies the mean, u gamma with mean 1 and dispersion phi: the law of b is `log_gamma1_distrib` with m = 0. The integral is approximated on the scale of b.
