@@ -52,7 +52,8 @@ result_table confidence_intervals(const fitted_model& fit, const interval_reques
 /// \brief Confidence intervals for the named quantities of a fit, with any of the four statistics.
 ///
 /// A probability that depends on several coefficients, such as a weight among three components, has the Wald interval of the
-/// overload without data, and is refused with the code `not_applicable` by the other statistics.
+/// overload without data, and is refused with the code `not_applicable` by the other statistics. With two components or two
+/// hidden states each probability is a function of one coefficient, and every statistic gives its interval.
 ///
 /// Columns: `equation`, `term`, `name`, `estimate`, `lower` and `upper` (on the natural scale, coefficients with the sign
 /// of the description), `covariance`, the kind of a Wald interval and empty for the other statistics, `lower_state`,

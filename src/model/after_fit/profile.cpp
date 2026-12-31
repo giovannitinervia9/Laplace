@@ -79,19 +79,34 @@ moved_number find_number(const fitted_model_data& d, const fitted_quantity& p, b
                                                        detail_names::listed_names(names, p.equation));
     if (d.constants.text("state")[static_cast<std::size_t>(row - names.begin())] == "held")
       refuse("the parameter " + quoted(p.equation) + " is held at a value");
-    const int j = constant_coordinate(d, p.equation);
-    if (j < 0) refuse("the parameter " + quoted(p.equation) + " depends on several coefficients");
+    int j = constant_coordinate(d, p.equation);
+    // of two components or states the share without a coefficient is 1 less the other, whose name has the other last index
+    const bool mirrored = j < 0 && d.lowered.law.components && d.lowered.law.components->count == 2 && p.equation.ends_with(']');
+    if (mirrored) {
+      std::string other = p.equation;
+      char& last = other[other.size() - 2];
+      last = last == '1' ? '2' : '1';
+      j = constant_coordinate(d, other);
+    }
+    const auto several = [&] { refuse("the parameter " + quoted(p.equation) + " depends on several coefficients"); };
+    if (j < 0) several();
     if (integrated_too || d.roles[static_cast<std::size_t>(j)] == on_criterion) {
       const lowered_coordinate& c = d.lowered.coordinates[static_cast<std::size_t>(j)];
       const lowered_parameter& of = d.lowered.parameters[static_cast<std::size_t>(c.parameters.front())];
       const bool share = of.link.name == "alr";
+      if (mirrored && !share) several();
       // of two components or states one is a function of one coefficient
       if (share && (!d.lowered.law.components || d.lowered.law.components->count > 2 || of.name.starts_with("mass_at_")))
         refuse("the probability " + quoted(p.equation) + " depends on several coefficients",
                "Ask for its Wald interval, or for the interval of a coefficient");
-      const auto natural = [link = share ? logit_map() : of.link](double free) { return link_value(link, free).value; };
-      if (d.roles[static_cast<std::size_t>(j)] == on_criterion) return {of_coefficient(static_cast<std::size_t>(j)), natural};
-      return {0, natural, false, j};
+      moved_number out{.natural = [link = of.link](double free) { return link_value(link, free).value; }};
+      if (share) {
+        out.negated = c.negated != mirrored;  // a move between states is stored as minus its coefficient
+        out.natural = [sign = out.negated ? -1.0 : 1.0](double free) { return link_value(logit_map(), sign * free).value; };
+      }
+      if (d.roles[static_cast<std::size_t>(j)] == on_criterion) out.index = of_coefficient(static_cast<std::size_t>(j));
+      else out.coordinate = j;
+      return out;
     }
     refuse("the parameter " + quoted(p.equation) + " was integrated out, and is not on the criterion",
            "Fit again with the role `on_criterion` for its constant");

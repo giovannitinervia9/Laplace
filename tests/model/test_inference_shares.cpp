@@ -1,4 +1,4 @@
-// confidence_intervals() of models with shares: weights of a mixture and points of mass, constant and with an equation.
+// confidence_intervals() and profile() of models with shares: weights of a mixture, moves between hidden states and points of mass.
 #include "fit_common.hpp"
 
 #include <laplace/model/confidence_intervals.hpp>
@@ -54,6 +54,73 @@ void check_share(const lm::result_table& ci, const std::string& name, double p, 
   check_close(name + " estimate", ci.numbers("estimate")[row], p, bound);
   check_close(name + " lower", ci.numbers("lower")[row], expit(l - half), bound);
   check_close(name + " upper", ci.numbers("upper")[row], expit(l + half), bound);
+}
+
+void check_share_searches(const lm::fitted_model& f, const lm::data_table& data, const std::string& with,
+                          const std::string& without) {
+  struct named_request {
+    std::string name;
+    lm::interval_request request;
+  };
+  const named_request requests[] = {
+      {"lrt", {.statistic = lm::lrt_statistic{}}},
+      {"score", {.statistic = lm::score_statistic{}}},
+      {"gradient", {.statistic = lm::gradient_statistic{}}},
+  };
+  const double constant_with = constant(f, with);
+  const double constant_without = constant(f, without);
+  double lrt_e = 0.0, lrt_l = 0.0, lrt_u = 0.0;
+  for (std::size_t k = 0; k < 3; ++k) {
+    const auto& [stat_name, request] = requests[k];
+    const lm::result_table ci =
+        lm::confidence_intervals(f, data, {{with, "intercept", "intercept"}, {with}, {without}}, request);
+    REQUIRE(ci.row_count() == 3);
+    for (std::size_t row = 0; row < 3; ++row) {
+      CHECK(ci.text("lower_state")[row] == "found");
+      CHECK(ci.text("upper_state")[row] == "found");
+    }
+    const double e = ci.numbers("estimate")[0];
+    const double l = ci.numbers("lower")[0];
+    const double u = ci.numbers("upper")[0];
+    CHECK(l < u);
+    if (k == 0) {
+      lrt_e = e;
+      lrt_l = l;
+      lrt_u = u;
+    }
+    check_close(stat_name + " " + with + " estimate", ci.numbers("estimate")[1], expit(e), search_bound);
+    check_close(stat_name + " " + with + " lower", ci.numbers("lower")[1], expit(l), search_bound);
+    check_close(stat_name + " " + with + " upper", ci.numbers("upper")[1], expit(u), search_bound);
+    check_close(stat_name + " " + without + " estimate", ci.numbers("estimate")[2], expit(-e), search_bound);
+    check_close(stat_name + " " + without + " lower", ci.numbers("lower")[2], expit(-u), search_bound);
+    check_close(stat_name + " " + without + " upper", ci.numbers("upper")[2], expit(-l), search_bound);
+    check_close(stat_name + " " + with + " constant", ci.numbers("estimate")[1], constant_with, closed_form_bound);
+    check_close(stat_name + " " + without + " constant", ci.numbers("estimate")[2], constant_without, closed_form_bound);
+  }
+
+  const auto check_profile = [&](const std::string& name, double expected_e, double expected_l, double expected_u) {
+    const lm::fitted_profile prof = lm::profile(f, data, {name}, {.points = 5});
+    REQUIRE(prof.interval.row_count() == 1);
+    CHECK(prof.interval.text("lower_state")[0] == "found");
+    CHECK(prof.interval.text("upper_state")[0] == "found");
+    check_close("profile " + name + " estimate", prof.interval.numbers("estimate")[0], expected_e, search_bound);
+    check_close("profile " + name + " lower", prof.interval.numbers("lower")[0], expected_l, search_bound);
+    check_close("profile " + name + " upper", prof.interval.numbers("upper")[0], expected_u, search_bound);
+
+    const auto& value = prof.points.numbers("value");
+    const auto& free_value = prof.points.numbers("free_value");
+    REQUIRE(prof.points.row_count() >= 2);
+    for (std::size_t i = 0; i < prof.points.row_count(); ++i) {
+      check_close("profile " + name + " value[" + std::to_string(i) + "]", value[i], expit(free_value[i]),
+                  closed_form_bound);
+      if (i > 0) {
+        CHECK(value[i] > value[i - 1]);
+        CHECK(free_value[i] > free_value[i - 1]);
+      }
+    }
+  };
+  check_profile(with, expit(lrt_e), expit(lrt_l), expit(lrt_u));
+  check_profile(without, expit(-lrt_e), expit(-lrt_u), expit(-lrt_l));
 }
 
 void check_coefficients(const lm::fitted_model& f, const lm::result_table& ci) {
@@ -207,6 +274,22 @@ sample_data counts_with_points() {
   return {std::move(table), std::move(y)};
 }
 
+sample_data two_state_counts() {
+  et::rng r(61);
+  numbers y, time;
+  int state = 0;
+  for (int i = 0; i < 400; ++i) {
+    y.push_back(poisson(r, state == 0 ? 2.0 : 8.0));
+    time.push_back(static_cast<double>(i));
+    if (r.unif() < (state == 0 ? 0.2 : 0.35)) state = 1 - state;
+  }
+  lm::data_table table;
+  numbers y_col = y;
+  table.add_column("y", std::move(y_col));
+  table.add_column("time", std::move(time));
+  return {std::move(table), std::move(y)};
+}
+
 lm::model_description mixture(int k_count, bool with_equation = false) {
   lm::model_description m;
   m.response("y", lm::named_distrib("poisson").mixture(k_count));
@@ -282,9 +365,7 @@ TEST_CASE("confidence_intervals: the weights of two components") {
   check_close("profile weight[1] lower", prof.interval.numbers("lower")[0], expected_lower, search_bound);
   check_close("profile weight[1] upper", prof.interval.numbers("upper")[0], expected_upper, search_bound);
 
-  CHECK(error_of([&] {
-          (void)lm::confidence_intervals(f, d.table, {{"component_weight[2]"}}, {.statistic = lm::lrt_statistic{}});
-        }).code() == code::not_applicable);
+  check_share_searches(f, d.table, "component_weight[1]", "component_weight[2]");
 }
 
 TEST_CASE("confidence_intervals: the weights of three components") {
@@ -342,6 +423,27 @@ TEST_CASE("confidence_intervals: the weights of three components") {
     CHECK(named.numbers("estimate")[r_named] == ci.numbers("estimate")[r_ci]);
     CHECK(named.numbers("lower")[r_named] == ci.numbers("lower")[r_ci]);
     CHECK(named.numbers("upper")[r_named] == ci.numbers("upper")[r_ci]);
+  }
+}
+
+TEST_CASE("confidence_intervals: the moves between two hidden states" * doctest::test_suite("slow")) {
+  const sample_data d = two_state_counts();
+  for (const bool penalized : {true, false}) {
+    CAPTURE(penalized);
+    lm::fit_options options = tight;
+    if (penalized) options.method = lm::fit_method::penalized_likelihood;
+    const auto constant = [&] {
+      return penalized ? lm::intercept_term() : lm::intercept_term().role(lm::on_criterion);
+    };
+    lm::model_description m;
+    m.response("y", lm::named_distrib("poisson").hidden_states(2, {.order = "time"}));
+    m.parameter("mu").per_component() = constant();
+    m.transition(1, 2) = constant();
+    m.transition(2, 1) = constant();
+    const lm::fitted_model f = lm::fit(m, d.table, options);
+    REQUIRE(f.certificate().state == lm::certificate_state::converged);
+    check_share_searches(f, d.table, "transition[1, 2]", "transition[1, 1]");
+    if (!penalized) check_share_searches(f, d.table, "transition[2, 1]", "transition[2, 2]");
   }
 }
 

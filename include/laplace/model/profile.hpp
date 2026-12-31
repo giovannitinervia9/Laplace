@@ -15,7 +15,8 @@ namespace laplace::model {
 ///
 /// With `term` and `name`: a hyperparameter, whose name follows the part of its term when it has one, as in
 /// `group[a], lambda`; or a coefficient, by its label. With `equation` alone: the parameter of the law
-/// of that name, when it is a row of fitted_model::constant_parameter_table().
+/// of that name, when it is a row of fitted_model::constant_parameter_table(). A probability of two components or two hidden
+/// states is one number, whose `free_value` is its logit; with more of them it is refused.
 struct fitted_quantity {
   std::string equation;  ///< the equation; empty for a block
   std::string term;      ///< the identifier of the term, or the name of the block
