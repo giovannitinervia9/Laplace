@@ -34,7 +34,7 @@ struct positive_law_penalty {
   int state_size() const { return 0; }
   int scratch_size() const { return 0; }
   D theta_state(const double* theta, double*) const { return distrib::distrib_with_params(D{}, theta); }
-  double weak_convexity(const double*) const { return 0.0; }  // the logarithms of a gamma and of a Weibull have log-concave laws
+  double weak_convexity(const double*) const { return 0.0; }  // the logarithms of a gamma, a Weibull and a lognormal have log-concave laws
 
   double value(const D& law, const double* b, double*) const {
     double sum = 0.0;

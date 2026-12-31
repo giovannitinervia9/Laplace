@@ -26921,3 +26921,34 @@ A gamma effect is `gamma1` transformed by `log`: b = log(u), u with mean mu and 
 | 3, 5 | 3.17, 0.41 | 6.78, 0.08 |
 
 Without the constant, restricted likelihood gives 0.99 and 0.44 in the first case. This holds for a term that is not in the library yet, and is recorded here because it decided the rule: nothing is held in silence, and with restricted likelihood it is the user who holds the mean.
+
+## Random effects with a positive law (2026-12-31)
+
+A term with the law `gamma1`, `exponential`, `lognormal1` or `weibull`, given without a transformation, adds x u to the predictor, u > 0. The engine keeps b = log(u) with the penalties `log_gamma1`, `log_gamma1` with phi = 1, `gaussian2` and `log_weibull`; tables, starts, predictions and simulations show u. The mean is estimated unless it is held.
+
+**The search.** Beside a constant c the pair (c, mean) is nearly flat: only their sum is well determined. The search moves C = c + sum of the means in place of c. Steps of the search over the criterion on 3 samples, against the same model written with a formula of b: 5 to 14 against 9 to 43 with the effect beside the constant, 6 to 11 against 5 to 14 with a slope. Criterion within 1e-7, estimates and standard errors within 2e-4.
+
+**No finite estimate of the mean.** When the law tends to one of location and scale the mean goes to infinity and the coefficient of variation to 0: phi or v falls by 2 on the log scale when the log of the mean rises by 1, and the shape of `weibull` rises by 1 (its limit is a Gumbel law). At the end of a search the criterion is read further along that direction; where it does not rise, the certificate says `boundary` with the event `mean_without_estimate`.
+
+**Convergence.** 30 samples of 60 groups for each cell, default options, maximum and restricted likelihood, u gamma. In 7 settings (mean 1 or 3, phi 0.5 or 2, 5 or 20 rows a group, Gaussian or Poisson response, constant or slope) 1679 of 1680 fits end as converged or at the boundary, in at most 184 steps. With mean 0.3 and phi 0.5, where the standard deviation of u is 0.21 against 0.22 of the error of the mean of a group:
+
+| law | maximum likelihood: converged, boundary, not converged | restricted likelihood |
+|---|---|---|
+| gamma1 | 23, 7, 0 | 23, 7, 0 |
+| exponential | 30, 0, 0 | 30, 0, 0 |
+| lognormal1 | 9, 6, 15 | 11, 5, 14 |
+| weibull | 7, 12, 11 | 4, 19, 7 |
+
+Of the fits that do not converge most stop beside a point where the mode of one effect disappears, where Laplace's approximation has no value; the others are searches of `weibull` along the direction above.
+
+**Why restricted likelihood finds the mean too large.** 12 samples, 60 groups, 5 rows, Gaussian response with known standard deviation 0.5, constant 1, u gamma with mean 1 and phi 0.5. The exact likelihood by sums over a grid of u (1200 points) and of the constant (81 points). Medians of mean and phi:
+
+| integral over u | maximum likelihood | restricted likelihood |
+|---|---|---|
+| exact | 0.96, 0.54 | 0.98, 0.52 |
+| 15 adaptive points | 0.96, 0.54 | not available |
+| Laplace | 1.32, 0.24 | 2.64, 0.06 |
+
+The cause is Laplace's approximation and not the restricted likelihood. The integral by points gives the estimates of the exact one within 0.02 in each sample.
+
+**By points, the mean estimated beside the constant.** 44 samples of the same kind, 15 against 41 points. The criterion differs by at most 0.018 in the 41 samples with phi below 1, and by 0.046, 0.11 and 0.13 in the three with phi of 1.4 to 2; with 41 points, on 11 of them, it is within 3e-5 of the integral on a grid of 1601 points. In one sample the law goes to a Gaussian one, and for a mean above 2e4 with phi below 1e-9 the points have no value: the check of the mean without an estimate then reads the change from the Laplace approximation. Before, that fit was called converged.

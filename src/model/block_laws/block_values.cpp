@@ -9,6 +9,7 @@
 #include <laplace/distrib/generic_quantile.hpp>
 #include <laplace/distrib/gumbel.hpp>
 #include <laplace/distrib/log_gamma1.hpp>
+#include <laplace/distrib/log_weibull.hpp>
 #include <laplace/distrib/logistic.hpp>
 #include <laplace/distrib/pseudohuber.hpp>
 #include <laplace/distrib/skewnormal.hpp>
@@ -134,7 +135,7 @@ const std::map<std::string, effect_law_functions>& known_effect_laws() {
       {"gumbel", functions_of<gumbel_distrib>},           {"logistic", functions_of<logistic_distrib>},
       {"pseudohuber", functions_of<pseudohuber_distrib>}, {"skewnormal", functions_of<skewnormal_distrib>},
       {"student_t1", functions_of<student_t1_distrib>},   {"student_t2", functions_of<student_t2_distrib>},
-      {"log_gamma1", functions_of<log_gamma1_distrib>}};
+      {"log_gamma1", functions_of<log_gamma1_distrib>},   {"log_weibull", functions_of<log_weibull_distrib>}};
   return laws;
 }
 
@@ -393,7 +394,7 @@ std::vector<double> block_start_values(const block_law_table& t, const std::vect
     } else if (e.form == block_law_form::independent) {
       std::vector<double> natural = natural_start(e.law, t.laws.size() > 1 ? scaled[l] : common);
       if (count > 0 && t.hyperparameters[first].location) natural.insert(natural.begin(), 1.0);  // the mean of a positive effect
-      for (std::size_t k = 0; k < natural.size(); ++k)
+      for (std::size_t k = 0; k < std::min(natural.size(), count); ++k)  // a parameter that the law fixes is no hyperparameter
         free[first + k] = hyperparameter_free_value(t.hyperparameters[first + k], natural[k]);
     } else if (e.form == block_law_form::quadratic && count == 1) {
       free[first] = std::log(common);  // the scale of a known precision; a weight is set below

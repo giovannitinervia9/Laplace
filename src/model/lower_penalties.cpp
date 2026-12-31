@@ -4,6 +4,7 @@
 
 #include "hyper_equation.hpp"
 #include "lower_hyper_equation.hpp"
+#include "lower_plain.hpp"
 #include "lower_smooth.hpp"
 #include "matrix_factor.hpp"
 #include "name_list.hpp"
@@ -827,6 +828,9 @@ class penalty_lowering {
       for (std::size_t k = 0; k < b.sources.size(); ++k) {
         const block_hyperparameter& h = b.table.hyperparameters[k];
         if (!h.location) continue;
+        // the exponential of an effect with a law of positive values is no column of the predictor: only its shape tells the
+        // mean from a constant
+        if (detail_lowering::is_log_of_effect(m_, low_, b.replicates.front()[b.table.laws.size() == 1 ? 0 : static_cast<std::size_t>(h.law)])) continue;
         const auto add = [&](int coordinate, const numbers& weights) {
           if (coordinate < 0) return;
           auto& [first, x] = of_coordinate.try_emplace(coordinate, &b, numbers(low_.coordinates.size(), 0.0)).first->second;
@@ -842,12 +846,14 @@ class penalty_lowering {
       const numbers eta = predictors(of.second);
       if (std::ranges::all_of(eta, [](double v) { return v == 0.0; }) || given_.add(eta)) continue;
       const bool constant = std::ranges::all_of(eta, [&](double v) { return v == 0.0 || v == eta[0]; });
+      const block_hyperparameter& mean = *std::ranges::find_if(of.first->table.hyperparameters, &block_hyperparameter::location);
+      const bool of_logarithm = of.first->table.laws[static_cast<std::size_t>(mean.law)].law == "gaussian2";
       place_of(*of.first).refuse(
           code::not_identified,
           quoted(out_.coordinates[static_cast<std::size_t>(coordinate)].name) +
               ", which gives the mean of the effects, is estimated, and the rest of the model gives the same column to the "
               "predictor already: the two cannot be told apart",
-          std::string("Hold `mu`, for example at 1, or leave out ") +
+          "Hold " + quoted(mean.name) + ", for example at " + (of_logarithm ? "0" : "1") + ", or leave out " +
               (constant ? "the constant" : "the terms of the equation that give this column"));
     }
   }
@@ -893,7 +899,7 @@ class penalty_lowering {
                       "the level " + quoted(all[g]) + " of " + quoted(e.by) + " has no rows, and the mean of its effect, which " +
                           (e.of[k] ? "has an equation" : "is estimated") + ", has no value there",
                       "Remove the level from the factor");
-          centre = std::log(h.setting.values.front());
+          centre = hyperparameter_engine_value(h, h.setting.values.front());
         }
         out_.held.push_back({replicates[g][j], centre});
         held.push_back(replicates[g][j]);

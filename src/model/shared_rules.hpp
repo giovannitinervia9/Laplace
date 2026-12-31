@@ -106,6 +106,14 @@ struct placed_term {
 // The terms of a sum, the named values replaced by their own.
 std::vector<placed_term> placed_terms(const model_content& m, const term_sum& sum, const std::string& equation);
 
+// Whether this is the law of a positive variable, given without a transformation: the effect u with this law enters the
+// predictor as it is, and the engine has the coefficient log(u).
+bool is_positive_law(const distrib_description& law);
+// The same for the effects of a term, whose law may be that of a block; false for a term without a law.
+bool has_positive_effects(const model_content& m, const model_term& t);
+// The most positive effects in one equation: the node of the engine reads 8 values, and the rest of the equation is one.
+inline constexpr int positive_effect_limit = 7;
+
 // The number of these rows that are linearly independent. A row has its entries that are not zero, by column.
 template <class Column>
 int rank_of(std::vector<std::map<Column, double>> rows) {

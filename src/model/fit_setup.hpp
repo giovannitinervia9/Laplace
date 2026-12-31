@@ -53,6 +53,14 @@ struct common_place_problem {
   engine::common_break_point_options<engine::law_table> options;
 };
 
+// The mean of the positive effects of a column x, estimated as one number, and the coefficient of the same column in the linear
+// terms beside them. Where the law ends as one of location and scale, the data see only the sum of the two.
+struct positive_mean {
+  int mean = -1, scale = -1;  // in the numbers on the criterion; no scale: it is held, or has an equation, or the law has none
+  int beside = -1;            // a coordinate
+  double scale_step = -2.0;   // of the free scale when the logarithm of the mean moves by 1 towards that end
+};
+
 struct fit_setup {
   lowered_model lowered;
   lowered_penalties penalties;
@@ -67,6 +75,8 @@ struct fit_setup {
   std::vector<int> user_hyper_start;                  // the hyperparameters whose start the user gave
   numbers second_hyper_start;                         // tried when the criterion has no value at the first one
   std::vector<centred_intercept> centred;
+  std::vector<char> log_of_effect;                    // by coordinate: it is the logarithm of a positive effect
+  std::vector<positive_mean> positive_means;
   std::vector<numbers> smooth_products;               // as in fitted_model_data
   double free_part_constant = 0.0;                    // as in fitted_criterion
   std::vector<certificate_event> events;
@@ -165,6 +175,7 @@ struct fit_outcome {
   numbers criterion_hessian, criterion_gradient;
   std::vector<boundary_coordinate> boundary;  // `value` is not filled in
   std::vector<int> boundary_index;            // in u
+  std::vector<positive_mean> no_finite_mean;  // of effects that the data do not tell from Gaussian ones
   std::vector<equation_end> equation_ends;    // those of `boundary_index` that are directions of the coefficients of an equation
   std::vector<int> without_effect;            // in u: the correlations held at 0 because a scale went to 0
   numbers variance;                           // the diagonal of the inverse curvature; NaN where it says nothing

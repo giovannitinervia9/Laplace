@@ -71,17 +71,34 @@ const std::map<std::string, known_law>& known_laws() {
   return laws;
 }
 
+// The laws of a positive variable u, each with the law of the coefficient b = log(u). They are not in known_laws(), whose
+// names are laws on the whole real line.
+const std::map<std::string, known_law>& positive_laws() {
+  using enum block_law_form;
+  static const std::map<std::string, known_law> laws = {{"exponential", {independent, "log_gamma1", false, false}},
+                                                        {"gamma1", {independent, "log_gamma1", false, false}},
+                                                        {"lognormal1", {independent, "gaussian2", false, false}},
+                                                        {"weibull", {independent, "log_weibull", false, false}}};
+  return laws;
+}
+
 const known_law& find_law(const distrib_description& law) {
-  if (law.name == "gamma1") {
-    // the coefficient is b = log(u), with u the gamma variable; it is not in known_laws(), whose names are complete laws
-    static const known_law log_gamma{block_law_form::independent, "log_gamma1", false, false};
-    if (law.transformation == log_map()) return log_gamma;
+  if (positive_laws().contains(law.name) && law.transformation && *law.transformation != log_map())
     throw model_error(code::unsupported_combination, {},
-                      law.transformation ? "`gamma1` is the law of a block only when it is transformed by `log`, and here the map is " +
-                                               quoted(law.transformation->name)
-                                         : "`gamma1` is a law of positive values, and a coefficient takes any value",
-                      "Give `gamma1` transformed by `log`: the exponential of the coefficient has then the law `gamma1`");
+                      quoted(law.name) + " is the law of an effect as it is or transformed by `log`, and here the map is " +
+                          quoted(law.transformation->name),
+                      "Leave the map out, or give `log`: the exponential of the effect has then the law " + quoted(law.name));
+  if (const auto at = positive_laws().find(law.name); at != positive_laws().end()) return at->second;
+  if (law.name == "gamma2" || law.name == "lognormal2") {
+    const std::string same = law.name == "gamma2" ? "gamma1" : "lognormal1";
+    throw model_error(code::unsupported_combination, {},
+                      quoted(law.name) + " cannot be the law of an effect: its variance depends on its mean on the scale of the search",
+                      "Give " + quoted(same) + ", the same law with other parameters");
   }
+  if (law.name == "invgauss")
+    throw model_error(code::unsupported_combination, {},
+                      "`invgauss` cannot be the law of an effect: the law of its logarithm is not in this version",
+                      "Give `gamma1`, `lognormal1` or `weibull`");
   const auto at = known_laws().find(law.name);
   if (at != known_laws().end()) return at->second;
   const std::string others = "; the laws of a block are " + listed_names(block_law_names(), law.name);
@@ -328,7 +345,7 @@ void apply_links(const distrib_description& law, bool takes_location, block_law_
 // ---------------------------------------------------------------- one law
 
 void check_properties(const distrib_description& law, const known_law& known) {
-  if ((law.transformation && law.name != "gamma1") || law.truncation || !law.atoms.empty() || law.components)
+  if ((law.transformation && !positive_laws().contains(law.name)) || law.truncation || !law.atoms.empty() || law.components)
     throw model_error(code::unsupported_combination, {},
                       quoted(law.name) + ": the law of a block takes no transformation, truncation, point of mass or "
                                          "components in this version");
@@ -414,9 +431,10 @@ one_law describe_one(const distrib_description& law, const std::vector<std::stri
     else
       table.push_back(law_parameter({"gamma", 0.0, infinity, false, log_map(),
                                      "concavity: the penalty bends up to the distance gamma lambda"}));
-  } else if (law.name == "gamma1") {
+  } else if (positive_laws().contains(law.name)) {
     for (const distrib_parameter& p : distrib_catalogue().entry(law.name).parameters) table.push_back(law_parameter(p));
-    table.front().outer_map = identity_map();  // the law of b = log(u) has the parameter m = log(mu)
+    table.front().outer_map = identity_map();  // the law of b = log(u) has the parameter m = log(mu), or mu for `lognormal1`
+    if (law.name == "exponential") r.entry.constants = {1.0};  // a gamma with phi = 1
   } else {
     for (const distrib_parameter& p : distrib_catalogue().entry(known.type).parameters)
       if (!p.location) table.push_back(law_parameter(p));
@@ -452,6 +470,10 @@ void join_laws(const block_description& block, block_law_table& t) {
       throw model_error(code::unsupported_combination, {},
                         quoted(law.name) + " cannot be joined by a coupling: its density has a kink",
                         "Use a smooth law, such as `logistic` or `student_t1`");
+  for (const block_law_entry& e : t.laws)
+    if (!e.constants.empty())
+      throw model_error(code::unsupported_combination, {}, "`exponential` cannot be joined by a coupling in this version",
+                        "Give `gamma1` with `phi` held at 1, the same law");
   structure_description s = *block.score_correlation;
   if (!is_correlation(s.name))
     throw model_error(code::not_applicable, {},
@@ -509,9 +531,10 @@ void check_block(const block_description& block) {
 // What the maps are compiled for: a law of independent coordinates, not weighted and differenced together.
 void check_map(const block_description& block, const one_law& r) {
   const std::string& name = block.laws.front().name;
-  if (name == "gamma1" && (r.difference_order > 0 || !block.weights.empty()))
+  if (positive_laws().contains(name) && (r.difference_order > 0 || !block.weights.empty()))
     throw model_error(code::unsupported_combination, {},
-                      std::string("`gamma1` transformed by `log` is the law of the coefficients themselves, and takes no ") +
+                      quoted(name) + (block.laws.front().transformation ? " transformed by `log`" : "") +
+                          " is the law of the coefficients themselves, and takes no " +
                           (r.difference_order > 0 ? "differences" : "weights"));
   const bool separable = r.entry.form == block_law_form::independent || r.entry.form == block_law_form::nonconvex;
   if (!separable && (r.difference_order > 0 || !block.weights.empty()))
@@ -577,9 +600,11 @@ std::string why_no_points(const block_law_table& t) {
              ((s == "scaled" || s == "common_scale") && !detail_block::scales_an_inverse(e.structure));
     }
     const auto smooth = [&](const auto& l) { return l.second.type == e.law && !l.second.kinks; };
-    return e.form == block_law_form::independent && (e.law == "log_gamma1" || std::ranges::any_of(known_laws(), smooth));
+    return e.form == block_law_form::independent && ((e.law == "log_gamma1" && e.constants.empty()) || e.law == "log_weibull" || std::ranges::any_of(known_laws(), smooth));
   };
   if (std::ranges::all_of(t.laws, takes)) return {};
+  if (std::ranges::any_of(t.laws, [](const block_law_entry& e) { return e.law == "log_gamma1" && !e.constants.empty(); }))
+    return "the points do not take the law `exponential` in this version: `gamma1` with `phi` held at 1 is the same law";
   return "the points take effects with a smooth law of one number, such as `gaussian1` or `student_t1`, separate or joined by a "
          "coupling, or `mvgaussian` over standard deviations and a correlation";
 }

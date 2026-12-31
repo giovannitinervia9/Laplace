@@ -9,6 +9,7 @@
 #include "common_places.hpp"
 #include "criterion_profile.hpp"
 
+#include "../lower_plain.hpp"
 #include "../break_point_values.hpp"
 #include "../name_list.hpp"
 
@@ -140,6 +141,9 @@ moved_number find_number(const fitted_model_data& d, const fitted_quantity& p, b
     names.push_back(c.label);
     if (c.label != p.name) continue;
     if (!d.roles[j]) refuse(quoted(p.name) + " is held at a value");
+    if (detail_lowering::is_log_of_effect(d.description.content(), d.lowered, static_cast<int>(j))) {
+      if (integrated_too) return {0, [](double b) { return std::exp(b); }, false, static_cast<int>(j)};
+    }
     const auto natural = [sign = c.negated ? -1.0 : 1.0, place = detail_fit::place_of_coordinate(d.lowered, static_cast<int>(j))](
                              double u) { return place + sign * u; };
     if (d.roles[j] == integrated && integrated_too) return {0, natural, c.negated, static_cast<int>(j)};

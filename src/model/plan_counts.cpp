@@ -314,7 +314,9 @@ void plan_check::check_level(const recursion_level& level, const std::string& pa
   const std::string of = "recursion of " + quoted(parameter);
   for (const auto& [name, equation] : level.coefficients)
     for (const placed& t : placed_terms(equation, parameter + "." + name))
-      if (is_node(*t.term))
+      if (detail_shared::has_positive_effects(m_, *t.term))
+        check_positive(t);
+      else if (is_node(*t.term))
         refuse(code::unsupported_combination, {of + ", coefficient " + quoted(name), parameter},
                quoted(term_identifier(*t.term)) + " is not a term linear in its coefficients, the only kind that it takes");
 
@@ -438,16 +440,40 @@ plan_check::counted_value plan_check::count_sum(const term_sum& sum, const std::
   counted_value v;
   value_key linear;
   std::vector<placed> nodes;
+  std::int64_t positive = 0;  // effects, each with a predictor of its own, which one node reads with that of the linear terms
   for (const placed& t : placed_terms(sum, equation)) {
     v.key.emplace(t.equation, t.term);
     if (is_node(*t.term)) {
       nodes.push_back(t);
+    } else if (detail_shared::has_positive_effects(m_, *t.term)) {
+      check_positive(t);
+      count_coefficients(t);
+      const auto* random = std::get_if<random_content>(&t.term->content);
+      const std::int64_t columns = random                          ? static_cast<std::int64_t>(random->columns.size())
+                                   : is<penalized_content>(*t.term) ? coefficients_of(t)
+                                                                   : 1;
+      for (std::int64_t k = 1; k <= columns; ++k) {
+        const value_key own{{t.equation + " " + text(k), t.term}};
+        count_predictor(own);
+        v.predictors.insert(own);
+      }
+      positive += columns;
     } else {
       linear.emplace(t.equation, t.term);
       count_coefficients(t);
     }
   }
-  if (nodes.empty() && of_parameter && !parameter_values_.insert(v.key).second) {
+  if (positive > 0) {
+    if (linear.empty()) linear.emplace(equation + ", without linear terms", nullptr);
+    positive_sums_.insert(v.key);
+    if (positive > detail_shared::positive_effect_limit)
+      refuse(code::capacity_exceeded, {"equation of " + quoted(equation), equation},
+             "it has " + text(positive) + " positive effects, and the engine holds " + text(detail_shared::positive_effect_limit) +
+                 " in one equation",
+             "Give a Gaussian law to some of them",
+             {.capacity = exceeded_capacity("positive_effects", positive, detail_shared::positive_effect_limit)});
+  }
+  if (nodes.empty() && positive == 0 && of_parameter && !parameter_values_.insert(v.key).second) {
     linear.emplace(equation, nullptr);  // two parameters share a predictor only in a law with components
     v.key = linear;
   }
@@ -465,6 +491,21 @@ plan_check::counted_value plan_check::count_sum(const term_sum& sum, const std::
            "ones together counting as one, and the engine holds " + text(detail_validate::formula_input_limit),
            {}, {.capacity = exceeded_capacity("formula_inputs", parts, detail_validate::formula_input_limit)});
   return v;
+}
+
+// What positive effects do not go with in this version.
+void plan_check::check_positive(const placed& t) {
+  const std::string name = quoted(term_identifier(*t.term));
+  const check_place at{"equation of " + quoted(t.equation) + ", term " + name, t.equation, term_identifier(*t.term)};
+  const char* with = recursion_ ? "a score-driven recursion" : chain_ ? "hidden states" : classes_ ? "latent classes"
+                     : with_break_point_ ? "a break-point term" : nullptr;
+  if (with)
+    refuse(code::unsupported_combination, at,
+           std::string("its effects have a law of positive values, which does not go with ") + with + " in this version",
+           "Transform the law by `log`, and the exponential of the effect has it, or use a Gaussian effect");
+  if (const auto* c = std::get_if<block_coordinate_content>(&t.term->content); c && c->subtracted)
+    refuse(code::unsupported_combination, at, "a positive effect is subtracted from the equation, which is not in this version",
+           "Add it");
 }
 
 plan_check::counted_value plan_check::count_node(const placed& t) {
@@ -767,7 +808,7 @@ void plan_check::count() {
            {.capacity = exceeded_capacity("linear_predictors", predictors, limit)});
 
   // ---- nodes
-  std::int64_t formulas = static_cast<std::int64_t>(sums_.size()) + recursion_formulas_, smooths = 0;
+  std::int64_t formulas = static_cast<std::int64_t>(sums_.size() + positive_sums_.size()) + recursion_formulas_, smooths = 0;
   for (const auto& [key, value] : nodes_) {
     const auto* smooth = std::get_if<smooth_of_content>(&key.second->content);
     ++(smooth ? smooths : formulas);
@@ -776,6 +817,7 @@ void plan_check::count() {
   const std::int64_t nodes = static_cast<std::int64_t>(links_.size()) + formulas + smooths + (transform_ ? 2 : 0);
   detail = text(static_cast<std::int64_t>(links_.size())) + " for links, " + text(formulas) +
            (recursion_formulas_ > 0 ? " for formulas, curves, sums that contain them and coefficients of a recursion, "
+            : !positive_sums_.empty() ? " for formulas, curves, sums that contain them and positive effects, "
                                     : " for formulas, curves and sums that contain them, ") +
            text(smooths) + " for smooths of a value" +
            (transform_ ? std::string(", 2 for the ") + transform_ + " transform" : "");

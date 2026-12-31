@@ -215,6 +215,9 @@ std::vector<vanished_scale> vanished_scales(const fit_setup& s, const numbers& u
     const int law = all[k].law;
     if (law < 0 || all[k].location || (k > 0 && all[k - 1].law == law && !all[k - 1].location)) continue;  // the scale is the first after the mean
     const std::string& name = block.table.laws[static_cast<std::size_t>(law)].law;
+    // the scale of a positive effect is that of the effect over its mean, which can grow meanwhile
+    const int effect = block.replicates.front()[block.table.laws.size() == 1 ? 0 : static_cast<std::size_t>(law)];
+    if (s.log_of_effect[static_cast<std::size_t>(effect)] && k > 0 && !block.sources[k - 1].value) continue;
     const auto at_level = [&](const numbers& from, std::size_t g) {
       double free = 0.0;
       for (const equation_column& col : equation)
@@ -229,6 +232,7 @@ std::vector<vanished_scale> vanished_scales(const fit_setup& s, const numbers& u
       double ratio = here / at_level(s.hyper_start, g);
       if (name == "gaussian2" || name == "log_gamma1") ratio = std::sqrt(ratio);  // a variance, or near 0 about one
       if (name == "gaussian3") ratio = 1.0 / std::sqrt(ratio);                    // a precision
+      if (name == "log_weibull") ratio = 1.0 / ratio;                             // a shape
       all_gone = ratio < gone;
       if (g == 0 || ratio > largest) largest = ratio, value = here;
     }
@@ -406,6 +410,17 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
                         "The start given to " + quoted(outer_label(s.penalties, static_cast<std::size_t>(a))) + " of the " +
                             owner_text(block.equation, block.term) + " is where the criterion is flat, and the search may have missed a "
                             "lower point elsewhere. Leave this start out and compare the values of the criterion."});
+  }
+  for (const positive_mean& m : o.no_finite_mean) {
+    const penalty_coordinate& of = s.penalties.coordinates[static_cast<std::size_t>(m.mean)];
+    const penalized_block& block = s.penalties.blocks[static_cast<std::size_t>(of.block)];
+    const auto k = static_cast<std::size_t>(of.hyperparameter);
+    const std::string mean = quoted(hyperparameter_label(block, k)), shape = quoted(hyperparameter_label(block, k + 1));
+    const bool gaussian = m.scale_step < 0.0;
+    c.events.push_back({certificate_event_kind::fallback, "mean_without_estimate", 1,
+                        "In the " + owner_text(block.equation, block.term) + ", " + shape + (gaussian ? " goes to 0" : " grows without end") +
+                            " and " + mean + " has no finite estimate: the data do not tell the law of the effects from " +
+                            (gaussian ? "a Gaussian one. Use a Gaussian effect, or hold " : "its limit, a Gumbel law. Hold ") + mean + "."});
   }
   for (const penalized_block& block : s.penalties.blocks) {
     if (!has_student_coupling(block.table) || block.sources.back().value) continue;  // a value held

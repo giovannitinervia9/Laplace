@@ -471,11 +471,10 @@ TEST_CASE("block coupled: refusals") {
   refused(code::not_applicable, "a coupling of coefficients takes a correlation, and `diagonal` is not one", not_corr);
 
   lm::block_description positive{
-      .laws = {lm::named_distrib("gamma1"), lm::named_distrib("gaussian1")}, .coordinates = labels(2)};
+      .laws = {lm::named_distrib("exponential"), lm::named_distrib("gaussian1")}, .coordinates = labels(2)};
   positive.score_correlation = lm::unstructured_correlation();
   refused(code::unsupported_combination,
-          "`gamma1` is a law of positive values, and a coefficient takes any value. "
-          "Give `gamma1` transformed by `log`: the exponential of the coefficient has then the law `gamma1`",
+          "`exponential` cannot be joined by a coupling in this version. Give `gamma1` with `phi` held at 1, the same law",
           positive);
 
   lm::block_description bad_setting{

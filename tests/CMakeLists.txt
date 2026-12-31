@@ -1207,7 +1207,9 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     model/test_fit_student_effects.cpp model/test_fit_quadrature.cpp model/test_fit_quadrature_two.cpp model/test_fit_quadrature_modes.cpp model/test_fit_coupled_effects.cpp model/test_fit_student_coupling.cpp model/test_fit_coupled_kinds.cpp model/test_after_fit_coupled_effects.cpp
     model/test_gamma_effects_fit.cpp model/test_gamma_effects_equation.cpp model/test_gamma_effects_draws.cpp
     model/test_fit_known_precision.cpp model/test_gamma_effects_links.cpp model/test_gamma_effects_mean.cpp
-    model/test_fit_flat_matrix.cpp)
+    model/test_fit_flat_matrix.cpp
+    model/test_positive_effects_fit.cpp model/test_positive_effects_after.cpp model/test_positive_effects_limits.cpp
+    model/test_positive_effects_refusals.cpp model/test_positive_effects_points.cpp)
   if("mvgaussian-scaled" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_after_fit_vector.cpp model/test_fit_shared_smooth.cpp)
   endif()

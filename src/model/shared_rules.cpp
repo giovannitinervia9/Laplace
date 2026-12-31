@@ -246,6 +246,23 @@ constant_use find_constants(const std::vector<read_equation>& equations, const d
   return use;
 }
 
+// ---------------------------------------------------------------- positive effects
+
+bool is_positive_law(const distrib_description& law) {
+  return !law.transformation && (law.name == "gamma1" || law.name == "exponential" || law.name == "lognormal1" || law.name == "weibull");
+}
+
+bool has_positive_effects(const model_content& m, const model_term& t) {
+  if (const auto* r = std::get_if<random_content>(&t.content)) return r->options.law && is_positive_law(*r->options.law);
+  if (const auto* p = std::get_if<penalized_content>(&t.content)) return is_positive_law(p->law);
+  const auto* c = std::get_if<block_coordinate_content>(&t.content);
+  if (!c) return false;
+  const coefficient_block& b = m.blocks.at(c->block);
+  const auto own = std::ranges::find(b.coordinates, c->coordinate, &block_coordinate::name);
+  if (own != b.coordinates.end() && own->law) return is_positive_law(*own->law);
+  return b.law && is_positive_law(*b.law);
+}
+
 // ---------------------------------------------------------------- break-points
 
 std::vector<break_point_part> break_point_parts(const break_point_content& c) {

@@ -104,6 +104,7 @@ class plan_check : public detail_validate::model_check {
   counted_value count_row(std::size_t row);
   counted_value count_sum(const term_sum& sum, const std::string& equation, bool of_parameter = false, bool argument = false);
   counted_value count_node(const placed& t);
+  void check_positive(const placed& t);
   void count_predictor(const value_key& key);
   void count_link(const counted_value& value, const map_description& link);
   void count_coefficients(const placed& t);
@@ -187,6 +188,7 @@ class plan_check : public detail_validate::model_check {
   std::vector<std::pair<std::string, int>> spent_;     // predictors by what spends them, in the order met
   std::map<std::pair<std::string, const model_term*>, counted_value> nodes_;  // formulas, curves and smooths of a value
   std::set<value_key> sums_;                           // the sums that contain a node
+  std::set<value_key> positive_sums_;                  // those that contain positive effects, which have a node of their own
   std::set<std::pair<value_key, std::string>> links_;
 
   std::set<std::string> feeds_location_;       // the named values that reach a location

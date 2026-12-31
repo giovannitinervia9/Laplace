@@ -1,4 +1,6 @@
 // Confidence intervals of a fitted model, with Wald, likelihood ratio, score and gradient statistics.
+#include "../lower_plain.hpp"
+
 #include <laplace/model/confidence_intervals.hpp>
 
 #include "coefficient_curvature.hpp"
@@ -86,6 +88,10 @@ bool at_criterion_boundary(const fitted_model_data& d, std::size_t a) {
          reaches_end(d.equation_ends, a);
 }
 
+bool log_of_effect(const fitted_model_data& d, std::size_t j) {
+  return detail_lowering::is_log_of_effect(d.description.content(), d.lowered, static_cast<int>(j));
+}
+
 // On the scale of the free number, then mapped; an integrated coefficient as coefficient_table() shows it.
 void push_wald(interval_rows& out, const fitted_model_data& d, const fitted_quantity& q, const moved_number& number,
                const numbers& errors, double z, bool refuse_boundary) {
@@ -101,9 +107,10 @@ void push_wald(interval_rows& out, const fitted_model_data& d, const fitted_quan
       error = std::sqrt(d.criterion_covariance[number.index * (d.u.size() + 1)]);
   } else {
     const auto j = static_cast<std::size_t>(number.coordinate);
-    free = constant ? d.x[j] : d.coefficients.numbers("estimate")[j];
-    error = errors[j];
-    if (!constant) natural = [](double v) { return v; };
+    const bool positive = log_of_effect(d, j);  // its interval is that of its logarithm
+    free = constant || positive ? d.x[j] : d.coefficients.numbers("estimate")[j];
+    error = positive ? errors[j] / std::exp(free) : errors[j];
+    if (!constant && !positive) natural = [](double v) { return v; };
   }
   if (!(error > 0.0)) {
     out.push(q.equation, q.term, q.name, natural(free), nan, nan, "no_estimate", "no_estimate");
@@ -327,7 +334,10 @@ result_table confidence_intervals(const fitted_model& fit, const interval_reques
     const lowered_coordinate& c = d.lowered.coordinates[j];
     const double estimate = d.coefficients.numbers("estimate")[j];
     const double error = errors[j];
-    if (error > 0.0)
+    if (error > 0.0 && log_of_effect(d, j))
+      out.push(c.equation, c.term, c.label, estimate, estimate * std::exp(-z * error / estimate),
+               estimate * std::exp(z * error / estimate), "found", "found");
+    else if (error > 0.0)
       out.push(c.equation, c.term, c.label, estimate, estimate - z * error, estimate + z * error, "found", "found");
     else none(c.equation, c.term, c.label, estimate);
   }
@@ -488,8 +498,10 @@ interval_rows intervals_of_numbers(const fitted_model& fit, const data_table& da
             const double b = math::ibeta_inv(0.5 * nu, 0.5, 1.0 - request.level);
             quantile = std::sqrt(nu * (1.0 - b) / b);
           }
-          out.push(quantities[i].equation, quantities[i].term, quantities[i].name, est, est - quantile * se,
-                   est + quantile * se, "found", "found");
+          const bool positive = log_of_effect(d, j);
+          const double lower = positive ? est * std::exp(-quantile * se / est) : est - quantile * se;
+          const double upper = positive ? est * std::exp(quantile * se / est) : est + quantile * se;
+          out.push(quantities[i].equation, quantities[i].term, quantities[i].name, est, lower, upper, "found", "found");
         }
         out.covariance.assign(out.name.size(), covariance_name(kind));
         return out;

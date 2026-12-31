@@ -55,7 +55,8 @@ bool gaussian_apart(const block_law_table& t) {
 bool by_quantiles(const block_law_table& t) {
   return (t.laws.size() == 1 || t.laws.size() == t.coordinates.size()) && !gaussian_apart(t) &&
          std::ranges::all_of(t.laws, [](const block_law_entry& e) {
-           return e.form == block_law_form::independent && e.constants.empty() && has_effect_quantile(e.law);
+           return e.form == block_law_form::independent && (e.constants.empty() || e.law == "log_gamma1") &&
+                  has_effect_quantile(e.law);
          });
 }
 
@@ -129,6 +130,7 @@ level_law law_of_level(const penalized_block& b, const numbers& free) {
     out.laws.push_back(e.law);
     out.location.push_back(location[l] ? *location[l] : e.location.empty() ? 0.0 : e.location[L == 1 ? i : 0]);
     out.natural.push_back(natural_of_law[l]);
+    out.natural.back().insert(out.natural.back().end(), e.constants.begin(), e.constants.end());
   }
   return out;
 }
@@ -294,6 +296,7 @@ mean_effects effects_at_mean(const fitted_model_data& f, const lowered_model& lo
   struct mean_of_block {
     const penalized_block* block;
     std::size_t hyperparameter;
+    bool of_logarithm;  // the mean of the logarithm of a positive effect with a lognormal law, whose variance comes next
     rows_of_equations at;
   };
   std::vector<mean_of_block> means;
@@ -306,7 +309,10 @@ mean_effects effects_at_mean(const fitted_model_data& f, const lowered_model& lo
       for (const std::vector<int>& copy : b.replicates)
         for (std::size_t j = 0; j < copy.size(); ++j)
           if (b.table.laws.size() == 1 || static_cast<std::size_t>(h.law) == j) mean_of[copy[j]] = means.size();
-      means.push_back({&b, k, {}});
+      const bool lognormal = b.table.laws[static_cast<std::size_t>(h.law)].law == "gaussian2" &&
+                             detail_lowering::is_log_of_effect(f.description.content(), f.lowered,
+                                                               b.replicates.front()[b.table.laws.size() == 1 ? 0 : static_cast<std::size_t>(h.law)]);
+      means.push_back({&b, k, lognormal, {}});
     }
   }
   const auto new_level = [&](const engine::design_entries& d, std::size_t e) { return d.coefficient[e] < 0 && d.value[e] != 0.0; };
@@ -333,13 +339,20 @@ mean_effects effects_at_mean(const fitted_model_data& f, const lowered_model& lo
       if (at == mean_of.end() || !(all || new_level(low.spec.design[q], e))) continue;
       const mean_of_block& m = means[at->second];
       const std::size_t row = e / static_cast<std::size_t>(d.width), p = static_cast<std::size_t>(d.predictor);
-      // the free value of the mean is the value of the effect there
-      out.added[p][row] += d.value[e] * free_values(f, *m.block, m.at, row)[m.hyperparameter];
-      const hyperparameter_source& s = m.block->sources[m.hyperparameter];
-      if (s.coordinate >= 0) out.weight[p][row][first_outer + s.coordinate] += d.value[e];
-      for (std::size_t c = 0; c < s.equation.size(); ++c)
-        if (s.equation[c].coordinate >= 0)
-          out.weight[p][row][first_outer + s.equation[c].coordinate] += d.value[e] * m.at.weights[m.hyperparameter][c][row];
+      const numbers free = free_values(f, *m.block, m.at, row);
+      const auto add = [&](std::size_t k, double value, double slope) {
+        out.added[p][row] += d.value[e] * value;
+        const hyperparameter_source& s = m.block->sources[k];
+        if (s.coordinate >= 0) out.weight[p][row][first_outer + s.coordinate] += d.value[e] * slope;
+        for (std::size_t c = 0; c < s.equation.size(); ++c)
+          if (s.equation[c].coordinate >= 0)
+            out.weight[p][row][first_outer + s.equation[c].coordinate] += d.value[e] * slope * m.at.weights[k][c][row];
+      };
+      add(m.hyperparameter, free[m.hyperparameter], 1.0);  // the free value of the mean is the value of the effect there
+      if (m.of_logarithm) {  // the logarithm of the mean of the effect is mu + v / 2, and log v is the free number
+        const double half = 0.5 * hyperparameter_natural_value(m.block->table.hyperparameters[m.hyperparameter + 1], free[m.hyperparameter + 1]);
+        add(m.hyperparameter + 1, half, half);
+      }
     }
   }
   return out;

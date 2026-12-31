@@ -630,7 +630,11 @@ named_numbers read_named_numbers(const fit_setup& s, const std::vector<start_val
     if (c != coefficient.end()) {
       if (!s.roles[static_cast<std::size_t>(c->second)])
         throw model_error(code::contradictory_statement, place, where + ": it is held at a value, and takes no " + what);
-      out.coefficient[c->second] = low.coordinates[static_cast<std::size_t>(c->second)].negated ? -v.value : v.value;
+      const bool positive = s.log_of_effect[static_cast<std::size_t>(c->second)] != 0;
+      if (positive && !(v.value > 0.0 && std::isfinite(v.value)))
+        throw model_error(code::invalid_number, place, where + ": " + detail_names::number_text(v.value) + " is not a positive number");
+      out.coefficient[c->second] = positive ? std::log(v.value)
+                                   : low.coordinates[static_cast<std::size_t>(c->second)].negated ? -v.value : v.value;
     } else if (h != hyper.end()) {
       const hyper_entry& entry = h->second;
       if (entry.coordinate < 0)
@@ -777,6 +781,75 @@ double common_value(const fit_setup& s, const std::vector<int>& effects, const n
   return std::abs(here) < std::abs(slope(0.0)) ? at : 0.0;
 }
 
+// The coefficient, not held, that multiplies in the linear terms the same column as this positive effect, and enters no other
+// predictor; -1: none.
+int coefficient_beside(const fit_setup& s, int effect) {
+  const engine::row_model_spec& spec = s.lowered.spec;
+  int predictor = -1;
+  for (const engine::design_entries& d : spec.design)
+    if (std::ranges::find(d.coefficient, effect) != d.coefficient.end()) predictor = d.predictor;
+  for (const engine::formula_node_spec& f : spec.formulas) {
+    const auto at = std::ranges::find(f.input, predictor);
+    if (at == f.input.begin() || at == f.input.end()) continue;
+    const auto x = std::ranges::find(f.data_names, "x" + std::to_string(at - f.input.begin()));
+    const numbers* column = x == f.data_names.end()
+                                ? nullptr
+                                : &spec.data_column[static_cast<std::size_t>(f.data_column[static_cast<std::size_t>(x - f.data_names.begin())])];
+    for (const engine::design_entries& d : spec.design) {
+      if (d.predictor != f.input.front() || d.width != 1 || d.coefficient.empty()) continue;
+      const int c = d.coefficient.front();
+      if (c < 0 || c >= spec.n_global || !s.roles[static_cast<std::size_t>(c)]) continue;
+      bool same = true;
+      for (std::size_t i = 0; i < d.value.size() && same; ++i) same = d.coefficient[i] == c && d.value[i] == (column ? (*column)[i] : 1.0);
+      if (!same) continue;
+      const bool elsewhere = std::ranges::any_of(spec.design, [&](const engine::design_entries& other) {
+        return &other != &d && std::ranges::find(other.coefficient, c) != other.coefficient.end();
+      });
+      if (!elsewhere) return c;
+    }
+  }
+  return -1;
+}
+
+// The starts of the law of the positive effects of a block, in `free`: with d the standard deviation that a Gaussian effect would
+// start from, the law with squared coefficient of variation 1/2 and that deviation, or with the mean that is held or `given`.
+void start_positive_effects(const fit_setup& s, const penalized_block& block, const numbers& information, double rows, double narrow,
+                            const std::map<int, double>& given, numbers& free) {
+  const std::vector<int>& first = block.replicates.front();
+  for (std::size_t j = 0; j < first.size(); ++j) {
+    if (!s.log_of_effect[static_cast<std::size_t>(first[j])]) continue;
+    const std::size_t law = block.table.laws.size() == 1 ? 0 : j;
+    std::size_t at = 0;
+    while (block.table.hyperparameters[at].law != static_cast<int>(law) || !block.table.hyperparameters[at].location) ++at;
+    const bool has_scale = at + 1 < free.size() && block.table.hyperparameters[at + 1].law == static_cast<int>(law);
+    if (law == j || j == 0) {
+      double sum = 0.0;
+      for (const std::vector<int>& r : block.replicates)
+        for (std::size_t k = 0; k < r.size(); ++k)
+          if (block.table.laws.size() == 1 || k == law) sum += information[static_cast<std::size_t>(r[k])];
+      double d = std::sqrt(rows / sum) / narrow;
+      if (!(d > 0.0) || !std::isfinite(d)) d = 1.0;
+      const block_hyperparameter& mean = block.table.hyperparameters[at];
+      const bool lognormal = block.table.laws[law].law == "gaussian2";  // its mu is the mean of the logarithm
+      double ratio = has_scale ? 0.5 : 1.0;
+      const auto said = given.find(block.sources[at].coordinate);
+      if (block.sources[at].value || said != given.end()) {
+        const double natural = block.sources[at].value ? *block.sources[at].value : hyperparameter_natural_value(mean, said->second);
+        const double held = std::exp(hyperparameter_engine_value(mean, natural));
+        free[at] = hyperparameter_free_value(mean, natural);
+        ratio = std::clamp((d / held) * (d / held), 0.01, 1.0);
+      } else {
+        free[at] = std::log(d / std::sqrt(ratio)) - (lognormal ? 0.5 * std::log1p(ratio) : 0.0);
+      }
+      if (has_scale && !block.sources[at + 1].value) {
+        const double shape = std::pow(ratio, -0.543);  // of a Weibull law with this ratio of variance to squared mean, nearly
+        free[at + 1] = hyperparameter_free_value(block.table.hyperparameters[at + 1],
+                                                 lognormal ? std::log1p(ratio) : block.table.laws[law].law == "log_weibull" ? shape : ratio);
+      }
+    }
+  }
+}
+
 void find_starts(fit_setup& s, const model_description& model, const data_table& data, const model_plan& plan,
                  const fit_options& options, const row_model_builder& build) {
   const lowered_model& low = s.lowered;
@@ -854,12 +927,15 @@ void find_starts(fit_setup& s, const model_description& model, const data_table&
     for (std::size_t k = 0; k < block.sources.size(); ++k) {
       const block_hyperparameter& h = block.table.hyperparameters[k];
       if (!h.location || block.sources[k].value) continue;
+      if (s.log_of_effect[static_cast<std::size_t>(block.replicates.front()[static_cast<std::size_t>(h.law)])]) continue;
       std::vector<int> effects;
       for (const std::vector<int>& r : block.replicates)
         for (std::size_t j = 0; j < r.size(); ++j)
           if (block.table.laws.size() == 1 || static_cast<std::size_t>(h.law) == j) effects.push_back(r[j]);
       first[k] = second[k] = common_value(s, effects, information, s.starts.front());
     }
+    start_positive_effects(s, block, information, rows, 1.0, given_hyper, first);
+    start_positive_effects(s, block, information, rows, 4.0, given_hyper, second);
     for (std::size_t k = 0; k < block.sources.size(); ++k)
       if (first_reader(block.sources[k])) {
         const auto a = static_cast<std::size_t>(block.sources[k].coordinate);
@@ -883,7 +959,14 @@ void find_starts(fit_setup& s, const model_description& model, const data_table&
                         "started from 1."});
   for (const auto& [a, value] : given_hyper) s.user_hyper_start.push_back(a);
   const std::vector<engine::penalty_term> terms = make_lowered_penalty_terms(s.penalties, 0);
-  for (numbers& x : s.starts) start_effects(terms, engine_values, keep, x);
+  for (numbers& x : s.starts) {
+    start_effects(terms, engine_values, keep, x);
+    for (const penalized_block& b : s.penalties.blocks)  // the coefficient beside positive effects gives way to them
+      for (const int effect : b.replicates.front())
+        if (s.log_of_effect[static_cast<std::size_t>(effect)])
+          if (const int c = coefficient_beside(s, effect); c >= 0 && !keep.contains(c))
+            x[static_cast<std::size_t>(c)] -= std::exp(x[static_cast<std::size_t>(effect)]);
+  }
 }
 
 }  // namespace
@@ -1005,6 +1088,13 @@ std::vector<centred_intercept> centred_at(const fit_setup& s, const numbers& x) 
   return out;
 }
 
+static std::vector<char> logs_of_effects(const model_description& model, const lowered_model& low) {
+  std::vector<char> out;
+  for (int c = 0; c < static_cast<int>(low.coordinates.size()); ++c)
+    out.push_back(detail_lowering::is_log_of_effect(model.content(), low, c));
+  return out;
+}
+
 fit_setup prepare_fit(const model_description& model, const data_table& data, const model_plan& plan,
                       const fit_options& options) {
   if (options.restarts && (!model.content().distrib || !model.content().distrib->components))
@@ -1053,6 +1143,18 @@ fit_setup prepare_fit(const model_description& model, const data_table& data, co
   if (something != (plan.route != fit_route::penalized_likelihood))
     throw std::logic_error("the plan and the fit disagree on what is on the criterion");
   s.centred = centred_intercepts(s, data, plan.rows);
+  s.log_of_effect = logs_of_effects(model, s.lowered);
+  for (const penalized_block& b : s.penalties.blocks)
+    for (std::size_t k = 0; k < b.sources.size(); ++k) {
+      const block_hyperparameter& h = b.table.hyperparameters[k];
+      if (!h.location || b.sources[k].coordinate < 0) continue;
+      const auto own = [&](std::size_t j) { return b.table.laws.size() == 1 || static_cast<std::size_t>(h.law) == j; };
+      const bool scaled = k + 1 < b.sources.size() && b.table.hyperparameters[k + 1].law == h.law;
+      for (std::size_t j = 0; j < b.replicates.front().size(); ++j)
+        if (const int c = b.replicates.front()[j]; own(j) && s.log_of_effect[static_cast<std::size_t>(c)])
+          s.positive_means.push_back({b.sources[k].coordinate, scaled ? b.sources[k + 1].coordinate : -1, coefficient_beside(s, c),
+                                      b.table.laws[static_cast<std::size_t>(h.law)].law == "log_weibull" ? 1.0 : -2.0});
+    }
   for (const lowered_smooth& m : s.lowered.smooths) s.smooth_products.push_back(products_of_columns(s.lowered, m, data, plan.rows));
   if (plan.route == fit_route::marginal_criterion) s.free_part_constant = constant_of_free_parts(s, data, plan.rows);
   find_starts(s, model, data, plan, coefficients, build);
@@ -1084,6 +1186,7 @@ fit_setup prepare_simulation(const model_description& model, const data_table& d
                           "Hold it at one value in the description");
   s.roles = coordinate_roles(model, s.lowered, s.penalties, false);
   s.centred = centred_intercepts(s, data, plan.rows);
+  s.log_of_effect = logs_of_effects(model, s.lowered);
 
   const named_numbers user = read_named_numbers(s, values, "value");
   std::vector<std::string> missing;

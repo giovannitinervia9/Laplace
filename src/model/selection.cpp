@@ -402,7 +402,7 @@ class candidate_search {
         count += row.x[at] != 0.0;
         candidate.push_back(static_cast<double>(r + 1));
         equation.push_back(c.equation), term.push_back(c.term), label.push_back(c.label);
-        estimate.push_back(c.negated ? 0.0 - row.x[at] : row.x[at]);
+        estimate.push_back(s_.log_of_effect[at] ? std::exp(row.x[at]) : c.negated ? 0.0 - row.x[at] : row.x[at]);
       }
       nonzero.push_back(count);
     }

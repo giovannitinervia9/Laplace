@@ -98,6 +98,15 @@ struct table_writer {
     if (kind == covariance_kind::with_criterion_uncertainty && !o.u.empty()) add_criterion_uncertainty();
   }
 
+  // a positive effect is shown itself, not its logarithm; its error by the delta method
+  void show_effects() {
+    for (std::size_t j = 0; j < s.log_of_effect.size(); ++j) {
+      if (!s.log_of_effect[j]) continue;
+      estimate[j] = std::exp(estimate[j]);
+      error[j] *= estimate[j], conditional_error[j] *= estimate[j];
+    }
+  }
+
   // the row of the derivative of the coefficients in u
   numbers slope_of(std::size_t j) const {
     numbers slope(o.u.size());
@@ -437,6 +446,7 @@ void write_tables(const fit_setup& s, const fit_outcome& o, const criterion_cova
                                                                        : covariance_kind::with_criterion_uncertainty;
   table_writer t{s, o, w, d.certificate.state != certificate_state::not_converged, kind};
   t.read_coordinates();
+  t.show_effects();
   d.decisions = s.lowered.decisions;
   d.decisions.insert(d.decisions.end(), s.penalties.decisions.begin(), s.penalties.decisions.end());
   d.coefficients = t.coefficients(d.decisions);

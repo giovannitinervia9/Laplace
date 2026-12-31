@@ -46,7 +46,7 @@ penalty_pointer penalty_of(const block_law_entry& e, const shared_numbers& n, co
     case block_law_form::quadratic: p = quadratic_penalty(matrices); break;
     case block_law_form::nonconvex: p = nonconvex_penalty(e.law, n); break;
     case block_law_form::independent:
-      for (auto* unit : {gaussian_penalty, kinked_penalty, smooth_penalty, skewed_penalty})
+      for (auto* unit : {skewed_penalty, gaussian_penalty, kinked_penalty, smooth_penalty})
         if (!p) p = unit(e.law, n);
   }
   if (!p) throw std::logic_error("block laws: the law " + e.law + " has no type");
@@ -145,6 +145,8 @@ std::vector<engine::penalty_term> make_block_penalty_terms(const block_law_table
       numbers->weights = one_each ? std::vector<double>{table.weights[l]} : table.weights;
     numbers->size = one_each ? 1 : static_cast<int>(size);
     numbers->difference_order = table.difference_order;
+    numbers->free_location = !places[l].empty() && places[l].front() >= 0 &&
+                             table.hyperparameters[static_cast<std::size_t>(places[l].front())].location;
     std::vector<std::vector<int>> copies;
     for (const std::vector<int>& r : replicates) copies.push_back(one_each ? std::vector<int>{r[l]} : r);
     std::vector<double> given = table.laws[l].constants;

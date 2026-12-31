@@ -2,6 +2,7 @@
 #include "coefficient_curvature.hpp"
 
 #include "../fit_setup.hpp"
+#include "../lower_plain.hpp"
 #include "../name_list.hpp"
 
 #include <algorithm>
@@ -111,6 +112,8 @@ double coefficient_curvature::quadratic_form(const std::map<int, double>& w) {
 }
 
 std::vector<std::pair<std::size_t, double>> shown_weights(const fitted_model_data& f, std::size_t j) {
+  const int c = static_cast<int>(j);
+  if (detail_lowering::is_log_of_effect(f.description.content(), f.lowered, c)) return {{j, std::exp(f.x[j])}};
   std::vector<std::pair<std::size_t, double>> w{{j, f.lowered.coordinates[j].negated ? -1.0 : 1.0}};
   for (const centred_intercept& c : f.centred)
     if (static_cast<std::size_t>(c.coordinate) == j)

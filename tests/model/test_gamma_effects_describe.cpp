@@ -122,13 +122,9 @@ TEST_CASE("gamma effects: the start of phi") {
 }
 
 TEST_CASE("gamma effects: what is refused by the table") {
-  const std::string log_advice =
-      ". Give `gamma1` transformed by `log`: the exponential of the coefficient has then the law `gamma1`";
   refused(code::unsupported_combination,
-          "`gamma1` is a law of positive values, and a coefficient takes any value" + log_advice,
-          lm::named_distrib("gamma1"));
-  refused(code::unsupported_combination,
-          "`gamma1` is the law of a block only when it is transformed by `log`, and here the map is `sqrt`" + log_advice,
+          "`gamma1` is the law of an effect as it is or transformed by `log`, and here the map is `sqrt`. "
+          "Leave the map out, or give `log`: the exponential of the effect has then the law `gamma1`",
           lm::named_distrib("gamma1").transformed(lm::sqrt_map()));
   refused(code::unsupported_combination,
           "`gamma1` transformed by `log` is the law of the coefficients themselves, and takes no weights",

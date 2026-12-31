@@ -40,6 +40,7 @@ An error of code `capacity_exceeded` has in `place().capacity` what was counted,
 | `law_parameters` | the parameters of the law of the response |
 | `groupings` | the columns that give the level of a row |
 | `formula_inputs` | the parameters of a formula, or the parts of a sum that are not linear in the coefficients, the linear ones together counting as one |
+| `positive_effects` | the effects with a law of positive values in one equation |
 | `criterion_numbers` | the hyperparameters and coefficients on the criterion |
 | `starts` | the starts of the search for break-points |
 | `candidates` | the combinations of candidate values |

@@ -25,4 +25,7 @@ lowered_model lower_with_ranges(const model_description& model, const data_table
 lowered_model lower_rows_at_any_level(const model_description& model, const lowered_model& fitted, const data_table& data,
                                       const std::vector<std::int64_t>& rows);
 
+// Whether the coordinate is the logarithm of an effect whose law is that of a positive variable: detail_shared::is_positive_law().
+bool is_log_of_effect(const model_content& m, const lowered_model& low, int coordinate);
+
 }  // namespace laplace::model::detail_lowering

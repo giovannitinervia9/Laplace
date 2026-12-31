@@ -19,6 +19,7 @@ struct penalty_numbers {
   std::vector<double> weights;   // one per coordinate, or empty
   int size = 0;                  // the number of coefficients
   int difference_order = 0;      // 0 to 3
+  bool free_location = false;    // the location is the first hyperparameter, and `location` is empty
 
   const double* location_or_null() const { return location.empty() ? nullptr : location.data(); }
 };

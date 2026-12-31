@@ -13,6 +13,7 @@
 #include "lower_response.hpp"
 #include "lower_smooth.hpp"
 #include "name_list.hpp"
+#include "positive_effects.hpp"
 #include "shared_rules.hpp"
 #include "new_rows.hpp"
 
@@ -27,6 +28,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <list>
 #include <map>
 #include <numeric>
 #include <optional>
@@ -111,6 +113,7 @@ class plain_lowering {
     std::vector<std::pair<int, const term_rows*>> placed;  // predictor, rows
     for (std::size_t p = 0; p < equations_.size(); ++p)
       for (const placed_term& t : equations_[p]) placed.emplace_back(static_cast<int>(p), &rows_of(t));
+    place_positive_effects(placed);
     std::vector<std::pair<int, const term_rows*>> read = placed;
     if (recursion_) number_recursion(placed, read);
     if (chain_) number_chain(placed);
@@ -537,18 +540,19 @@ class plain_lowering {
   }
   int value_of_sum(const std::vector<placed_term>& terms, bool of_parameter) {
     if (const auto at = values_.find(terms); at != values_.end())
-      if (!of_parameter || std::ranges::any_of(terms, [](const placed_term& t) { return is_node(*t.term); }) ||
+      if (!of_parameter || std::ranges::any_of(terms, [&](const placed_term& t) { return is_node(*t.term) || is_positive(t); }) ||
           of_parameters_.insert(at->second).second)
         return at->second;
-    std::vector<placed_term> linear, nodes;
-    for (const placed_term& t : terms) (is_node(*t.term) ? nodes : linear).push_back(t);
+    std::vector<placed_term> linear, positive, nodes;
+    for (const placed_term& t : terms) (is_node(*t.term) ? nodes : is_positive(t) ? positive : linear).push_back(t);
     int value = -1;
-    if (nodes.empty()) {
+    if (nodes.empty() && positive.empty()) {
       value = new_predictor(terms);
       if (of_parameter) of_parameters_.insert(value);
     } else {
       std::vector<int> parts;
-      if (!linear.empty()) parts.push_back(value_of_sum(linear, false));
+      if (!positive.empty()) parts.push_back(positive_node(linear, positive));
+      else if (!linear.empty()) parts.push_back(value_of_sum(linear, false));
       for (const placed_term& t : nodes) parts.push_back(node_of(t));
       value = parts.size() == 1 ? parts.front()
                                 : at_term(nodes.front(), [&] { return detail_lowering::add_sum(out_.spec, parts); });
@@ -562,8 +566,98 @@ class plain_lowering {
     if (value < predictor_limit_) return value;
     std::vector<placed_term> linear;
     for (const placed_term& t : terms)
-      if (!is_node(*t.term)) linear.push_back(t);
+      if (!is_node(*t.term) && !is_positive(t)) linear.push_back(t);
     return linear.empty() ? -1 : values_.at(linear);
+  }
+
+  // ---- positive effects: the engine has b = log(u) for an effect u, whose value alone is a predictor, and a node adds the sum
+  // of x exp(b) to the predictor of the linear terms
+
+  bool is_positive(const placed_term& t) const { return detail_shared::has_positive_effects(m_, *t.term); }
+
+  int positive_node(const std::vector<placed_term>& linear, const std::vector<placed_term>& positive) {
+    const int rest = linear.empty() ? new_predictor({}) : value_of_sum(linear, false);
+    std::vector<positive_effect_values> effects;
+    for (const placed_term& t : positive) {
+      const std::vector<int> columns = positive_columns(t);
+      for (std::size_t k = 0; k < columns.size(); ++k) {
+        const auto same = [&](const positive_place& one) { return one.term == t && one.effect == static_cast<int>(k); };
+        auto at = std::ranges::find_if(positive_places_, same);
+        if (at == positive_places_.end()) at = positive_places_.insert(at, {t, static_cast<int>(k), new_predictor({})});
+        effects.push_back({.effect = at->predictor, .column = columns[k]});
+      }
+    }
+    constexpr int limit = detail_shared::positive_effect_limit;
+    if (effects.size() > static_cast<std::size_t>(limit))
+      refuse(model_error_code::capacity_exceeded, positive.front().equation, {},
+             "it has " + std::to_string(effects.size()) + " positive effects, and the engine holds " + std::to_string(limit) +
+                 " in one equation",
+             "Give a Gaussian law to some of them", {.capacity = exceeded_capacity("positive_effects", effects.size(), limit)});
+    return add_positive_effects_node(out_.spec, rest, effects);
+  }
+
+  // the data column that multiplies each effect of the term; -1: it multiplies 1
+  std::vector<int> positive_columns(const placed_term& t) {
+    std::vector<int> out;
+    if (const auto* r = std::get_if<random_content>(&t.term->content)) {
+      for (const std::string& name : r->columns) out.push_back(name == "1" ? -1 : data_column(name));
+    } else if (const auto* p = std::get_if<penalized_content>(&t.term->content)) {
+      for (const std::string& name : p->columns) {
+        if (data_.kind(name) == column_kind::numeric) {
+          out.push_back(data_column(name));
+          continue;
+        }
+        for (std::int64_t j = 0; j < data_.width(name); ++j) {  // filled with the rows of the term, once it has coordinates
+          late_columns_.push_back({static_cast<int>(out_.spec.data_column.size()), t, static_cast<int>(out.size())});
+          out.push_back(late_columns_.back().data);
+          out_.spec.data_column.emplace_back();
+        }
+      }
+    } else {
+      const auto& c = std::get<block_coordinate_content>(t.term->content);
+      if (c.subtracted)
+        refuse(model_error_code::unsupported_combination, t.equation, identifier(t),
+               "a positive effect is subtracted from the equation, which is not in this version", "Add it");
+      if (c.multipliers.size() < 2) {
+        out.push_back(c.multipliers.empty() ? -1 : data_column(c.multipliers.front()));
+      } else {
+        std::string name;
+        numbers product(rows_.size(), 1.0);
+        for (const std::string& one : c.multipliers) {
+          name += (name.empty() ? "" : " * ") + one;
+          for (std::size_t i = 0; i < product.size(); ++i) product[i] *= column(one)[i];
+        }
+        const auto [at, added] = data_columns_.try_emplace(name, static_cast<int>(out_.spec.data_column.size()));
+        if (added) out_.spec.data_column.push_back(std::move(product));
+        out.push_back(at->second);
+      }
+    }
+    return out;
+  }
+
+  // the rows of each effect in its own predictor, where it has the multiplier 1
+  void place_positive_effects(std::vector<std::pair<int, const term_rows*>>& placed) {
+    const numbers ones(rows_.size(), 1.0);
+    for (const auto& [t, k, predictor] : positive_places_) {
+      const term_rows& all = rows_of(t);
+      term_rows& own = positive_rows_.emplace_back();
+      if (all.levels.empty()) {
+        own.first = all.first + k, own.count = 1;
+        own.design.push_back(engine::design_column(0, ones, own.first));
+      } else {
+        own.levels.push_back(all.levels[static_cast<std::size_t>(k)]);
+        own.levels.back().value = ones;
+      }
+      placed.emplace_back(predictor, &own);
+    }
+    for (const late_column& c : late_columns_) {
+      const term_rows& all = rows_of(c.term);
+      numbers& v = out_.spec.data_column[static_cast<std::size_t>(c.data)];
+      v.assign(rows_.size(), 0.0);
+      for (const engine::design_entries& d : all.design)
+        for (std::size_t e = 0; e < d.value.size(); ++e)
+          if (d.coefficient[e] == all.first + c.effect) v[e / static_cast<std::size_t>(d.width)] += d.value[e];
+    }
   }
 
   // f(), whose model_error gets the place of the term
@@ -1883,6 +1977,13 @@ class plain_lowering {
   void hold_coefficients(const placed_term& t) {
     const std::vector<double>& all = t.term->held_values;
     if (all.empty() && t.term->held_coefficients.empty()) return;
+    const auto value_of_engine = [&](double v) {
+      if (!is_positive(t)) return v;
+      if (!(v > 0.0) || !std::isfinite(v))
+        refuse(model_error_code::invalid_number, t.equation, identifier(t),
+               "its effects are positive, and one is held at " + detail_names::number_text(v));
+      return std::log(v);
+    };
     std::vector<int> own;  // the coordinates of the term
     std::vector<std::string> labels;
     for (std::size_t c = 0; c < out_.coordinates.size(); ++c)
@@ -1893,7 +1994,7 @@ class plain_lowering {
              "it has " + std::to_string(own.size()) + (own.size() == 1 ? " coefficient" : " coefficients") +
                  " in the rows used, and " + std::to_string(all.size()) + " held values are given");
     if (!all.empty())
-      for (std::size_t k = 0; k < own.size(); ++k) out_.held.push_back({own[k], all[all.size() == 1 ? 0 : k]});
+      for (std::size_t k = 0; k < own.size(); ++k) out_.held.push_back({own[k], value_of_engine(all[all.size() == 1 ? 0 : k])});
     for (const auto& [label, value] : t.term->held_coefficients) {
       const auto at = std::ranges::find(labels, label);
       if (at == labels.end() && t.term->shared_coefficients.contains(label)) continue;  // held where it has its coordinate
@@ -1901,7 +2002,7 @@ class plain_lowering {
         refuse(model_error_code::unknown_name, t.equation, identifier(t),
                "it has no coefficient " + quoted(label) + "; its coefficients are " +
                    detail_names::listed_names(labels, label));
-      out_.held.push_back({own[static_cast<std::size_t>(at - labels.begin())], value});
+      out_.held.push_back({own[static_cast<std::size_t>(at - labels.begin())], value_of_engine(value)});
     }
   }
 
@@ -1926,6 +2027,19 @@ class plain_lowering {
   std::vector<std::pair<placed_term, detail_lowering::value_smooth>> value_smooths_;  // in the order of their nodes
   std::map<placed_term, std::vector<nonlinear_parameter>> curves_;  // with the equations left out, whose terms are read
   std::map<std::string, int> data_columns_;  // read by the nodes
+  struct late_column {
+    int data;
+    placed_term term;
+    int effect;
+  };
+  std::vector<late_column> late_columns_;
+  struct positive_place {
+    placed_term term;
+    int effect;  // its number in the term
+    int predictor;
+  };
+  std::vector<positive_place> positive_places_;  // in the order met
+  std::list<term_rows> positive_rows_;
   std::set<std::string> inner_equations_;
   // what the engine holds: with one response its three capacities, with several the number of predictors alone
   int predictor_limit_ = engine::row_predictor_capacity;
@@ -1971,6 +2085,26 @@ lowered_model detail_lowering::lower_with_ranges(const model_description& model,
   return plain_lowering(model.content(), data, rows, nullptr, new_level_rule::refuse, &ranges, assumed)
       .with_free_parts(free_on_criterion)
       .run();
+}
+
+bool detail_lowering::is_log_of_effect(const model_content& m, const lowered_model& low, int coordinate) {
+  for (const lowered_term& t : low.terms) {
+    int k = coordinate - t.first;  // the place in the term
+    if (t.grouping >= 0) {
+      const lowered_grouping& g = low.groupings[static_cast<std::size_t>(t.grouping)];
+      k = coordinate - g.first_coordinate;
+      if (k < 0 || k >= static_cast<int>(g.levels.size()) * g.width) continue;
+      k = k % g.width - t.first;
+    }
+    if (k < 0 || k >= t.count) continue;
+    if (t.source) return detail_shared::has_positive_effects(m, *t.source);
+    const coefficient_block& b = m.blocks.at(t.term);
+    const int own = k % (b.size + static_cast<int>(b.coordinates.size())) - b.size;
+    if (own >= 0 && b.coordinates[static_cast<std::size_t>(own)].law)
+      return detail_shared::is_positive_law(*b.coordinates[static_cast<std::size_t>(own)].law);
+    return b.law && detail_shared::is_positive_law(*b.law);
+  }
+  return false;
 }
 
 lowered_model detail_lowering::lower_rows_at_any_level(const model_description& model, const lowered_model& fitted,

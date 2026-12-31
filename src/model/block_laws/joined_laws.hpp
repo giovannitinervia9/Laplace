@@ -11,6 +11,7 @@
 #include <laplace/distrib/gaussian3.hpp>
 #include <laplace/distrib/gumbel.hpp>
 #include <laplace/distrib/log_gamma1.hpp>
+#include <laplace/distrib/log_weibull.hpp>
 #include <laplace/distrib/logistic.hpp>
 #include <laplace/distrib/pseudohuber.hpp>
 #include <laplace/distrib/skewnormal.hpp>
@@ -42,14 +43,14 @@ struct law_set {
 };
 
 // The place of a name is the code of its law in `laws_joined`.
-inline constexpr std::array<std::string_view, 11> joined_law_names{
+inline constexpr std::array<std::string_view, 12> joined_law_names{
     "cauchy",      "gaussian1",  "gaussian2",  "gaussian3",  "gumbel",    "logistic",
-    "pseudohuber", "skewnormal", "student_t1", "student_t2", "log_gamma1"};
+    "pseudohuber", "skewnormal", "student_t1", "student_t2", "log_gamma1", "log_weibull"};
 template <class Coupling>
 using laws_joined = law_set<Coupling, distrib::cauchy_distrib, distrib::gaussian1_distrib, distrib::gaussian2_distrib,
                             distrib::gaussian3_distrib, distrib::gumbel_distrib, distrib::logistic_distrib,
                             distrib::pseudohuber_distrib, distrib::skewnormal_distrib, distrib::student_t1_distrib,
-                            distrib::student_t2_distrib, distrib::log_gamma1_distrib>;
+                            distrib::student_t2_distrib, distrib::log_gamma1_distrib, distrib::log_weibull_distrib>;
 
 template <class Coupling>
 penalty_pointer joined_penalty(const std::vector<std::string>& laws, const structure_description& correlation,

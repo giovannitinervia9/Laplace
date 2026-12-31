@@ -363,18 +363,47 @@ std::optional<vanishing_mode> find_vanishing_mode(const fit_setup& setup, std::v
 }
 
 // The criterion with some of its coordinates held: they have no slope, and a search leaves them where they are.
+//
+// While `on_centred` is true a coefficient c beside positive effects with estimated means exp(m) stands for C = c + exp(m) + ...,
+// the predictor at the mean effect. The data determine C well and its parts badly when the effects are small, and the search
+// then follows a straight line and not a curved one.
 struct held_criterion : engine::law_criterion {
   using engine::law_criterion::law_criterion;
   std::vector<int> held;
+  std::vector<std::pair<int, int>> beside;  // c and m, both in u
+  bool on_centred = false;
+
+  numbers centred(numbers u) const {
+    for (const auto& [c, m] : beside) u[static_cast<std::size_t>(c)] += std::exp(u[static_cast<std::size_t>(m)]);
+    return u;
+  }
+  // the point of the engine
+  numbers plain(const optimizer_point& u) const {
+    numbers out = to_numbers(u);
+    if (on_centred)
+      for (const auto& [c, m] : beside) out[static_cast<std::size_t>(c)] -= std::exp(u(m));
+    return out;
+  }
+  double value(const optimizer_point& u) { return engine::law_criterion::value(on_centred ? optimizer_point(host_copy(plain(u))) : u); }
 
   double value_gradient(const optimizer_point& u, const optimizer_vector& g) {
-    const double v = engine::law_criterion::value_gradient(u, g);
+    const double v = engine::law_criterion::value_gradient(on_centred ? optimizer_point(host_copy(plain(u))) : u, g);
+    if (on_centred)
+      for (const auto& [c, m] : beside) g(m) -= std::exp(u(m)) * g(c);
     for (const int a : held) g(a) = 0.0;
     return v;
   }
   template <class Matrix>
   double value_gradient_curvature(const optimizer_point& u, const optimizer_vector& g, Matrix& H) {
-    const double v = engine::law_criterion::value_gradient_curvature(u, g, H);
+    const double v = engine::law_criterion::value_gradient_curvature(on_centred ? optimizer_point(host_copy(plain(u))) : u, g, H);
+    if (on_centred) {
+      const int n = static_cast<int>(u.extent(0));
+      for (const auto& [c, m] : beside)
+        for (int a = 0; a < n; ++a) H(a, m) -= std::exp(u(m)) * H(a, c);
+      for (const auto& [c, m] : beside)
+        for (int a = 0; a < n; ++a) H(m, a) -= std::exp(u(m)) * H(c, a);
+      for (const auto& [c, m] : beside) H(m, m) -= std::exp(u(m)) * g(c), g(m) -= std::exp(u(m)) * g(c);
+    }
     for (const int a : held) {
       g(a) = 0.0;
       for (int b = 0; b < static_cast<int>(u.extent(0)); ++b) H(a, b) = H(b, a) = a == b ? 1.0 : 0.0;
@@ -382,6 +411,50 @@ struct held_criterion : engine::law_criterion {
     return v;
   }
 };
+
+// The search from u0, over the predictor at the mean of positive effects where there are any. The report is in the coordinates of
+// the engine, those of u0.
+engine::marginal_fit_report search_at_means(held_criterion& c, numbers u0, const optimizers::newton_optimizer<>& outer) {
+  if (c.beside.empty()) return engine::fit_marginal(c, host_copy(u0), outer);
+  u0 = c.centred(std::move(u0));
+  const long hessians = engine::detail_marginal_fit::hessian_evaluations(c);
+  c.on_centred = true;
+  engine::marginal_fit_report r;
+  try {
+    r = engine::fit_marginal(c, host_copy(u0), outer);
+  } catch (...) {
+    c.on_centred = false;
+    throw;
+  }
+  numbers u = c.plain(r.optimizer.point);
+  c.on_centred = false;
+  numbers g = to_numbers(r.optimizer.gradient);
+  const std::size_t n = u.size();
+  for (const auto& [at, m] : c.beside) {
+    const auto a = static_cast<std::size_t>(at), b = static_cast<std::size_t>(m);
+    const double mean = std::exp(u[b]);
+    if (g.size() == n) g[b] += mean * g[a];
+  }
+  r.optimizer.point = host_copy(u), r.optimizer.gradient = host_copy(g);
+  // the criterion keeps its last second derivatives in the coordinates of the engine
+  engine::detail_marginal_fit::take_hessian_record(r, c, hessians);
+  r.criterion_at_optimum = engine::detail_marginal_fit::criterion_is_at(c, r.optimizer);
+  return r;
+}
+
+// The place in u of a coefficient that is on the criterion; -1 for the others.
+int number_on_criterion(const fit_setup& s, int coordinate) {
+  const auto at = std::ranges::find(s.on_criterion, coordinate);
+  return at == s.on_criterion.end() ? -1 : static_cast<int>(s.penalties.coordinates.size()) + static_cast<int>(at - s.on_criterion.begin());
+}
+
+// Those that a search over the predictor at the mean moves: held_criterion::beside.
+std::vector<std::pair<int, int>> constants_beside_means(const fit_setup& s) {
+  std::vector<std::pair<int, int>> out;
+  for (const positive_mean& m : s.positive_means)
+    if (m.beside >= 0 && number_on_criterion(s, m.beside) >= 0) out.emplace_back(number_on_criterion(s, m.beside), m.mean);
+  return out;
+}
 
 // Where the scale of a joined effect goes to 0 its correlations have nothing to determine them, but on the scale of the
 // effects the approximation has an error that changes with them, and the search follows it. They are held at 0, and the
@@ -504,7 +577,8 @@ laplace_end laplace_estimates(const fit_setup& s, const std::vector<int>& fixed,
   if (options.iteration_budget) c.set_inner_iteration_budget(*options.iteration_budget);
   set_criterion_options(c, plan.options);
   if (!s.counted.empty()) c.count_held_coordinates(s.counted);
-  const engine::marginal_fit_report r = engine::fit_marginal(c, host_copy(u0), outer);
+  c.beside = constants_beside_means(s);
+  const engine::marginal_fit_report r = search_at_means(c, u0, outer);
   laplace_end end{.u = to_numbers(r.optimizer.point), .mode = r.inner_point_at_optimum.empty() ? c.inner_point() : r.inner_point_at_optimum};
   end.determined = optimizers::optimizer_succeeded(r.optimizer.status) && r.outer_hessian_available;
   for (std::size_t a = 0; end.determined && a < s.penalties.coordinates.size(); ++a)
@@ -537,9 +611,11 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
     set_criterion_options(*criterion, plan.options);
     if (!s.counted.empty()) criterion->count_held_coordinates(s.counted);
     if (by_points) criterion->integrate_by_points(by_points->effects, points);
+    else criterion->beside = constants_beside_means(s);
   };
   build(s.starts.front());
   held_criterion& c = *criterion;
+  const auto on_u = [&](int coordinate) { return number_on_criterion(s, coordinate); };
   const bool kinked = std::ranges::any_of(terms, [](const engine::penalty_term& t) {
     return t.penalty->kinks() != penalty::penalty_kink_geometry::none;
   });
@@ -593,11 +669,11 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
         else build(x0);
       }
     }
-    r = engine::fit_marginal(c, host_copy(u0), outer);
+    r = search_at_means(c, u0, outer);
   }
   if (r.optimizer.status == optimizers::optimizer_status::start_not_admissible && !s.second_hyper_start.empty()) {
     u0 = outer_start(s.second_hyper_start, s.starts.front());
-    r = engine::fit_marginal(c, host_copy(u0), outer);
+    r = search_at_means(c, u0, outer);
     ++o.starts_tried;
     o.second_start = true;
   }
@@ -613,7 +689,7 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
         o.lower_modes = c.groups_at_a_lower_mode(&higher);
         if (o.lower_modes == 0 || round == 3 || progress.stopped()) return;
         build(higher);
-        engine::marginal_fit_report again = engine::fit_marginal(c, r.optimizer.point, outer);
+        engine::marginal_fit_report again = search_at_means(c, to_numbers(r.optimizer.point), outer);
         ++o.starts_tried;
         if (!optimizers::optimizer_succeeded(again.optimizer.status) && !(again.optimizer.value < r.optimizer.value)) {
           r.criterion_at_optimum = false;
@@ -626,7 +702,7 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
     if (laplace && !progress.stopped()) {
       build(laplace->mode);
       if (c.value(host_copy(laplace->u)) < r.optimizer.value - outer.stop_rule.tolerance) {
-        engine::marginal_fit_report again = engine::fit_marginal(c, host_copy(laplace->u), outer);
+        engine::marginal_fit_report again = search_at_means(c, laplace->u, outer);
         ++o.starts_tried;
         // a lower value where the search then stops without converging can be an error of the sum: it does not replace a minimum
         if (again.optimizer.value < r.optimizer.value &&
@@ -749,8 +825,38 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
       for (std::size_t k = 0; k < moved.size(); ++k) back[moved[k]] -= way * unit[k];
       return c.value(host_copy(back)) > o.value + 10.0 * tolerance ? (way > 0.0 ? 1 : -1) : 0;
     };
+    // A positive effect whose law goes to one of location and scale: its mean goes to infinity and its coefficient of variation
+    // to 0, with their product and the predictor at the mean fixed. The three numbers have no finite estimate.
+    const auto no_finite_mean = [&](const positive_mean& m) {
+      for (const auto& [index, direction] : {std::pair(m.mean, 1), std::pair(m.scale, m.scale_step < 0.0 ? -1 : 1), std::pair(on_u(m.beside), -1)})
+        if (index >= 0 && std::ranges::find(o.boundary_index, index) == o.boundary_index.end()) {
+          o.boundary.push_back({.direction = direction});
+          o.boundary_index.push_back(index);
+        }
+      o.no_finite_mean.push_back(m);
+    };
+    for (const positive_mean& m : s.positive_means) {
+      if (m.beside < 0 || m.scale < 0) continue;
+      const double mean = std::exp(o.u[static_cast<std::size_t>(m.mean)]);
+      numbers further = o.u;
+      further[static_cast<std::size_t>(m.mean)] += 2.0, further[static_cast<std::size_t>(m.scale)] += 2.0 * m.scale_step;
+      for (const positive_mean& same : s.positive_means)  // the columns of one law have one mean
+        if (const int at = same.mean == m.mean ? on_u(same.beside) : -1; at >= 0) further[static_cast<std::size_t>(at)] -= mean * std::expm1(2.0);
+      double rise = c.value(host_copy(further)) - o.value;
+      if (by_points && !std::isfinite(rise)) {
+        // Where the law is Gaussian to rounding the points have no value; the Laplace approximation has one, and there it changes
+        // as the integral does.
+        held_criterion laplace_there(s.model, make_lowered_penalty_terms(s.penalties, 0), lowered_outer_hyperparameters(s.penalties),
+                                     s.on_criterion, fixed, o.x, inner);
+        set_criterion_options(laplace_there, plan.options);
+        const double here = laplace_there.value(host_copy(o.u));
+        rise = laplace_there.value(host_copy(further)) - here;
+      }
+      if (rise <= 10.0 * tolerance) no_finite_mean(m);
+    }
     for (std::size_t a = 0; a < o.u.size(); ++a) {
       if (a < s.penalties.coordinates.size() && s.penalties.coordinates[a].coefficient) continue;
+      if (std::ranges::find(o.boundary_index, static_cast<int>(a)) != o.boundary_index.end()) continue;
       const double g = o.criterion_gradient[a], curvature = o.criterion_hessian[a * (o.u.size() + 1)];
       // A coefficient is in the units of the data, so that the size of the second derivative does not say whether V is flat
       // along it. One that goes to infinity is small beside its standard error, in any unit: this too makes it a candidate, and
@@ -770,6 +876,10 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
       o.boundary.push_back({.direction = direction});
       o.boundary_index.push_back(static_cast<int>(a));
     }
+    for (const positive_mean& m : s.positive_means)  // the effect itself goes to its mean
+      if (m.beside >= 0 && m.scale >= 0 && std::ranges::find(o.boundary_index, m.mean) == o.boundary_index.end() &&
+          std::ranges::find(o.boundary_index, m.scale) != o.boundary_index.end() && o.u[static_cast<std::size_t>(m.scale)] * m.scale_step > 0.0)
+        no_finite_mean(m);
     const auto find_equation_ends = [&] {
       const std::size_t n = o.u.size();
       std::vector<std::pair<int, numbers>> reduced;
@@ -878,11 +988,13 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
   const std::size_t hypers = s.penalties.coordinates.size();
   if (!kinked && optimizers::optimizer_succeeded(r.optimizer.status) && !progress.stopped()) {
     if (!s.on_criterion.empty() && watch.may_go_on()) {
+      c.on_centred = !c.beside.empty();  // a constant beside a mean that goes to 0 moves with it, and has a finite value
       const tail_of_search tail = tail_after_search<optimizers::dense_curvature_matrix>(
-          optimizer_point(host_copy(o.u)),
+          optimizer_point(host_copy(c.centred(o.u))),
           [&](const optimizer_point& u, const optimizer_vector& g, optimizers::dense_curvature_matrix& H) {
             return c.value_gradient_curvature(u, g, H);
           });
+      c.on_centred = false;
       for (const infinite_estimate& e : tail.infinite)
         if (static_cast<std::size_t>(e.coordinate) >= hypers)
           found.push_back({.coordinate = s.on_criterion[static_cast<std::size_t>(e.coordinate) - hypers],
@@ -917,6 +1029,8 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
     const auto a = static_cast<std::size_t>(o.boundary_index[k]);
     if (a >= hypers) found.push_back({.coordinate = s.on_criterion[a - hypers], .direction = o.boundary[k].direction});
   }
+  for (const positive_mean& m : o.no_finite_mean)
+    if (on_u(m.beside) < 0) found.push_back({.coordinate = m.beside, .direction = -1});
   keep_infinite(s, o, std::move(found));
   // a start of the user from which the search has nothing to follow
   for (const int a : s.user_hyper_start) {
