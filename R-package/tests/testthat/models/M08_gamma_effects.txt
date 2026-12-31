@@ -8,6 +8,6 @@ Laplace model of `admissions`
 poisson distrib
 
 mu ~ 1 + x + random(1 | hospital), log link
-  random(1 | hospital): gamma1 distrib transformed with log_transform()
+  random(1 | hospital): log of gamma1 distrib
     mu = 1
     phi ~ 1, log link

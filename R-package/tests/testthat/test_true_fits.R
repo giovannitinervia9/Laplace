@@ -833,10 +833,11 @@ test_that("the scale of a group lasso is chosen among the values given", {
 })
 
 test_that("only the numbers that need it are in scientific notation", {
-  expect_identical(decimals(c(1.319021, 714167.2, -0.6897, -0.01174), 4L), c("1.31902", "7.142e+05", "-0.68970", "-0.01174"))
+  expect_identical(decimals(c(1.319021, 714167.2, -0.6897, -0.01174), 4L), c("1.31902", "714167", "-0.68970", "-0.01174"))
   expect_identical(decimals(c(2.5, 1000), 4L), c("2.5", "1000.0"))
   expect_identical(decimals(c(1.25, 3.1e-9, NA), 4L), c("1.25", "3.1e-09", "NA"))
-  expect_identical(decimals(c(1e5, 2.5, 0), 4L), c("1e+05", "2.5", "0.0"))
+  expect_identical(decimals(c(1e5, 2.5, 0), 4L), c("100000", "2.5", "0.0"))
+  expect_identical(decimals(c(4394873.2, 1.234e-08, 0.2142, 2.5e12), 4L), c("4394873", "1.234e-08", "0.2142", "2.5e+12"))
   expect_identical(decimals(c(12345, 0.01174), 4L), c("12345.00000", "0.01174"))
 })
 

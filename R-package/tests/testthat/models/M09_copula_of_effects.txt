@@ -14,8 +14,7 @@ Laplace model of `stay`
 gamma1 distrib
 
 mu ~ 1 + age + random(1 | hospital), log link
-  random(1 | hospital): gamma1 distrib transformed with log_transform(), in
-      block `u`
+  random(1 | hospital): log of gamma1 distrib, in block `u`
     mu = 1
     phi ~ 1, log link
 

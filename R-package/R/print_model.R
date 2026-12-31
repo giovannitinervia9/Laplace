@@ -22,8 +22,10 @@ format_size_suffix <- function(size) {
   }
 }
 
+# `gaussian1 distrib`, or `log of gamma1 distrib` for a transformed one.
 effect_law_text <- function(d) {
-  paste0(d@name, " distrib", if (!is.null(d@values$transformer)) paste0(" transformed with ", call_text(d@values$transformer)))
+  map <- d@values$transformer
+  paste0(if (!is.null(map)) paste0(sub("()", "", sub("_transform(", "(", call_text(map), fixed = TRUE), fixed = TRUE), " of "), d@name, " distrib")
 }
 
 named_numbers <- function(x) {

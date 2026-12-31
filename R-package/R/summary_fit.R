@@ -199,7 +199,25 @@ mass_table <- function(f, level, covariance) {
   if (length(use) == 0L || !all(vapply(use, function(p) is_free_constant(f, m@parameters[[p]], m@equations[[p]], p), TRUE))) return(NULL)
   added <- grepl("added", m@parameters[[use[1L]]]$meaning, fixed = TRUE)
   title <- if (length(use) > 1L) c("probabilities of the points", "added probabilities") else c("probability of the point", "added probability")
-  list(parameters = use, blocks = list(constant_block(f, parameter_values(names = "mass"), title[1L + added], use, use, level, covariance)))
+  block <- constant_block(f, parameter_values(names = "mass"), title[1L + added], use, use, level, covariance)
+  if (length(use) > 1L && m@distrib@name %in% c("inflated", "adjusted")) block <- with_inner_part(f, block, use, level, covariance)
+  list(parameters = use, blocks = list(block))
+}
+
+# With several points, a row for the probability p_0 = 1 - sum(p_j) left to the inner distrib. The equations are
+# u_j = log(p_j / p_0), so d p_0 / d u_j = -p_0 p_j; the interval is that of the logit, as for the p_j.
+with_inner_part <- function(f, block, use, level, covariance) {
+  p <- block$cells$estimate
+  rest <- 1 - sum(p)
+  added <- list(estimate = rest)
+  if (!is.null(level)) {
+    v <- covariance_if_any(f, covariance, paste0(use, ":(Intercept)"))
+    se <- rest * sqrt(sum(p * (v %*% p)))
+    half <- normal_quantile(level) * se / (rest * (1 - rest))
+    added <- c(added, se = se, lower = stats::plogis(stats::qlogis(rest) - half), upper = stats::plogis(stats::qlogis(rest) + half))
+  }
+  cells <- Map(c, block$cells, added[names(block$cells)])
+  pair_table(block$title, c(block$pairs, paste(f@data$model@distrib@values$distrib@name, "part")), cells)
 }
 
 # The tables of the matrix of the responses: one element for each kind of its numbers (`sd`, `cor`, ...), with `blocks` in

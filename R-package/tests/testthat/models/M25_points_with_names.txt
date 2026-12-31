@@ -11,5 +11,5 @@ mu ~ 1 + age, log link
 
 phi ~ 1, log link
 
-mass[zero] ~ 1 + insured, log ratio to the rest
-mass[cap] ~ 1 + region, log ratio to the rest
+mass[zero] ~ 1 + insured, log ratio to the gamma1 part
+mass[cap] ~ 1 + region, log ratio to the gamma1 part

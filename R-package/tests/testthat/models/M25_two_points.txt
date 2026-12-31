@@ -8,5 +8,5 @@ binomial distrib, size = `trials` inflated at (0, 1)
 
 mu ~ 1 + age, logit link
 
-mass[0] ~ 1, log ratio to the rest
-mass[1] ~ 1 + insured, log ratio to the rest
+mass[0] ~ 1, log ratio to the binomial part
+mass[1] ~ 1 + insured, log ratio to the binomial part

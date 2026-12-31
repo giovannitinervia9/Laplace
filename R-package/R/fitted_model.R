@@ -814,13 +814,22 @@ natural_numbers <- function(m, coefficients, covariance_of = NULL) {
   coefficients
 }
 
-# Numbers of a column with the same decimals; the scientific notation is only for the numbers that need it.
+# Numbers of a column with the same decimals. Those from 1e5 have their own, and the scientific notation is only for the
+# numbers from 1e10 and, when the column needs it, below 1e-4.
 decimals <- function(x, digits) {
-  out <- trimws(format(x, digits = digits))
-  if (any(grepl("e", out, fixed = TRUE))) {
-    apart <- is.finite(x) & x != 0 & (abs(x) >= 1e5 | abs(x) < 1e-4)
-    out[apart] <- vapply(x[apart], format, "", digits = digits, scientific = TRUE)
-    out[!apart] <- trimws(format(x[!apart], digits = digits, scientific = FALSE))
+  size <- ifelse(is.finite(x), abs(x), 0)
+  written <- function(at, ...) trimws(format(x[at], digits = digits, ...))
+  out <- character(length(x))
+  huge <- size >= 1e10
+  large <- size >= 1e5 & !huge
+  out[huge] <- vapply(x[huge], format, "", digits = digits, scientific = TRUE)
+  out[large] <- written(large, scientific = FALSE)
+  others <- !huge & !large
+  out[others] <- written(others)
+  if (any(grepl("e", out[others], fixed = TRUE))) {
+    small <- others & size > 0 & size < 1e-4
+    out[small] <- vapply(x[small], format, "", digits = digits, scientific = TRUE)
+    out[others & !small] <- written(others & !small, scientific = FALSE)
   }
   out
 }

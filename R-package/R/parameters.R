@@ -213,7 +213,7 @@ mass_parameters <- function(distrib) {
       value <- format(at[[i]], digits = 15)
       described_parameter(
         "mass",
-        if (one) link_text(distrib@values$link_mass) else "log ratio to the rest",
+        if (one) link_text(distrib@values$link_mass) else paste0("log ratio to the ", distrib@values$distrib@name, " part"),
         if (one) 0 else -Inf,
         if (one) 1 else Inf,
         indices = list(c(names(at)[i], value)),

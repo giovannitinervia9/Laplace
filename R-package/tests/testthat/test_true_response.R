@@ -767,14 +767,18 @@ test_that("several points with a probability of their own", {
   expect_equal(unlist(v[c("mass[none].lower", "mass[all].lower")], use.names = FALSE), stats::plogis(stats::qlogis(p) - z), tolerance = 1e-4)
   lines <- summary(f)@lines
   at <- match(ruled("probabilities of the points"), lines)
-  shown <- utils::read.table(text = lines[at + 2:3], row.names = 1L)
-  expect_identical(rownames(shown), c("mass[none]", "mass[all]"))
-  expect_equal(shown[[1L]], p, tolerance = 1e-3)
+  shown <- utils::read.table(text = sub("beta part", "beta_part", lines[at + 2:4]), row.names = 1L)
+  expect_identical(rownames(shown), c("mass[none]", "mass[all]", "beta_part"))
+  # what is left to the distrib is a frequency too
+  rest <- 1 - sum(p)
+  expect_equal(shown[[1L]], c(p, rest), tolerance = 1e-3)
+  expect_equal(shown[[2L]][3L], sqrt(rest * (1 - rest) / 400), tolerance = 1e-3)
+  expect_equal(unlist(shown[3L, 3:4], use.names = FALSE), stats::plogis(stats::qlogis(rest) + c(-1, 1) * stats::qnorm(0.975) / sqrt(400 * rest * (1 - rest))), tolerance = 1e-3)
   expect_false(any(grepl("logit link", lines[at:length(lines)], fixed = TRUE)))
 
   # with an explanatory variable the equations stay on their scale: a factor gives the frequencies of its levels
   g <- laplace(model = laplace_model(response = share, distrib = law, formula = list(mu ~ 1, mass ~ 1 + big)), data = transform(d, big = x > 0.5))
-  expect_true(ruled("mass[none], log ratio to the rest") %in% summary(g)@lines)
+  expect_true(ruled("mass[none], log ratio to the beta part") %in% summary(g)@lines)
   v <- fitted(g, what = parameter_values(names = "mass"))
   expect_equal(v[["mass[all]"]], stats::ave(as.numeric(d$share == 1), d$x > 0.5), tolerance = 1e-5)
 

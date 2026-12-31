@@ -9,7 +9,7 @@ Laplace model of `score`
 gaussian1 distrib
 
 mu ~ 1 + random(1 | hospital), identity link
-  random(1 | hospital): gamma1 distrib transformed with log_transform()
+  random(1 | hospital): log of gamma1 distrib
     mu = 1
     phi ~ 1 + teaching, log link
 
