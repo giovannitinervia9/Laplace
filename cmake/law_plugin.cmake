@@ -19,7 +19,7 @@ add_custom_command(OUTPUT ${laplace_headers_hash}.stamp BYPRODUCTS ${laplace_hea
 add_custom_target(laplace_headers_hash DEPENDS ${laplace_headers_hash}.stamp)
 
 # The side of the program.
-laplace_kokkos_sources(src/model/law_plugin.cpp src/model/read_law_library.cpp src/model/law_plugin_entry.cpp
+laplace_kokkos_sources(src/model/law_plugin.cpp src/model/law_unit_source.cpp src/model/read_law_library.cpp src/model/law_plugin_entry.cpp
   src/process_end.cpp src/model/check_law.cpp src/model/check_vector_law.cpp)
 add_library(laplace_law_plugins STATIC src/model/law_plugin.cpp src/model/read_law_library.cpp src/model/open_library.cpp
   src/model/check_law.cpp src/model/check_vector_law.cpp

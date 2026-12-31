@@ -186,6 +186,7 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_atom_kept_mass.cpp
   distrib/test_atom_renorm.cpp
   distrib/test_atom_tail_betabinom.cpp
+  distrib/test_atom_tail_betabinom_two.cpp
   distrib/test_atom_tail_negbin2.cpp
   distrib/test_atom_tail_pig.cpp
   distrib/test_finite_mixture_gaussian.cpp
@@ -210,19 +211,33 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_censored_negbin2_orders56.cpp
   distrib/test_censored_negbin2_window.cpp
   distrib/test_censored_negbin2_window_orders56.cpp
-  distrib/test_window_form_gamma.cpp
-  distrib/test_window_form_gaussian.cpp
-  distrib/test_window_form_student.cpp
+  distrib/test_window_form_gamma1.cpp
+  distrib/test_window_form_gamma2.cpp
+  distrib/test_window_form_gaussian2.cpp
+  distrib/test_window_form_gaussian3.cpp
+  distrib/test_window_form_lognormal1.cpp
+  distrib/test_window_form_lognormal2.cpp
+  distrib/test_window_form_student_t1.cpp
+  distrib/test_window_form_student_t2.cpp
   distrib/test_window_form_exponential.cpp
-  distrib/test_window_form_location_scale.cpp
-  distrib/test_window_form_double_exponential.cpp
-  distrib/test_window_form_beta_invgauss.cpp
+  distrib/test_window_form_chisq.cpp
+  distrib/test_window_form_weibull.cpp
+  distrib/test_window_form_cauchy.cpp
+  distrib/test_window_form_gumbel.cpp
+  distrib/test_window_form_logistic.cpp
+  distrib/test_window_form_laplace1.cpp
+  distrib/test_window_form_laplace2.cpp
+  distrib/test_window_form_beta.cpp
+  distrib/test_window_form_invgauss.cpp
   distrib/test_window_form_pseudohuber.cpp
   distrib/test_window_form_skewnormal.cpp
   distrib/test_window_form_skewt.cpp
-  distrib/test_window_form_counts.cpp
+  distrib/test_window_form_bernoulli.cpp
+  distrib/test_window_form_binomial.cpp
+  distrib/test_window_form_geometric.cpp
   distrib/test_window_form_betabinom.cpp
-  distrib/test_window_form_negbin.cpp
+  distrib/test_window_form_negbin1.cpp
+  distrib/test_window_form_negbin2.cpp
   distrib/test_window_form_pig.cpp
   distrib/test_window_form_powerexp.cpp
   distrib/test_censored_negbin2_window_mass.cpp
@@ -480,8 +495,10 @@ set(LAPLACE_TEST_SOURCES
   engine/test_censored_gauss_criterion.cpp
   engine/test_censored_poisson_fit.cpp
   engine/test_censored_poisson_criterion.cpp
-  engine/test_vector_inst_gaussian.cpp
-  engine/test_vector_inst_other.cpp
+  engine/test_vector_inst_mvgaussian1.cpp
+  engine/test_vector_inst_mvgaussian2.cpp
+  engine/test_vector_inst_mvstudent_t1.cpp
+  engine/test_vector_inst_multinomial.cpp
   engine/test_vector_fit_iris.cpp
   engine/test_vector_fit_missing.cpp
   engine/test_vector_fit_censored.cpp
@@ -999,7 +1016,7 @@ endforeach()
 
 # laplace_tests_model: the interface by names (laplace::model). Its sources launch no kernel; Kokkos is linked for the
 # main.cpp that the test executables share and for the units that read the headers of the laws and of the bijectors.
-laplace_kokkos_sources(model/test_plan_law.cpp model/test_units_to_compile.cpp model/test_plan_tables.cpp
+laplace_kokkos_sources(model/test_plan_law.cpp model/test_law_unit_source.cpp model/test_units_to_compile.cpp model/test_plan_tables.cpp
   model/test_flat_block.cpp model/test_matrix_names.cpp
   model/test_shared_parts.cpp model/test_shares_reference.cpp model/test_shares_common_value.cpp
   model/test_ordinal_description.cpp model/test_ordinal_lowering.cpp
@@ -1126,7 +1143,7 @@ foreach(test "plain_continuous:gamma1-plain,student_t1-plain" "plain_counts:pois
     "plain_shares:bernoulli-plain,binomial-plain" "gaussian1:gaussian1-plain"
     "gaussian1_smooth:gaussian1-smooth" "gaussian1_response:gaussian1-response"
     "atoms:poisson-inflated,gamma1-adjusted" "mixture:poisson-mixture2,poisson-latent2" "recursion:poisson-recursion"
-    "regime:poisson-regime2" "vector:mvgaussian-scaled" "window_gaussian1:gaussian1-windowed"
+    "regime:poisson-regime2" "regime_rows:poisson-regime2" "regime_outer:poisson-regime2" "vector:mvgaussian-scaled" "window_gaussian1:gaussian1-windowed"
     "window_gaussian1_open:gaussian1-windowed" "window_gaussian1_truncated:gaussian1-windowed"
     "window_poisson:poisson-windowed" "window_poisson_open:poisson-windowed" "window_poisson_truncated:poisson-windowed"
     "window_binomial_truncated:binomial-windowed"
