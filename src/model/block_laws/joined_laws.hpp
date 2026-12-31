@@ -32,12 +32,12 @@ namespace laplace::model::detail_block {
 template <class Coupling, class... D>
 struct law_set {
   template <class S>
-  static penalty_pointer joined(const S& matrix, const std::vector<int>& codes) {
+  static penalty_pointer joined(const S& matrix, const std::vector<int>& codes, bool on_scores) {
     using M = typename Coupling::template of<S>;
     using P = penalty::coded_normal_score_penalty<M, D...>;
     using on_effects = effect_density_penalty<P>;
     return std::make_shared<engine::penalty_evaluator_of<on_effects>>(
-        on_effects(P(Coupling::make(matrix), codes.data(), static_cast<int>(codes.size()), D{}...)));
+        on_effects(P(Coupling::make(matrix), codes.data(), static_cast<int>(codes.size()), D{}...), on_scores));
   }
 };
 
@@ -52,7 +52,8 @@ using laws_joined = law_set<Coupling, distrib::cauchy_distrib, distrib::gaussian
                             distrib::student_t2_distrib, distrib::log_gamma1_distrib>;
 
 template <class Coupling>
-penalty_pointer joined_penalty(const std::vector<std::string>& laws, const structure_description& correlation) {
+penalty_pointer joined_penalty(const std::vector<std::string>& laws, const structure_description& correlation,
+                               bool on_scores) {
   std::vector<int> codes;
   for (const std::string& law : laws) {
     const auto at = std::ranges::find(joined_law_names, law);
@@ -61,7 +62,7 @@ penalty_pointer joined_penalty(const std::vector<std::string>& laws, const struc
     codes.push_back(static_cast<int>(at - joined_law_names.begin()));
   }
   return with_correlation(correlation, static_cast<int>(laws.size()),
-                          [&]<class S>(const S& matrix) { return laws_joined<Coupling>::joined(matrix, codes); });
+                          [&]<class S>(const S& matrix) { return laws_joined<Coupling>::joined(matrix, codes, on_scores); });
 }
 
 }  // namespace laplace::model::detail_block

@@ -15,8 +15,9 @@ struct gaussian_scores {
 
 }  // namespace
 
-penalty_pointer coupled_penalty(const std::vector<std::string>& laws, const structure_description& correlation) {
-  return joined_penalty<gaussian_scores>(laws, correlation);
+penalty_pointer coupled_penalty(const std::vector<std::string>& laws, const structure_description& correlation,
+                                bool on_scores) {
+  return joined_penalty<gaussian_scores>(laws, correlation, on_scores);
 }
 
 }  // namespace laplace::model::detail_block

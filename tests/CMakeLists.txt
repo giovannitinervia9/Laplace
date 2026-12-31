@@ -1022,7 +1022,7 @@ laplace_kokkos_sources(model/test_plan_law.cpp model/test_units_to_compile.cpp m
   model/test_block_mvgaussian.cpp model/test_block_mvgaussian2.cpp model/test_block_mvpowerexp.cpp
   model/test_block_mvpowerexp2.cpp model/test_block_mvstudent.cpp model/test_block_mvstudent2.cpp model/test_block_independent.cpp model/test_block_quadratic.cpp
   model/test_matrix_factor.cpp model/test_smooth_factors.cpp
-  model/test_block_values.cpp model/test_block_coupled.cpp model/test_block_correlation_d1.cpp model/test_block_refusals.cpp
+  model/test_block_values.cpp model/test_block_coupled.cpp model/test_block_on_scores.cpp model/test_block_correlation_d1.cpp model/test_block_refusals.cpp
   model/test_gamma_effects_describe.cpp
   model/test_block_data_grid.cpp model/test_block_links.cpp)
 add_executable(laplace_tests_model main.cpp
@@ -1071,6 +1071,7 @@ add_executable(laplace_tests_model main.cpp
   model/test_penalties_equations.cpp model/test_penalties_equation_columns.cpp
   model/test_penalties_equation_levels.cpp model/test_penalties_equation_refusals.cpp
   model/test_block_names.cpp model/test_block_refusals.cpp model/test_block_values.cpp model/test_block_coupled.cpp
+  model/test_block_on_scores.cpp
   model/test_gamma_effects_describe.cpp
   model/test_block_correlation_d1.cpp model/test_block_data_grid.cpp model/test_block_links.cpp
   model/test_block_mvgaussian.cpp model/test_block_mvgaussian2.cpp model/test_block_mvpowerexp.cpp

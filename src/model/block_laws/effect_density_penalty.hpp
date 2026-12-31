@@ -13,6 +13,9 @@ namespace laplace::model::detail_block {
 // as a term of the criterion, so that the integral is approximated on the scale of z; here it is in the penalty, and the
 // approximation is on the scale of b, as for effects with separate laws. On z the approximate likelihood grows where the
 // scale and the degrees of freedom of a Student t are small, and the estimates go there.
+// With `on_scores` the logarithm of the change of variable from z to b is left out: the value is minus the log-density of the
+// scores z at z(b), not minus a log-density of b, and its mode is the mode on z. For the criterion that integrates over
+// points on z, which adds nothing for the change of variable.
 template <class P>
 struct effect_density_penalty : P {
   using state = typename P::state_type;
@@ -23,11 +26,14 @@ struct effect_density_penalty : P {
   }();
   static constexpr int beta_regularity = total_order;
 
-  explicit effect_density_penalty(const P& p) : P(p) {}
+  bool on_scores = false;
+
+  explicit effect_density_penalty(const P& p, bool scores = false) : P(p), on_scores(scores) {}
   void criterion_term() const = delete;  // hides that of P: the engine must not add it again
 
   double value(const state& st, const double* b, double* w) const {
     const double v = P::value(st, b, w);
+    if (on_scores) return v;
     return v < distrib::distrib_infinity ? v + P::criterion_term(st, b, w) : v;
   }
 
@@ -40,6 +46,7 @@ struct effect_density_penalty : P {
       return true;
     } else {
       const bool written = P::template value_dbeta_dk<J, K>(st, b, idx, out, w);
+      if (on_scores) return written;
       double change[P::max_dim];
       if (!P::template criterion_term_dbeta_dk<J, K>(st, b, idx, change, w)) return written;
       const int d = this->dim();
