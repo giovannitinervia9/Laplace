@@ -366,6 +366,13 @@ library_sentences <- c(
   "a coupling of coefficients takes a correlation, and `correlation_inverse` is not one" =
     "a copula of random effects can have `graph_matrix(zeros_in_inverse = TRUE)` only if it is `gaussian_copula()` and every effect has `gaussian1_distrib()`",
   "`copula`: " = "",
+  "the (mean of the )?counts needs? the number of trials of each row, the data field `size` of the law" =
+    "`newdata` does not say the number of trials of each row",
+  "Add its column to the new data" = "Add the columns of the response to `newdata`: their sum is the number of trials",
+  "`[^`]+`: the parameter `([^`]+)` held in the form `[^`]*` for .*: not (verified|available) in this version" =
+    "`fixed_distrib()` cannot fix `\\1` of this distrib in this version",
+  "Give the parameter an equation, or hold it in a model of plain rows" =
+    "Give its value as an offset: with a column `z` in the data, equal to the value after the link, such as `log(5)`, write `~ 0 + offset(z)` in its equation",
   "cannot be the law of a block: it is not a law on the whole real line; the laws of a block are .*" =
     "cannot be the distrib of an effect: its values do not cover the whole real line",
   "The places already found are taken as known, so the test may reject too seldom[.]" =

@@ -13,15 +13,18 @@
 }
 \value{
 A data frame with one row for each row of the fit data, in their order, and the column \code{residual}. For a
-response with several columns there is one column for each response, such as \code{residual(y1)}.
+response with several columns there is one column for each response, such as \code{residual(y1)}, and the quantile
+residuals have the column \code{joint} for the whole row.
 }
 \description{
 Computes the residuals of the observations to which a model was fitted by \code{\link{laplace}}.
 }
 \details{
 Random effects are evaluated at their estimates. In a model with a score-driven recursion or hidden states, the
-distribution of each observation conditions on the earlier observations of its series. A response with several columns
-has no quantile residuals, and a model with \code{\link{mixture_distrib}} and \code{by} has no residuals.
+distribution of each observation conditions on the earlier observations of its series. Several responses have
+quantile residuals with the multivariate Gaussian and Student t distribs, \code{\link{multinomial_distrib}} and
+\code{\link{dirichlet_distrib}}, and not with the others. A model with
+\code{\link{mixture_distrib}} and \code{by} has no residuals.
 For \code{\link{ordinal_distrib}}, the response and Pearson residuals have one column for each category, and the quantile
 residuals have one column.
 }

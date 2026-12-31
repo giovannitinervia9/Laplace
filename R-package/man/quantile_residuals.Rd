@@ -9,7 +9,7 @@ quantile_residuals(seed = NULL)
 \arguments{
 \item{seed}{A whole number from \code{0} to \code{.Machine$integer.max} that fixes the random draws, or \code{NULL}. If \code{NULL} (the
 default), the seed is drawn from R's random number generator, so \code{\link{set.seed}} repeats the residuals. A
-continuous response without censoring uses no random numbers.}
+continuous response without censoring uses no random numbers, except with \code{\link{dirichlet_distrib}}.}
 }
 \value{
 A \code{laplace_residual_type} specification.
@@ -26,6 +26,24 @@ in the order of the categories. For a censored observation, \eqn{F(y)}
 is replaced by a value drawn from the uniform distribution between the cumulative probabilities at the lower and upper
 ends of the censored interval. When the model is correctly specified, the residuals are close to independent standard
 Gaussian draws.
+
+For several responses with a multivariate Gaussian or Student t distribution, there is one residual for each response, in
+which \eqn{F} is the distribution function of that response alone, and one for the whole row, in the column \code{joint}. For
+a row with \eqn{D} responses \eqn{y}, estimated location \eqn{\mu} and estimated covariance matrix \eqn{S} (scale matrix
+for the Student t), let \eqn{d^2 = (y - \mu)^\top S^{-1} (y - \mu)}. The residual of the row is
+\eqn{\Phi^{-1}\bigl(G(d^2)\bigr)}, where \eqn{G} is the distribution function of a chi-squared variable with \eqn{D}
+degrees of freedom for the Gaussian. For the Student t with \eqn{\nu} degrees of freedom, \eqn{G} is that of \eqn{D}
+times an F variable with \eqn{D} and \eqn{\nu} degrees of freedom. A large residual of the row shows responses that are
+far from their means or do not go together as in the other rows. When the estimated \eqn{\nu} is at most 2, these
+residuals are refused.
+
+For \code{\link{multinomial_distrib}} and \code{\link{dirichlet_distrib}}, there is one residual for each category, the
+reference included, and the column \code{joint}. A category alone has a binomial distribution in the first case and a beta
+distribution in the second. For the residual of a row, let \eqn{q = \sum_k (y_k - m_k)^2 / m_k}, where \eqn{y_k} is the
+response of category \eqn{k} and \eqn{m_k} its estimated mean. The value of \eqn{q} is compared with those of up to 500
+rows drawn from the fitted model, at least 100 when the data have many rows. The residual is
+\eqn{\Phi^{-1}(u)}, where \eqn{u} is the proportion of drawn rows with a smaller value, with a random part that makes it
+uniform between 0 and 1 when the model is right.
 }
 \examples{
 quantile_residuals(seed = 1)

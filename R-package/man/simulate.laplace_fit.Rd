@@ -15,7 +15,8 @@ default), the seed is drawn from R's random number generator, so \code{\link{set
 
 \item{newdata}{A data frame, a named list of columns with the same number of rows, or \code{NULL}. If \code{NULL} (the default),
 uses the rows of the fit; \code{NULL} is refused when the fit used \code{laplace_control(keep_data = FALSE)}. Missing values are
-refused.}
+refused. With \code{\link{multinomial_distrib}}, \code{newdata} has the columns of the response too: their sum is the number
+of trials of each simulated row.}
 
 \item{effects}{An object from \code{\link{simulated_effects}} or \code{\link{estimated_effects}}. Other effects
 specifications are refused.}

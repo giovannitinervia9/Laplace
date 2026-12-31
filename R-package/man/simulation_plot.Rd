@@ -8,9 +8,9 @@ simulation_plot(nsim = NULL, difference = FALSE)
 }
 \arguments{
 \item{nsim}{A whole number of at least \code{1} for the number of simulated responses, or \code{NULL}. If \code{NULL} (the default), a
-continuous response has \code{20}. The other responses have \code{1000} with up to 2000 observations, and fewer with more
-observations, but at least \code{20}. With \code{\link{inflated_distrib}} and \code{\link{adjusted_distrib}} there are at
-most \code{100}, since these draws take longer.}
+continuous response has \code{20}, and the proportions of the values in \code{at} have \code{100}. The other responses have \code{1000}
+with up to 2000 observations, and fewer with more observations, but at least \code{20}. With \code{\link{inflated_distrib}}
+and \code{\link{adjusted_distrib}} there are at most \code{100}, since these draws take longer.}
 
 \item{difference}{If \code{TRUE}, the vertical axis is the difference from the mean of the simulated responses: the mean density
 at each value, the mean number of observations, or the mean proportion of 1. With many observations the differences show
@@ -24,9 +24,15 @@ Requests a plot in \code{what} of \code{\link{plot.laplace_fit}} that compares t
 from the fitted model by \code{\link{simulate.laplace_fit}}.
 }
 \details{
-For a continuous response, the plot draws the density of the observed response over the density of each simulated response.
-The densities are kernel estimates. They are corrected at the smallest and at the largest value that the response can have,
-where they would otherwise be too low.
+For a continuous response, the plot draws the density of the observed response over the density of each simulated
+response. The densities are kernel estimates. They are corrected at the smallest and at the largest value that the
+response can have, where they would otherwise be too low.
+
+With \code{\link{adjusted_distrib}} over a continuous distrib, the plot has two panels. The left panel has one point for
+each value in \code{at}: the proportion of observations equal to it, over the distribution of the same proportion in the
+simulated responses. The right panel draws the densities of all other values.
+
+For several continuous responses, there is one panel of densities for each response.
 
 For a response of whole numbers or ordered categories, each point is the number of observations that have one value of
 the response. The grey column behind the point is the distribution of the same number in the simulated responses. It is
@@ -52,11 +58,11 @@ depend on explanatory variables that also change the response, the observed curv
 the model is right.
 
 With \code{entry} or \code{exit}, the simulated response of each observation lies between them, as the observed one does. Such a
-response is refused in a model with random effects.
+response is refused in a model with random effects when \code{\link{plot.laplace_fit}} draws the plot.
 
-A point or a curve outside the simulated ones shows where the model fails to describe the response. Responses with several
-columns, and \code{\link{box_cox_response}} or \code{\link{yeo_johnson_response}} are refused when
-\code{\link{plot.laplace_fit}} draws the plot.
+A point or a curve outside the simulated ones shows where the model fails to describe the response. Copulas,
+\code{\link{multinomial_distrib}}, \code{\link{dirichlet_distrib}}, \code{\link{box_cox_response}} and
+\code{\link{yeo_johnson_response}} are refused when \code{\link{plot.laplace_fit}} draws the plot.
 }
 \examples{
 simulation_plot(nsim = 50)

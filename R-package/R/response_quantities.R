@@ -90,9 +90,27 @@ simulated_effects <- function() {
 #' ends of the censored interval. When the model is correctly specified, the residuals are close to independent standard
 #' Gaussian draws.
 #'
+#' For several responses with a multivariate Gaussian or Student t distribution, there is one residual for each response, in
+#' which \eqn{F} is the distribution function of that response alone, and one for the whole row, in the column `joint`. For
+#' a row with \eqn{D} responses \eqn{y}, estimated location \eqn{\mu} and estimated covariance matrix \eqn{S} (scale matrix
+#' for the Student t), let \eqn{d^2 = (y - \mu)^\top S^{-1} (y - \mu)}. The residual of the row is
+#' \eqn{\Phi^{-1}\bigl(G(d^2)\bigr)}, where \eqn{G} is the distribution function of a chi-squared variable with \eqn{D}
+#' degrees of freedom for the Gaussian. For the Student t with \eqn{\nu} degrees of freedom, \eqn{G} is that of \eqn{D}
+#' times an F variable with \eqn{D} and \eqn{\nu} degrees of freedom. A large residual of the row shows responses that are
+#' far from their means or do not go together as in the other rows. When the estimated \eqn{\nu} is at most 2, these
+#' residuals are refused.
+#'
+#' For \code{\link{multinomial_distrib}} and \code{\link{dirichlet_distrib}}, there is one residual for each category, the
+#' reference included, and the column `joint`. A category alone has a binomial distribution in the first case and a beta
+#' distribution in the second. For the residual of a row, let \eqn{q = \sum_k (y_k - m_k)^2 / m_k}, where \eqn{y_k} is the
+#' response of category \eqn{k} and \eqn{m_k} its estimated mean. The value of \eqn{q} is compared with those of up to 500
+#' rows drawn from the fitted model, at least 100 when the data have many rows. The residual is
+#' \eqn{\Phi^{-1}(u)}, where \eqn{u} is the proportion of drawn rows with a smaller value, with a random part that makes it
+#' uniform between 0 and 1 when the model is right.
+#'
 #' @param seed A whole number from `0` to `.Machine$integer.max` that fixes the random draws, or `NULL`. If `NULL` (the
 #'   default), the seed is drawn from R's random number generator, so \code{\link{set.seed}} repeats the residuals. A
-#'   continuous response without censoring uses no random numbers.
+#'   continuous response without censoring uses no random numbers, except with \code{\link{dirichlet_distrib}}.
 #'
 #' @return A `laplace_residual_type` specification.
 #' @references
@@ -150,8 +168,10 @@ pearson_residuals <- function() {
 #' Computes the residuals of the observations to which a model was fitted by \code{\link{laplace}}.
 #'
 #' Random effects are evaluated at their estimates. In a model with a score-driven recursion or hidden states, the
-#' distribution of each observation conditions on the earlier observations of its series. A response with several columns
-#' has no quantile residuals, and a model with \code{\link{mixture_distrib}} and `by` has no residuals.
+#' distribution of each observation conditions on the earlier observations of its series. Several responses have
+#' quantile residuals with the multivariate Gaussian and Student t distribs, \code{\link{multinomial_distrib}} and
+#' \code{\link{dirichlet_distrib}}, and not with the others. A model with
+#' \code{\link{mixture_distrib}} and `by` has no residuals.
 #' For \code{\link{ordinal_distrib}}, the response and Pearson residuals have one column for each category, and the quantile
 #' residuals have one column.
 #'
@@ -166,7 +186,8 @@ pearson_residuals <- function() {
 #'   \code{\link{pearson_residuals}}.
 #'
 #' @return A data frame with one row for each row of the fit data, in their order, and the column `residual`. For a
-#'   response with several columns there is one column for each response, such as `residual(y1)`.
+#'   response with several columns there is one column for each response, such as `residual(y1)`, and the quantile
+#'   residuals have the column `joint` for the whole row.
 #' @seealso \code{\link{quantile_residuals}}, \code{\link{fitted.laplace_fit}}, \code{\link{simulate.laplace_fit}}
 #' @examples
 #' \dontrun{
@@ -187,7 +208,14 @@ S7::method(residuals, fit_class) <- function(object, ..., type = quantile_residu
   refuse_dots("residuals()", ...)
   check_object(type, residual_class, "type", where, "quantile_residuals()")
   kind <- sub("_residuals$", "", type@name)
-  if (kind == "quantile" && base_law(object@data$model@distrib)@name == "ordinal") return(ordinal_residuals(object, type@values$seed))
+  if (kind == "quantile") {
+    law <- base_law(object@data$model@distrib)@name
+    if (law == "ordinal") return(ordinal_residuals(object, type@values$seed))
+    if (law %in% c("mvgaussian1", "mvgaussian2", "mvstudent_t1", "mvstudent_t2") && all(names(response_roles(object@data$model@response)) == "y")) {
+      return(vector_residuals(object, startsWith(law, "mvstudent"), where))
+    }
+    if (law %in% c("multinomial", "dirichlet")) return(category_residuals(object, law == "multinomial", type@values$seed))
+  }
   ask <- function(seed = NULL) ask_fit(object, "residuals", kind = kind, seed = seed, where = where)$residuals
   table <- ask(type@values$seed)
   # only a step of the distribution function reads the seed, and only then the generator of R is used
@@ -204,16 +232,116 @@ ordinal_residuals <- function(object, seed) {
   observed <- max.col(r, ties.method = "first")
   below <- rowSums(-r * (col(r) < observed))
   above <- rowSums(-r * (col(r) > observed))
-  # rounding can leave nothing to an observed category that is very improbable
-  own <- pmax(1 - below - above, .Machine$double.eps)
+  data.frame(residual = with_seed(seed, residual_of_step(below, above, 1 - below - above)))
+}
+
+# The residual of a value whose distribution function jumps by `own`, with the probabilities of the smaller and of the larger values.
+residual_of_step <- function(below, above, own) {
+  # rounding can leave nothing to a value that is very improbable
+  own <- pmax(own, .Machine$double.eps)
+  # from the nearer end, where the probabilities have all their digits
+  ifelse(below <= above, 1, -1) * stats::qnorm(pmin(below, above) + stats::runif(length(own)) * own)
+}
+
+# From the smaller of the two tails, given as logarithms, so that no residual is infinite.
+residual_of_tails <- function(below, above) {
+  ifelse(below < above, stats::qnorm(below, log.p = TRUE), stats::qnorm(above, lower.tail = FALSE, log.p = TRUE))
+}
+
+# `made` with random numbers from `seed`: the generator of the session goes on as if nothing had been drawn.
+with_seed <- function(seed, made) {
   if (is.null(seed)) seed <- new_seed()
-  # the generator of the session goes on as if nothing had been drawn
   before <- get0(".Random.seed", envir = globalenv(), inherits = FALSE)
   on.exit(if (is.null(before)) rm(".Random.seed", envir = globalenv()) else assign(".Random.seed", before, envir = globalenv()))
   set.seed(seed)
-  # from the nearer end, where the probabilities have all their digits
-  residual <- ifelse(below <= above, 1, -1) * stats::qnorm(pmin(below, above) + stats::runif(nrow(r)) * own)
-  data.frame(residual = residual)
+  made
+}
+
+# The quantile residuals of the counts or of the shares of several categories: a column for each, binomial or beta by itself, and
+# `joint` from the distance between the row and its mean, which has no simple distribution: its rank among those of simulated rows.
+category_residuals <- function(object, counts, seed) {
+  r <- as.matrix(residuals(object, type = response_residuals()))
+  mean <- as.matrix(fitted(object, what = moment_values(names = "mean")))
+  y <- r + mean
+  n <- nrow(y)
+  size <- ncol(y)
+  if (counts) {
+    y <- round(y)
+    trials <- round(rowSums(mean))
+    p <- as.matrix(fitted(object, what = category_values()))
+    # the category k has what the ones before it leave
+    left <- pmax(1 - cbind(0, t(apply(p, 1L, cumsum)))[, seq_len(size), drop = FALSE], p)
+    draw <- function() {
+      x <- matrix(0, n, size)
+      rest <- trials
+      for (k in seq_len(size - 1L)) {
+        x[, k] <- stats::rbinom(n, rest, ifelse(p[, k] > 0, p[, k] / left[, k], 0))
+        rest <- rest - x[, k]
+      }
+      x[, size] <- rest
+      x
+    }
+  } else {
+    shape <- mean * fitted(object, what = parameter_values(names = "phi"))[[1L]]
+    draw <- function() {
+      x <- matrix(pmax(stats::rgamma(n * size, shape), .Machine$double.xmin), n)
+      x / rowSums(x)
+    }
+  }
+  distance <- function(v) rowSums(ifelse(mean > 0, (v - mean)^2 / mean, 0))
+  out <- as.data.frame(r, optional = TRUE)
+  with_seed(seed, {
+    out[] <- if (counts) {
+      residual_of_step(stats::pbinom(y - 1, trials, p), stats::pbinom(y, trials, p, lower.tail = FALSE), stats::dbinom(y, trials, p))
+    } else {
+      tail <- function(lower) stats::pbeta(y, shape, rowSums(shape) - shape, lower.tail = lower, log.p = TRUE)
+      residual_of_tails(tail(TRUE), tail(FALSE))
+    }
+    own <- distance(y)
+    # the rank with a random part is uniform with any number of simulated rows
+    draws <- min(500, max(100, 5e6 %/% n))
+    below <- equal <- numeric(n)
+    for (i in seq_len(draws)) {
+      other <- distance(draw())
+      below <- below + (other < own)
+      equal <- equal + (other == own)
+    }
+    out$joint <- residual_of_step(below / (draws + 1), (draws - below - equal) / (draws + 1), (equal + 1) / (draws + 1))
+    out
+  })
+}
+
+# The quantile residuals of several Gaussian or Student t responses: one column for each response, from its own distribution, and
+# `joint` from the distance of the whole row from its mean, whose squared value is chi-squared, or F times the number of responses.
+vector_residuals <- function(object, student, where) {
+  r <- as.matrix(residuals(object, type = pearson_residuals()))
+  nu <- if (student) fitted(object, what = parameter_values(names = "nu"))[[1L]] else Inf
+  if (any(nu <= 2)) {
+    stop_laplace(
+      "not_available", "the estimated `nu` is at most 2 in some rows, and the quantile residuals of several responses need `nu` above 2 in this version.",
+      where = where
+    )
+  }
+  # from the standard deviation to the scale
+  if (student) r <- r * sqrt(nu / (nu - 2))
+  size <- ncol(r)
+  correlations <- as.matrix(fitted(object, what = correlation_values()))
+  # one factorization for all the rows with the same correlations
+  squared <- numeric(nrow(r))
+  for (rows in split(seq_len(nrow(r)), match(data.frame(t(correlations)), data.frame(t(unique(correlations)))))) {
+    m <- diag(size)
+    # they come as (1, 2), (1, 3), (2, 3), (1, 4), ...
+    m[upper.tri(m)] <- correlations[rows[1L], ]
+    m <- m + t(m) - diag(size)
+    squared[rows] <- colSums(backsolve(chol(m), t(r[rows, , drop = FALSE]), transpose = TRUE)^2)
+  }
+  tails <- function(p) residual_of_tails(p(TRUE), p(FALSE))
+  out <- as.data.frame(r, optional = TRUE)
+  if (student) out[] <- lapply(out, function(v) tails(function(lower) stats::pt(v, nu, lower.tail = lower, log.p = TRUE)))
+  out$joint <- tails(function(lower) {
+    if (student) stats::pf(squared / size, size, nu, lower.tail = lower, log.p = TRUE) else stats::pchisq(squared, size, lower.tail = lower, log.p = TRUE)
+  })
+  out
 }
 
 #' Simulate responses from a model fit
@@ -238,7 +366,8 @@ ordinal_residuals <- function(object, seed) {
 #' @param ... Additional arguments, which are not used. An argument here is an error.
 #' @param newdata A data frame, a named list of columns with the same number of rows, or `NULL`. If `NULL` (the default),
 #'   uses the rows of the fit; `NULL` is refused when the fit used `laplace_control(keep_data = FALSE)`. Missing values are
-#'   refused.
+#'   refused. With \code{\link{multinomial_distrib}}, `newdata` has the columns of the response too: their sum is the number
+#'   of trials of each simulated row.
 #' @param effects An object from \code{\link{simulated_effects}} or \code{\link{estimated_effects}}. Other effects
 #'   specifications are refused.
 #'

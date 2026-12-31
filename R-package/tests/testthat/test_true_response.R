@@ -1,5 +1,8 @@
 # Moments, quantiles, residuals and simulated responses, against the functions of `stats`.
 skip_if(is.null(getOption("laplace.library")), "the compiled library is not given")
+# the ordinal and the multinomial distrib are in a library of laws beside the compiled one: without it they would be compiled here
+laws <- file.path(dirname(getOption("laplace.library")), "laplace_laws.dll")
+if (file.exists(laws)) load_distribs(file = laws)
 
 set.seed(11)
 n <- 120L
@@ -68,8 +71,42 @@ test_that("residuals", {
   both <- laplace(model = laplace_model(response = c(y, z), distrib = mvgaussian1_distrib(), formula = list(mu ~ 1 + x)), data = d)
   expect_identical(names(residuals(both, type = response_residuals())), c("residual(y)", "residual(z)"))
   expect_identical(names(simulate(both, nsim = 2)), c("sim_1(y)", "sim_1(z)", "sim_2(y)", "sim_2(z)"))
-  expect_error(residuals(both), "no quantile residuals", class = "laplace_error_not_applicable")
+  # each response by itself, and the distance of the row from its mean
+  r <- residuals(both)
+  expect_identical(names(r), c("residual(y)", "residual(z)", "joint"))
+  e <- stats::residuals(stats::lm(cbind(y, z) ~ x, data = d))
+  covariance <- crossprod(e) / n
+  expect_equal(as.matrix(r[1:2]), sweep(e, 2L, sqrt(diag(covariance)), "/"), tolerance = 1e-6, ignore_attr = TRUE)
+  expect_equal(r$joint, unname(stats::qnorm(stats::pchisq(stats::mahalanobis(e, 0, covariance), 2))), tolerance = 1e-6)
+  # four responses, whose correlations have to be in their places
+  flowers <- laplace(
+    model = laplace_model(
+      response = c(Sepal.Length, Sepal.Width, Petal.Length, Petal.Width), distrib = mvgaussian1_distrib(), formula = list(mu ~ 1)
+    ), data = datasets::iris
+  )
+  e <- scale(datasets::iris[1:4], scale = FALSE)
+  far <- stats::mahalanobis(e, 0, crossprod(e) / 150)
+  expect_equal(residuals(flowers)$joint, unname(stats::qnorm(stats::pchisq(far, 4))), tolerance = 1e-5)
   expect_error(residuals(plain, type = "pearson"), "`type`", class = "laplace_error_invalid_value")
+})
+
+test_that("quantile residuals of several Student t responses", {
+  set.seed(1)
+  d <- data.frame(x = rnorm(200))
+  z <- matrix(rnorm(400), 200L) * sqrt(5 / rchisq(200, 5))
+  d$y <- d$x + z[, 1L]
+  d$z <- z[, 1L] + 2 * z[, 2L]
+  student <- tryCatch(
+    laplace(model = laplace_model(response = c(y, z), distrib = mvstudent_t1_distrib(), formula = list(mu ~ 1 + x)), data = d, compile = FALSE),
+    laplace_error_not_compiled = function(e) skip("the library of laws does not have these")
+  )
+  v <- fitted(student)
+  r <- residuals(student)
+  expect_equal(r[["residual(y)"]], stats::qnorm(stats::pt((d$y - v[["mu[y]"]]) / v[["scale[y]"]], v$nu)), tolerance = 1e-6)
+  s <- diag(c(v[["scale[y]"]][1L], v[["scale[z]"]][1L]))
+  s <- s %*% matrix(c(1, v[["cor[y, z]"]][1L], v[["cor[y, z]"]][1L], 1), 2L) %*% s
+  far <- stats::mahalanobis(cbind(d$y - v[["mu[y]"]], d$z - v[["mu[z]"]]), 0, s)
+  expect_equal(r$joint, stats::qnorm(stats::pf(far / 2, 2, v$nu)), tolerance = 1e-6)
 })
 
 test_that("quantities with several values are printed as they are written", {
@@ -195,10 +232,31 @@ test_that("plot() draws the diagnostics, and leaves out what the model does not 
   p <- plot(f)
   expect_identical(axes(p), c("deviation", "quantile residual"))
   expect_identical(p$patches$annotation$caption, "not available for this model: simulation_plot(), response_plot()")
-  # two columns have none of them: the effects, or a refusal
-  both <- function(...) laplace(model = laplace_model(response = c(y, z), distrib = mvgaussian1_distrib(), formula = list(...)), data = d)
-  expect_identical(nrow(plot(both(mu[y] ~ 1 + x + random(1 | g), mu[z] ~ 1 + x))$data), 20L)
-  expect_error(plot(both(mu[y] ~ 1 + x, mu[z] ~ 1 + x)), "prediction_plot", fixed = TRUE, class = "laplace_error_not_available")
+  # two columns have the plot of their residuals, and so do the counts of several categories
+  both <- laplace(
+    model = laplace_model(response = c(y, z), distrib = mvgaussian1_distrib(), formula = list(mu[y] ~ 1 + x + random(1 | g), mu[z] ~ 1 + x)),
+    data = d
+  )
+  expect_identical(unique(plot(both)$data$line), c("y", "z", "joint"))
+  d[c("a", "b", "c")] <- t(stats::rmultinom(100, 10, c(1, 2, 3)))
+  shares <- laplace(model = laplace_model(response = c(a, b, c), distrib = multinomial_distrib(), formula = list(mu ~ 1)), data = d)
+  expect_identical(unique(plot(shares)$data$line), c("a", "b", "c", "joint"))
+})
+
+test_that("quantile residuals of shares that sum to 1", {
+  set.seed(2)
+  shape <- c(2, 5, 8)
+  y <- matrix(stats::rgamma(900, rep(shape, each = 300)), 300L)
+  d <- stats::setNames(data.frame(y / rowSums(y)), c("a", "b", "c"))
+  f <- tryCatch(
+    laplace(model = laplace_model(response = c(a, b, c), distrib = dirichlet_distrib(), formula = list(mu ~ 1)), data = d, compile = FALSE),
+    laplace_error_not_compiled = function(e) skip("the library of laws does not have this one")
+  )
+  r <- residuals(f, type = quantile_residuals(seed = 1))
+  mean <- fitted(f, what = moment_values())[["mean(b)"]]
+  phi <- fitted(f)$phi
+  expect_equal(r[["residual(b)"]], stats::qnorm(stats::pbeta(d$b, mean * phi, (1 - mean) * phi)), tolerance = 1e-8)
+  expect_gt(stats::ks.test(r$joint, "pnorm")$p.value, 0.001)
 })
 
 test_that("the ROC curve is that of the thresholds, also with equal probabilities and random effects", {
@@ -273,7 +331,7 @@ test_that("the simulated numbers of observations and proportions of 1 are those 
   expect_lt(max(abs(mode - expected)), 1.6)
   apart <- plot(f, what = simulation_plot(nsim = 250, difference = TRUE))
   expect_equal(apart$data$observed, p$data$observed - expected, tolerance = 0.2)
-  expect_identical(apart$labels$y, "observed - simulated")
+  expect_identical(apart$labels$y, "number - simulated mean")
   # more than 30 values are joined, and no observation is lost
   f <- laplace(model = of(Days, negbin2_distrib(), mu ~ 1 + Age), data = MASS::quine)
   p <- plot(f, what = simulation_plot(nsim = 50))
@@ -1126,7 +1184,7 @@ test_that("simulation_plot() of a censored response draws P(Y > t)", {
   s <- ggplot2::layer_data(p, 1)
   expect_equal(s$y, vapply(s$x, function(t) mean(drawn > t), numeric(1L)))
   apart <- plot(f, what = simulation_plot(nsim = 5, difference = TRUE))
-  expect_identical(apart$labels$y, "observed - simulated")
+  expect_identical(apart$labels$y, "P(Y > t) - simulated mean")
   expect_equal(sum(ggplot2::layer_data(apart, 1)$y), 0, tolerance = 1e-8)
   # limits on the left: the curve starts at the lowest value that is seen
   d$time <- pmax(d$y, 2)
@@ -1194,6 +1252,68 @@ test_that("response_plot() of ordered categories has a panel for each category b
   expect_length(plot(f)$patches$plots, 2L)
   # it is not in the figure of the diagnostics
   expect_null(plot(f)$patches$annotation$caption)
+})
+
+test_that("the residuals of several responses are lines in one band, and those that leave it are named", {
+  skip_without_library()
+  own <- names(iris)[1:4]
+  fit <- function(formula) {
+    laplace(
+      laplace_model(
+        response = c(Sepal.Length, Sepal.Width, Petal.Length, Petal.Width), distrib = mvgaussian1_distrib(), formula = list(formula)
+      ),
+      data = iris
+    )
+  }
+  right <- fit(mu ~ 1 + Species)
+  p <- plot(right)
+  expect_equal(plot(right, what = residual_plot())$data, p$data)
+  r <- residuals(right)
+  expect_identical(unique(p$data$line), c(own, "joint"))
+  for (k in 1:5) expect_equal(p$data$residual[p$data$line == c(own, "joint")[k]], sort(r[[k]]) - stats::qnorm(ppoints(150, a = 0.5)))
+  # the right model has no response outside the band, the one without Species the two that have groups
+  named <- function(p) p$scales$get_scales("colour")$breaks
+  expect_identical(named(p), "joint")
+  expect_identical(sort(named(plot(fit(mu ~ 1)))), c("Petal.Length", "Petal.Width", "joint"))
+  turned <- plot(right, what = residual_plot(difference = FALSE))
+  expect_equal(turned$data$residual, p$data$residual + p$data$expected)
+  for (what in list(residual_fitted_plot(), autocorrelation_plot(), residual_plot(against = "Species"), response_plot())) {
+    expect_error(plot(right, what = what), "draws one response", class = "laplace_error_not_available")
+  }
+  # one panel of densities for each response
+  p <- plot(right, what = simulation_plot(nsim = 5))
+  expect_identical(vapply(1:4, function(j) p[[j]]$labels$x, ""), own)
+  expect_equal(ggplot2::layer_data(p[[3]], 2L)$y, density_between(iris$Petal.Length, c(-Inf, Inf), FALSE, range(p[[3]]$data$x)))
+  # samples from the right distribution leave the band as often as they should, also when only some ranks are drawn
+  set.seed(6)
+  for (n in c(60, 400)) {
+    at <- ranks_of(n)
+    tail <- tail_of_band(at, n, 0.9)
+    lower <- qbeta(tail, at, n + 1 - at)
+    upper <- qbeta(tail, at, n + 1 - at, lower.tail = FALSE)
+    expect_equal(mean(replicate(5000, any((u <- sort(runif(n))[at]) < lower | u > upper))), 0.1, tolerance = 0.2)
+  }
+  state <- .Random.seed
+  tail_of_band(1:10, 10, 0.9)
+  expect_identical(.Random.seed, state)
+})
+
+test_that("simulation_plot() has a panel for the values with a probability of their own", {
+  skip_without_library()
+  set.seed(4)
+  d <- data.frame(x = runif(300))
+  d$y <- ifelse(runif(300) < 0.3, 3, rgamma(300, 4, 4 / exp(0.5 + d$x)))
+  f <- laplace(
+    laplace_model(response = y, distrib = adjusted_distrib(gamma1_distrib(), at = c(three = 3)), formula = list(mu ~ 1 + x)), data = d
+  )
+  p <- plot(f, what = simulation_plot())
+  expect_equal(p[[1]]$data$observed, mean(d$y == 3))
+  expect_identical(p[[1]]$scales$get_scales("x")$labels, "3")
+  expect_identical(p[[2]]$labels$x, "y, without 3")
+  expect_equal(ggplot2::layer_data(p[[2]], 2L)$y, density_between(d$y[d$y != 3], c(0, Inf), FALSE, range(p[[2]]$data$x)))
+  # the simulated proportions are around the estimated probability
+  shades <- ggplot2::layer_data(p[[1]], 1L)
+  expect_equal(weighted.mean((shades$ymin + shades$ymax) / 2, shades$alpha), fitted(f, what = parameter_values())[["mass[three]"]][1], tolerance = 0.05)
 })
 
 test_that("a square root axis has at least three values", {

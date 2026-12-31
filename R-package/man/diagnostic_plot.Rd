@@ -15,14 +15,15 @@ the fitted model describes the response.
 }
 \details{
 The figure has four plots: \code{\link{simulation_plot}} and \code{\link{response_plot}} for the response, and
-\code{\link{residual_plot}} and \code{\link{residual_fitted_plot}} for the quantile residuals. Each of them can be drawn by
-itself with its own arguments. For a response of 0 and 1, the figure has \code{\link{simulation_plot}} and
+\code{\link{residual_plot}} and \code{\link{residual_fitted_plot}} for the quantile residuals. Each of them can be drawn
+by itself with its own arguments. For a response of 0 and 1, the figure has \code{\link{simulation_plot}} and
 \code{\link{roc_plot}}. For ordered categories it has no \code{\link{response_plot}}. That plot draws one panel for each
-category but the last.
+category but the last. For several responses the figure is one plot, the \code{\link{residual_plot}} of all of them. When it
+is not available, the figure is their \code{\link{simulation_plot}}.
 
-A plot that is not available for the model is left out. A line below the figure names it. When none of them is available,
-the curves of one or two variables are drawn as in \code{\link{curve_plot}}, or the random effects of the model as in
-\code{\link{effects_plot}}.
+A plot that is not available for the model is left out. A line below the figure names it. When none of these plots is
+available, the curves of one or two variables are drawn as in \code{\link{curve_plot}}, or the random effects of the
+model as in \code{\link{effects_plot}}.
 }
 \examples{
 diagnostic_plot()

@@ -1044,6 +1044,15 @@ rows_to_predict <- function(object, newdata, where, any_group = FALSE) {
     made$matrices <- object@data$matrices
     row_names <- if (is.data.frame(newdata)) attr(newdata, "row.names")
   }
+  # the number of trials of each row is the sum of its counts
+  if (object@data$model@distrib@name == "multinomial") {
+    counts <- unlist(response_roles(object@data$model@response), use.names = FALSE)
+    if (is.null(newdata)) {
+      made$columns[["(size)"]] <- object@data$columns[["(size)"]]
+    } else if (all(counts %in% names(newdata))) {
+      made$columns[["(size)"]] <- Reduce(`+`, lapply(counts, function(name) as.double(newdata[[name]])))
+    }
+  }
   # the library counts the rows on a column, and a model without variables has none
   if (length(made$columns) == 0L) made$columns <- list(row = double(made$rows))
   list(made = made, row_names = row_names)

@@ -196,3 +196,4 @@ is not a constant, a linear term or a random effect, the kinds that a start take
 contains the constant, and only the whole equation of a start can be a factor with the coding `full` Give the start a constant and the factor the coding `treatment` or `sum`
 it is read in the first rows of the series, which are , and there its columns depend on each other, so that the data do not tell its coefficients apart Leave a term out, or give the starts a law, with a random effect
 The position of a break-point varies too little among the subjects for the restricted likelihood by weighted points: its standard deviation is , less than 0.3 of the distance between two rows of a subject. The estimates are those of maximum likelihood.
+`mvstudent`: the parameter `nu` held in the form `scaled(unstructured_correlation)` for plain rows: not verified in this version Give the parameter an equation, or hold it in a model of plain rows

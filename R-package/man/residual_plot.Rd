@@ -8,8 +8,8 @@ residual_plot(against = NULL, difference = TRUE)
 }
 \arguments{
 \item{against}{The name of a variable of the model in quotes, such as \code{"age"}, or \code{NULL}. If \code{NULL} (the default), a
-worm plot is drawn. Matrix variables are refused when \code{\link{plot.laplace_fit}} draws
-the plot.}
+worm plot is drawn. Matrix variables and models with several responses are refused when \code{\link{plot.laplace_fit}}
+draws the plot.}
 
 \item{difference}{If \code{TRUE} (the default), the vertical axis of the plot without \code{against} is the difference between the
 residual and the Gaussian quantile. If \code{FALSE}, it is the residual itself. With \code{against} it has no effect.}
@@ -21,9 +21,9 @@ A \code{laplace_plot} specification.
 Requests a plot of the quantile residuals in \code{what} of \code{\link{plot.laplace_fit}}.
 }
 \details{
-Without \code{against}, the plot is a worm plot of the residuals from \code{\link{quantile_residuals}}. The residuals are sorted,
-and each point is the difference between a residual and the standard Gaussian quantile that it should be close to. When the
-model is right, the points lie around \code{0}, most of them in the band.
+Without \code{against}, the plot is a worm plot of the residuals from \code{\link{quantile_residuals}}. The residuals are
+sorted, and each point is the difference between a residual and the standard Gaussian quantile that it should be close to.
+When the model is right, the points lie around \code{0}, most of them in a shaded band.
 \itemize{
 \item Points that are all above or all below \code{0} show a wrong location.
 \item A sloping line shows a wrong spread.
@@ -40,6 +40,29 @@ correctly specified and the estimates are close to the true values. Consider the
 Let \eqn{\Phi} be the standard Gaussian distribution function, and let \eqn{q_p} be the \eqn{p}-quantile of the beta
 distribution with parameters \eqn{i} and \eqn{n + 1 - i}. The endpoints for the residual are
 \eqn{\Phi^{-1}\bigl(q_{(1 - \mathrm{level}) / 2}\bigr)} and \eqn{\Phi^{-1}\bigl(q_{(1 + \mathrm{level}) / 2}\bigr)}.
+
+For several responses, the plot has one line for each response and one line named \code{joint}, all in the same plot. The line
+of a response shows whether the model is right for that response alone. The line \code{joint} shows whether it is right for the
+whole row, with the correlations. Let \eqn{y} be the \eqn{D} responses of a row, \eqn{\mu} their fitted locations and
+\eqn{\Sigma} their fitted covariance matrix, or the scale matrix of a Student t distrib. The squared distance of the row
+from its location is
+\deqn{d^2 = (y - \mu)^\top \Sigma^{-1} (y - \mu).}
+When the model is right, \eqn{d^2} has a chi-squared distribution with \eqn{D} degrees of freedom for a Gaussian distrib.
+For a Student t distrib with \eqn{\nu} degrees of freedom, \eqn{d^2 / D} has an F distribution with \eqn{D} and \eqn{\nu}
+degrees of freedom. The joint residual is \eqn{\Phi^{-1}\bigl(G(d^2)\bigr)}, where \eqn{G} is the distribution function
+of \eqn{d^2}. It is large for a row that is far from what the model expects, and very negative for a row that is closer
+than it should be.
+
+For example, take two standardized Gaussian responses with correlation \code{0.8}. The row \eqn{(1.5, 1.5)} has \eqn{d^2 = 2.5}
+and joint residual \code{0.56}, which is common. The row \eqn{(1.5, -1.5)} has \eqn{d^2 = 22.5} and joint residual \code{4.21},
+although each of its values is common alone: the two responses go in opposite directions, against their correlation. When
+only the line \code{joint} leaves the band, the responses are right one by one, and the correlations or the common tails are
+wrong.
+
+For several responses, the band is wider, because it holds all the lines together with probability about \code{level}. A
+response whose line leaves the band has a colour and its name in the legend. At most three responses get a colour, those
+that go farthest beyond the band. A line below the plot names the others. The remaining responses are grey. With more
+than 150 rows, the lines are drawn at some of the sorted residuals only.
 
 With \code{against}, the residuals are plotted against one variable of the model, where they should have mean \code{0} and
 constant spread.
