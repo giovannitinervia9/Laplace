@@ -232,6 +232,9 @@ test_that("plot() draws the diagnostics, and leaves out what the model does not 
   p <- plot(f)
   expect_identical(axes(p), c("deviation", "quantile residual"))
   expect_identical(p$patches$annotation$caption, "not available for this model: simulation_plot(), response_plot()")
+  # the median of a mixture is no fitted value
+  f <- laplace(model = laplace_model(response = eruptions, distrib = mixture_distrib(gaussian1_distrib(), 2), formula = list(mu ~ 1 + waiting)), data = faithful)
+  expect_identical(axes(plot(f)), c("density", "deviation", "quantile residual"))
   # two columns have the plot of their residuals, and so do the counts of several categories
   both <- laplace(
     model = laplace_model(response = c(y, z), distrib = mvgaussian1_distrib(), formula = list(mu[y] ~ 1 + x + random(1 | g), mu[z] ~ 1 + x)),
@@ -1314,6 +1317,34 @@ test_that("simulation_plot() has a panel for the values with a probability of th
   # the simulated proportions are around the estimated probability
   shades <- ggplot2::layer_data(p[[1]], 1L)
   expect_equal(weighted.mean((shades$ymin + shades$ymax) / 2, shades$alpha), fitted(f, what = parameter_values())[["mass[three]"]][1], tolerance = 0.05)
+})
+
+test_that("response_plot() of one choice in each row compares the numbers of each category with the expected ones", {
+  skip_without_library()
+  set.seed(9)
+  n <- 900
+  d <- data.frame(x = runif(n, -1, 1))
+  own <- function(eta) {
+    p <- exp(eta) / rowSums(exp(eta))
+    d[c("bus", "car", "bike")] <- t(apply(p, 1L, function(p) stats::rmultinom(1, 1, p)))
+    laplace(laplace_model(response = c(bus, car, bike), distrib = multinomial_distrib(), formula = list(mu ~ 1 + x)), data = d)
+  }
+  f <- own(cbind(0, 0.5 + d$x, -0.5 - d$x))
+  p <- plot(f)
+  expect_equal(plot(f, what = response_plot())$data, p$data)
+  expect_null(p$scales$get_scales("colour"))
+  # the third group of the second category, by hand
+  probability <- fitted(f, what = category_values())[[2L]]
+  rows <- order(probability)[181:270]
+  chosen <- columns_of_rows(f)$car[rows]
+  by_hand <- (sum(chosen) - sum(probability[rows])) / sqrt(sum(probability[rows] * (1 - probability[rows])))
+  expect_equal(p$data$difference[p$data$category == "car" & p$data$group == 3], by_hand)
+  # a curve that the model does not have
+  p <- plot(own(cbind(0, 0, 4 * d$x^2 - 1)))
+  expect_true("bike" %in% p$scales$get_scales("colour")$breaks)
+  # without explanatory variables there is one group, and the model gives its numbers
+  f <- laplace(laplace_model(response = c(a, b), distrib = multinomial_distrib(), formula = list(mu ~ 1)), data = data.frame(a = rep(0:1, 30), b = rep(1:0, 30)))
+  expect_equal(plot(f)$data$difference, c(0, 0), tolerance = 1e-5)
 })
 
 test_that("a square root axis has at least three values", {

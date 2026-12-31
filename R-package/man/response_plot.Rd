@@ -50,8 +50,22 @@ is 1 for these observations. The dotted line marks equal values. Points on a lin
 show an effect of the explanatory variables that is larger at this category than in the model. Points on a flatter line
 show a smaller effect.
 
-Responses with several columns, and responses with \code{entry} or \code{exit}, are refused when \code{\link{plot.laplace_fit}}
-draws the plot.
+For \code{\link{multinomial_distrib}}, the plot has one line for each category. The rows are divided into at most ten
+groups of similar size, in the order of the fitted probability of the category: group 1 has the lowest probabilities and
+group 10 the highest. Each point compares the number of observations of the category in one group with the number that
+the model expects there. Let \eqn{O} be the observed number, and let \eqn{N_i} and \eqn{p_i} be the total and the fitted
+probability of row \eqn{i} of the group. The vertical axis is
+\deqn{\frac{O - \sum_i N_i p_i}{\sqrt{\sum_i N_i p_i (1 - p_i)}}.}
+With random effects, the expected number and its standard deviation are those of 200 simulated responses with new random
+effects. There are fewer groups when the category would have fewer than about five expected observations in a group.
+
+The band holds all the points together with probability about \code{level} from \code{\link{plot.laplace_fit}} when the model is
+right. A category whose line leaves the band has a colour and its name in the legend. At most three categories get a
+colour. A line below the plot names the others. A line that goes from one side of \code{0} to the other shows an effect of
+the explanatory variables on that category that the model does not describe.
+
+Other responses with several columns, and responses with \code{entry} or \code{exit}, are refused when
+\code{\link{plot.laplace_fit}} draws the plot.
 }
 \examples{
 response_plot()

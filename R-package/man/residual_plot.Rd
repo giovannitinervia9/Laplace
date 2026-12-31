@@ -22,7 +22,7 @@ Requests a plot of the quantile residuals in \code{what} of \code{\link{plot.lap
 }
 \details{
 Without \code{against}, the plot is a worm plot of the residuals from \code{\link{quantile_residuals}}. The residuals are
-sorted, and each point is the difference between a residual and the standard Gaussian quantile that it should be close to.
+sorted. Each point is the difference between a residual and the standard Gaussian quantile that it should be close to.
 When the model is right, the points lie around \code{0}, most of them in a shaded band.
 \itemize{
 \item Points that are all above or all below \code{0} show a wrong location.
@@ -49,9 +49,14 @@ from its location is
 \deqn{d^2 = (y - \mu)^\top \Sigma^{-1} (y - \mu).}
 When the model is right, \eqn{d^2} has a chi-squared distribution with \eqn{D} degrees of freedom for a Gaussian distrib.
 For a Student t distrib with \eqn{\nu} degrees of freedom, \eqn{d^2 / D} has an F distribution with \eqn{D} and \eqn{\nu}
-degrees of freedom. The joint residual is \eqn{\Phi^{-1}\bigl(G(d^2)\bigr)}, where \eqn{G} is the distribution function
-of \eqn{d^2}. It is large for a row that is far from what the model expects, and very negative for a row that is closer
-than it should be.
+degrees of freedom. Let \eqn{G} be the distribution function of \eqn{d^2}. The joint residual is
+\eqn{\Phi^{-1}\bigl(G(d^2)\bigr)}. It is large for a row that is far from what the model expects, and very negative for a
+row that is closer than it should be.
+
+For \code{\link{multinomial_distrib}} and \code{\link{dirichlet_distrib}}, the plot has one line for each category, whose
+distribution alone is binomial or beta, and the line \code{joint}. For category \eqn{k}, let \eqn{y_k} be its observed value
+and \eqn{m_k} its fitted mean. Here \eqn{d^2 = \sum_k (y_k - m_k)^2 / m_k}. \eqn{G} is estimated from rows simulated from
+the fitted model.
 
 For example, take two standardized Gaussian responses with correlation \code{0.8}. The row \eqn{(1.5, 1.5)} has \eqn{d^2 = 2.5}
 and joint residual \code{0.56}, which is common. The row \eqn{(1.5, -1.5)} has \eqn{d^2 = 22.5} and joint residual \code{4.21},

@@ -9,8 +9,11 @@
 #' \code{\link{residual_plot}} and \code{\link{residual_fitted_plot}} for the quantile residuals. Each of them can be drawn
 #' by itself with its own arguments. For a response of 0 and 1, the figure has \code{\link{simulation_plot}} and
 #' \code{\link{roc_plot}}. For ordered categories it has no \code{\link{response_plot}}. That plot draws one panel for each
-#' category but the last. For several responses the figure is one plot, the \code{\link{residual_plot}} of all of them. When it
-#' is not available, the figure is their \code{\link{simulation_plot}}.
+#' category but the last. For \code{\link{mixture_distrib}} it has no \code{\link{response_plot}} either,
+#' because the median of a mixture can lie between its components, far from every response. For several
+#' responses the figure is one plot, the \code{\link{residual_plot}} of all of them. When it is not
+#' available, the figure is their \code{\link{simulation_plot}}. When each row of a
+#' \code{\link{multinomial_distrib}} is one choice, the figure is their \code{\link{response_plot}}.
 #'
 #' A plot that is not available for the model is left out. A line below the figure names it. When none of these plots is
 #' available, the curves of one or two variables are drawn as in \code{\link{curve_plot}}, or the random effects of the
@@ -38,6 +41,8 @@ draw_diagnostics <- function(f, level) {
   # several responses: one graph for all of them, and their densities when the distrib has no residuals
   if (has_several_responses(f@data$model@distrib)) {
     none <- function(e) NULL
+    # the residuals of one choice in each row are mostly random numbers
+    if (is_one_choice(f)) return(tryCatch(draw_choices(f, FALSE, level), laplace_error = none))
     p <- tryCatch(draw_residuals(f, NULL, TRUE, level), laplace_error = none)
     if (!is.null(p)) return(p)
     p <- tryCatch(draw_simulations(f, NULL, FALSE), laplace_error = none)
@@ -51,7 +56,8 @@ draw_diagnostics <- function(f, level) {
   law <- base_law(f@data$model@distrib)@name
   if (law == "bernoulli") drawn <- c(drawn[1L], `roc_plot()` = function() draw_roc(f, 20))
   # response_plot() has as many panels as categories without one: only when it is asked for
-  if (law == "ordinal") drawn <- drawn[-2L]
+  # and the median of a mixture lies between its components, where there can be no response
+  if (law == "ordinal" || f@data$model@distrib@name == "mixture") drawn <- drawn[-2L]
   drawn <- lapply(drawn, function(draw) tryCatch(draw(), laplace_error = identity))
   refused <- vapply(drawn, inherits, TRUE, what = "laplace_error")
   if (all(refused)) return(NULL)
@@ -65,7 +71,7 @@ draw_diagnostics <- function(f, level) {
 #' Requests a plot of the quantile residuals in `what` of \code{\link{plot.laplace_fit}}.
 #'
 #' Without `against`, the plot is a worm plot of the residuals from \code{\link{quantile_residuals}}. The residuals are
-#' sorted, and each point is the difference between a residual and the standard Gaussian quantile that it should be close to.
+#' sorted. Each point is the difference between a residual and the standard Gaussian quantile that it should be close to.
 #' When the model is right, the points lie around `0`, most of them in a shaded band.
 #' \itemize{
 #'   \item Points that are all above or all below `0` show a wrong location.
@@ -92,9 +98,14 @@ draw_diagnostics <- function(f, level) {
 #' \deqn{d^2 = (y - \mu)^\top \Sigma^{-1} (y - \mu).}
 #' When the model is right, \eqn{d^2} has a chi-squared distribution with \eqn{D} degrees of freedom for a Gaussian distrib.
 #' For a Student t distrib with \eqn{\nu} degrees of freedom, \eqn{d^2 / D} has an F distribution with \eqn{D} and \eqn{\nu}
-#' degrees of freedom. The joint residual is \eqn{\Phi^{-1}\bigl(G(d^2)\bigr)}, where \eqn{G} is the distribution function
-#' of \eqn{d^2}. It is large for a row that is far from what the model expects, and very negative for a row that is closer
-#' than it should be.
+#' degrees of freedom. Let \eqn{G} be the distribution function of \eqn{d^2}. The joint residual is
+#' \eqn{\Phi^{-1}\bigl(G(d^2)\bigr)}. It is large for a row that is far from what the model expects, and very negative for a
+#' row that is closer than it should be.
+#'
+#' For \code{\link{multinomial_distrib}} and \code{\link{dirichlet_distrib}}, the plot has one line for each category, whose
+#' distribution alone is binomial or beta, and the line `joint`. For category \eqn{k}, let \eqn{y_k} be its observed value
+#' and \eqn{m_k} its fitted mean. Here \eqn{d^2 = \sum_k (y_k - m_k)^2 / m_k}. \eqn{G} is estimated from rows simulated from
+#' the fitted model.
 #'
 #' For example, take two standardized Gaussian responses with correlation `0.8`. The row \eqn{(1.5, 1.5)} has \eqn{d^2 = 2.5}
 #' and joint residual `0.56`, which is common. The row \eqn{(1.5, -1.5)} has \eqn{d^2 = 22.5} and joint residual `4.21`,
@@ -303,8 +314,22 @@ simulation_plot <- function(nsim = NULL, difference = FALSE) {
 #' show an effect of the explanatory variables that is larger at this category than in the model. Points on a flatter line
 #' show a smaller effect.
 #'
-#' Responses with several columns, and responses with `entry` or `exit`, are refused when \code{\link{plot.laplace_fit}}
-#' draws the plot.
+#' For \code{\link{multinomial_distrib}}, the plot has one line for each category. The rows are divided into at most ten
+#' groups of similar size, in the order of the fitted probability of the category: group 1 has the lowest probabilities and
+#' group 10 the highest. Each point compares the number of observations of the category in one group with the number that
+#' the model expects there. Let \eqn{O} be the observed number, and let \eqn{N_i} and \eqn{p_i} be the total and the fitted
+#' probability of row \eqn{i} of the group. The vertical axis is
+#' \deqn{\frac{O - \sum_i N_i p_i}{\sqrt{\sum_i N_i p_i (1 - p_i)}}.}
+#' With random effects, the expected number and its standard deviation are those of 200 simulated responses with new random
+#' effects. There are fewer groups when the category would have fewer than about five expected observations in a group.
+#'
+#' The band holds all the points together with probability about `level` from \code{\link{plot.laplace_fit}} when the model is
+#' right. A category whose line leaves the band has a colour and its name in the legend. At most three categories get a
+#' colour. A line below the plot names the others. A line that goes from one side of `0` to the other shows an effect of
+#' the explanatory variables on that category that the model does not describe.
+#'
+#' Other responses with several columns, and responses with `entry` or `exit`, are refused when
+#' \code{\link{plot.laplace_fit}} draws the plot.
 #'
 #' @param swap_axes If `FALSE` (the default), the observed response is on the vertical axis. If `TRUE`, it is on the
 #'   horizontal axis, and a point above the line has a fitted value larger than its response.
@@ -382,10 +407,11 @@ draw_roc <- function(f, nsim) {
     ggplot2::labs(x = "false positive rate", y = "true positive rate") + draw_theme()
 }
 
-draw_response <- function(f, swap_axes) {
+draw_response <- function(f, swap_axes, level = 0.95) {
   roles <- response_roles(f@data$model@response)
   y <- roles$y
   law <- base_law(f@data$model@distrib)@name
+  if (law == "multinomial") return(draw_choices(f, swap_axes, level))
   if (sum(names(roles) == "y") > 1L || any(c("entry", "exit") %in% names(roles))) {
     stop_laplace("not_available", "`response_plot()` draws one response, without `entry` or `exit`.", where = "`plot()`")
   }
@@ -402,6 +428,73 @@ draw_response <- function(f, swap_axes) {
     ggplot2::geom_point(colour = draw_blue, size = 1, alpha = min(0.6, max(0.1, 600 / length(observed)))) +
     (if (discrete) list(do.call(ggplot2::scale_x_continuous, scale), do.call(ggplot2::scale_y_continuous, scale))) +
     ggplot2::labs(x = if (discrete) "fitted mean" else "fitted median", y = y) + draw_theme() + swap
+}
+
+# The columns of the categories, as a matrix.
+category_counts <- function(f) {
+  roles <- response_roles(f@data$model@response)
+  columns <- columns_of_rows(f)
+  names <- unlist(roles[names(roles) == "y"], use.names = FALSE)
+  matrix(as.numeric(unlist(columns[names])), ncol = length(names), dimnames = list(NULL, names))
+}
+
+is_one_choice <- function(f) {
+  f@data$model@distrib@name == "multinomial" && !isTRUE(f@data$without_rows) && all(rowSums(category_counts(f)) == 1, na.rm = TRUE)
+}
+
+# Counts of categories without an order: for each category, the rows in at most ten groups by its fitted probability, and in each group
+# the difference between the observed and the expected number over its standard deviation.
+draw_choices <- function(f, swap_axes, level) {
+  observed <- category_counts(f)
+  effects <- length(f@names$effects) > 0L
+  p <- as.matrix(if (effects) predict(f, what = category_values(), effects = zero_effects()) else fitted(f, what = category_values()))
+  known <- !is.na(rowSums(observed)) & !is.na(rowSums(p))
+  observed <- observed[known, , drop = FALSE]
+  p <- p[known, , drop = FALSE]
+  size <- rowSums(observed)
+  # with random effects the rows of a level go together, and new effects are drawn for them
+  drawn <- if (effects) array(as.matrix(simulate(f, nsim = 200))[known, ], c(nrow(p), ncol(p), 200L))
+  lines <- do.call(rbind, lapply(seq_len(ncol(p)), function(k) {
+    # each group expects at least five observations in the category and five out of it
+    groups <- max(1, min(10, floor(min(sum(size * p[, k]), sum(size * (1 - p[, k]))) / 5)))
+    group <- ceiling(rank(signif(p[, k], 10L)) * groups / nrow(p))
+    group <- match(group, sort(unique(group)))
+    groups <- max(group)
+    total <- function(v) as.vector(rowsum(v, group))
+    if (effects) {
+      numbers <- rowsum(drawn[, k, ], group)
+      expected <- rowMeans(numbers)
+      spread <- apply(numbers, 1L, stats::sd)
+    } else {
+      expected <- total(size * p[, k])
+      spread <- sqrt(total(size * p[, k] * (1 - p[, k])))
+    }
+    data.frame(
+      group = (seq_len(groups) - 0.5) * 10 / groups + 0.5, difference = (total(observed[, k]) - expected) / spread, category = colnames(observed)[k]
+    )
+  }))
+  end <- stats::qnorm((1 + level^(1 / nrow(lines))) / 2)
+  beyond <- vapply(split(abs(lines$difference), factor(lines$category, colnames(observed))), max, 1)
+  out <- names(sort(beyond[beyond > end], decreasing = TRUE))
+  named <- utils::head(out, 3L)
+  own <- lines$category %in% named
+  layers <- function(rows, width, ...) {
+    if (nrow(rows) == 0L) return(NULL)
+    several <- rows[rows$category %in% rows$category[duplicated(rows$category)], ]
+    list(if (nrow(several) > 0L) ggplot2::geom_line(..., data = several, linewidth = width), ggplot2::geom_point(..., data = rows, size = 1))
+  }
+  ggplot2::ggplot(lines, ggplot2::aes(x = .data$group, y = .data$difference, group = .data$category)) +
+    ggplot2::annotate("rect", xmin = -Inf, xmax = Inf, ymin = -end, ymax = end, fill = "grey50", alpha = 0.2) +
+    ggplot2::geom_hline(yintercept = 0, linetype = "dotted") + layers(lines[!own, ], 0.4, colour = "grey55") +
+    layers(lines[own, ], 0.9, ggplot2::aes(colour = .data$category)) +
+    (if (length(named) > 0L) ggplot2::scale_colour_manual(
+      values = stats::setNames(c(draw_blue, "#d9730d", "#2a8c6a")[seq_along(named)], named), breaks = named, name = NULL
+    )) +
+    ggplot2::scale_x_continuous(breaks = 1:10, limits = c(0.5, 10.5), minor_breaks = NULL) +
+    ggplot2::labs(
+      x = "group of fitted probability", y = "standardized difference",
+      caption = if (length(out) > 3L) paste("also outside the band:", paste(out[-(1:3)], collapse = ", "))
+    ) + draw_theme() + (if (swap_axes) ggplot2::coord_flip())
 }
 
 # A censored response: a point for an exact value, a triangle that points to where the response is for one limit, a segment for two.

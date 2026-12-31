@@ -194,7 +194,7 @@ S7::method(plot, fit_class) <- function(x, y, ..., what = diagnostic_plot(), lev
   } else if (what@name == "autocorrelation_plot") {
     show_plot(draw_autocorrelation(x, what@values$partial, what@values$squared, level))
   } else if (what@name == "response_plot") {
-    show_plot(draw_response(x, what@values$swap_axes))
+    show_plot(draw_response(x, what@values$swap_axes, level))
   } else if (what@name == "roc_plot") {
     show_plot(draw_roc(x, what@values$nsim))
   } else if (what@name == "simulation_plot") {
