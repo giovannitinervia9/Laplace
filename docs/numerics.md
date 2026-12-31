@@ -26743,3 +26743,15 @@ The first error is that of the second derivative by differences, in a sample whe
 `likelihood_ratio_test()` did not see the options of a recursion written with `score_driven_term()`. Two models that differed in the scaling of the score or in the start were compared as if one contained the other, and a recursion against no recursion had a p-value from \f$\chi^2_2\f$. That law is not valid: without an effect of the score, \f$\kappa = 0\f$, the persistence \f$\xi\f$ has no value.
 
 Now the test refuses two recursions of a parameter whose order, series, scaling, start or use of the rows without a response differ, and a smaller model that has a recursion which the larger one does not have. When only the larger model has the recursion the statistic is given and the p-value is NaN, with the reason in `no_p_value_because`. Recursions that differ in their lags or in the terms of their equations are compared as before: one more lag of the score or of the state has \f$\chi^2_1\f$. The law of the statistic without a recursion in the smaller model was not simulated. CUDA was not run.
+
+## Going on from the mode of a refused trial does not help a search that stalls (2026-12-31)
+
+After a search over the criterion that stalls, the mode reached from the refused trial can have a lower inner objective than that of the best point: 2850.07 against 2851.02 in the first model of "The numbers reported by a fit that does not converge". The question was whether a second search, begun at the best point from that mode, ends lower. Eight simulated samples of 1200 to 4500 Poisson counts, a random effect on the first persistence of a recursion, one or two past states, gcc, 4 threads: three fits converge, two use their 200 steps with one mode only, and three stall.
+
+| fit that stalls | criterion of the search | criterion at the other mode, same hyperparameters | second search from there | its inner iterations |
+|---|---|---|---|---|
+| one past state | 2851.533 | 2852.741 | 2852.447, stalled | 121 |
+| two past states, 30 series of 100 rows | 5349.436 | 5352.269 | 5349.653, stalled | 57 |
+| two past states, 30 series of 150 rows | 8023.827 | 8146.909 | 8098.530, stalled | 36 |
+
+The second search ends higher and stalls in all three, also where its inner objective is lower, 2846.98 against 2851.02 in the first: the criterion has the determinant too. No code was changed: a fit that stalls keeps the best point of its first search, and the certificate says that it did not converge. Only these samples were tried.
