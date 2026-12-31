@@ -221,8 +221,9 @@ NULL
 #' With `transformed_distrib(distrib = fixed_distrib(distrib = gamma1_distrib(), values = c(mu = 1)), transformer =
 #' log_transform())`, the effect \eqn{u_g} is the logarithm of a gamma variable, so \eqn{\exp(u_g)} has the distrib
 #' \code{\link{gamma1_distrib}}.
-#' In an equation with a \code{\link{log_link}}, \eqn{\exp(u_g)} multiplies the parameter; other links are refused in this
-#' version.
+#' In an equation with a \code{\link{log_link}}, \eqn{\exp(u_g)} multiplies the parameter.
+#' With another link, \eqn{\exp(u_g)} has the same distrib but does not multiply the parameter. With mean `1` the mean of
+#' \eqn{u_g} is below `0`, so the constant of the equation is not the mean of the linear predictor.
 #' The mean `mu` of \eqn{\exp(u_g)} must be given with \code{\link{fixed_distrib}}, because this version cannot estimate it.
 #' With mean `1` the variance of \eqn{\exp(u_g)} is `phi`.
 #' This is the only transformed distrib that can be fitted for effects.
@@ -333,8 +334,8 @@ NULL
 #' For a distrib on \eqn{(-\infty, \infty)}, the location is fixed at `0` unless held with \code{\link{fixed_distrib}}.
 #' Distribs on \eqn{(0, \infty)}, with which every coefficient would be positive, are refused.
 #' The logarithm of a gamma variable, `transformed_distrib(distrib = fixed_distrib(distrib = gamma1_distrib(), values =
-#' c(mu = 1)), transformer = log_transform())`, is accepted in an equation with a \code{\link{log_link}}. The mean `mu` must
-#' be given with \code{\link{fixed_distrib}}, because this version cannot estimate it.
+#' c(mu = 1)), transformer = log_transform())`, is accepted with any link. The mean `mu` must be given with
+#' \code{\link{fixed_distrib}}, because this version cannot estimate it.
 #' When `distrib` is a univariate distrib with a kink (a point where the first derivative of the penalty jumps), all free
 #' hyperparameters must be held in `hyper`.
 #' These distribs are \code{\link{laplace1_distrib}}, \code{\link{laplace2_distrib}}, \code{\link{enet_distrib}},

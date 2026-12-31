@@ -286,8 +286,10 @@ library_sentences <- c(
   "the points integrate the effects of one grouping, and the model has none" = "`adaptive_quadrature()` needs random effects, and the model has none",
   "the points integrate the effects of one grouping, and the model has ([0-9]+)" =
     "`adaptive_quadrature()` integrates the effects of one grouping variable, and the model has \\1",
-  "the points integrate the effects of one grouping, and here each level has ([0-9]+) effects: they take one in this version" =
-    "`adaptive_quadrature()` integrates one effect for each level in this version, and here each level has \\1",
+  "the points integrate the effects of one grouping, and here each level has ([0-9]+) effects: they take one or two" =
+    "`adaptive_quadrature()` integrates one or two effects for each level, and here each level has \\1",
+  "the points take effects with a smooth (law|distrib) of one number, .* over standard deviations and a correlation" =
+    "`adaptive_quadrature()` takes effects that are independent, joined by a copula, or with `mvgaussian1_distrib()`",
   "the points integrate the effects of one grouping, and a parameter of their law has an equation" =
     "`adaptive_quadrature()` is not available when a hyperparameter has an equation",
   "the points integrate the effects of one grouping, and the coefficients of (.*) have a law too, which joins the groups" =
@@ -327,10 +329,6 @@ library_sentences <- c(
     "`lasso()` and the other terms that choose their penalty on a path cannot be used with break-points in this version",
   "its coordinates are joined by a coupling, which has no compiled penalty in this version" =
     "effects joined by a copula must all be normal in this version",
-  "its law is `gamma1` transformed by `log`, so its exponential must multiply a parameter, and the link of `([^`]+)` is `([a-z0-9_]+)`" =
-    "in this version effects whose exponential has the gamma distrib need an equation with `log_link()`, and `\\1` has `\\2_link()`",
-  "its law is `gamma1` transformed by `log`, so its exponential must multiply a parameter, and `([^`]+)` is not the equation of a parameter of the law of the response" =
-    "in this version effects whose exponential has the gamma distrib can be only in the equation of a parameter of the distrib of the response, and `\\1` is not one",
   "the variance of its effects changes with the level, and the score test holds for one variance. Use a likelihood ratio test against the fit without this term" =
     "random effects whose standard deviation has an equation have no test here. Give `anova()` also the model without them",
   "an estimate of the term goes to infinity, where a Wald test does not see its effect. Use a likelihood ratio test against the fit without this term" =
@@ -339,8 +337,6 @@ library_sentences <- c(
     "an equation cannot read `\\1`, which depends on the equations of all the probabilities of its kind",
   "`gamma1` transformed by `log` is the law of the coefficients themselves, and takes no (weights|differences)" =
     "`gamma1_distrib()` cannot be used with \\1 of the coefficients",
-  "Put it in the equation of a parameter with the link `log`, or choose a law on the whole real line" =
-    "Give that parameter `log_link()`, or choose a distrib with values on the whole real line",
   "the effects cannot be (drawn from|averaged over) their law, because their law is `([a-z0-9_]+)`, which is not in this version" =
     "the random effects cannot be \\1 their distrib: this version of the package cannot do it with `\\2_distrib()`",
   "Simulate with the effects of the fit" = "Use `effects = estimated_effects()`",

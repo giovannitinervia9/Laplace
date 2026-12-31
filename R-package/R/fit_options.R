@@ -86,11 +86,11 @@ laplace_approximation <- function() {
 #' Adaptive Gauss-Hermite quadrature over the random effects
 #'
 #' For `integral` in \code{\link{ml}}: the likelihood of each level is computed as a weighted sum over some values of its
-#' random effect, called points, in place of the Laplace approximation.
+#' random effects, called points, in place of the Laplace approximation.
 #' It is useful when each level has few rows, for example to compare two distribs of the effects with
 #' \code{\link{AIC.laplace_fit}}.
 #'
-#' Let \eqn{b} be the effect of level \eqn{g}, \eqn{F} the cumulative distribution function of its distrib, and
+#' With one effect for each level, let \eqn{b} be the effect of level \eqn{g}, \eqn{F} the cumulative distribution function of its distrib, and
 #' \eqn{z = \Phi^{-1}\{F(b)\}} its normal score, where \eqn{\Phi} is the standard normal cumulative distribution function.
 #' With \eqn{\ell_g(b)} the log-likelihood of the rows of the level given \eqn{b}, the likelihood of the level is
 #' \deqn{L_g = \int \exp\{\ell_g(b)\}\, \phi(z)\, dz
@@ -101,27 +101,35 @@ laplace_approximation <- function() {
 #' density given the data, and \eqn{w = (1 + I_z)^{-1/2}}, with \eqn{I_z} the information of the rows of the
 #' level about \eqn{z} (Pinheiro and Bates, 1995).
 #'
-#' At the estimates the log-likelihood is computed again with \eqn{2K + 1} points. \code{\link{convergence}} shows how much
-#' it changes, and says when it changes by more than 0.1: more points are needed then.
+#' With two effects for each level, the sum is over the \eqn{K^2} pairs of their points.
+#'
+#' At the estimates the log-likelihood is computed again with \eqn{2K + 1} points for each effect.
+#' \code{\link{convergence}} shows how much it changes, and says when it changes by more than 0.1: more points are needed
+#' then.
 #'
 #' With a Student t response with few degrees of freedom, or with \code{\link{nl}} in an equation, the search can end, in
 #' this version, at wrong estimates in a fit that is reported as converged.
 #' Fit the same model with another number of points and with \code{\link{laplace_approximation}} too: when the
 #' log-likelihoods differ by several units, do not use the fit with `adaptive_quadrature()`.
-#' Without `nl()`, this does not concern a Gaussian response with random effects in the mean, a Poisson response with
-#' \code{\link{log_link}}, or a Bernoulli response with \code{\link{logit_link}}.
+#' With one effect for each level and without `nl()`, this does not concern a Gaussian response with random effects in the
+#' mean, a Poisson response with \code{\link{log_link}}, or a Bernoulli response with \code{\link{logit_link}}.
 #'
 #' \code{\link{AIC.laplace_fit}}, \code{\link{BIC.laplace_fit}} and \code{\link{anova.laplace_fit}} compare fits with
 #' `adaptive_quadrature()` with each other, also when `points` is not the same, but not with fits that use
 #' \code{\link{laplace_approximation}}.
 #'
-#' The model must have one term `random(1 | g)`, or another with one coefficient for each level, and a response of one
-#' variable. Smooths, penalized terms, a second grouping variable, equations of the hyperparameters, `gas()`,
+#' The model must have one grouping variable with one or two effects for each level, and a response of one variable.
+#' Two effects can be in one term, such as `random(1 + x | g)`, in two terms, or in the equations of two parameters. They can
+#' be independent, have \code{\link{mvgaussian1_distrib}}, or be joined by \code{\link{gaussian_copula}} or
+#' \code{\link{student_t_copula}}, and \code{\link{mvstudent_t1_distrib}} is refused. The degrees of freedom `nu` of
+#' `student_t_copula()` are estimated at 2 or more.
+#' Smooths, penalized terms, a second grouping variable, equations of the hyperparameters, `gas()`,
 #' break-points, mixtures, hidden Markov chains, and \code{\link{laplace1_distrib}} for the effects are refused.
 #' \code{\link{reml}} has only the Laplace approximation.
 #'
-#' @param points Number of points for each level, a whole number from 3 to 100. The default is 15. The time of the fit
-#'   grows with it.
+#' @param points Number of points for each effect of a level, a whole number from 3 to 100, or `NULL`. If `NULL` (the
+#'   default), it is 15 with one effect for each level and 9 with two. The time of the fit grows with the number of points
+#'   with one effect, and with its square with two.
 #'
 #' @return A `laplace_integral` object.
 #' @references
@@ -150,9 +158,9 @@ laplace_approximation <- function() {
 #' convergence(object = f)
 #' }
 #' @export
-adaptive_quadrature <- function(points = 15) {
+adaptive_quadrature <- function(points = NULL) {
   exact_arguments("adaptive_quadrature")
-  points <- check_number(points, "points", "`adaptive_quadrature()`", lower = 3, upper = 100, whole = TRUE)
+  if (!is.null(points)) points <- check_number(points, "points", "`adaptive_quadrature()`", lower = 3, upper = 100, whole = TRUE)
   integral_class(name = "adaptive_quadrature", values = list(points = points))
 }
 

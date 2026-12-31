@@ -438,7 +438,6 @@ fit_request <- function(model, data, weights = NULL, outer_criterion = ml(), spa
       "penalized_likelihood"
     },
     determinant_information = if (expected) "expected",
-    integral = if (has_points(outer_criterion)) list(points = outer_criterion@values$integral@values$points),
     inner_curvature = if (!is.null(v$inner_information)) {
       switch(
         v$inner_information@name,
@@ -457,6 +456,11 @@ fit_request <- function(model, data, weights = NULL, outer_criterion = ml(), spa
     seed = seed,
     threads = threads
   )
+  # an empty object, which `members()` would leave out, asks for the number of points that the library chooses
+  if (has_points(outer_criterion)) {
+    points <- outer_criterion@values$integral@values$points
+    options[["integral"]] <- if (is.null(points)) stats::setNames(list(), character(0)) else list(points = points)
+  }
   book <- new.env(parent = emptyenv())
   list(
     data = data,

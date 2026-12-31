@@ -54,7 +54,9 @@ test_that("the points of the integral are sent only when they are asked for", {
   expect_identical(options_of(groups, outer_criterion = by_points), list(integral = list(points = 9L)))
   expect_identical(options_of(groups, outer_criterion = ml(integral = laplace_approximation())), nothing)
   expect_identical(option_text(by_points), "ml(integral = adaptive_quadrature(points = 9))")
-  expect_identical(option_text(ml(integral = adaptive_quadrature())), "ml(integral = adaptive_quadrature(points = 15))")
+  expect_identical(option_text(ml(integral = adaptive_quadrature())), "ml(integral = adaptive_quadrature())")
+  # the library chooses the number of points by that of the effects
+  expect_identical(options_of(groups, outer_criterion = ml(integral = adaptive_quadrature())), list(integral = stats::setNames(list(), character(0))))
   expect_identical(option_text(ml()), "ml()")
 })
 

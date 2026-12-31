@@ -113,8 +113,8 @@ test_that("what adaptive_quadrature() refuses is said in plain words", {
   one <- "the points integrate the effects of one grouping, and "
   expect_identical(laplace:::plain_words(paste0(one, "the model has 2")), "`adaptive_quadrature()` integrates the effects of one grouping variable, and the model has 2")
   expect_identical(
-    laplace:::plain_words(paste0(one, "here each level has 2 effects: they take one in this version")),
-    "`adaptive_quadrature()` integrates one effect for each level in this version, and here each level has 2"
+    laplace:::plain_words(paste0(one, "here each level has 3 effects: they take one or two")),
+    "`adaptive_quadrature()` integrates one or two effects for each level, and here each level has 3"
   )
   expect_identical(laplace:::plain_words(paste0(one, "with a score-driven recursion they are not available")), "`adaptive_quadrature()` is not available with `gas()`")
   expect_identical(
@@ -131,18 +131,6 @@ test_that("what a copula of effects cannot join is said in plain words", {
   expect_identical(
     laplace:::plain_words("`laplace1` cannot be joined by a coupling: its density has a kink"),
     "effects with `laplace1_distrib()` cannot be joined by a copula, because its density has a kink"
-  )
-})
-
-test_that("a gamma effect without a log link is refused in plain words", {
-  said <- "its law is `gamma1` transformed by `log`, so its exponential must multiply a parameter, and "
-  expect_identical(
-    laplace:::plain_words(paste0(said, "the link of `mu` is `identity`")),
-    "in this version effects whose exponential has the gamma distrib need an equation with `log_link()`, and `mu` has `identity_link()`"
-  )
-  expect_identical(
-    laplace:::plain_words(paste0(said, "`rate` is not the equation of a parameter of the law of the response")),
-    "in this version effects whose exponential has the gamma distrib can be only in the equation of a parameter of the distrib of the response, and `rate` is not one"
   )
 })
 

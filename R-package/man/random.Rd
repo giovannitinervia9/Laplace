@@ -90,8 +90,9 @@ teaching hospitals and in the others; \code{\link{summary.laplace_fit}} shows th
 
 With \code{transformed_distrib(distrib = fixed_distrib(distrib = gamma1_distrib(), values = c(mu = 1)), transformer = log_transform())}, the effect \eqn{u_g} is the logarithm of a gamma variable, so \eqn{\exp(u_g)} has the distrib
 \code{\link{gamma1_distrib}}.
-In an equation with a \code{\link{log_link}}, \eqn{\exp(u_g)} multiplies the parameter; other links are refused in this
-version.
+In an equation with a \code{\link{log_link}}, \eqn{\exp(u_g)} multiplies the parameter.
+With another link, \eqn{\exp(u_g)} has the same distrib but does not multiply the parameter. With mean \code{1} the mean of
+\eqn{u_g} is below \code{0}, so the constant of the equation is not the mean of the linear predictor.
 The mean \code{mu} of \eqn{\exp(u_g)} must be given with \code{\link{fixed_distrib}}, because this version cannot estimate it.
 With mean \code{1} the variance of \eqn{\exp(u_g)} is \code{phi}.
 This is the only transformed distrib that can be fitted for effects.
