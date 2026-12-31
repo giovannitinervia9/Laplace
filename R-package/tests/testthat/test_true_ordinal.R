@@ -164,6 +164,20 @@ test_that("counts over categories", {
       stats::dmultinom(counts[i, ], prob = c(q[i, 1], q[i, 2], 1 - q[i, 1] - q[i, 2]), log = TRUE)
     }, 0)), tolerance = 1e-10
   )
+  # draws have the trials of each row, or those of the new rows
+  s <- simulate(f, nsim = 2, seed = 1)
+  expect_equal(rowSums(s[1:3]), e$n, ignore_attr = TRUE)
+  expect_equal(sum(simulate(f, newdata = data.frame(income = 0, sex = "M", car = 9, bus = 0, train = 1), seed = 1)), 10)
+  expect_error(simulate(f, newdata = data.frame(income = 0, sex = "M")), "does not say the number of trials", class = "laplace_error")
+  # each category is a binomial by itself
+  r <- residuals(f, type = quantile_residuals(seed = 1))
+  expect_identical(names(r), c("residual(car)", "residual(bus)", "residual(train)", "joint"))
+  for (k in 1:3) {
+    u <- stats::pnorm(r[[k]])
+    expect_true(all(u >= stats::pbinom(counts[, k] - 1, e$n, every[[k]]) - 1e-9 & u <= stats::pbinom(counts[, k], e$n, every[[k]]) + 1e-9))
+  }
+  expect_gt(stats::ks.test(r$joint, "pnorm")$p.value, 0.001)
+  expect_identical(residuals(f, type = quantile_residuals(seed = 1)), r)
   if (requireNamespace("nnet", quietly = TRUE)) {
     f <- laplace(model = model(mu[car] ~ 1 + income, mu[bus] ~ 1 + income), data = e)
     r <- nnet::multinom(cbind(train, car, bus) ~ income, data = e, trace = FALSE, reltol = 1e-14, maxit = 500)
