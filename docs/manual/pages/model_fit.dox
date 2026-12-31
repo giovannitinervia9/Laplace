@@ -342,7 +342,7 @@ What `check()` refuses is refused with the same error. The other codes are:
 | `missing_statement` | Kokkos is not initialized, the law finds no starting values and none is given, or two components start equal |
 | `not_applicable` | `threads` is not the number of threads with which the program runs, which a fit does not change |
 | `unknown_name`, `contradictory_statement`, `invalid_number` | a start names nothing, names something held, or is outside its domain |
-| `not_identified` | the columns of the other terms give what a penalty on differences, or a random walk of order 2 or more, leaves free: only the rows show it |
+| `not_identified` | the columns of the other terms give what a penalty on differences, a random walk of order 2 or more, or a singular matrix of the data in the law of a penalized term, leaves free: only the rows show it |
 | `unsupported_combination` | the option `restarts` is given and the law has no components |
 | `unsupported_combination` | the fits at two candidates used a different integral or a different correction for the kinks, and their marginal criteria are not comparable; with an information criterion, a penalty on differences of coefficients has one at its kink at a candidate, where the degrees of freedom are not computed |
 | `not_applicable` | no candidate has a fit that converged; a grid from the data cannot be computed; `one_standard_error` for a hyperparameter that is not a strength |

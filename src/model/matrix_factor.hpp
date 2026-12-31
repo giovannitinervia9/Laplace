@@ -11,6 +11,7 @@ struct eigen_factor {
   std::vector<double> rows;  // by rows, as block_matrix::factor
   // directions kept whose penalty is at most 1e-10 of the largest entry: in a matrix given by the user they may have been meant to be free
   int nearly_free = 0;
+  std::vector<std::vector<double>> free;  // a basis of what the rows leave out, each of norm one: S v = 0 up to rounding
 };
 
 // R with R'R = S, S symmetric and positive semidefinite, both of size p. S = D C D, D_i = sqrt(S_ii) and at least

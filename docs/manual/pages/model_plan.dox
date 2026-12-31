@@ -185,7 +185,7 @@ Some reasons are found only when the model is built from the data (\ref model_lo
 
 - the text of a formula, which is compiled then, and any formula in a library built without SymEngine;
 - the interval of a smooth of a value given without `range`, when its argument does not vary at the starting values;
-- a penalty on differences, or a random walk of order two or more, that leaves free a part which the columns of the other terms add up to.
+- a penalty on differences, a random walk of order two or more, or a penalized term whose law has a singular matrix of the data, that leaves free a part which the columns of the other terms add up to.
 
 The labels of single coefficients in `starts` are not checked.
 */

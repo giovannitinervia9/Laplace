@@ -26805,3 +26805,24 @@ All the fits converged. In one sample of the second row a variance of the smalle
 **Against formulas.** The p-values of ten pairs of models, by restricted and by maximum likelihood, are those of the chi-squared tails written in the test within 1e-12. Two independent effects in one term or in two give the same criterion, and so do two effects of the mean and of the logarithm of the standard deviation joined by a Gaussian copula and by a Gaussian law of the block.
 
 **Limits.** Structures with a correlation of another form, laws that are not Gaussian, and effects with a number that is held, shared or has an equation are compared only when they are written in the same way in both models. CUDA was not run.
+
+## Laws with a singular matrix of the data beside a constant (2026-12-31)
+
+A penalized term with a matrix of the data that leaves a combination of its coefficients free, in the law `quadratic` or `known_precision`, was accepted beside a constant that gives the same predictor. With 12 levels in a chain, a matrix whose rows sum to zero, the search then stalled with the constant at -8.4e6. Such a model is now refused with the code `not_identified`. For a law across the levels of a factor one effect is held at 0, as before, but for every combination that the rest of the model has, and not only for the value common to all.
+
+**What counts as free.** The directions are those that the factor of the penalty drops, so the penalty is 0 there: with D the diagonal matrix of the square roots of the diagonal of K, the eigenvalues of D^-1 K D^-1 of at most 4 p eps, p the size and eps = 2.2e-16. For p = 1000 this is 8.9e-13. The table has the free directions that are found when the largest entry of K times a number is added to its diagonal. The uneven weights of the edges are spread over six orders of magnitude.
+
+| graph | p | number 0 | 1e-14 | 1e-12 | 1e-10, 1e-8, 1e-6 |
+|---|---|---|---|---|---|
+| chain | 1000 | 1 | 1 | 0 | 0 |
+| grid 32 by 32 | 1024 | 1 | 1 | 0 | 0 |
+| the same, uneven weights | 1024 | 1 | 1 | 0 | 0 |
+| 5 grids 14 by 14, not connected | 980 | 5 | 5 | 0 | 0 |
+| the same, uneven weights | 980 | 5 | 5 | 0 | 0 |
+| chain | 2500 | 1 | | | |
+
+In the column 1e-12 these directions are kept, and the plan of the fit says that they are almost without a penalty. The factor takes 0.3 to 1 s near p = 1000 and 13 s for p = 2500; it was computed before this change too.
+
+**Fits of about 1000 levels** with a constant, two rows for each level and the law across the levels, its standard deviation held: with the numbers 0 and 1e-14 one effect is held and the penalized criterion is the same to the ten digits printed (1344.223036 for the chain, 990.078346 for the five grids), and with the chain it is also that of the model without the constant. With 1e-8 nothing is held and the fit converges.
+
+**Limits.** A law across the levels is fitted only by penalized likelihood with its numbers held, as before. These fits take 30 to 60 s, because the matrix is dense. CUDA was not run.

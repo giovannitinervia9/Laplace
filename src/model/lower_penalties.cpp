@@ -61,9 +61,11 @@ class column_span {
  public:
   bool contains(numbers v) const { return !remainder(v); }
   const std::vector<numbers>& basis() const { return basis_; }
-  // false if the column was already in the span
-  bool add(numbers v) {
-    if (!remainder(v)) return false;
+  // false if the column was already in the span; `products`, one per column of basis() before the call, and the norm of what
+  // the span left of the column, for v = sum of products times basis + left times the new column
+  bool add(numbers v, numbers* products = nullptr, double* left = nullptr) {
+    if (products) products->assign(basis_.size(), 0.0);
+    if (!remainder(v, products, left)) return false;
     basis_.push_back(std::move(v));
     return true;
   }
@@ -71,14 +73,17 @@ class column_span {
  private:
   static double norm(const numbers& v) { return std::sqrt(std::inner_product(v.begin(), v.end(), v.begin(), 0.0)); }
   // takes the span out of `v` and scales what is left to norm one; false if nothing but rounding is left
-  bool remainder(numbers& v) const {
+  bool remainder(numbers& v, numbers* products = nullptr, double* left = nullptr) const {
     const double before = norm(v);
     for (int pass = 0; pass < 2; ++pass)
-      for (const numbers& q : basis_) {
+      for (std::size_t k = 0; k < basis_.size(); ++k) {
+        const numbers& q = basis_[k];
         const double c = std::inner_product(v.begin(), v.end(), q.begin(), 0.0);
+        if (products) (*products)[k] += c;
         for (std::size_t i = 0; i < v.size(); ++i) v[i] -= c * q[i];
       }
     const double after = norm(v);
+    if (left) *left = after;
     if (!(after > 1e-8 * before)) return false;
     for (double& x : v) x /= after;
     return true;
@@ -122,6 +127,20 @@ class penalty_lowering {
     int order;
     std::string by, order_column;
     names_list levels;  // in the order of the replicate
+  };
+
+  // coefficients whose law has a matrix of the data that leaves some of their directions free
+  struct flat_matrix {
+    std::size_t block;
+    std::string matrix;
+    std::vector<numbers> free;  // a basis of those directions, in the order of a replicate
+    std::string by;             // the levels are the coordinates of the law; empty: the coefficients of a term
+    names_list levels;
+  };
+
+  struct known_matrix {
+    std::vector<block_matrix> matrices;  // one, or none
+    std::vector<numbers> free;
   };
 
   // the equations of the hyperparameters of a block
@@ -243,14 +262,15 @@ class penalty_lowering {
                 "Use a linear term for these columns, which has no penalty");
     for (const std::string& label : left_out)
       decide(at, "The coefficient of " + quoted(label) + " has weight 0 and no penalty.");
-    std::vector<block_matrix> matrices;
+    known_matrix known;
     if (c.law.name == "quadratic") {
-      matrices = at.placed([&] { return std::vector{square_matrix(c.law.matrix)}; });
-      add_factor(at, c.law.matrix, matrices.front());
+      known.matrices = at.placed([&] { return std::vector{square_matrix(c.law.matrix)}; });
+      known.free = add_factor(at, c.law.matrix, known.matrices.front());
     } else {
-      matrices = known_precision(at, c.law, b.coordinates);
+      known = known_precision(at, c.law, b.coordinates);
     }
-    add(at, b, {coordinates}, {}, std::move(matrices));
+    add(at, b, {coordinates}, {}, std::move(known.matrices));
+    add_flat(c.law, std::move(known.free));
   }
 
   // one copy of the law per group, in a block for each number of coefficients that the groups have
@@ -275,11 +295,12 @@ class penalty_lowering {
     for (auto& [size, group] : by_size) {
       names_list names;
       for (std::size_t k = 1; k <= size; ++k) names.push_back(std::to_string(k));
-      std::vector<block_matrix> matrices = known_precision(at, c.law, names);
-      const bool joint = !matrices.empty();
+      known_matrix known = known_precision(at, c.law, names);
+      const bool joint = !known.matrices.empty();
       const penalized_block& b =
           add(at, {.laws = {c.law}, .coordinates = std::move(names)}, std::move(group.first), std::move(group.second),
-              std::move(matrices), by_size.size() == 1 ? "" : "groups of " + std::to_string(size));
+              std::move(known.matrices), by_size.size() == 1 ? "" : "groups of " + std::to_string(size));
+      add_flat(c.law, std::move(known.free));
       if (!joint && b.table.laws.front().form != block_law_form::elliptical)
         at.refuse(code::not_applicable, "its columns are in groups, and the law " + quoted(c.law.name) +
                                             " gives independent coefficients, on which groups have no effect",
@@ -305,8 +326,9 @@ class penalty_lowering {
       if (equations.size() == 1)
         for (int k = 0; k < t.count; ++k) labels.push_back(low_.coordinates[static_cast<std::size_t>(t.first + k)].label);
     }
-    std::vector<block_matrix> matrices = known_precision(at, c.law, equations);
-    add(at, {.laws = {c.law}, .coordinates = equations}, std::move(replicates), std::move(labels), std::move(matrices));
+    known_matrix known = known_precision(at, c.law, equations);
+    add(at, {.laws = {c.law}, .coordinates = equations}, std::move(replicates), std::move(labels), std::move(known.matrices));
+    add_flat(c.law, std::move(known.free));
   }
 
   // ---- blocks
@@ -374,11 +396,17 @@ class penalty_lowering {
     for (const int level : order) sorted.push_back(levels[static_cast<std::size_t>(level)]);
     const std::string& kind = across.structure.name;
     std::vector<block_matrix> matrices;
-    int flat = kind == "random_walk" ? across.structure.order : 0;
+    const int flat = kind == "random_walk" ? across.structure.order : 0;
+    std::vector<numbers> free;
     if (kind == "known_precision") {
       matrices = at.placed([&] { return std::vector{precision_of(across.structure.matrix, levels)}; });
-      flat = rows_sum_to_zero(matrices.front()) ? 1 : 0;
-      add_factor(at, across.structure.matrix, matrices.front());
+      free = add_factor(at, across.structure.matrix, matrices.front());
+      // rows that sum to zero only to ten digits, as when the matrix was rounded, are meant to
+      if (rows_sum_to_zero(matrices.front())) {
+        column_span span;
+        for (const numbers& v : free) span.add(v);
+        if (span.add(numbers(levels.size(), 1.0))) free = span.basis();
+      }
     }
 
     const std::vector<std::vector<int>> own = of_levels(t);
@@ -402,6 +430,7 @@ class penalty_lowering {
       add(at, {.laws = {std::move(one)}, .coordinates = sorted}, {std::move(replicate)}, {}, matrices,
           names.size() == 1 ? "" : names[j]);
       if (flat > 0) flat_.push_back({out_.blocks.size() - 1, flat, b.by, across.order, sorted});
+      if (!free.empty()) flat_matrices_.push_back({out_.blocks.size() - 1, across.structure.matrix, free, b.by, sorted});
     }
   }
 
@@ -458,26 +487,34 @@ class penalty_lowering {
   }
 
   // The factor of a matrix of the data. A direction with almost no penalty may have been meant to be free, so the plan says it.
-  void add_factor(const block_place& at, const std::string& name, block_matrix& m) {
+  // Returns the directions that it leaves free.
+  std::vector<numbers> add_factor(const block_place& at, const std::string& name, block_matrix& m) {
     eigen_factor f = at.placed([&] { return factor_by_eigenvectors(m); });
     m.factor = std::move(f.rows);
     if (f.nearly_free > 0)
       decide(at, "The matrix " + quoted(name) + " leaves " + std::to_string(f.nearly_free) + (f.nearly_free == 1 ? " direction" : " directions") +
                  " almost without a penalty, at most 1e-10 of its largest entry but above the rounding. The penalty keeps " +
                  (f.nearly_free == 1 ? "it" : "them") + ": where no penalty is meant, the matrix must be zero up to rounding.");
+    return std::move(f.free);
   }
 
   // The precision that the law of a penalized term reads, if any, with its rows in the order of the coordinates: by label,
   // or as they are when the matrix has no labels.
-  std::vector<block_matrix> known_precision(const block_place& at, const distrib_description& law,
-                                            const names_list& coordinates) {
+  known_matrix known_precision(const block_place& at, const distrib_description& law, const names_list& coordinates) {
     const std::string matrix = detail_shared::known_precision_matrix(law);
     if (matrix.empty()) return {};
     std::vector<block_matrix> read = at.placed([&] {
       return std::vector{data_.auxiliary_labels(matrix).empty() ? square_matrix(matrix) : precision_of(matrix, coordinates)};
     });
-    add_factor(at, matrix, read.front());
-    return read;
+    std::vector<numbers> free = add_factor(at, matrix, read.front());
+    return {std::move(read), std::move(free)};
+  }
+
+  // the last block has a law with a matrix that leaves these directions free
+  void add_flat(const distrib_description& law, std::vector<numbers> free) {
+    if (!free.empty())
+      flat_matrices_.push_back({out_.blocks.size() - 1, law.name == "quadratic" ? law.matrix : detail_shared::known_precision_matrix(law),
+                                std::move(free), {}, {}});
   }
 
   static bool rows_sum_to_zero(const block_matrix& m) {
@@ -618,6 +655,75 @@ class penalty_lowering {
     }
   }
 
+  // The span of `vectors` with the coordinate j at zero.
+  static void hold_coordinate(std::vector<numbers>& vectors, std::size_t j) {
+    const auto top = std::ranges::max_element(vectors, {}, [&](const numbers& v) { return std::fabs(v[j]); });
+    if (top == vectors.end() || std::fabs((*top)[j]) <= 1e-8) return;
+    const numbers pivot = std::move(*top);
+    vectors.erase(top);
+    for (numbers& v : vectors) {
+      const double ratio = v[j] / pivot[j];
+      for (std::size_t i = 0; i < v.size(); ++i) v[i] -= ratio * pivot[i];
+      v[j] = 0.0;
+    }
+  }
+
+  // Of the directions that the matrix of a law leaves free, those whose predictors the span has already, or that no row
+  // reads; the predictors of the others are added to the span.
+  std::vector<numbers> given_already(const std::vector<numbers>& free, const std::vector<int>& replicate, column_span& given) const {
+    const std::size_t first = given.basis().size();
+    std::vector<numbers> own, already;  // own: what gives the columns of the span from `first` on, up to what it had before
+    for (const numbers& v : free) {
+      numbers x(low_.coordinates.size(), 0.0), products;
+      for (std::size_t k = 0; k < replicate.size(); ++k) x[static_cast<std::size_t>(replicate[k])] = v[k];
+      const numbers eta = predictors(x);
+      // coefficients that only the start of a recursion reads are in no design, and nothing can be said of them here
+      if (low_.recursion && std::ranges::all_of(eta, [](double e) { return e == 0.0; })) continue;
+      double left = 0.0;
+      const bool added = given.add(eta, &products, &left);
+      numbers w = v;
+      for (std::size_t k = 0; k < own.size(); ++k)
+        for (std::size_t i = 0; i < w.size(); ++i) w[i] -= products[first + k] * own[k][i];
+      if (added)
+        for (double& e : w) e /= left;
+      (added ? own : already).push_back(std::move(w));
+    }
+    return already;
+  }
+
+  // The directions that a known matrix leaves free, as those of a law across the levels in check_free_directions().
+  void check_flat_matrix(const flat_matrix& f, column_span& given) {
+    const penalized_block& b = out_.blocks[f.block];
+    const block_place at = place_of(b);
+    for (const std::vector<int>& replicate : b.replicates) {
+      std::vector<numbers> free = f.free;
+      for (const held_coordinate& h : low_.held)
+        if (const auto j = std::ranges::find(replicate, h.coordinate); j != replicate.end())
+          hold_coordinate(free, static_cast<std::size_t>(j - replicate.begin()));
+      std::vector<numbers> already = given_already(free, replicate, given);
+      if (already.empty()) continue;
+      if (f.by.empty())
+        at.refuse(code::not_identified,
+                  "the matrix " + quoted(f.matrix) + " of its law leaves free " + std::to_string(f.free.size()) +
+                      (f.free.size() == 1 ? " combination" : " combinations") +
+                      " of the coefficients, and the rest of the model gives the same predictor already",
+                  "Leave out the constant of the equation, or the columns that give it, or use a matrix without such combinations");
+      while (!already.empty()) {
+        const numbers& w = already.front();
+        double top = 0.0;
+        for (const double v : w) top = std::fmax(top, std::fabs(v));
+        const auto j = static_cast<std::size_t>(std::ranges::find_if(w, [&](double v) { return std::fabs(v) >= 0.5 * top; }) - w.begin());
+        const bool common = std::ranges::all_of(w, [&](double v) { return std::fabs(v - w.front()) <= 1e-6 * top; });
+        out_.held.push_back({replicate[j], 0.0});
+        decide(at, "The law across the levels of " + quoted(f.by) + " leaves " + (common ? "their common value" : "a combination of them") +
+                       " free, and the rest of the model gives it already: the effect of the level " + quoted(f.levels[j]) +
+                       (b.part.empty() ? "" : " in " + quoted(b.part)) + " is held at 0.",
+               {replicate[j]});
+        hold_coordinate(already, j);
+      }
+    }
+  }
+
   // A law across the levels says nothing about some of their polynomials. Where the rest of the model gives a constant
   // that no law penalizes, the first level is held at zero, which changes no difference between levels; anything else that
   // two parts of the model give is refused.
@@ -627,7 +733,7 @@ class penalty_lowering {
     const auto on_differences = [](const penalized_block& b) {
       return b.owner == block_owner_kind::term && b.table.difference_order > 0 && b.replicates.size() == 1;
     };
-    if (flat_.empty() && std::ranges::none_of(out_.blocks, on_differences)) return;
+    if (flat_.empty() && flat_matrices_.empty() && std::ranges::none_of(out_.blocks, on_differences)) return;
     const std::size_t size = low_.coordinates.size();
     std::vector<char> without_law(size, 1);
     for (const held_coordinate& h : low_.held) without_law[static_cast<std::size_t>(h.coordinate)] = 0;
@@ -683,6 +789,8 @@ class penalty_lowering {
                                                std::to_string(degree) + " in the place of the coefficients, which the rest "
                                                "of the model gives already",
                              "Leave out a column, or the constant of the equation");
+
+    for (const flat_matrix& f : flat_matrices_) check_flat_matrix(f, given);
 
     for (const flat_levels& f : flat_) {
       const penalized_block& b = out_.blocks[f.block];
@@ -828,6 +936,7 @@ class penalty_lowering {
   lowered_penalties out_;
   std::set<std::string> joined_;
   std::vector<flat_levels> flat_;
+  std::vector<flat_matrix> flat_matrices_;
   std::map<std::size_t, block_equations> equations_;  // by block
   std::map<std::tuple<std::string, std::string, std::string>, int> of_values_;  // value, term and label: its coordinate
 };

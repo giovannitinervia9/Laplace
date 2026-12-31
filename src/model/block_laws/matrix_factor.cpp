@@ -32,13 +32,25 @@ eigen_factor factor_by_eigenvectors(const block_matrix& s) {
   eigen_factor r;
   std::vector<double> row(static_cast<std::size_t>(p));
   for (int k = 0; k < p; ++k) {
-    if (!(values(k) > rounding)) continue;
+    const auto leave_out = [&] {  // S = D C D, so that S (D^-1 v) = 0 when C v = 0
+      double norm = 0.0;
+      for (int i = 0; i < p; ++i) row[static_cast<std::size_t>(i)] = vectors(i, k) / d[static_cast<std::size_t>(i)], norm = std::hypot(norm, row[static_cast<std::size_t>(i)]);
+      for (double& v : row) v /= norm;
+      r.free.push_back(row);
+    };
+    if (!(values(k) > rounding)) {
+      leave_out();
+      continue;
+    }
     double length = 0.0;  // squared
     for (int i = 0; i < p; ++i) {
       const double v = std::sqrt(values(k)) * vectors(i, k) * d[static_cast<std::size_t>(i)];
       row[static_cast<std::size_t>(i)] = v, length += v * v;
     }
-    if (length <= rounding * top) continue;
+    if (length <= rounding * top) {
+      leave_out();
+      continue;
+    }
     r.nearly_free += length <= 1e-10 * top;
     r.rows.insert(r.rows.end(), row.begin(), row.end());
   }
