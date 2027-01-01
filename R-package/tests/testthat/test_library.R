@@ -68,7 +68,7 @@ test_that("a file that cannot be used is refused with the reason", {
   })
   with_library(NULL, {
     skip_if(nzchar(system.file("library", package = "laplace")), "the package holds its library")
-    expect_error(laplace:::library_path(), "is not in this package", class = "laplace_error_library_not_found")
+    expect_error(laplace:::library_path(), "installed without the compiled library", class = "laplace_error_library_not_found")
   })
 
   open <- function(path) laplace:::opened_version(.Call(laplace:::C_open_library, path), path)

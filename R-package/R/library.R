@@ -16,11 +16,14 @@ library_path <- function() {
     stop_laplace(
       code = "library_not_found",
       sentence = if (is.null(chosen)) {
-        "the compiled library of Laplace is not in this package."
+        "this package was installed without the compiled library of Laplace."
       } else {
         paste0("there is no file `", chosen, "`, which the option `laplace.library` gives.")
       },
-      remedy = paste0("Give its path: `options(laplace.library = \"<folder>/", file, "\")`.")
+      remedy = paste0(
+        if (is.null(chosen)) "Build it as https://github.com/giovannitinervia9/Laplace says under \"Installing the R package\", or give",
+        if (is.null(chosen)) " the path of one that you have" else "Give its path", ": `options(laplace.library = \"<folder>/", file, "\")`."
+      )
     )
   }
   normalizePath(path)

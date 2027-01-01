@@ -7,6 +7,14 @@
 \description{
 Fits models in which every parameter of the response distribution has an equation of its own, with smooth terms, random effects, penalized coefficients, break-points, nonlinear curves and score-driven recursions.
 }
+\seealso{
+Useful links:
+\itemize{
+  \item \url{https://github.com/giovannitinervia9/Laplace}
+  \item Report bugs at \url{https://github.com/giovannitinervia9/Laplace/issues}
+}
+
+}
 \author{
 \strong{Maintainer}: Giovanni Tinervia \email{giovannitinervia9@gmail.com}
 

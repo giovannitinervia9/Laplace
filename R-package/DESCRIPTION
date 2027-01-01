@@ -1,11 +1,13 @@
 Package: laplace
 Title: Distributional Regression with Exact Derivatives
-Version: 0.0.0.9000
+Version: 0.1.0
 Authors@R: person("Giovanni", "Tinervia", role = c("aut", "cre"), email = "giovannitinervia9@gmail.com")
 Description: Fits models in which every parameter of the response distribution
     has an equation of its own, with smooth terms, random effects, penalized
     coefficients, break-points, nonlinear curves and score-driven recursions.
 License: MIT + file LICENSE
+URL: https://github.com/giovannitinervia9/Laplace
+BugReports: https://github.com/giovannitinervia9/Laplace/issues
 Encoding: UTF-8
 Depends: R (>= 4.6.0)
 Imports:
