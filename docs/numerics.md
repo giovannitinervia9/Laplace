@@ -13056,14 +13056,17 @@ standardized X'X/n above rho = 1/gamma or 1/(a - 1)) on d1 and d4 only.
 
 **The fits.** From x0 = 0: proximal Newton (tolerance 1e-10), MFISTA
 (tolerance max(1e-10, 1e3 eps |f|)) and a multistart of MFISTA from 10 Latin
-hypercube starts (spread 1). Stationarity is measured as the largest violation
+hypercube starts (spread 1). The test runs the multistart on d1, d2 and d3 only. On
+d4 and d5 the single MFISTA run from 0 converges, but at one thread one or two of
+the ten starts can miss the tolerance by the rounding of the sum over the rows and
+run to the limit of 100000 iterations; at 4 threads all ten converge. Stationarity is measured as the largest violation
 of 0 in the Clarke subdifferential, divided by lambda max_j w_j.
 
 | fits | proximal Newton | MFISTA | multistart |
 |---|---|---|---|
-| 24 (d1, d3, d4, d5; d2 at 0.5) | ncvreg's support; coefficients within 2.3e-6, abs(f - f*) <= 1.5e-10 | ncvreg's support; within 2.8e-6, f - f* <= 2.95 times its measure | ncvreg's point |
+| 24 (d1, d3, d4, d5; d2 at 0.5) | ncvreg's support; coefficients within 6.0e-7, abs(f - f*) <= 1.9e-10 (6.8e-10 at one thread) | ncvreg's support; within 2.8e-6, f - f* <= 2.95 times its measure | ncvreg's point |
 | d2 (p = 200 > n = 100) at 0.1 | MCP +3.29, SCAD -12.18 | MCP -1.35, SCAD -12.70 | MCP -1.35, SCAD -12.70 |
-| d2 at 0.01 | MCP +0.555, SCAD +0.750 | MCP +0.639, SCAD +0.911 | MCP +0.639, SCAD +0.911 |
+| d2 at 0.01 | MCP +0.528, SCAD +0.692 | MCP +0.639, SCAD +0.911 | MCP +0.639, SCAD +0.911 |
 
 (f - f(ncvreg) in the objective's units in the last two rows.) On the 24 fits
 every method reaches ncvreg's minimum, and so do all 10 starts of the
@@ -27154,3 +27157,34 @@ The laws are gamma, Student t, negative binomial, Poisson and Bernoulli. The sam
 **Averaged derivatives.** A third band for a slope, by standard errors with the derivatives at the place averaged over the law of its estimate, covers less. Least squares, Gaussian response, 4000 samples, lowest coverage over 9 points, derivatives at the estimate and averaged: 0.744 and 0.689, 0.845 and 0.777, 0.900 and 0.844 with 50 rows and changes of -0.2, -0.5 and -1; 0.814 and 0.755, 0.906 and 0.855, 0.921 and 0.876 with 200 rows. It is not in the library.
 
 **Chosen.** The standard errors stay the default for every change, and the other two are asked for by name.
+## Sparse paths in any origin and units of the columns: proximal Newton without the coordinates that have no penalty (2027-01-01)
+
+Paths of lasso, elastic net, mcp and scad lost points, or took many seconds, when the penalized columns were not centered or had different units, although the model is the same. gcc 14.2, one thread; points of the path that do not converge. Lasso and elastic net by the marginal criterion unless the line says otherwise, mcp and scad by penalized likelihood.
+
+| case | before | after |
+|---|---|---|
+| lasso, 500 rows, 10 columns | 0 of 25 | 0 |
+| the same, 100 added to the columns | 16 of 25 | 0 |
+| elastic net, 100 added to the columns | 79 of 125 | 0 |
+| mcp, scad, `mtcars` standardized | 0 of 125 | 0 |
+| mcp, scad, `mtcars` centered only, and raw | 48 of 125, 24 to 31 s | 0, 0.04 to 0.06 s |
+| mcp, scad, `mtcars` with scales from 1e-3 to 1e3 | 120 of 125 | 0 |
+| lasso in mu and in sigma by penalized likelihood, 500 rows, 100 added to the columns | 24 of 25 | 0 |
+
+**Causes and repairs.**
+1. The penalty of a term with weights w_j gave one constant of weak convexity for all its coordinates, rho max_j w_j^2, and the coordinates with a small w_j took very short steps. `linear_map_penalty::weak_convexity_at()` gives rho w_j^2. Alone it repairs mcp and scad on centered columns.
+2. Coordinate descent moved the intercept and the columns in turn: with 100 added to a column of standard deviation 1 the two are correlated at 0.99995. The coordinates without a penalty are now eliminated: the sweep runs on the Schur complement S = H_PP - H_PU H_UU^-1 H_UP, which is the same matrix for every origin of the columns.
+3. The gradient mapping of the inner measure had one step 1/L for all the coordinates. Each coordinate has its own step under coordinate descent, and the path no longer depends on the scales.
+4. A run that starts at its minimum has a decrement near 1e-30, and the inner solve spent its 1000 sweeps to reach 1 per cent of it: 25 000 of the 25 178 sweeps of the first line of the table. The inner solve also ends when the stop rule accepts the point; 172 sweeps remain. With 5000 rows, 50 columns and 1000 random effects the sweeps go from 23 639 to 249.
+
+**The fourth repair cannot hide a run that has not converged.** Quadratic models with a lasso, condition numbers 1e6, 1e8 and 1e10 or columns correlated at 1 - 1e-3, 1 - 1e-6 and 1 - 1e-9, with and without scales from 1e-3 to 1e3, starts at a decrement of 1e-12 to 100, the exact minimum from all the sign patterns in long double. 10 560 runs, of which 10 444 converge; the largest exact decrement of a converged run is 1.11 times the tolerance, and the bound (1 + sqrt(0.01))^2 is 1.21. With and without the fourth repair the states and the decrements are the same. Before the third repair 8 runs ended as converged above the bound, the worst 3.9e7 times the tolerance, all with badly scaled columns.
+
+**The minima of mcp and scad.** Penalized values of the 125 points of each path, before and after. On standardized `mtcars` and on 125 points of a larger sample all agree within 2e-6. On centered and on raw `mtcars` 77 points converged before: 76 agree for mcp and one is lower now (85.545 against 89.151), and 77 agree for scad. No value is higher. After the repair the values on raw and on standardized columns agree within 8e-7.
+
+**The frozen fits of glmnet.** One bound of `tests/optimizers/test_proximal.cpp` changes: the coefficients of data set d1 with the elastic net are within 2.3e-6 of glmnet, where they were within 3.4e-7. The run ends one iteration earlier, 1.1e-10 above the minimum with a tolerance of 1e-10.
+
+**Fits that end elsewhere.** With exact inner solves the last decrement falls by a square at each step, and a run often ends one step earlier, still within the tolerance: on 500 rows and 10 columns, at the default tolerance, the log-likelihood chosen by a lasso is 6e-4 from its limit, where it was 4e-5, and the coefficients 1e-5 from theirs. Some fits that used all their iterations now converge, and a search that had left them out can find another maximum. An example is a model of 80 rows with a smooth and a lasso in the mean and a break-point in the logarithm of the standard deviation. With the place among the first four values the mean fits their rows exactly and the standard deviation goes to zero. The search now ends there, with an objective of 85.3 against 118.6, and says that the data do not locate the place.
+
+**Speed.** On standardized columns the times of the paths are those of before (`mtcars`, 500 rows and 10 columns, 2000 rows and 50 columns; lasso, elastic net and mcp). With 100 rows and 200 columns, where 22 of 25 points do not converge before or after, a path takes 88 s in place of 64.
+
+**What is left.** With 1e4 added to the columns rounding stops some fits before a tolerance of 1e-10, and beside a smooth term before 1e-8. With a lasso in the equation of sigma and the marginal criterion, the estimates depend on the origin of the columns: the criterion holds the intercept of sigma while it integrates the slopes, so an added constant changes the function that is maximized. 300 rows, 6 columns, 16 points: the log-likelihood of the second point is -417.845 on the original columns and -418.218 with 1 added, and with 100 added 14 points do not converge (before the repair none could be used). On the 500 rows of the table, by the marginal criterion, 21 of 25 points do not converge with 100 added and none is lost without. By penalized likelihood the 16 log-likelihoods are the same with up to 1e4 added.

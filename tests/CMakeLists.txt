@@ -411,6 +411,8 @@ set(LAPLACE_TEST_SOURCES
   optimizers/test_second_order.cpp
   optimizers/test_block_coordinate.cpp
   optimizers/test_proximal.cpp
+  optimizers/test_proximal_units.cpp
+  optimizers/test_proximal_early_stop.cpp
   optimizers/test_derivative_free.cpp
   optimizers/test_bundle.cpp
   optimizers/test_primal_dual.cpp
@@ -1235,7 +1237,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   if("poisson-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_selection_closed_form.cpp model/test_selection_marginal.cpp
       model/test_selection_parts.cpp model/test_selection_grid.cpp model/test_selection_refusals.cpp model/test_selection_after.cpp
-      model/test_selection_information.cpp)
+      model/test_selection_information.cpp model/test_selection_left_out.cpp model/test_selection_units.cpp)
     if("poisson-recursion" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "poisson-regime2" IN_LIST LAPLACE_LAW_UNIT_NAMES)
       list(APPEND laplace_tests_fit_sources model/test_simulation_recursion.cpp
         model/test_simulation_hidden_states.cpp model/test_simulation_series_refits.cpp)

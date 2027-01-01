@@ -114,6 +114,39 @@
 // resolution. Both stalled at a converged point: 80 of 1200 CUDA runs of two
 // location-scale models with a lasso or a group lasso, 11 of 80 fits on one
 // thread; 0 and 0 with m = 4 (note/engine/step3_curvature.md, section 19).
+//
+// Per-coordinate weak-convexity constant: when a diagonal map scales penalized
+// coordinates differently (for example, columns in different units), each
+// coordinate's weak-convexity constant rho_j is its own rather than the largest
+// over the block, so a coordinate with a small weight is not damped to the
+// curvature of the largest one.
+//
+// Elimination of unpenalized coordinates from the coordinate-descent model:
+// when there are unpenalized coordinates F and their principal block H_FF is
+// positive definite, they are eliminated from the quadratic subproblem through
+// the Schur complement S = H_PP - H_PF H_FF^-1 H_FP and reduced gradient
+// g_P - H_PF H_FF^-1 g_F over the active penalized coordinates P. Each sweep
+// updates P using S_cc (floored at a small multiple of H_jj to guard against
+// cancellation when a column is aliased with F) and solves for z_F at its end.
+// Without elimination, unpenalized coordinates such as an intercept coupled to
+// uncentered or differently scaled columns slowed cyclic coordinate descent to
+// the 1000 sweeps limit.
+//
+// Per-coordinate step in the inner measure: under coordinate descent, the
+// model's gradient mapping uses each coordinate's own step t_j = 1 / a_j from
+// its damped diagonal curvature instead of the common Gershgorin step 1 / L,
+// and any diagonal fallback sums (1/2) t_j G_j^2. With columns in different
+// units, a single 1 / L is dominated by the largest column and mis-scales the
+// gradient mapping of the others.
+//
+// Early stop of the inner solve: when H (or its free restriction) is positive
+// definite and not eigenvalue-modified, the inner solve also ends when the stop
+// rule already accepts x with decrement max((1/2) d'Hd, inner_measure /
+// inner_fraction) and has_previous false. A run starting at a minimum has a
+// decrement of the size of rounding and would otherwise spend all 1000 sweeps
+// chasing a fraction of rounding; with kappa = inner_fraction, the decrement of
+// the exact solution of the model is at most (1 + sqrt(kappa))^2 times the
+// tolerance, the same bound as when the target is met.
 
 #include "laplace/dense/dense.hpp"
 #include "laplace/optimizers/dense_curvature_solver.hpp"
@@ -196,13 +229,24 @@ inline double half_curvature(const optimizer_point& z, const optimizer_point& x,
  * inexactly solves \f$\min_d g^\top d + \frac{1}{2} d^\top H d + r(x + d)\f$ from \f$d = 0\f$ (Lee, Sun and Saunders, 2014).
  *
  * Depending on `inner_solver` (default `automatic`), the subproblem is solved by cyclic coordinate descent
- * (updating coordinate \f$j\f$ in \f$O(n)\f$ operations, damping penalized coordinates with \f$H_{jj} \le \rho_j\f$ to
- * \f$\rho_j / \f$`rho_safety` and unpenalized ones with \f$H_{jj} \le 0\f$ to a small positive floor, counted in
- * `optimizer_report::damped_coordinates`) or by FISTA on the model with step \f$1/L\f$ (Gershgorin bound
- * \f$L = \max_i \sum_j |H_{ij}|\f$, at least \f$\rho / \f$`rho_safety`) and gradient restart. The inner solve stops when
- * \f$\frac{1}{2} G^\top H^{-1} G\f$ (using the Cholesky factor of \f$H\f$, or of \f$H\f$ restricted to the free coordinates,
- * or \f$\frac{1}{2} t \lVert G\rVert^2\f$ when neither exists) is at most `inner_fraction` (default \f$0.01\f$)
- * times \f$\frac{1}{2} d^\top H d\f$, or after `max_inner_sweeps` (default \f$1000\f$) sweeps or iterations.
+ * or by FISTA on the model with step \f$1/L\f$ (Gershgorin bound \f$L = \max_i \sum_j |H_{ij}|\f$, at least
+ * \f$\rho / \f$`rho_safety`) and gradient restart. Under coordinate descent, when there are unpenalized
+ * coordinates \f$F\f$ and their principal block \f$H_{FF}\f$ is positive definite, they are eliminated from the
+ * subproblem via the Schur complement \f$S = H_{PP} - H_{PF} H_{FF}^{-1} H_{FP}\f$: each sweep updates the active
+ * penalized coordinates \f$P\f$ using \f$S_{cc}\f$ (floored at a small multiple of \f$H_{jj}\f$, damping when at
+ * most \f$\rho_j\f$ to \f$\max(\rho_j / \f$`rho_safety`, floor)) and solves for \f$z_F\f$ at the end of the sweep;
+ * otherwise each sweep updates all coordinates in \f$O(n)\f$ operations per coordinate using \f$H_{jj}\f$ (damping
+ * penalized coordinates with \f$H_{jj} \le \rho_j\f$ to \f$\max(\rho_j / \f$`rho_safety`, floor) and unpenalized
+ * ones with \f$H_{jj} \le 0\f$ to that floor). Every damped update is counted in `optimizer_report::damped_coordinates`.
+ * The inner solve stops when \f$\frac{1}{2} G^\top H^{-1} G\f$ (using the Cholesky factor of \f$H\f$, or of \f$H\f$
+ * restricted to the free coordinates, or the diagonal fallback \f$\frac{1}{2}\sum_j t_j G_j^2\f$ when neither
+ * exists; \f$G\f$ uses each coordinate's own step \f$t_j = 1 / a_j\f$ from its damped diagonal curvature under
+ * coordinate descent and the common step \f$t_j = 1/L\f$ under FISTA) is at most `inner_fraction` (default
+ * \f$0.01\f$) times \f$\frac{1}{2} d^\top H d\f$, or (when \f$H\f$ or its free restriction is positive definite and
+ * not eigenvalue-modified) when `stop_rule` already accepts \f$x\f$ with decrement
+ * \f$\max(\frac{1}{2} d^\top H d, \delta_{\mathrm{in}} / \kappa_{\mathrm{in}})\f$ and no previous-iterate
+ * information (bounding the exact model decrement by \f$(1 + \sqrt{\kappa_{\mathrm{in}}})^2\f$ times the
+ * tolerance), or after `max_inner_sweeps` (default \f$1000\f$) sweeps or iterations.
  *
  * Stationarity is the proximal Newton decrement \f$\delta = \frac{1}{2} d^\top H d\f$ in the objective's units.
  * When the Cholesky factorization of \f$H\f$ fails and its smallest eigenvalue is below \f$-\eta\max_i|w_i|\f$
@@ -408,6 +452,40 @@ struct proximal_newton_optimizer {
                         (inner_solver == proximal_newton_inner_solver::automatic && separable);
     const double rho = detail::largest_weak_convexity(objective);
 
+    // unpenalized coordinates (block < 0, increasing; fixed for the run) and their solver,
+    // built once with its size so that any symbolic analysis is done once
+    std::vector<int> unpenalized, unpenalized_pos(static_cast<std::size_t>(n), -1);
+    for (int j = 0; j < n; ++j)
+      if (block[std::size_t(j)] < 0) {
+        unpenalized_pos[std::size_t(j)] = static_cast<int>(unpenalized.size());
+        unpenalized.push_back(j);
+      }
+    std::optional<typename curvature_solver_for<matrix_type>::type> unpenalized_solver;
+    if (use_cd && !unpenalized.empty()) unpenalized_solver.emplace(static_cast<int>(unpenalized.size()));
+    // principal submatrix H_{set, set} (set increasing; lower triangle in CSC when sparse)
+    auto principal_block = [&](const std::vector<int>& set, matrix_type& B) {
+      const int m = static_cast<int>(set.size());
+      if constexpr (sparse) {
+        std::vector<int> position(static_cast<std::size_t>(n), -1);
+        for (int r = 0; r < m; ++r) position[std::size_t(set[std::size_t(r)])] = r;
+        B.n = m;
+        B.col_ptr.assign(std::size_t(m) + 1, 0);
+        B.row_idx.clear(), B.values.clear();
+        for (int c = 0; c < m; ++c) {
+          const int j = set[std::size_t(c)];
+          for (int q = H.col_ptr[j]; q < H.col_ptr[j + 1]; ++q)
+            if (position[std::size_t(H.row_idx[q])] >= 0) {
+              B.row_idx.push_back(position[std::size_t(H.row_idx[q])]);
+              B.values.push_back(H.values[std::size_t(q)]);
+            }
+          B.col_ptr[std::size_t(c) + 1] = static_cast<int>(B.row_idx.size());
+        }
+      } else {
+        for (int c = 0; c < m; ++c)
+          for (int r = 0; r < m; ++r) B(r, c) = H(set[std::size_t(r)], set[std::size_t(c)]);
+      }
+    };
+
     double s_x = objective.value_gradient_curvature(x, g, H);
     ++report.value_evaluations, ++report.gradient_evaluations, ++report.curvature_evaluations;
     index_columns();
@@ -462,26 +540,12 @@ struct proximal_newton_optimizer {
         if constexpr (sparse) {
           // the principal submatrix in the lower-triangle layout (diagonal first, rows sorted, as in H);
           // a new solver, and so a new symbolic analysis, only when the free set changed
-          std::vector<int> position(static_cast<std::size_t>(n), -1);
-          for (int r = 0; r < m; ++r) position[std::size_t(free[std::size_t(r)])] = r;
-          H_free_sparse.n = m;
-          H_free_sparse.col_ptr.assign(std::size_t(m) + 1, 0);
-          H_free_sparse.row_idx.clear(), H_free_sparse.values.clear();
-          for (int c = 0; c < m; ++c) {
-            const int j = free[std::size_t(c)];
-            for (int q = H.col_ptr[j]; q < H.col_ptr[j + 1]; ++q)
-              if (position[std::size_t(H.row_idx[q])] >= 0) {
-                H_free_sparse.row_idx.push_back(position[std::size_t(H.row_idx[q])]);
-                H_free_sparse.values.push_back(H.values[std::size_t(q)]);
-              }
-            H_free_sparse.col_ptr[std::size_t(c) + 1] = static_cast<int>(H_free_sparse.row_idx.size());
-          }
+          principal_block(free, H_free_sparse);
           if (!sparse_free_solver || free != free_previous) sparse_free_solver.emplace(m), free_previous = free;
           return sparse_free_solver->factorize(H_free_sparse);
         } else {
           dense_curvature_matrix H_free("H_free", m, m);
-          for (int c = 0; c < m; ++c)
-            for (int r = 0; r < m; ++r) H_free(r, c) = H(free[std::size_t(r)], free[std::size_t(c)]);
+          principal_block(free, H_free);
           free_solver.emplace(m);
           return free_solver->factorize(H_free);
         }
@@ -489,6 +553,19 @@ struct proximal_newton_optimizer {
       auto factorize_free = [&]() {
         compute_free();
         return factor_free();
+      };
+      // the floor and the curvature of coordinate j in a sweep: a, unless the coordinate alone is not strongly convex with it
+      double curvature_floor = std::numeric_limits<double>::min();
+      auto set_floor = [&]() {
+        double diag_max = 0.0;
+        for (int j = 0; j < n; ++j) diag_max = std::max(diag_max, std::abs(diagonal(j)));
+        curvature_floor = std::max(1e-8 * diag_max, std::numeric_limits<double>::min());
+      };
+      auto damped = [&](int j, double a) {
+        if (block[std::size_t(j)] >= 0 && a <= rho_of[std::size_t(j)])
+          return std::max(rho_of[std::size_t(j)] / rho_safety, curvature_floor);
+        if (block[std::size_t(j)] < 0 && !(a > 0.0)) return curvature_floor;
+        return a;
       };
       // An indefinite H whose restriction to the coordinates not held at x has a factor (route A,
       // Giovanni, 2026-12-14): the held set is the one above at z = x, u = 0, with each coordinate's
@@ -500,16 +577,10 @@ struct proximal_newton_optimizer {
       std::vector<char> held_mask;
       auto try_restrict = [&]() {
         if (!use_cd) return false;
+        set_floor();
         Kokkos::deep_copy(z, x);
         for (int i = 0; i < n; ++i) u(i) = 0.0;
-        double diag_max = 0.0;
-        for (int j = 0; j < n; ++j) diag_max = std::max(diag_max, std::abs(diagonal(j)));
-        const double floor = std::max(1e-8 * diag_max, std::numeric_limits<double>::min());
-        for (int j = 0; j < n; ++j) {
-          double a = diagonal(j);
-          if (block[std::size_t(j)] >= 0 && a <= rho_of[std::size_t(j)]) a = std::max(rho_of[std::size_t(j)] / rho_safety, floor);
-          a_of[std::size_t(j)] = a;
-        }
+        for (int j = 0; j < n; ++j) a_of[std::size_t(j)] = damped(j, diagonal(j));
         compute_free();
         if (static_cast<int>(free.size()) == n) return false;
         if (!free.empty() && factor_free() != curvature_factorization::positive_definite) return false;
@@ -593,19 +664,45 @@ struct proximal_newton_optimizer {
       }
       if (rho > 0.0) L = std::max(L, rho / rho_safety);
       const double t = L > 0.0 ? 1.0 / L : 1.0;
-      // The inner measure at z: with G = (z - prox_{t r}(z - t (g + u))) / t the
-      // model's gradient mapping, (1/2) G'H^-1 G when H has a Cholesky factor (the
-      // suboptimality of z in the model, to first order); without one, the same
-      // on the free coordinates with the restricted factor, plus (1/2) t G_j^2 on
-      // the held ones (0 when they are held); (1/2) t |G|^2 when neither factor
-      // exists. Measured: the cheaper (1/2) t |G|^2, or the last sweep's decrease,
-      // is smaller by up to the condition number of H, and stopped the inner solve
-      // so early that proximal Newton ran 200 outer iterations without converging
-      // (columns equicorrelated at 0.99; and glmnet's d2, p > n, at the smallest lambda).
+      set_floor();
+      std::vector<double> step_of(static_cast<std::size_t>(n), t);
+      if constexpr (coordinate_composite_objective<O>) {
+        if (use_cd) {
+          for (int j = 0; j < n; ++j) step_of[std::size_t(j)] = 1.0 / damped(j, diagonal(j));
+        }
+      }
+      // The inner measure at z: with G the model's gradient mapping (step 1 / a_j per
+      // coordinate under coordinate descent, common step t = 1/L otherwise), (1/2) G'H^-1 G
+      // when H has a Cholesky factor (the suboptimality of z in the model, to first order);
+      // without one, the same on the free coordinates with the restricted factor, plus
+      // (1/2) sum_j step_of[j] G_j^2 on the held ones (0 when they are held);
+      // (1/2) sum_j step_of[j] G_j^2 when neither factor exists. Measured: the cheaper
+      // diagonal measure, or the last sweep's decrease, is smaller by up to the condition
+      // number of H, and stopped the inner solve so early that proximal Newton ran 200 outer
+      // iterations without converging (columns equicorrelated at 0.99; and glmnet's d2,
+      // p > n, at the smallest lambda).
       auto inner_measure = [&]() {
-        for (int i = 0; i < n; ++i) v(i) = z(i) - t * (g(i) + u(i));
-        objective.nonsmooth_prox(v, t, h);
-        for (int i = 0; i < n; ++i) v(i) = (z(i) - h(i)) / t;
+        bool own_steps = false;
+        if constexpr (coordinate_composite_objective<O>) {
+          if (use_cd) {
+            own_steps = true;
+            for (int j = 0; j < n; ++j) {
+              const int b = block[std::size_t(j)];
+              if (b >= 0) {
+                const double tj = step_of[std::size_t(j)];
+                v(j) =
+                    (z(j) - objective.nonsmooth_coordinate_prox(b, local[std::size_t(j)], z(j) - tj * (g(j) + u(j)), tj)) / tj;
+              } else {
+                v(j) = g(j) + u(j);
+              }
+            }
+          }
+        }
+        if (!own_steps) {
+          for (int i = 0; i < n; ++i) v(i) = z(i) - t * (g(i) + u(i));
+          objective.nonsmooth_prox(v, t, h);
+          for (int i = 0; i < n; ++i) v(i) = (z(i) - h(i)) / t;
+        }
         if (positive_definite && solver.newton_direction(v, h)) return -0.5 * detail::dot(v, h);
         if (restricted) {
           // the model of a restricted iteration is on the free coordinates only
@@ -617,44 +714,99 @@ struct proximal_newton_optimizer {
           if constexpr (sparse) solved = sparse_free_solver->newton_direction(gf, hf);
           else solved = free_solver->newton_direction(gf, hf);
           if (solved) return -0.5 * detail::dot(gf, hf);
-          return 0.5 * t * detail::dot(gf, gf);
+          double s = 0.0;
+          for (int r = 0; r < m; ++r) s += step_of[std::size_t(free[std::size_t(r)])] * gf(r) * gf(r);
+          return 0.5 * s;
         }
         if (!positive_definite && use_cd && factorize_free() == curvature_factorization::positive_definite) {
           const int m = static_cast<int>(free.size());
           optimizer_vector gf("gf", m), hf("hf", m);
-          double rest = 0.5 * t * detail::dot(v, v);
+          double rest = 0.0;
+          for (int j = 0; j < n; ++j) rest += 0.5 * step_of[std::size_t(j)] * v(j) * v(j);
           for (int r = 0; r < m; ++r) {
-            gf(r) = v(free[std::size_t(r)]);
-            rest -= 0.5 * t * gf(r) * gf(r);
+            const int j = free[std::size_t(r)];
+            gf(r) = v(j);
+            rest -= 0.5 * step_of[std::size_t(j)] * gf(r) * gf(r);
           }
           bool solved = false;
           if constexpr (sparse) solved = sparse_free_solver->newton_direction(gf, hf);
           else solved = free_solver->newton_direction(gf, hf);
           if (solved) return -0.5 * detail::dot(gf, hf) + rest;
         }
-        return 0.5 * t * detail::dot(v, v);
+        double s = 0.0;
+        for (int j = 0; j < n; ++j) s += step_of[std::size_t(j)] * v(j) * v(j);
+        return 0.5 * s;
       };
       auto inner_done = [&]() {
         last_inner_measure = inner_measure();
-        return last_inner_measure <= inner_fraction * std::abs(detail::half_curvature(z, x, u));
+        const double half = detail::half_curvature(z, x, u);
+        if (last_inner_measure <= inner_fraction * std::abs(half)) return true;
+        // A run that starts at its minimum has a decrement of the size of rounding, and the inner solve,
+        // asked for a fraction of it, used all its sweeps. When the stop rule already accepts x here,
+        // the run ends at x whatever the sweeps left would add: with kappa = inner_fraction, the
+        // decrement of the exact solution of the model is at most (1 + sqrt(kappa))^2 times the
+        // tolerance, the same bound as when the target is met (to first order, as the measure is).
+        // has_previous stays false on purpose: only the decrement can end the inner solve.
+        if (!(positive_definite || restricted) || eigen_modified) return false;
+        stop_rule_input now;
+        now.iteration = k, now.value = f, now.point = x, now.decrement = std::max(half, last_inner_measure / inner_fraction);
+        return stop_rule.verdict(now) != stop_verdict::none;
       };
       if constexpr (coordinate_composite_objective<O>) {
         if (use_cd) {
-          double diag_max = 0.0;
-          for (int j = 0; j < n; ++j) diag_max = std::max(diag_max, std::abs(diagonal(j)));
-          const double floor = std::max(1e-8 * diag_max, std::numeric_limits<double>::min());
-          for (int sweep = 0; sweep < max_inner_sweeps && !inner_met; ++sweep) {
+          bool eliminated = false;
+          std::vector<int> P;
+          optimizer_vector rhs, d_f, gs, us;
+          dense_curvature_matrix S;
+          if (!unpenalized.empty()) {
+            const int nf = static_cast<int>(unpenalized.size());
+            matrix_type H_ff("H_ff", nf, nf);
+            principal_block(unpenalized, H_ff);
+            if (unpenalized_solver->factorize(H_ff) == curvature_factorization::positive_definite) {
+              for (int j = 0; j < n; ++j)
+                if (block[std::size_t(j)] >= 0 && !(restricted && held_mask[std::size_t(j)])) P.push_back(j);
+              const int np = static_cast<int>(P.size());
+              rhs = optimizer_vector("rhs", nf);
+              d_f = optimizer_vector("d_f", nf);
+              gs = optimizer_vector("gs", np);
+              us = optimizer_vector("us", np);
+              S = dense_curvature_matrix("S", np, np);
+              optimizer_vector full("full", n);
+              auto spread = [&]() {
+                for (int i = 0; i < n; ++i) full(i) = 0.0;
+                for (int r = 0; r < nf; ++r)
+                  if (d_f(r) != 0.0)
+                    for_column(unpenalized[std::size_t(r)], [&](int i, double hij) { full(i) += hij * d_f(r); });
+              };
+              bool good = true;
+              if (np > 0) {
+                for (int r = 0; r < nf; ++r) rhs(r) = g(unpenalized[std::size_t(r)]);
+                good = unpenalized_solver->newton_direction(rhs, d_f);
+                if (good) {
+                  spread();
+                  for (int c = 0; c < np; ++c) gs(c) = g(P[std::size_t(c)]) + full(P[std::size_t(c)]);
+                }
+                for (int c = 0; c < np && good; ++c) {
+                  for (int r = 0; r < nf; ++r) rhs(r) = 0.0;
+                  for_column(P[std::size_t(c)], [&](int i, double hij) {
+                    if (unpenalized_pos[std::size_t(i)] >= 0) rhs(unpenalized_pos[std::size_t(i)]) = hij;
+                  });
+                  good = unpenalized_solver->newton_direction(rhs, d_f);
+                  if (!good) break;
+                  spread();
+                  for_column(P[std::size_t(c)], [&](int i, double hij) { full(i) += hij; });
+                  for (int r = 0; r < np; ++r) S(r, c) = full(P[std::size_t(r)]);
+                }
+              }
+              eliminated = good;
+            }
+          }
+          auto sweep_all = [&]() {
             for (int j = 0; j < n; ++j) {
               if (restricted && held_mask[std::size_t(j)]) continue;
               const int b = block[std::size_t(j)];
-              double a = diagonal(j);
-              if (b >= 0 && a <= rho_of[std::size_t(j)]) {
-                a = std::max(rho_of[std::size_t(j)] / rho_safety, floor);
-                ++report.damped_coordinates;
-              } else if (b < 0 && !(a > 0.0)) {
-                a = floor;
-                ++report.damped_coordinates;
-              }
+              const double a0 = diagonal(j), a = damped(j, a0);
+              if (a != a0) ++report.damped_coordinates;
               a_of[std::size_t(j)] = a;
               const double target = z(j) - (g(j) + u(j)) / a;
               const double zj = b >= 0 ? objective.nonsmooth_coordinate_prox(b, local[std::size_t(j)], target, 1.0 / a)
@@ -664,6 +816,45 @@ struct proximal_newton_optimizer {
                 z(j) = zj;
                 for_column(j, [&](int i, double hij) { u(i) += hij * delta; });
               }
+            }
+          };
+          auto sweep_reduced = [&]() {
+            const int nf = static_cast<int>(unpenalized.size()), np = static_cast<int>(P.size());
+            for (int c = 0; c < np; ++c) {
+              const int j = P[std::size_t(c)], b = block[std::size_t(j)];
+              // the lower bound: S_cc is a difference, and for a column aliased with those in F it is rounding
+              const double a0 = std::max(S(c, c), 1e-12 * diagonal(j)), a = damped(j, a0);
+              if (a != a0) ++report.damped_coordinates;
+              a_of[std::size_t(j)] = a;
+              const double zj =
+                  objective.nonsmooth_coordinate_prox(b, local[std::size_t(j)], z(j) - (gs(c) + us(c)) / a, 1.0 / a);
+              const double delta = zj - z(j);
+              if (delta != 0.0) {
+                z(j) = zj;
+                for (int r = 0; r < np; ++r) us(r) += S(r, c) * delta;
+              }
+            }
+            for (int r = 0; r < nf; ++r) rhs(r) = g(unpenalized[std::size_t(r)]);
+            for (int c = 0; c < np; ++c) {
+              const int j = P[std::size_t(c)];
+              const double dj = z(j) - x(j);
+              if (dj != 0.0)
+                for_column(j, [&](int i, double hij) {
+                  if (unpenalized_pos[std::size_t(i)] >= 0) rhs(unpenalized_pos[std::size_t(i)]) += hij * dj;
+                });
+            }
+            if (!unpenalized_solver->newton_direction(rhs, d_f)) return false;
+            for (int r = 0; r < nf; ++r) z(unpenalized[std::size_t(r)]) = x(unpenalized[std::size_t(r)]) + d_f(r);
+            product(z, u);
+            return true;
+          };
+          for (int sweep = 0; sweep < max_inner_sweeps && !inner_met; ++sweep) {
+            if (eliminated && !sweep_reduced()) {
+              eliminated = false;
+              product(z, u);
+              sweep_all();
+            } else if (!eliminated) {
+              sweep_all();
             }
             inner_met = inner_done();
           }

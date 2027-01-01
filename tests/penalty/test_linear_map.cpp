@@ -574,14 +574,24 @@ TEST_CASE("linear_map_penalty: rho of the diagonal map equals max(-pen'') on a g
   std::vector<double> w(pen.state_size() + pen.scratch_size());
   const auto st = pen.theta_state(th, w.data());
   const int idx[1] = {0};
-  double m = 0.0, h[2];
+  double m = 0.0, m0 = 0.0, m1 = 0.0, h[2];
   for (double z = -10.0; z <= 10.0; z += 1e-4) {
     const double beta[2] = {z, z / 6.0};
     pen.value_dbeta_dk<2, 0>(st, beta, idx, h, w.data() + pen.state_size());
+    m0 = std::fmax(m0, -h[0]);
+    m1 = std::fmax(m1, -h[1]);
     m = std::fmax(m, std::fmax(-h[0], -h[1]));
   }
   const double rho = pen.weak_convexity(th);
-  MESSAGE("rho ", rho, ", max(-pen'') ", m);
-  CHECK(std::fabs(rho - (nu + 1.0) / (8.0 * nu * sigma * sigma) * 9.0) < 1e-14);
+  const double rho0 = pen.weak_convexity_at(th, 0);
+  const double rho1 = pen.weak_convexity_at(th, 1);
+  const double base = (nu + 1.0) / (8.0 * nu * sigma * sigma);
+  MESSAGE("rho ", rho, ", max(-pen'') ", m, ", rho_j (", rho0, ", ", rho1, "), grid (", m0, ", ", m1, ")");
+  CHECK(std::fabs(rho - base * 9.0) < 1e-14);
   CHECK(std::fabs(m - rho) < 1e-7 * rho);
+  CHECK(std::fabs(rho0 - base * wt[0] * wt[0]) < 1e-14);
+  CHECK(std::fabs(rho1 - base * wt[1] * wt[1]) < 1e-14);
+  CHECK(std::fabs(m0 - rho0) < 1e-7 * rho0);
+  CHECK(std::fabs(m1 - rho1) < 1e-7 * rho1);
+  CHECK(std::fmax(rho0, rho1) == rho);
 }

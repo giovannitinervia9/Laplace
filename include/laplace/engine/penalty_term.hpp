@@ -46,6 +46,10 @@ concept has_prox_beta = requires(const P q, const typename P::state_type& s, con
   q.prox_beta(s, v, 1.0, o, o);
 };
 template <class P>
+concept has_weak_convexity_at = requires(const P q, const double* t, int j) {
+  { q.weak_convexity_at(t, j) } -> std::same_as<double>;
+};
+template <class P>
 concept has_distribution = requires(const P q) { q.distribution; };
 template <class P>
 concept has_linear_map = requires(const P q) { q.linear_map; };
@@ -363,6 +367,14 @@ class penalty_evaluator {
    * \return Owning pointer to a copy.
    */
   virtual std::unique_ptr<penalty_evaluator> clone() const = 0;
+  /**
+   * \ingroup engine_inner_objective
+   * \brief Weak-convexity constant of the penalty along coordinate `j` of a replicate alone, at the current \f$\theta\f$.
+   * \param j Coordinate index within a replicate.
+   * \return Weak-convexity constant along coordinate `j`; default: `weak_convexity()`, which bounds it.
+   */
+  // last virtual function of the class so that the vtable positions of the earlier ones do not change
+  virtual double weak_convexity_at(int j) const { (void)j; return weak_convexity(); }
 
   /**
    * \ingroup engine_inner_objective
@@ -412,6 +424,10 @@ class penalty_evaluator_of final : public penalty_evaluator {
   penalty::penalty_structure structure() const override { return P::structure; }
   bool couples_coordinates() const override { return !detail_penalty_term::separable_layout<P>(); }
   double weak_convexity() const override { return p_.weak_convexity(theta_.data()); }
+  double weak_convexity_at(int j) const override {
+    if constexpr (detail_penalty_term::has_weak_convexity_at<P>) return p_.weak_convexity_at(theta_.data(), j);
+    else return (void)j, p_.weak_convexity(theta_.data());
+  }
   penalty::penalty_kink_slope_kind kink_slope_kind() const override { return P::kink_slope_kind; }
   penalty::penalty_kink_slope kink_slope(int j) const override {
     if constexpr (P::kink_slope_kind == penalty::penalty_kink_slope_kind::finite)

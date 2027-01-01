@@ -58,7 +58,8 @@ constexpr auto names_of(certificate_event_kind) {
                     LAPLACE_ENUM_NAME(certificate_event_kind, inexact_integral),
                     LAPLACE_ENUM_NAME(certificate_event_kind, failed_evaluation),
                     LAPLACE_ENUM_NAME(certificate_event_kind, end_of_candidates),
-                    LAPLACE_ENUM_NAME(certificate_event_kind, flat_start)};
+                    LAPLACE_ENUM_NAME(certificate_event_kind, flat_start),
+                    LAPLACE_ENUM_NAME(certificate_event_kind, points_left_out)};
 }
 
 constexpr auto names_of(likelihood_kind) {

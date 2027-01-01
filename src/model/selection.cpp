@@ -81,6 +81,7 @@ struct candidate_fit {
   planned_options used;
   int left_out = 0;  // as in fit_outcome
   bool usable = false;
+  bool smaller_model = false;  // left out because its criterion is that of a smaller model
   double score = nan, error = nan;  // of the rule
 };
 
@@ -277,6 +278,7 @@ class candidate_search {
       if (!row.usable) continue;
       if (row.left_out != least) {  // its criterion is that of a smaller model
         row.usable = false;
+        row.smaller_model = true;
         continue;
       }
       used.emplace_back(name_of(row), row.used);
@@ -343,6 +345,14 @@ class candidate_search {
       throw model_error(code::not_applicable, {},
                         "option `selection`: no candidate has a fit that can be compared; the first one, " +
                             name_of(rows_.front()) + ": " + rows_.front().reason);
+    long left_out = 0;
+    for (const candidate_fit& row : rows_)
+      if ((!row.usable || !std::isfinite(row.score)) && !row.smaller_model) ++left_out;
+    if (left_out > 0)
+      s_.events.push_back({certificate_event_kind::points_left_out, "points_left_out", left_out,
+                           std::to_string(left_out) + " of the " + std::to_string(rows_.size()) + " candidates " +
+                               (left_out == 1 ? "is left out of the choice: its fit" : "are left out of the choice: their fits") +
+                               " did not converge or cannot be compared with the others."});
     if (rule_.one_standard_error) {
       const candidate_fit& smallest = rows_[static_cast<std::size_t>(best)];
       const double bound = smallest.score + smallest.error;

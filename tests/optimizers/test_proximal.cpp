@@ -590,11 +590,12 @@ TEST_CASE("proximal methods: lasso and elastic net against the frozen glmnet ref
     CHECK(!r2.decrement_from_prox_mapping);
     // X'X singular on d2 but positive semidefinite: floored, never corrected
     CHECK(r1.eigen_modified_iterations == 0);
-    // at the decrement tolerance 1e-10, coefficients within 3.4e-7 (measured). |f - f*| has an absolute
+    // at the decrement tolerance 1e-10 a run may end 1.21e-10 above the minimum, which a curvature of about
+    // 50 turns into 2.2e-6 on a coefficient (measured: 2.3e-6, d1 with the enet). |f - f*| has an absolute
     // part from the tolerance and a part from the rounding of the sum over n rows: at most 8.7e-11 at
     // gcc 8, 12, 16 threads and on CUDA, but 1.46e-9 at 1 thread on d5 (n = 1e5, f* = 1.4e5), which is
     // 4e-10 + 33.5 eps |f*|; the bound is 4e-10 + 64 eps |f*|
-    CHECK(e1 <= (d.p >= d.n ? 5e-6 : 5e-7));
+    CHECK(e1 <= 5e-6);
     CHECK(std::abs(o1) <= 4e-10 + 64 * std::numeric_limits<double>::epsilon() * std::abs(f_reference));
     // FISTA's measure (1/2) max(t, gamma_max) |G_t|^2 against f - f*: at most 1.11
     // times the measure over the 30 fits (measured), checked with a margin

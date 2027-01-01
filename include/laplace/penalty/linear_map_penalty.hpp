@@ -348,11 +348,22 @@ struct linear_map_penalty {
    * \param theta Hyperparameters, length `theta_size()`.
    * \return \f$\rho_P\f$ times `map().norm_squared_bound()`.
    */
-  // ponytail: rho_P max_j w_j^2 bounds max_j rho_j w_j^2 from above; per set when a
-  // non-convex P with weights needs the sharper constant
   LAPLACE_HD double weak_convexity(const double* theta) const {
     return inner_penalty.weak_convexity(theta) * linear_map.norm_squared_bound();
   }
+
+  /**
+   * \brief Return the weak-convexity constant \f$\rho_P w_j^2\f$ of coordinate `j` alone.
+   *
+   * `weak_convexity()` is the largest of these constants over all coordinates.
+   *
+   * \param theta Hyperparameters, length `theta_size()`.
+   * \param j Coordinate index.
+   * \return \f$\rho_P w_j^2\f$.
+   */
+  LAPLACE_HD double weak_convexity_at(const double* theta, int j) const
+    requires(Map::is_diagonal)
+  { return inner_penalty.weak_convexity(theta) * (linear_map.weights[j] * linear_map.weights[j]); }
 
   /**
    * \brief Position and rate of kink `j` at `theta`.

@@ -56,7 +56,8 @@ enum class certificate_event_kind {
   inexact_integral,  ///< an integral was approximated beyond the Laplace approximation
   failed_evaluation,  ///< the criterion had no value at a point that the search tried
   end_of_candidates,  ///< the value chosen for a strength is the first or the last of its candidates
-  flat_start          ///< the criterion does not change around a start that the user gave
+  flat_start,         ///< the criterion does not change around a start that the user gave
+  points_left_out     ///< candidates of a strength that the choice could not compare
 };
 
 /// \ingroup model_fits

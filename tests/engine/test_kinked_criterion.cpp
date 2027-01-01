@@ -681,7 +681,7 @@ TEST_CASE("kinked criterion: the orthant limit, continuity across the near set, 
   CHECK(c.value(outer(u)) == std::numeric_limits<double>::infinity());
   CHECK(c.counts().kink_limit_exceeded == 1);
   c.set_kink_orthant_limit(static_cast<int>(k));
-  CHECK(c.value(outer(u)) == v3);
+  CHECK(std::abs(c.value(outer(u)) - v3) <= 1e-12 * std::abs(v3));  // measured 1.6e-16: the fit starts from its own end
   c.set_kink_correction(le::marginal_kink_correction::none);  // the scan under cubic is in the slow suite
   check_continuity("none", c, u);
   // a held coordinate under a kink: the composite inner fit refuses it

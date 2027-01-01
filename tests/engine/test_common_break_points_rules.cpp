@@ -464,8 +464,10 @@ TEST_CASE("common break-points rules: refusals") {
   }
 }
 
+// With 80 rows the lowest objective is singular: a place among the first four values of z, whose rows the mean fits
+// exactly with a standard deviation that goes to zero.
 TEST_CASE("common break-points rules: smooth, lasso, and break-point in log standard deviation") {
-  const int n = 80;
+  const int n = 160;
   engine_test::rng r(12345);
   std::vector<double> z(static_cast<std::size_t>(n));
   std::vector<double> t(static_cast<std::size_t>(n));

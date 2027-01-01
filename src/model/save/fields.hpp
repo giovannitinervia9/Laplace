@@ -45,7 +45,7 @@ namespace laplace::model {
 // ---------------------------------------------------------------- last_of() for enumerations
 
 constexpr certificate_state last_of(certificate_state) { return certificate_state::unknown; }
-constexpr certificate_event_kind last_of(certificate_event_kind) { return certificate_event_kind::flat_start; }
+constexpr certificate_event_kind last_of(certificate_event_kind) { return certificate_event_kind::points_left_out; }
 constexpr fit_route last_of(fit_route) { return fit_route::break_points; }
 constexpr criterion_kind last_of(criterion_kind) { return criterion_kind::restricted_likelihood; }
 constexpr coordinate_role last_of(coordinate_role) { return coordinate_role::on_criterion; }

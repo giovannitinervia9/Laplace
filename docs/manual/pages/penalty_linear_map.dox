@@ -70,7 +70,7 @@ For every other penalty, and for differences of order \f$K \ge 2\f$, the descrip
 
 ## Weak convexity
 
-Let \f$\rho_P\f$ be the weak-convexity constant of \f$P\f$, defined on the page \ref penalty_prox "Proximal operators". The member `weak_convexity(theta)` returns \f$\rho_P\f$ times `norm_squared_bound()`. This is an upper bound on the supremum of \f$-\mathrm{pen}''\f$ off the kinks. For the diagonal map with one rate, the bound is equal to that supremum.
+Let \f$\rho_P\f$ be the weak-convexity constant of \f$P\f$, defined on the page \ref penalty_prox "Proximal operators". The member `weak_convexity(theta)` returns \f$\rho_P\f$ times `norm_squared_bound()`. This is an upper bound on the supremum of \f$-\mathrm{pen}''\f$ off the kinks. For the diagonal map with one rate, the bound is equal to that supremum. For the diagonal map, `weak_convexity_at(theta, j)` returns \f$\rho_P w_j^2\f$, where \f$w_j\f$ is the weight of coordinate \f$j\f$, giving the constant of that coordinate alone. When weights differ by orders of magnitude, it is much smaller than `weak_convexity(theta)` for the coordinates with a small weight.
 
 ## Splitting
 
@@ -119,7 +119,7 @@ The Student t law \ref distrib_student_t1 "student_t1", with scale \f$\sigma = 0
 
 The normalizing constant \f$c(D) = -\tfrac12 \log\det(DD^\top)\f$ is compared in a kernel with a reference from the explicit matrix \f$D\f$, for \f$K = 1\f$ to \f$4\f$ and \f$p\f$ up to 50, which gives 118 values. The determinant of \f$DD^\top\f$ is computed exactly in integer arithmetic with SymPy (Meurer and others, 2017), and its logarithm is taken at 200 bits with mpmath (The mpmath development team, 2023). The same script checks the closed form exactly for every case. The largest relative error is \f$3.8 \times 10^{-16}\f$, and the bound is \f$10^{-15}\f$. The script is `tools/reference/penalty_difference_logdet.py`.
 
-For the diagonal map with weights \f$(0.5, 3)\f$ on a Student penalty with \f$\sigma = 0.8\f$ and \f$\nu = 4\f$, the value of `weak_convexity(theta)` is \f$2.19727\f$. It agrees with the closed form of the test within \f$10^{-14}\f$, and with the largest value of \f$-\mathrm{pen}''\f$ on a line in \f$\beta\f$, sampled with step \f$10^{-4}\f$, within \f$10^{-7}\f$ relative.
+For the diagonal map with weights \f$(0.5, 3)\f$ on a Student penalty with \f$\sigma = 0.8\f$ and \f$\nu = 4\f$, the value of `weak_convexity(theta)` is \f$2.19727\f$. It agrees with the closed form of the test within \f$10^{-14}\f$, and with the largest value of \f$-\mathrm{pen}''\f$ on a line in \f$\beta\f$, sampled with step \f$10^{-4}\f$, within \f$10^{-7}\f$ relative; the largest of the two values of `weak_convexity_at` equals `weak_convexity(theta)`.
 
 ## References
 

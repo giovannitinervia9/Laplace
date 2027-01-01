@@ -682,7 +682,8 @@ TEST_CASE("engine box_cox response: the criterion is continuous across S = 0") {
   CHECK(side(-3.95) == true);
 
   double lo_r = -4.10, hi_r = -3.95;
-  for (int it = 0; it < 45; ++it) {
+  // to 9e-9: within about 1e-13 of S = 0 the criterion is a difference of terms that go to infinity, and rounding decides it
+  for (int it = 0; it < 24; ++it) {
     const double mid = 0.5 * (lo_r + hi_r);
     if (side(mid)) hi_r = mid;
     else lo_r = mid;

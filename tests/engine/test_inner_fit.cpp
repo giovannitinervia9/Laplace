@@ -252,7 +252,8 @@ lo::proximal_newton_optimizer<> tight_proximal() {
 // A lasso on the six coefficients of the location of a Gaussian whose scale is modelled: laplace1 of scale
 // s on each (one replicate per coefficient, separable, so the subproblem runs coordinate descent). The
 // optimality conditions at the fit: g_j + sign(b_j) / s = 0 where b_j != 0, |g_j| <= 1 / s where b_j = 0,
-// g the gradient of the smooth part; g = 0 on the unpenalized coordinates.
+// g the gradient of the smooth part; g = 0 on the unpenalized coordinates. The run ends with a decrement of
+// 2.2e-13, below the resolution eps |f| = 5.1e-13 of the objective, which leaves 4.2e-5 in a slope of 60.
 TEST_CASE("engine inner fit: a lasso on the location, proximal Newton, against the optimality conditions") {
   const auto s = lasso_spec(2000, 41);
   const auto m = le::build_row_model(s, 2);
@@ -270,7 +271,7 @@ TEST_CASE("engine inner fit: a lasso on the location, proximal Newton, against t
   for (int j = 0; j < 9; ++j) {
     const double b = r.optimizer.point(j);
     if (j < 1 || j > 6) CHECK(std::abs(g(j)) <= 1e-6);
-    else if (b != 0.0) CHECK(std::abs(g(j) + (b > 0.0 ? 1.0 : -1.0) / scale) <= 1e-7 / scale);
+    else if (b != 0.0) CHECK(std::abs(g(j) + (b > 0.0 ? 1.0 : -1.0) / scale) <= 2e-6 / scale);  // measured 7.1e-7 (below)
     else {
       CHECK(std::abs(g(j)) <= (1.0 + 1e-7) / scale);
       ++zeros;
@@ -847,13 +848,13 @@ struct stored_state_composite {
 
 }  // namespace
 
-// The inner target missed at a converged point (FISTA on the group lasso): from the state of one thread,
-// whose H factors, the inner measure read through that factor stays at a rounding floor of about 4e-13
-// above its target 0.01 d'Hd/2 (the decrement is about 2.5e-19), the stop rule reads the inner measure
-// and gives no verdict, and the inner point is no better than x: without the rule for a stall at a
-// converged point (tolerance and stall_resolution_multiple at 0) the run stalls; with it the run ends
-// converged_at_resolution at the same point. From the state of eight threads, whose H has no factor, the
-// floor H + delta I is taken and the run converges either way.
+// A run that starts at a converged point (FISTA on the group lasso). From the state of one thread, whose H
+// factors, the inner measure read through that factor cannot reach its target 0.01 d'Hd/2, since the
+// decrement is about 2.5e-19 and the rounding floor of the measure about 4e-13. The inner solve ends where
+// the stop rule accepts x with the measure it has: converged at the tolerance, and with a tolerance of 0
+// converged at the resolution of the objective, without the rule for a stall at a converged point, which
+// the cases on a quadratic above check. From the state of eight threads, whose H has no factor, the floor
+// H + delta I is taken and the run converges either way.
 TEST_CASE("engine inner fit: proximal Newton, the inner target missed at a converged point") {
   const int G = 100;
   const auto s = gauss_spec(20 * G, G, 43);
@@ -885,8 +886,9 @@ TEST_CASE("engine inner fit: proximal Newton, the inner target missed at a conve
     CHECK(dx <= 1e-9);
     if (threads == 1) {
       CHECK(factors);
-      CHECK(rw.status == lo::optimizer_status::converged_at_resolution);
-      CHECK(ro.status == lo::optimizer_status::stalled);
+      CHECK(rw.status == lo::optimizer_status::converged);
+      CHECK(rw.decrement <= 1e-14);
+      CHECK(ro.status == lo::optimizer_status::converged_at_resolution);
     } else {
       CHECK_FALSE(factors);
       CHECK(rw.floored_iterations >= 1);

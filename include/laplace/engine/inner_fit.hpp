@@ -1249,11 +1249,14 @@ class row_model_composite_objective {
   int nonsmooth_block_count() const { return static_cast<int>(blocks_.size()); }
   /**
    * \ingroup engine_inner_objective
-   * \brief Weak-convexity constant \f$\rho = \sup(-\mathrm{pen}'')\f$ of the penalty of block `b`.
+   * \brief Weak-convexity constant \f$\rho = \sup(-\mathrm{pen}'')\f$ of block `b`: for a block of one coordinate, the constant of that coordinate.
    * \param b Block index in \f$[0,\f$ `nonsmooth_block_count()`\f$)\f$.
    * \return Weak-convexity constant at the current hyperparameters.
    */
-  double weak_convexity_constant(int b) { return kinked_.evaluator(blocks_[b].term).weak_convexity(); }
+  double weak_convexity_constant(int b) {
+    const auto& e = kinked_.evaluator(blocks_[b].term);
+    return blocks_[b].position >= 0 ? e.weak_convexity_at(blocks_[b].position) : e.weak_convexity();
+  }
   /**
    * \ingroup engine_inner_objective
    * \brief Coordinate range `(start, length)` of block `b`: `(coordinate, 1)` when separable, length `0` otherwise.
