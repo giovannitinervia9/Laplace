@@ -61,7 +61,7 @@ The member `unit` of the place of the error is the name to add to `LAPLACE_LAW_U
 
 ## Choosing what is compiled
 
-The CMake option `LAPLACE_LAW_UNITS` is `default`, `broad`, `none`, or a list of units separated by semicolons:
+The CMake option `LAPLACE_LAW_UNITS` is `default`, `broad`, `tests`, `none`, or a list of units separated by semicolons:
 
 \code{.sh}
 cmake -S . -B build -DLAPLACE_LAW_UNITS="gamma1-plain;gamma1-windowed;poisson-latent3"
@@ -88,7 +88,7 @@ The unit of a copula is `gaussian_copula` or `student_copula`, then its correlat
 
 No set contains the kind `transformed`. The map is a constant of the instance, so `gaussian1-transformed` serves the law of \f$g(X)\f$ with \f$X\f$ under `gaussian1` for every map \f$g\f$ of \ref model_laws "a description". When \f$g\f$ is not defined at all the values of the law, as for `log_map()` over `gaussian1`, the density of the others is not divided by their probability (\ref distrib_transformed).
 
-`default` has these units: `plain` for `bernoulli`, `binomial`, `gamma1`, `gaussian1`, `negbin2`, `poisson` and `student_t1`; `smooth`, `response` and `windowed` for `gaussian1`; `windowed`, `inflated`, `mixture2`, `latent2`, `recursion` and `regime2` for `poisson`; `adjusted` for `gamma1`; `scaled` for `mvgaussian`; `breakpoint` for `gaussian1` and `poisson`. `broad` has every univariate law that is not a penalty in the kinds `plain`, `smooth` and, but for `vonmises`, `windowed`, `breakpoint` for `gaussian1`, `gamma1`, `student_t1`, `poisson`, `negbin2`, `binomial` and `bernoulli`, and the common laws in the other kinds. Among vector laws with a structure, it has `unstructured` and `scaled` of all six, `scaledidentity` of `mvgaussian` and `mvstudent`, `scaledgraph` of `mvgaussian` and `scaledinversegraph` of `mvgaussian2`; every other one is named by the user. The full list is in `cmake/law_units.cmake`. With gcc a unit of `default` takes 0.3 to 4 CPU minutes and 0.9 to 2.1 GB of memory.
+`default` has these units: `plain` for `bernoulli`, `binomial`, `gamma1`, `gaussian1`, `negbin2`, `poisson` and `student_t1`; `smooth`, `response` and `windowed` for `gaussian1`; `windowed`, `inflated`, `mixture2`, `latent2`, `recursion` and `regime2` for `poisson`; `adjusted` for `gamma1`; `scaled` for `mvgaussian`; `breakpoint` for `gaussian1` and `poisson`. `broad` has every univariate law that is not a penalty in the kinds `plain`, `smooth` and, but for `vonmises`, `windowed`, `breakpoint` for `gaussian1`, `gamma1`, `student_t1`, `poisson`, `negbin2`, `binomial` and `bernoulli`, and the common laws in the other kinds. Among vector laws with a structure, it has `unstructured` and `scaled` of all six, `scaledidentity` of `mvgaussian` and `mvstudent`, `scaledgraph` of `mvgaussian` and `scaledinversegraph` of `mvgaussian2`; every other one is named by the user. The full list is in `cmake/law_units.cmake`. With gcc a unit of `default` takes 0.3 to 4 CPU minutes and 0.9 to 2.1 GB of memory. `tests` has the units of `default` and the others that the tests of the library need. With another value CMake prints the test files that it leaves out and their number.
 
 ## Compiling another form or another law
 

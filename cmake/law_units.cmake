@@ -27,7 +27,7 @@
 #
 # On gcc a unit of the default set takes 0.3 to 4 CPU minutes and 0.9 to 2.1 GB of memory.
 set(LAPLACE_LAW_UNITS default CACHE STRING
-  "Compiled forms of the laws: default (20 units), broad (the set of a release, over two CPU hours), none, or a list of <law>-<kind>")
+  "Compiled forms of the laws: default (20 units), broad (the set of a release, over two CPU hours), tests (every unit that a test needs), none, or a list of <law>-<kind>")
 
 option(LAPLACE_SPLIT_LAW_UNITS "Compile a law's hidden chain in more files, for nvcc, which takes minutes for each pass"
   ${Kokkos_ENABLE_CUDA})
@@ -43,6 +43,17 @@ set(LAPLACE_LAW_UNITS_default
   gaussian1-smooth gaussian1-response gaussian1-windowed poisson-windowed gamma1-adjusted poisson-inflated
   poisson-mixture2 poisson-latent2 poisson-recursion poisson-regime2 mvgaussian-scaled
   gaussian1-breakpoint poisson-breakpoint)
+
+# the default set and the other units that the tests need: with it tests/CMakeLists.txt leaves no file out
+# (with the test files it adds, 1950 s of compilation above the default with gcc and nothing in the cache, summed over
+# 48 objects built 4 at a time: about 8 minutes)
+set(LAPLACE_LAW_UNITS_tests ${LAPLACE_LAW_UNITS_default}
+  binomial-windowed gaussian1-mixture2 poisson-mixture3 poisson-regime3 gaussian1-recursion
+  bernoulli-breakpoint binomial-breakpoint gamma1-breakpoint negbin2-breakpoint student_t1-breakpoint
+  mvgaussian-unstructured mvgaussian2-unstructured mvgaussian2-scaled mvstudent-scaled mvstudent2-scaled
+  mvpowerexp-scaled mvpowerexp2-scaled mvgaussian-scaledidentity mvstudent-scaledidentity
+  mvgaussian-diagonal mvgaussian-factor mvgaussian-scaledar1 mvgaussian-scaledcompound mvgaussian-scaledtoeplitz
+  mvgaussian-scaledgraph)
 
 set(LAPLACE_LAW_UNITS_broad)
 foreach(law IN LISTS LAPLACE_LAWS_CONTINUOUS LAPLACE_LAWS_DISCRETE)
@@ -80,7 +91,7 @@ list(APPEND LAPLACE_LAW_UNITS_broad mvgaussian-scaledidentity mvstudent-scaledid
 list(APPEND LAPLACE_LAW_UNITS_broad mvgaussian-scaledgraph mvgaussian2-scaledinversegraph)
 list(APPEND LAPLACE_LAW_UNITS_broad multinomial-plain dirichlet-plain ordinal-plain)
 
-if(LAPLACE_LAW_UNITS MATCHES "^(default|broad)$")
+if(LAPLACE_LAW_UNITS MATCHES "^(default|broad|tests)$")
   set(LAPLACE_LAW_UNIT_NAMES ${LAPLACE_LAW_UNITS_${LAPLACE_LAW_UNITS}})
 elseif(LAPLACE_LAW_UNITS STREQUAL "none")
   set(LAPLACE_LAW_UNIT_NAMES)

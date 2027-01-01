@@ -1142,6 +1142,21 @@ file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/law_units/names.txt CONTENT "$
 target_link_libraries(laplace_tests_model PRIVATE Laplace::law_plugins)
 target_compile_definitions(laplace_tests_model PRIVATE LAPLACE_TEST_LAW_UNITS="${CMAKE_CURRENT_BINARY_DIR}/law_units")
 
+# laplace_tests_with_units(<list> "<units>" <file>...) adds test files to a list. Without one of the units in
+# LAPLACE_LAW_UNITS it records them among the files left out, which the end of this file prints and counts.
+function(laplace_tests_with_units list units)
+  set(missing ${units})
+  list(REMOVE_ITEM missing "" ${LAPLACE_LAW_UNIT_NAMES})
+  if(NOT missing)
+    set(${list} ${${list}} ${ARGN} PARENT_SCOPE)
+    return()
+  endif()
+  list(JOIN missing ", " missing)
+  foreach(file IN LISTS ARGN)
+    set_property(DIRECTORY APPEND PROPERTY laplace_test_files_left_out "${file} needs ${missing}")
+  endforeach()
+endfunction()
+
 # laplace_tests_laws: the compiled forms of the catalogue of laws, against the direct lists of the engine. An executable of
 # its own, since it needs the units of LAPLACE_LAW_UNITS, which take minutes. A test is named with the units that it fits and
 # is left out without them; the test of the lookup is always there.
@@ -1158,19 +1173,17 @@ foreach(test "plain_continuous:gamma1-plain,student_t1-plain" "plain_counts:pois
   string(REGEX MATCH "^([^:]+):(.*)$" matched ${test})
   set(name ${CMAKE_MATCH_1})
   string(REPLACE "," ";" units ${CMAKE_MATCH_2})
-  list(REMOVE_ITEM units ${LAPLACE_LAW_UNIT_NAMES})
-  if(units)  # not compiled
-    continue()
-  endif()
-  list(APPEND laplace_tests_laws_sources model/test_catalogue_forms_${name}.cpp)
+  laplace_tests_with_units(laplace_tests_laws_sources "${units}" model/test_catalogue_forms_${name}.cpp)
 endforeach()
-if(LAPLACE_LAW_UNITS MATCHES "^(default|broad)$")  # it compiles a copula of its own, which has no unit
+if(LAPLACE_LAW_UNITS MATCHES "^(default|broad|tests)$")  # it compiles a copula of its own, which has no unit
   list(APPEND laplace_tests_laws_sources model/test_catalogue_forms_copula.cpp)
+else()
+  set_property(DIRECTORY APPEND PROPERTY laplace_test_files_left_out "model/test_catalogue_forms_copula.cpp needs a set: default, broad or tests")
 endif()
 laplace_kokkos_sources(${laplace_tests_laws_sources})
 string(REPLACE ";" "," LAPLACE_TEST_LAW_UNITS "${LAPLACE_LAW_UNIT_NAMES}")
 set_source_files_properties(model/test_catalogue_forms_lookup.cpp PROPERTIES COMPILE_DEFINITIONS
-  "LAPLACE_TEST_LAW_UNITS=\"${LAPLACE_TEST_LAW_UNITS}\";$<$<STREQUAL:${LAPLACE_LAW_UNITS},default>:LAPLACE_TEST_DEFAULT_LAW_UNITS>")
+  "LAPLACE_TEST_LAW_UNITS=\"${LAPLACE_TEST_LAW_UNITS}\";$<$<STREQUAL:${LAPLACE_LAW_UNITS},default>:LAPLACE_TEST_DEFAULT_LAW_UNITS>;$<$<STREQUAL:${LAPLACE_LAW_UNITS},tests>:LAPLACE_TEST_LAW_UNITS_OF_TESTS>")
 add_executable(laplace_tests_laws main.cpp ${laplace_tests_laws_sources})
 target_link_libraries(laplace_tests_laws PRIVATE Laplace::laplace Laplace::dense Laplace::sparse Laplace::engine
   Laplace::model Laplace::lowering Laplace::catalogue Laplace::compiled_laws laplace_doctest)
@@ -1217,9 +1230,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     model/test_fit_flat_matrix.cpp
     model/test_positive_effects_fit.cpp model/test_positive_effects_after.cpp model/test_positive_effects_limits.cpp
     model/test_positive_effects_refusals.cpp model/test_positive_effects_points.cpp)
-  if("mvgaussian-scaled" IN_LIST LAPLACE_LAW_UNIT_NAMES)
-    list(APPEND laplace_tests_fit_sources model/test_after_fit_vector.cpp model/test_fit_shared_smooth.cpp)
-  endif()
+  laplace_tests_with_units(laplace_tests_fit_sources "mvgaussian-scaled" model/test_after_fit_vector.cpp model/test_fit_shared_smooth.cpp)
   list(APPEND laplace_tests_fit_sources model/test_after_fit_missing.cpp)
   if(NOT "mvgaussian-unstructured" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     set_source_files_properties(model/test_after_fit_missing.cpp PROPERTIES COMPILE_DEFINITIONS LAPLACE_TEST_ENTER_MVGAUSSIAN)
@@ -1235,91 +1246,62 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   if(NOT "multinomial-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)  # not in the default set: the test compiles its own
     set_source_files_properties(model/test_fit_shares.cpp PROPERTIES COMPILE_DEFINITIONS LAPLACE_TEST_ENTER_MULTINOMIAL)
   endif()
-  if("poisson-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
-    list(APPEND laplace_tests_fit_sources model/test_selection_closed_form.cpp model/test_selection_marginal.cpp
+  laplace_tests_with_units(laplace_tests_fit_sources "poisson-plain" model/test_selection_closed_form.cpp model/test_selection_marginal.cpp
       model/test_selection_parts.cpp model/test_selection_grid.cpp model/test_selection_refusals.cpp model/test_selection_after.cpp
       model/test_selection_information.cpp model/test_selection_left_out.cpp model/test_selection_units.cpp)
-    if("poisson-recursion" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "poisson-regime2" IN_LIST LAPLACE_LAW_UNIT_NAMES)
-      list(APPEND laplace_tests_fit_sources model/test_simulation_recursion.cpp
-        model/test_simulation_hidden_states.cpp model/test_simulation_series_refits.cpp)
-    endif()
+  laplace_tests_with_units(laplace_tests_fit_sources "poisson-plain;poisson-recursion;poisson-regime2"
+    model/test_simulation_recursion.cpp model/test_simulation_hidden_states.cpp model/test_simulation_series_refits.cpp)
+  laplace_tests_with_units(laplace_tests_fit_sources "poisson-plain;bernoulli-plain" model/test_prediction_averaged.cpp model/test_prediction_averaged_laws.cpp)
+  laplace_tests_with_units(laplace_tests_fit_sources "gaussian1-smooth" model/test_fit_value_smooth.cpp model/test_fit_outer_step.cpp)
+  if(TARGET laplace_formula)
+    laplace_tests_with_units(laplace_tests_fit_sources "gaussian1-smooth" model/test_prediction_errors_nodes.cpp model/test_fit_curves.cpp
+      model/test_fit_predicted_start.cpp model/test_fit_value_smooth_by.cpp)
+    laplace_tests_with_units(laplace_tests_fit_sources "gaussian1-smooth;mvgaussian-scaled" model/test_fit_shared_constant.cpp)
   endif()
-  if("poisson-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "bernoulli-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
-    list(APPEND laplace_tests_fit_sources model/test_prediction_averaged.cpp model/test_prediction_averaged_laws.cpp)
-  endif()
-  if("gaussian1-smooth" IN_LIST LAPLACE_LAW_UNIT_NAMES)
-    list(APPEND laplace_tests_fit_sources model/test_fit_value_smooth.cpp model/test_fit_outer_step.cpp)
-    if(TARGET laplace_formula)
-      list(APPEND laplace_tests_fit_sources model/test_prediction_errors_nodes.cpp model/test_fit_curves.cpp model/test_fit_predicted_start.cpp
-        model/test_fit_value_smooth_by.cpp)
-      if("mvgaussian-scaled" IN_LIST LAPLACE_LAW_UNIT_NAMES)
-        list(APPEND laplace_tests_fit_sources model/test_fit_shared_constant.cpp)
-      endif()
-    endif()
-  endif()
-  if("poisson-mixture2" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "poisson-latent2" IN_LIST LAPLACE_LAW_UNIT_NAMES
-      AND "poisson-regime2" IN_LIST LAPLACE_LAW_UNIT_NAMES)
-    list(APPEND laplace_tests_fit_sources model/test_fit_components.cpp model/test_fit_component_starts.cpp
+  laplace_tests_with_units(laplace_tests_fit_sources "poisson-mixture2;poisson-latent2;poisson-regime2"
+      model/test_fit_components.cpp model/test_fit_component_starts.cpp
       model/test_fit_latent_smooths.cpp
       model/test_fit_component_equations.cpp model/test_fit_component_shares.cpp model/test_after_fit_components.cpp
       model/test_inference_components.cpp model/test_selection_components.cpp
       model/test_save_components.cpp model/test_component_probabilities.cpp
       model/test_transition_probabilities.cpp model/test_fit_component_shared_starts.cpp)
-    if("gaussian1-mixture2" IN_LIST LAPLACE_LAW_UNIT_NAMES)  # not in the default set
-      set_source_files_properties(model/test_fit_component_equations.cpp PROPERTIES COMPILE_DEFINITIONS LAPLACE_TEST_HAS_GAUSSIAN_MIXTURE)
-    endif()
+  if("gaussian1-mixture2" IN_LIST LAPLACE_LAW_UNIT_NAMES)
+    set_source_files_properties(model/test_fit_component_equations.cpp PROPERTIES COMPILE_DEFINITIONS LAPLACE_TEST_HAS_GAUSSIAN_MIXTURE)
+  else()
+    set_property(DIRECTORY APPEND PROPERTY laplace_test_files_left_out
+      "a case of model/test_fit_component_equations.cpp needs gaussian1-mixture2")
   endif()
-  if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "poisson-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
-    list(APPEND laplace_tests_fit_sources model/test_fit_common_break_point_slope.cpp model/test_fit_common_break_point_jump.cpp
+  laplace_tests_with_units(laplace_tests_fit_sources "gaussian1-plain;poisson-plain" model/test_fit_common_break_point_slope.cpp model/test_fit_common_break_point_jump.cpp
       model/test_fit_common_break_point_beside.cpp model/test_fit_common_break_point_states.cpp
       model/test_common_break_point_intervals.cpp model/test_common_break_point_other_intervals.cpp
-      model/test_common_break_point_two_terms.cpp
-      model/test_term_band.cpp
+      model/test_common_break_point_two_terms.cpp model/test_term_band.cpp
       model/test_break_point_test.cpp
       model/test_fit_common_break_point_oracle.cpp)
-  endif()
   set(units gaussian1-windowed gaussian1-response binomial-plain poisson-plain poisson-inflated poisson-mixture2 poisson-latent2
     mvgaussian-scaled)
-  list(REMOVE_ITEM units ${LAPLACE_LAW_UNIT_NAMES})
-  if(NOT units)
-    list(APPEND laplace_tests_fit_sources model/test_after_fit_quantities.cpp model/test_after_fit_residuals.cpp
+  laplace_tests_with_units(laplace_tests_fit_sources "${units}" model/test_after_fit_quantities.cpp model/test_after_fit_residuals.cpp
       model/test_residuals_latent_classes.cpp
       model/test_working_residuals.cpp
       model/test_after_fit_simulation.cpp model/test_after_fit_kinds.cpp model/test_made_up_response.cpp
       model/test_simulate_model.cpp model/test_simulation_effect_laws.cpp model/test_simulation_coupled_effects.cpp)
-    if(NOT "gaussian1-latent2" IN_LIST LAPLACE_LAW_UNIT_NAMES)  # not in the default set: the test compiles its own
-      set_source_files_properties(model/test_residuals_latent_classes.cpp PROPERTIES COMPILE_DEFINITIONS LAPLACE_TEST_ENTER_LATENT)
-    endif()
+  if(NOT "gaussian1-latent2" IN_LIST LAPLACE_LAW_UNIT_NAMES)  # not in the default set: the test compiles its own
+    set_source_files_properties(model/test_residuals_latent_classes.cpp PROPERTIES COMPILE_DEFINITIONS LAPLACE_TEST_ENTER_LATENT)
   endif()
-  if("gaussian1-breakpoint" IN_LIST LAPLACE_LAW_UNIT_NAMES)
-    list(APPEND laplace_tests_fit_sources model/test_fit_break_point.cpp model/test_fit_break_point_states.cpp
-      model/test_fit_break_point_far_start.cpp
+  laplace_tests_with_units(laplace_tests_fit_sources "gaussian1-breakpoint" model/test_fit_break_point.cpp model/test_fit_break_point_states.cpp model/test_fit_break_point_far_start.cpp
       model/test_fit_break_point_twin.cpp model/test_fit_break_point_new_rows.cpp model/test_fit_break_point_restricted.cpp
       model/test_fit_break_point_comparison.cpp model/test_fit_break_point_intervals.cpp model/test_fit_break_point_restricted_two.cpp
       model/test_fit_break_point_subject_errors.cpp model/test_save_break_points.cpp
       model/test_prediction_errors_break_points.cpp model/test_term_sum.cpp)
-  endif()
   foreach(law IN ITEMS gaussian1 poisson gamma1 student_t1 negbin2 binomial bernoulli)
-    if("${law}-breakpoint" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "${law}-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
-      list(APPEND laplace_tests_fit_sources model/test_fit_break_point_${law}.cpp)
-    endif()
+    laplace_tests_with_units(laplace_tests_fit_sources "${law}-breakpoint;${law}-plain" model/test_fit_break_point_${law}.cpp)
   endforeach()
-  if("poisson-recursion" IN_LIST LAPLACE_LAW_UNIT_NAMES)
-    list(APPEND laplace_tests_fit_sources model/test_fit_stop.cpp model/test_fit_recursion_start.cpp
+  laplace_tests_with_units(laplace_tests_fit_sources "poisson-recursion" model/test_fit_stop.cpp model/test_fit_recursion_start.cpp
       model/test_fit_recursion_equations.cpp model/test_fit_recursion_equations_start.cpp
       model/test_fit_reported_point.cpp
       model/test_fit_recursion_comparison.cpp model/test_fit_recursion_stalled.cpp)
-  endif()
-  if("gaussian1-recursion" IN_LIST LAPLACE_LAW_UNIT_NAMES)
-    list(APPEND laplace_tests_fit_sources model/test_fit_recursion_equations_levels.cpp)
-  endif()
-  if("poisson-recursion" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "poisson-regime2" IN_LIST LAPLACE_LAW_UNIT_NAMES)
-    list(APPEND laplace_tests_fit_sources model/test_fit_missing_in_series.cpp)
-  endif()
-  if("poisson-mixture3" IN_LIST LAPLACE_LAW_UNIT_NAMES
-      AND "poisson-regime3" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gaussian1-mixture2" IN_LIST LAPLACE_LAW_UNIT_NAMES)
-    list(APPEND laplace_tests_fit_sources model/test_fit_three_components.cpp model/test_fit_component_ends.cpp)
-  endif()
+  laplace_tests_with_units(laplace_tests_fit_sources "gaussian1-recursion" model/test_fit_recursion_equations_levels.cpp)
+  laplace_tests_with_units(laplace_tests_fit_sources "poisson-recursion;poisson-regime2" model/test_fit_missing_in_series.cpp)
+  laplace_tests_with_units(laplace_tests_fit_sources "poisson-mixture3;poisson-regime3;gaussian1-mixture2" model/test_fit_three_components.cpp model/test_fit_component_ends.cpp)
   # the laws of a vector: a test is named with the units that it fits and is left out without them
   foreach(test "common_scale:mvgaussian-scaled" "shared_curve:mvgaussian-scaledidentity" "identity:mvgaussian-scaledidentity,mvstudent-scaledidentity,mvgaussian-scaled"
       "precision:mvgaussian2-unstructured,mvgaussian2-scaled,mvstudent2-scaled,mvstudent-scaled,mvgaussian-unstructured"
@@ -1328,47 +1310,35 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     string(REGEX MATCH "^([^:]+):(.*)$" matched ${test})
     set(name ${CMAKE_MATCH_1})
     string(REPLACE "," ";" units ${CMAKE_MATCH_2})
-    list(REMOVE_ITEM units ${LAPLACE_LAW_UNIT_NAMES})
-    if(NOT units)
-      list(APPEND laplace_tests_fit_sources model/test_fit_vector_${name}.cpp)
-    endif()
+    laplace_tests_with_units(laplace_tests_fit_sources "${units}" model/test_fit_vector_${name}.cpp)
   endforeach()
-  if(LAPLACE_LAW_UNITS MATCHES "^(default|broad)$")  # it compiles a copula of its own, which has no unit
+  if(LAPLACE_LAW_UNITS MATCHES "^(default|broad|tests)$")  # it compiles a copula of its own, which has no unit
     list(APPEND laplace_tests_fit_sources model/test_fit_copula_graph.cpp)
+  else()
+    set_property(DIRECTORY APPEND PROPERTY laplace_test_files_left_out "model/test_fit_copula_graph.cpp needs a set: default, broad or tests")
   endif()
   list(APPEND laplace_tests_fit_sources model/test_fit_shared_curve.cpp model/test_ordinal_oracle.cpp model/test_ordinal_crossing.cpp
     model/test_ordinal_predictions.cpp)
   if(NOT "ordinal-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_ordinal_inst.cpp)
   endif()
-  if("mvgaussian-scaled" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "poisson-mixture2" IN_LIST LAPLACE_LAW_UNIT_NAMES)
-    list(APPEND laplace_tests_fit_sources model/test_prediction_errors_laws.cpp)
-  endif()
+  laplace_tests_with_units(laplace_tests_fit_sources "mvgaussian-scaled;poisson-mixture2" model/test_prediction_errors_laws.cpp)
   set(units student_t1-plain gamma1-adjusted poisson-plain)
-  list(REMOVE_ITEM units ${LAPLACE_LAW_UNIT_NAMES})
-  if(NOT units)
-    list(APPEND laplace_tests_fit_sources model/test_prediction_errors_response.cpp)
-    if(NOT "gumbel-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
-      set_property(SOURCE model/test_prediction_errors_response.cpp APPEND PROPERTY COMPILE_DEFINITIONS LAPLACE_TEST_ENTER_GUMBEL)
-    endif()
-    if(NOT "gaussian1-mixture2" IN_LIST LAPLACE_LAW_UNIT_NAMES)
-      set_property(SOURCE model/test_prediction_errors_response.cpp APPEND PROPERTY COMPILE_DEFINITIONS LAPLACE_TEST_ENTER_GAUSSIAN_MIXTURE2)
-    endif()
+  laplace_tests_with_units(laplace_tests_fit_sources "${units}" model/test_prediction_errors_response.cpp)
+  if(NOT "gumbel-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
+    set_property(SOURCE model/test_prediction_errors_response.cpp APPEND PROPERTY COMPILE_DEFINITIONS LAPLACE_TEST_ENTER_GUMBEL)
+  endif()
+  if(NOT "gaussian1-mixture2" IN_LIST LAPLACE_LAW_UNIT_NAMES)
+    set_property(SOURCE model/test_prediction_errors_response.cpp APPEND PROPERTY COMPILE_DEFINITIONS LAPLACE_TEST_ENTER_GAUSSIAN_MIXTURE2)
   endif()
   list(APPEND laplace_tests_fit_sources model/test_predictive_quantile.cpp)
-  if("poisson-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
-    list(APPEND laplace_tests_fit_sources model/test_predictive_quantile_fit.cpp model/test_fit_free_direction.cpp model/test_fit_direction_left_out.cpp)
-  endif()
+  laplace_tests_with_units(laplace_tests_fit_sources "poisson-plain" model/test_predictive_quantile_fit.cpp model/test_fit_free_direction.cpp model/test_fit_direction_left_out.cpp)
   list(APPEND laplace_tests_fit_sources model/test_fit_transformed.cpp)
-  if("gaussian1-response" IN_LIST LAPLACE_LAW_UNIT_NAMES)
-    list(APPEND laplace_tests_fit_sources model/test_fit_box_cox.cpp model/test_yeo_johnson_after_fit.cpp)
-  endif()
+  laplace_tests_with_units(laplace_tests_fit_sources "gaussian1-response" model/test_fit_box_cox.cpp model/test_yeo_johnson_after_fit.cpp)
   list(APPEND laplace_tests_fit_sources model/test_fit_points_of_mass.cpp model/test_inference_shares.cpp)
   list(APPEND laplace_tests_fit_sources model/test_graph_response_density.cpp model/test_fit_graph_response.cpp
     model/test_fit_graph_copula.cpp model/test_fit_graph_effects.cpp)
-  if("poisson-inflated" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-adjusted" IN_LIST LAPLACE_LAW_UNIT_NAMES)
-    list(APPEND laplace_tests_fit_sources model/test_fit_mass_links.cpp)
-  endif()
+  laplace_tests_with_units(laplace_tests_fit_sources "poisson-inflated;gamma1-adjusted" model/test_fit_mass_links.cpp)
   foreach(unit IN ITEMS poisson-inflated2 poisson-adjusted2 beta-adjusted2 gamma1-adjusted6
       poisson-mixture2 poisson-mixture3
       mvgaussian2-scaledinversegraph mvstudent2-scaledinversegraph mvpowerexp2-scaledinversegraph
@@ -1392,6 +1362,8 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   foreach(threads IN ITEMS 4 8)
     add_test(NAME laplace_tests_fit_free_direction_${threads} COMMAND laplace_tests_fit --kokkos-num-threads=${threads} "-sf=*test_fit_free_direction.cpp,*test_fit_direction_left_out.cpp")
   endforeach()
+else()
+  set_property(DIRECTORY APPEND PROPERTY laplace_test_files_left_out "laplace_tests_fit, all its files, needs gaussian1-plain, gamma1-plain")
 endif()
 # gaussian1-transformed is in no set: it is compiled once for laplace_tests_fit and for the library of tests/c
 if(NOT "gaussian1-transformed" IN_LIST LAPLACE_LAW_UNIT_NAMES)
@@ -1493,3 +1465,25 @@ endif()
 if(LAPLACE_BUILD_SHARED)
   add_subdirectory(c)
 endif()
+
+# The test files of the model that are left out because LAPLACE_LAW_UNITS lacks a unit, and those that no list above names.
+# The files that need SymEngine are not counted without it. The last line is always printed: 0 with LAPLACE_LAW_UNITS=tests.
+get_property(left_out DIRECTORY PROPERTY laplace_test_files_left_out)
+if(TARGET laplace_formula AND TARGET laplace_tests_fit)
+  set(named ${left_out})
+  foreach(program IN ITEMS laplace_tests_model laplace_tests_laws laplace_tests_fit laplace_tests_law_plugin)
+    get_target_property(sources ${program} SOURCES)
+    list(APPEND named ${sources})
+  endforeach()
+  file(GLOB files RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS model/test_*.cpp)
+  foreach(file IN LISTS files)
+    if(NOT "${named}" MATCHES "${file}")
+      list(APPEND left_out "${file} is in no list of tests/CMakeLists.txt")
+    endif()
+  endforeach()
+endif()
+foreach(file IN LISTS left_out)
+  message(STATUS "Laplace: test left out: ${file}")
+endforeach()
+list(LENGTH left_out count)
+message(STATUS "Laplace: test files left out for missing law units: ${count}")
