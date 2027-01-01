@@ -9,8 +9,7 @@ simulation_plot(nsim = NULL, difference = FALSE)
 \arguments{
 \item{nsim}{A whole number of at least \code{1} for the number of simulated responses, or \code{NULL}. If \code{NULL} (the default), a
 continuous response has \code{20}, and the proportions of the values in \code{at} have \code{100}. The other responses have \code{1000}
-with up to 2000 observations, and fewer with more observations, but at least \code{20}. With \code{\link{inflated_distrib}}
-and \code{\link{adjusted_distrib}} there are at most \code{100}, since these draws take longer.}
+with up to 2000 observations, and fewer with more observations, but at least \code{20}.}
 
 \item{difference}{If \code{TRUE}, the vertical axis is the difference from the mean of the simulated responses: the mean density
 at each value, the mean number of observations, or the mean proportion of 1. With many observations the differences show

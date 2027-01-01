@@ -263,8 +263,7 @@ autocorrelation_plot <- function(partial = FALSE, squared = FALSE) {
 #'
 #' @param nsim A whole number of at least `1` for the number of simulated responses, or `NULL`. If `NULL` (the default), a
 #'   continuous response has `20`, and the proportions of the values in `at` have `100`. The other responses have `1000`
-#'   with up to 2000 observations, and fewer with more observations, but at least `20`. With \code{\link{inflated_distrib}}
-#'   and \code{\link{adjusted_distrib}} there are at most `100`, since these draws take longer.
+#'   with up to 2000 observations, and fewer with more observations, but at least `20`.
 #' @param difference If `TRUE`, the vertical axis is the difference from the mean of the simulated responses: the mean density
 #'   at each value, the mean number of observations, or the mean proportion of 1. With many observations the differences show
 #'   what the values hide. If `FALSE` (the default), the vertical axis is the density, the number or the proportion itself.
@@ -1001,8 +1000,7 @@ number_of_draws <- function(nsim, rows) nsim %||% min(1000, max(20, floor(2e6 / 
 
 # How many observations have each value of the response, in the data and in the simulated responses.
 draw_simulated_counts <- function(f, nsim, difference, observed, y) {
-  # the library draws from these distribs hundreds of times more slowly than from the distrib inside them
-  nsim <- nsim %||% min(number_of_draws(NULL, length(observed)), if (f@data$model@distrib@name %in% c("inflated", "adjusted")) 100)
+  nsim <- number_of_draws(nsim, length(observed))
   drawn <- draws_of(f)
   part <- drawn(min(nsim, 100))
   ends <- range(observed, stats::quantile(part, c(0.005, 0.995), na.rm = TRUE, type = 1L))
