@@ -199,7 +199,14 @@ void check_rows(const fitted_model_data& d) {
   const std::optional<component_description>& components = d.lowered.law.components;
   need(!components || (components->count > 0 && static_cast<std::size_t>(components->count) <= d.x.size() + 1'000), "the components");
   const bool chain = components && components->kind == component_kind::hidden_states;
-  need(d.probabilities.size() == (!components ? 0u : chain ? 3u : 1u), "the probabilities of the components");
+  const bool classes = components && components->kind == component_kind::latent_classes;
+  need(classes ? (d.probabilities.size() == 1u || d.probabilities.size() == 2u)
+               : d.probabilities.size() == (!components ? 0u : chain ? 3u : 1u),
+       "the probabilities of the components");
+  if (classes && d.probabilities.size() == 2u) {
+    need(d.probabilities[1].row_count() == rows.size(), "the weights of the classes");
+    for (int k = 1; k <= components->count; ++k) d.probabilities[1].numbers("log_weight[" + std::to_string(k) + "]");
+  }
   const std::vector<lowered_parameter> parameters = detail_fit::row_parameters(d.lowered);
   // the exponent of a Box-Cox or Yeo-Johnson transform is the last parameter, and no parameter of the law
   const std::size_t count = parameters.size() - (!parameters.empty() && parameters.back().name == "exponent");

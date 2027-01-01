@@ -422,8 +422,50 @@ result_table probability_table(std::vector<result_column> first, const std::stri
   return result_table(std::move(first));
 }
 
-std::vector<result_table> probability_tables(const lowered_model& lowered, const result_column& row,
-                                             const engine::unit_law_values& v) {
+// The logarithms of the probabilities of the latent classes in each row given the earlier rows of its level, in the
+// order of the data. Stored as logarithms because the likelihood of a class along a long level underflows.
+result_table earlier_class_weights(const lowered_model& lowered, const engine::row_model_spec& spec,
+                                   const result_column& row, const engine::unit_law_values& v) {
+  const int count = lowered.law.components->count;
+  const auto K = static_cast<std::size_t>(count);
+  const auto n = static_cast<std::size_t>(v.n_units);
+  const auto P = static_cast<std::size_t>(v.n_params);
+  const auto n_groups = static_cast<std::size_t>(spec.n_groups);
+  numbers by_rows(n * K, nan);
+  numbers running(n_groups * K, 0.0);
+  std::vector<char> started(n_groups, 0);
+  for (std::size_t i = 0; i < n; ++i) {
+    const auto g = static_cast<std::size_t>(spec.group[i]);
+    double* const r = running.data() + g * K;
+    if (!started[g]) {
+      started[g] = 1;
+      for (std::size_t k = 0; k + 1 < K; ++k) r[k] = v.parameters[i * P + P - (K - 1) + k];
+      r[K - 1] = 0.0;
+    }
+    double m = r[0];
+    bool any_nan = std::isnan(r[0]);
+    for (std::size_t k = 1; k < K; ++k) {
+      if (std::isnan(r[k])) any_nan = true;
+      else if (r[k] > m) m = r[k];
+    }
+    if (any_nan || !std::isfinite(m)) {
+      for (std::size_t k = 0; k < K; ++k) by_rows[i * K + k] = nan, r[k] = nan;
+      continue;
+    }
+    double sum = 0.0;
+    for (std::size_t k = 0; k < K; ++k) sum += std::exp(r[k] - m);
+    const double T = m + std::log(sum);
+    for (std::size_t k = 0; k < K; ++k) {
+      const double lw = r[k] - T;
+      by_rows[i * K + k] = lw;
+      r[k] = lw + v.component_log_density[i * K + k];
+    }
+  }
+  return probability_table({row}, "log_weight", by_rows, count);
+}
+
+std::vector<result_table> probability_tables(const lowered_model& lowered, const engine::row_model_spec& spec,
+                                             const result_column& row, const engine::unit_law_values& v) {
   if (!lowered.law.components) return {};
   const component_description& c = *lowered.law.components;
   if (c.kind == component_kind::mixture)
@@ -431,7 +473,8 @@ std::vector<result_table> probability_tables(const lowered_model& lowered, const
   if (c.kind == component_kind::latent_classes) {
     const auto g = std::ranges::find(lowered.groupings, c.by, &lowered_grouping::factor);
     return {probability_table({{"grouping", texts(g->levels.size(), g->factor)}, {"level", g->levels}},
-                              "component_probability", v.class_probability, c.count)};
+                              "component_probability", v.class_probability, c.count),
+            earlier_class_weights(lowered, spec, row, v)};
   }
   std::vector<result_table> out;  // in the order of state_information
   for (const numbers* p : {&v.state_probability, &v.component_probability, &v.component_weight})
@@ -469,7 +512,7 @@ void write_tables(const fit_setup& s, const fit_outcome& o, const criterion_cova
   }
   columns.push_back({"log_density", v.log_density});
   for (result_column& c : recursion_coefficients_of_rows(s.lowered, o.x)) columns.push_back(std::move(c));
-  d.probabilities = probability_tables(s.lowered, columns[0], v);
+  d.probabilities = probability_tables(s.lowered, s.lowered.spec, columns[0], v);
   d.rows = result_table(std::move(columns));
   d.link_values = link_values_of_rows(s.lowered, o.x, v.parameters);
   d.observed = observed_of(s.lowered, v.transformed_response);

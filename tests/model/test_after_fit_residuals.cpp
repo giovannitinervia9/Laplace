@@ -156,7 +156,7 @@ TEST_CASE("residuals: censored rows and the window of a row") {
   check_close("response", f.residual_table(response).numbers("residual")[3], d.y[3] - mean, 1e-9);
 }
 
-TEST_CASE("residuals: a transformed response, a vector, latent classes, a fit that was stopped") {
+TEST_CASE("residuals: a transformed response, a vector, a fit that was stopped") {
   et::rng r(11);
   line_data d([&](int, double x) { return std::exp(0.4 + 0.3 * x + 0.2 * r.norm()); });
   const lm::fitted_model f = lm::fit(line_model(lm::box_cox_response("y"), lm::named_distrib("gaussian1")), d.table);
@@ -185,14 +185,4 @@ TEST_CASE("residuals: a transformed response, a vector, latent classes, a fit th
   CHECK(stopped.certificate().stopped_by_request);
   check_close("stopped", stopped.residual_table().numbers("residual")[2], stopped.residual_table(pearson).numbers("residual")[2],
               1e-12);
-
-  numbers count;
-  std::vector<int> level;
-  for (int i = 0; i < 60; ++i) level.push_back(i / 5), count.push_back(std::floor((i / 5 % 2 ? 9.0 : 2.0) + 3.0 * r.unif()));
-  lm::data_table t;
-  t.add_column("y", count), t.add_factor("g", level, {"a", "b", "c", "d", "e", "f", "h", "i", "j", "k", "l", "m"});
-  lm::model_description classes;
-  classes.response("y", lm::named_distrib("poisson").latent_classes(2, {.by = "g"}));
-  classes.parameter("mu").per_component() = lm::intercept_term();
-  CHECK(refusal(lm::fit(classes, t, {.starts = {{"mu[1]", "intercept", "intercept", 1.0}, {"mu[2]", "intercept", "intercept", 2.3}}}), quantile) == code::not_applicable);
 }

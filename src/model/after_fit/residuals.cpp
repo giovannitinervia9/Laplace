@@ -35,6 +35,31 @@ double gaussian_quantile_between(double a, double b, double a_above, double b_ab
   return -math::Phi_inv_logp(same ? b_above : log_between(a_above, b_above, v));
 }
 
+// Parameters of the rows as residual_table() reads them: for latent classes, the weights of each row are the
+// probabilities of the classes given the earlier rows of its level, in log-odds against the last class. Each logarithm
+// is cut from below at -1e4: e^-1e4 is 0, and the difference keeps its digits.
+std::vector<numbers> residual_parameters(const fitted_model_data& f) {
+  std::vector<numbers> read = detail_fit::parameters_of_fit(f);
+  const std::optional<component_description>& components = f.lowered.law.components;
+  if (!components || components->kind != component_kind::latent_classes) return read;
+  if (f.probabilities.size() < 2)
+    throw model_error(model_error_code::not_applicable, {},
+                      "the fit was saved by a version of the library that did not keep the probabilities of the classes in each row",
+                      "Fit the model again");
+  const int K = components->count;
+  const result_table& weights = f.probabilities[1];
+  const auto cut = [](double v) { return v < -1e4 ? -1e4 : v; };
+  const numbers& last = weights.numbers("log_weight[" + std::to_string(K) + "]");
+  const std::size_t base = read.size() - static_cast<std::size_t>(K - 1);
+  for (int k = 1; k < K; ++k) {
+    const numbers& one = weights.numbers("log_weight[" + std::to_string(k) + "]");
+    numbers& dst = read[base + static_cast<std::size_t>(k - 1)];
+    dst.resize(one.size());
+    for (std::size_t i = 0; i < one.size(); ++i) dst[i] = cut(one[i]) - cut(last[i]);
+  }
+  return read;
+}
+
 }  // namespace
 
 result_table fitted_model::residual_table(residual_kind kind, std::uint64_t seed) const {
@@ -42,11 +67,7 @@ result_table fitted_model::residual_table(residual_kind kind, std::uint64_t seed
   const lowered_model& low = f.lowered;
   const observed_rows& seen = f.observed;
   const std::vector<std::int64_t>& rows = f.plan.rows;
-  if (low.law.components && low.law.components->kind == component_kind::latent_classes)
-    throw model_error(model_error_code::not_applicable, {},
-                      "a model with latent classes has no residuals: the rows of a level share a class that is not observed",
-                      "");
-  const detail_fit::unit_laws laws = detail_fit::laws_of_rows(f, detail_fit::parameters_of_fit(f), seen.data, seen.window);
+  const detail_fit::unit_laws laws = detail_fit::laws_of_rows(f, residual_parameters(f), seen.data, seen.window);
   std::vector<result_column> columns;
   const auto add = [&](std::string name, const auto& value) {
     numbers all(static_cast<std::size_t>(f.data_rows), detail_fit::nan);

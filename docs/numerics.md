@@ -26987,5 +26987,19 @@ The 91 samples that converged have the same V in all the digits printed and the 
 **A lower V is not enough.** On the Poisson model of 150 rows a trust region of this kind converges at 8079.816, above the 8023.827 already found, and V evaluated again there was 8079.751: the check refuses it. On the last model V goes down to 3492.08 without a minimum: there the search does not converge.
 
 **Limit.** On small samples the last search repairs a part of the fits. Of 80 Gaussian samples of 24 series of 25 rows with an effect in kappa 21 stall and 12 are repaired; of 80 Poisson samples of 20 series of 60 rows with an effect in the first persistence 15 stall and 5 are repaired. The others keep their report, and the certificate says that they did not converge. With 100 trial steps instead of 50 no fit of the first table is repaired that is not repaired with 50.
+## Residuals of a model with latent classes (2026-12-31)
+
+`residual_table()` reads each row given the earlier rows of its level: the weight of class k in the next row is proportional to its weight in this one times its density there, starting from the probability of the class. The logarithms of these weights are computed with the tables of the fit and kept with it; the residuals are then those of the mixture of the classes with these weights in place of their probabilities, by the kernels of a mixture. gcc, 1 and 4 threads.
+
+**Against the sums.** Poisson, two classes, 16 rows in 6 levels: the quantile residuals for two seeds, their two probabilities, the response and the Pearson residuals differ from sums written in the test by at most 2.6e-15. Three levels of 2000 rows: all residuals finite, and equal to the sums within the bound of the test, 1e-8. With one row a level they are those of `mixture()` fitted to the same rows, within 1e-7.
+
+**The right model.** 300 levels of 8 rows, two classes with probabilities 0.6 and 0.4, simulated once and fitted.
+
+| response | mean | standard deviation | correlation of neighbouring rows of a level |
+|---|---|---|---|
+| Poisson, means 2 and 5 | 0.0049 | 1.0104 | -0.0077 |
+| Gaussian, means 0 and 2, standard deviation 1 | 0.0173 | 1.0045 | -0.0322 |
+
+The standard errors of the three are 0.020, 0.014 and 0.022.
 
 CUDA was not run.

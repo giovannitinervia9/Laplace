@@ -483,7 +483,9 @@ class fitted_model {
   ///
   /// `quantile` gives `residual`, \f$\Phi^{-1}(u)\f$ with \f$u = (1 - v) F(y^-) + v F(y)\f$, and the two probabilities as
   /// `probability_below` and `probability_at_most`; \f$F\f$ is the distribution function of the row's law, within its window, and
-  /// \f$v\f$ a uniform number. A row censored to \f$[l, r]\f$ has \f$F(l^-)\f$ and \f$F(r)\f$. Under the model the residuals are
+  /// \f$v\f$ a uniform number. With latent classes \f$F\f$ is that of the mixture whose weights are the probabilities of the
+  /// classes given the earlier rows of the level, in the order of the data. A row censored to \f$[l, r]\f$ has \f$F(l^-)\f$
+  /// and \f$F(r)\f$. Under the model the residuals are
   /// standard Gaussian, apart from the estimation. The other kinds give `residual`, or `residual(<column>)` for each column of a
   /// vector response, from the mean and the variance within the row's window. They are not multiplied by the weights.
   ///
@@ -491,8 +493,8 @@ class fitted_model {
   /// \param kind What to compute.
   /// \param seed Of the uniform numbers, one for each row of the data; read only by `quantile`, and only where the two
   ///   probabilities differ.
-  /// \throw laplace::model::model_error If the law does not have what the residual reads, or for a latent class (code
-  ///   `not_applicable`).
+  /// \throw laplace::model::model_error If the law does not have what the residual reads, or for latent classes in a fit saved
+  ///   by a version that did not keep these probabilities (code `not_applicable`).
   result_table residual_table(residual_kind kind = residual_kind::quantile, std::uint64_t seed = 1) const;
   /// \brief Draws of the response on the rows of a table.
   ///
