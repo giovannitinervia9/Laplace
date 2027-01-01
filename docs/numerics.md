@@ -26962,3 +26962,30 @@ The cause is Laplace's approximation and not the restricted likelihood. The inte
 | weibull | 174, 73 (4 ended too high, 0) | 44, 37 | 49, 42 | 72, 40 |
 
 On the 44 samples above 271 steps become 189, with the same ends; one criterion is 1.8e-4 lower, that of the sample without a finite mean 1.5e-5 lower, and the others agree within 1e-6.
+
+## A last search for a recursion whose search over the criterion stalls (2026-12-31)
+
+A Gaussian model, 60 series of 40 rows, with a score-driven level in the mean whose kappa has an explanatory variable and an effect of each series, stalled at V = 3770.690 from the default start, with a decrement of 1717; from a smaller starting standard deviation of the effects the same model converges at 3511.633. Of 100 samples simulated from it 9 stall.
+
+**Cause.** In a search over the criterion of a model with a recursion the inner fit of a trial starts from the mode of the trial before it, also of a refused one ("Not on a recursion" above says why it is not the mode of the best point). After a first trial step that is too long the shorter ones stay in the valley of the inner problem where that step ended, and V does not go back to its value as the step goes to zero: after a trial with V = 1.65e6 the shorter ones gave 3802.26 without one inner iteration, while from the mode of the best point 1/8 of the same step gives 3722.20. The five stalled samples that were traced do the same.
+
+**Repair.** The searches do not change. When all that `fit()` runs has ended as `stalled` or `line_search_failed` on a model with a recursion, `search_stalled_recursion()` makes one more search from the reported point, with a trust region of at most 50 trial steps whose inner fits start from the mode of the current point or from the one predicted from it. It is taken only if it converges, V is not above the one already found, no start of the recursion has a lower inner optimum at the end, and V evaluated again there agrees within 1e-9 (1 + |V|). Otherwise the report stays as it was.
+
+gcc, 2 threads, the same program with and without the last search, one run at a time:
+
+| fit | V without | V with | seconds without | seconds with |
+|---|---|---|---|---|
+| the model above | 3770.690, stalled | 3511.633, converged | 3.7 | 6.6 |
+| 100 simulated samples of it | 9 stalled | 0 stalled | 4.37 on average | 4.74 on average |
+| Poisson, two past states, 30 series of 100 rows | 5349.436, stalled | 5349.168, converged | 11.7 | 15.8 |
+| Poisson, two past states, 30 series of 150 rows | 8023.827, stalled | the same | 329 | 288 |
+| Gaussian, levels in the mean and in log sigma with an effect in each kappa | 3974.046, 200 steps used | the same | 308 | 264 |
+| Gaussian, levels in the mean and in log sigma, random effects on their starts | 3508.561, stalled | the same | 213 | 245 |
+
+The 91 samples that converged have the same V in all the digits printed and the same number of steps. The nine others converge in 5 to 16 steps. The last search does not run on the fifth model. The times of single long fits differ between runs by more than the last search costs: other programs were running.
+
+**A lower V is not enough.** On the Poisson model of 150 rows a trust region of this kind converges at 8079.816, above the 8023.827 already found, and V evaluated again there was 8079.751: the check refuses it. On the last model V goes down to 3492.08 without a minimum: there the search does not converge.
+
+**Limit.** On small samples the last search repairs a part of the fits. Of 80 Gaussian samples of 24 series of 25 rows with an effect in kappa 21 stall and 12 are repaired; of 80 Poisson samples of 20 series of 60 rows with an effect in the first persistence 15 stall and 5 are repaired. The others keep their report, and the certificate says that they did not converge. With 100 trial steps instead of 50 no fit of the first table is repaired that is not repaired with 50.
+
+CUDA was not run.

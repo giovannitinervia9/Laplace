@@ -734,6 +734,7 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
   search_without_vanished(s, c, outer, u0, o, r, progress);
   const numbers hyper_unit = units_of_hyperparameters(s.penalties);
   o.moved_search_tolerance = move_back_from_plateau(c, outer, u0, hyper_unit, r);
+  if (!progress.stopped()) (void)engine::search_stalled_recursion(r, c, outer);
   // The numbers reported are those of one point and one mode. A search can end with a trial that it refuses, whose mode can be
   // another one, and an inner fit from there at the best point can end in another minimum than that of the search.
   if (!r.criterion_at_optimum && !progress.stopped()) {

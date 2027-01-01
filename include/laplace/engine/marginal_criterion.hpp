@@ -126,6 +126,7 @@
 #include <laplace/math/gaussian_laplace.hpp>
 #include <laplace/math/gaussian_laplace_basin.hpp>
 #include <laplace/math/gaussian_laplace_ep.hpp>
+#include <laplace/optimizers/trust_region.hpp>
 #include <laplace/sparse/sparse_ldlt.hpp>
 
 #include <Kokkos_Core.hpp>
@@ -139,6 +140,7 @@
 #include <optional>
 #include <stdexcept>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace laplace::engine {
@@ -603,6 +605,19 @@ class laplace_marginal_criterion {
    * \return `true` when the starts run at every evaluation of the value.
    */
   bool recursion_starts() const { return starts_; }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief Whether the inner fits of a model with a recursion start from the kept or the predicted mode, as those of every
+   *        other model do (default `false`: from the previous mode).
+   *
+   * The previous mode can be that of a refused trial. search_stalled_recursion() turns it on. Forgets the kept mode.
+   * No effect without a recursion.
+   * \param on `true` to start from the mode at the last point with derivatives, or from the mode predicted from it.
+   */
+  void set_recursion_mode_kept(bool on) {
+    recursion_mode_kept_ = on;
+    kept_ = {};
+  }
   /**
    * \ingroup engine_marginal_laplace
    * \brief Number of starts run beside the warm one: 4 on a model with a recursion that has a start from the data, else 0.
@@ -1269,6 +1284,7 @@ class laplace_marginal_criterion {
   std::string start_refusal_;  // why cold_ is empty on a model with a recursion
   bool switched_ = false;
   bool starts_ = true;  // run cold_ at every evaluation of the value (set_recursion_starts)
+  bool recursion_mode_kept_ = false;  // set_recursion_mode_kept()
   double last_warm_inner_value_ = std::numeric_limits<double>::quiet_NaN();
   double last_start_inner_value_ = std::numeric_limits<double>::quiet_NaN();
   std::vector<int> held_;
@@ -1645,8 +1661,8 @@ class laplace_marginal_criterion {
   void keep_mode() {
     // With kinks the route is another; with nothing integrated the start is exact. The inner problem of a recursion has
     // several optima, and another start can follow another of them: with it a search of tests/engine/test_recursion_starts.cpp
-    // (weak kappa, seed 22) ends without converging.
-    if (!kinked_terms_.empty() || q_ == 0 || model_->rec.n_series > 0) return;
+    // (weak kappa, seed 22) ends without converging. So there only search_stalled_recursion() keeps the mode.
+    if (!kinked_terms_.empty() || q_ == 0 || (model_->rec.n_series > 0 && !recursion_mode_kept_)) return;
     const auto t0 = clock::now();
     kept_ = {u_last_, xhat_, mode_derivative_matrix(), inner_value()};
     counts_.start_solves += n_outer();
@@ -5464,6 +5480,85 @@ marginal_fit_report fit_marginal(Criterion& criterion, const optimizers::optimiz
   r.criterion_at_optimum = detail_marginal_fit::criterion_is_at(criterion, r.optimizer);
   detail_marginal_fit::clear_stop(criterion);
   return r;
+}
+
+/**
+ * \ingroup engine_marginal_laplace
+ * \brief One more search on a model with a recursion whose searches stalled, taken only when it is safe.
+ *
+ * In the searches of fit_marginal() on a recursion each inner fit starts from the mode of the trial before it, also of a
+ * refused one. After one step that is too long the shorter ones can stay in another valley of the inner problem, and
+ * \f$V\f$ does not go back to its value as the step goes to zero. Here each inner fit starts from the mode of the current
+ * point or from the one predicted from it (set_recursion_mode_kept()), and a trust region of at most 50 trial steps
+ * shortens the steps. The search leaves from the reported point, at the lowest inner optimum of its mode and of the starts.
+ *
+ * The report is replaced only where the search converges, \f$V\f$ is not above the one reported, no start of the recursion
+ * has a lower inner optimum at the end, and \f$V\f$ evaluated again there is the same within \f$10^{-9} (1 + |V|)\f$.
+ * Otherwise it stays as it was, but for a stop asked during the search, whose status is
+ * `optimizer_status::stopped_by_request`. A lower \f$V\f$ alone proves nothing: where the inner curvature becomes singular
+ * \f$V\f$ falls without a minimum. Nothing runs when the status is neither `stalled` nor `line_search_failed`, when the
+ * report has no mode of its point, or on a model without the starts of a recursion. The criterion is left at another point:
+ * evaluate it before reading it.
+ * \tparam Criterion Marginal criterion type.
+ * \tparam Newton Type of the outer optimizer, whose stopping rule and trace are used.
+ * \param r The report of fit_marginal(); the iterations and evaluations of a search taken are added to its own.
+ * \param c The criterion.
+ * \param newton Options of the outer Newton optimizer.
+ * \return `true` when the report was replaced.
+ * \see fit_marginal(), optimizers::trust_region_optimizer, \ref engine
+ */
+template <class Criterion, class Newton>
+bool search_stalled_recursion(marginal_fit_report& r, Criterion& c, const Newton& newton) {
+  using enum optimizers::optimizer_status;
+  constexpr int most_trials = 50;     // the stalled fits measured that this search repairs needed 5 to 30
+  constexpr double agreement = 1e-9;  // of two evaluations of V at one point, relative to 1 + |V|
+  if ((r.optimizer.status != stalled && r.optimizer.status != line_search_failed) || r.inner_point_at_optimum.empty() ||
+      c.n_recursion_starts() == 0 || !c.recursion_starts())
+    return false;
+  struct restore {
+    Criterion& c;
+    ~restore() {
+      c.set_recursion_mode_kept(false);
+      c.set_recursion_starts(true);
+      c.clear_stop_request();
+    }
+  } const after{c};
+  (void)c.value_at_mode(r.optimizer.point, r.inner_point_at_optimum);
+  c.set_recursion_starts(true);
+  (void)c.value(r.optimizer.point);  // moves to the lowest inner optimum of the starts
+  marginal_fit_report last = r;
+  bool taken = false;
+  if (!c.stop_requested()) {
+    optimizers::trust_region_optimizer<std::remove_cvref_t<decltype(newton.stop_rule)>> region;
+    region.stop_rule = newton.stop_rule;
+    region.max_iterations = std::min(newton.max_iterations, most_trials);
+    region.trace = newton.trace;
+    c.set_recursion_starts(false);
+    c.set_recursion_mode_kept(true);
+    const long before = detail_marginal_fit::hessian_evaluations(c);
+    last.optimizer = detail_marginal_fit::search(region, c, r.optimizer.point);
+    last.inner_point = c.inner_point();
+    detail_marginal_fit::take_hessian_record(last, c, before);
+    c.set_recursion_mode_kept(false);
+    const double v = last.optimizer.value, room = agreement * (1.0 + std::abs(v));
+    if (optimizers::optimizer_succeeded(last.optimizer.status) && last.outer_hessian_available && v <= r.optimizer.value + room) {
+      c.set_recursion_starts(true);
+      const double again = c.value(last.optimizer.point);
+      taken = !c.last_branch_switch() && std::abs(again - v) <= room;
+    }
+  }
+  if (c.stop_requested() || last.optimizer.status == stopped_by_request) {
+    r.optimizer.status = stopped_by_request;
+    return false;
+  }
+  if (!taken) return false;
+  last.optimizer.iterations += r.optimizer.iterations;
+  last.optimizer.value_evaluations += r.optimizer.value_evaluations;
+  last.optimizer.gradient_evaluations += r.optimizer.gradient_evaluations;
+  last.optimizer.curvature_evaluations += r.optimizer.curvature_evaluations;
+  last.criterion_at_optimum = false;
+  r = std::move(last);
+  return true;
 }
 
 }  // namespace laplace::engine

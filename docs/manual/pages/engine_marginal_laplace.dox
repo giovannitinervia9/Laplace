@@ -85,7 +85,7 @@ F_{2, ab} &= P_{ab} + s_a^\top v_b + s_b^\top v_a + v_a^\top H_{\mathrm{full}} v
 
 Let \f$u_0\f$ be the last point where derivatives of \f$V\f$ were computed, \f$\hat x_0\f$ its mode, and \f$J = \partial \hat x / \partial u\f$ there. At a new \f$u\f$, the inner fit starts from \f$\hat x_0\f$ or from \f$\hat x_0 + J (u - u_0)\f$, both with \f$\psi\f$ at its new value, whichever has the lower inner objective. The cost is one solve per outer coordinate at a point with derivatives and two evaluations of the inner objective at a new point.
 
-An optimizer asks for derivatives at the points it accepts, so a refused trial does not move \f$u_0\f$. Before the first derivatives, with a kinked penalty, or when no coordinate is integrated, the start is the previous mode. The same holds on a model with a recursion, whose inner problem has several optima: another start can lead the search along another of them.
+An optimizer asks for derivatives at the points it accepts, so a refused trial does not move \f$u_0\f$. Before the first derivatives, with a kinked penalty, or when no coordinate is integrated, the start is the previous mode. The same holds on a model with a recursion, whose inner problem has several optima: another start can lead the search along another of them. \ref laplace::engine::laplace_marginal_criterion::set_recursion_mode_kept "set_recursion_mode_kept(true)" gives a recursion the start of the other models.
 
 Moving \f$\psi\f$ alone can leave the integrated coordinates far from their new mode, as in a curve whose coefficients are on the criterion with a smooth of its value. During the searches of `fit_marginal()`, a point is refused with \f$V = +\infty\f$ and no inner fit when the better start has an inner objective more than 10 per observation unit above that at \f$\hat x_0\f$; the line search then shortens the step. Outside a search nothing is refused (\ref laplace::engine::laplace_marginal_criterion::set_trial_refusal "set_trial_refusal()"), and `value()` does not depend on it. In `marginal_criterion_counts`, `start_solves`, `start_value_passes`, `predicted_starts`, and `refused_trials` count these solves, evaluations, predicted starts, and refused trials.
 
@@ -171,6 +171,17 @@ In `tests/engine/test_recursion_starts.cpp` (gcc, \f$8\f$ threads; outer toleran
 | Weak \f$\kappa\f$ (\f$6 \times 40\f$, \f$\kappa = 0.02\f$, seed \f$4\f$) | \f$326.009\f$, \f$325.936\f$ | \f$341.182\f$, \f$341.377\f$ | \f$V\f$ \f$1.1 \times 10^{-14}\f$, \f$u\f$ \f$5.0 \times 10^{-7}\f$ (relative), recheck \f$0\f$ | \f$10^{-8}\f$ (\f$V\f$, recheck), \f$2 \times 10^{-6}\f$ (\f$u\f$) |
 | Weak \f$\kappa\f$ (\f$6 \times 40\f$, \f$\kappa = 0.02\f$, seed \f$22\f$, stalled first fit) | \f$319.778\f$, \f$319.614\f$ | \f$335.142\f$, \f$341.098\f$ | \f$V\f$ \f$3.3 \times 10^{-14}\f$, \f$u\f$ \f$7.9 \times 10^{-7}\f$ (relative), recheck \f$1.7 \times 10^{-16}\f$ | \f$10^{-8}\f$ (\f$V\f$, recheck), \f$2 \times 10^{-6}\f$ (\f$u\f$) |
 | Identified (\f$10 \times 100\f$, \f$\kappa = 0.6\f$, seed \f$1\f$) | \f$1324.83\f$, \f$1324.83\f$ | \f$1464.05\f$, no restart | \f$28\f$ vs \f$23\f$ inner fits (\f$1 + 4\f$ at check); \f$V\f$, \f$u\f$ and the inner point identical on gcc; on CUDA, 8 runs, \f$V\f$ and the inner point within \f$7.8 \times 10^{-16}\f$ relative, \f$u\f$ within \f$6.3 \times 10^{-7}\f$ (atomic additions in the outer passes; flat criterion at \f$u \approx -13.2\f$) | \f$10^{-14}\f$ (\f$V\f$, inner point), \f$2 \times 10^{-6}\f$ (\f$u\f$) relative, exact iterations and fit count |
+
+\anchor engine_marginal_stalled_recursion
+### A search that stalls on a recursive model
+
+In the searches of `fit_marginal()` on a model with a recursion a refused trial leaves its mode as the start of the next inner fit. After one step that is too long, the shorter ones can stay in another valley of the inner problem: \f$V\f$ does not go back to its value as the step goes to zero, and the search stalls at a point where a shorter step along the same direction lowers \f$V\f$. \ref laplace::engine::search_stalled_recursion "search_stalled_recursion(report, criterion, newton)" runs one more search from the reported point. Its inner fits start from the mode of the current point or from the predicted one, and `optimizers::trust_region_optimizer` shortens the steps, for at most \f$50\f$ trial steps. The report is replaced only if four conditions hold:
+- the search converges;
+- \f$V\f$ is not above the value already reported;
+- at the end no start of the recursion gives a lower inner optimum;
+- \f$V\f$ evaluated again there agrees within \f$10^{-9} (1 + |V|)\f$.
+
+Otherwise the report stays as it was. A lower \f$V\f$ alone proves nothing, because \f$V\f$ falls without a minimum where the inner curvature becomes singular. The function does nothing on a report that converged or that ended with its budget. `fit_marginal()` does not call it; the fits of the model layer do, after all their other searches.
 
 \anchor engine_marginal_after_fit
 ### What is read after a fit
