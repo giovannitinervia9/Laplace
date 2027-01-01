@@ -139,13 +139,17 @@ LAPLACE_HD void evaluate_formula_instructions(const formula_instruction* instruc
   for (int i = 0; i < n; ++i) {
     const formula_instruction ins = instructions[i];
     const double x = slots[ins.a];
+    // About 9 instructions of 10 are products and sums: tested before the switch they spare its indirect jump, and a
+    // program of more than 500 instructions takes three quarters of the time (docs/numerics.md).
+    if (ins.op == formula_op::mul) {
+      slots[ins.target] = x * slots[ins.b];
+      continue;
+    }
+    if (ins.op == formula_op::add) {
+      slots[ins.target] = x + slots[ins.b];
+      continue;
+    }
     switch (ins.op) {
-      case formula_op::add:
-        slots[ins.target] = x + slots[ins.b];
-        break;
-      case formula_op::mul:
-        slots[ins.target] = x * slots[ins.b];
-        break;
       case formula_op::integer_power:
         switch (ins.code) {
           case 2:

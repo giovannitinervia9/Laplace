@@ -27071,3 +27071,29 @@ The path pass of the filter draws the response of each row after the law of that
 **Against a fit.** The estimates on a simulated panel are within 0.93 standard errors of the values used for a Poisson recursion (30 series of 100 rows) and within 1.76 for a Poisson chain (20 series of 150 rows).
 
 CUDA was not run.
+
+## Products and sums before the switch in the evaluator of formulas (2027-01-01)
+
+`evaluate_formula_instructions()` runs a compiled formula one instruction at a time. In the programs measured 56 to 63 per cent of the instructions are products and 28 to 38 per cent are sums, and the operation changes at about 2 instructions of 3, so the indirect jump of the switch is hard to predict. Products and sums are now tested before the switch. gcc 14.2, i9-14900, one thread.
+
+**The evaluator.** `engine_formula_routes`, 51 models and orders. Each ratio is the median, over four positions of the code in memory (0, 16, 32 and 48 bytes), of the time over the time before; the table has the medians of the rows.
+
+| instructions (rows) | the unit as one program | chain rule over the nodes | the version before against itself, one program |
+|---|---|---|---|
+| up to 100 (11) | 0.984 | 1.000 | 0.998 |
+| 101 to 500 (14) | 0.958 | 0.998 | 0.998 |
+| more than 500 (26) | 0.763 | 0.996 | 0.995 |
+
+The best row is `nested_gaussian` at order 4, 4659 instructions, 0.440. The worst is `smooth_gamma` at order 5, 1.021; with five more runs `smooth_gaussian` and `smooth_gamma` at order 5 lose 2 to 3 per cent. The chain rule runs short programs, one for each node, and does not change.
+
+**Whole fits**, three rounds, at two positions of the code (0 and 32 bytes). The criterion and the estimates are equal by bytes.
+
+| model | instructions at orders 3, 4, 5 | ratio at 0 | ratio at 32 | seconds at 0, before and after |
+|---|---|---|---|---|
+| logistic curve, chain rule at orders 3 and 4 | none, none, 2498 | 0.990 | 0.978 | 2.243, 2.221 |
+| richards curve, 6 predictors, 20000 units | 901, 4635, 19416 | 0.691 | 0.693 | 1.989, 1.373 |
+| smooth of c exp(-b t), 100000 units | 399, 1477, none | 0.797 | 0.826 | 7.538, 6.006 |
+
+**Two other forms.** One branch for both operations that computes the two results and chooses one: on the formulas alone 0.966 to 1.001, against 0.954 to 0.994 for the form kept. Runs of equal operations in small loops of their own: 0.761 above 500 instructions, but 1.015 up to 100. Neither is used.
+
+The time on a GPU is not measured.
