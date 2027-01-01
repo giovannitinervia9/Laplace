@@ -27097,3 +27097,25 @@ The best row is `nested_gaussian` at order 4, 4659 instructions, 0.440. The wors
 **Two other forms.** One branch for both operations that computes the two results and chooses one: on the formulas alone 0.966 to 1.001, against 0.954 to 0.994 for the form kept. Runs of equal operations in small loops of their own: 0.761 above 500 instructions, but 1.015 up to 100. Neither is used.
 
 The time on a GPU is not measured.
+## Starts of a model with random break-points, far from the data (2027-01-01)
+
+**What.** The search for a model with a random break-point of each subject started from a predictor equal for all the rows, with the changes at zero. Its points are drawn around the effects given the responses at the current values, and a step is refused when a subject keeps less than a quarter of the effective share of its points. Far from the data nearly every step is refused. For 15 subjects with 25 counts each and means from 7 to 90, the search made 33 rounds in 300 s without coming within 320 of the maximum of the log-likelihood.
+
+**The rule.** For each start, the engine fits the model with the positions of all the subjects held at the places of that start, by Newton, with the hyperparameters at their starting values. The gain of this fit is how much it raises the log-likelihood of the rows less the penalty of the effects, which is minus the logarithm of their density. Its coefficients replace those of the start where the gain is more than 3 for each subject. The start stays as it was where a coefficient has no information at the start or is not determined at the end, where the fit does not converge, and where the variance of a coefficient at the end, times its information at the start, is above 1e6, which is how a change that separates zeros from ones shows. The fits of five starts take 5 to 25 ms on 300 rows.
+
+**Measured.** Samples of 20 subjects with 15 rows: one or two changes of slope, jumps or both; with and without an effect of the subject on the level, an explanatory variable on the position, an offset. Five places for each break-point, one thread, the two versions at the same time, at most 400 to 500 s a fit. In the table every fit has the coefficients of the plain fit, whatever its gain. The gain in the table is the mean over the starts, for each subject. Higher and lower compare the log-likelihoods at the end.
+
+| Gain | Samples | Higher by more than 1 | Lower by more than 0.03 | Converged, before and with the fits | Rounds | Seconds |
+|---|---|---|---|---|---|---|
+| below 3 (all Bernoulli) | 18 | 3 | 4 | 3, 1 | 1142, 1201 | 4362, 4779 |
+| 3 to 8 | 6 | 0 | 0 | 5, 5 | 269, 274 | 2075, 2033 |
+| 8 to 12 | 7 | 2 | 0 | 4, 5 | 297, 321 | 2433, 2539 |
+| 12 to 16 | 12 | 2 | 0 | 9, 11 | 449, 468 | 3564, 3074 |
+| 16 to 25 | 12 | 3 | 0 | 7, 9 | 466, 550 | 3517, 3102 |
+| above 25 | 13 | 7 | 0 | 5, 10 | 592, 713 | 3935, 2843 |
+
+The laws are gamma, Student t, negative binomial, Poisson and Bernoulli. The sample of 375 counts above converges in 113 s at -1068.41. A Gaussian response on the mean alone uses merged histories, which have no points to refuse: 36 samples of 36 converge with both versions at the same log-likelihood, in 1101 and 962 rounds. Eighteen samples with weights, or with the break-point in the equation of `sigma`, end as in the table: two Poisson ones and a Gaussian one that did not converge before converge.
+
+**Differences between 0.01 and 0.03.** They come from the points. The log-likelihood of one fit has a standard error of 0.01 to 0.03 with 4096 points. Seven samples that differed by 0.013 to 0.051 were fitted again with 8192 or 16384 points: the differences became 0.012 at most, with either sign. One Bernoulli sample with 60 rows a subject, gain 3.9, ends 0.047 lower with the fits, with errors of 0.025 and 0.027 and both ends at a boundary.
+
+**Why the limit.** With little information a change fitted at one place holds the search at that place. In a Bernoulli sample four of the five starts with the changes at zero reached the best end, and none of the five with fitted changes did: the fit ended 0.71 lower. In others it ended 0.9 to 2.2 higher. A fit that leaves the changes at zero does not replace the rule: the sample of 375 counts then does not settle, at -1558.3.

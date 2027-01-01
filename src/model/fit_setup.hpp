@@ -89,6 +89,19 @@ struct fit_setup {
 fit_setup prepare_fit(const model_description& model, const data_table& data, const model_plan& plan,
                       const fit_options& options);
 
+// The diagonal of the information of the log-likelihood at x; `expected`: the expected one, which not every law has.
+numbers information_diagonal(const engine::row_model& m, bool expected, const numbers& x);
+
+// For a model with random break-points: replaces the coefficients in `u`, a start of its search (the free hyperparameters, then the
+// coefficients that the levels share), by those of a fit at these hyperparameters in which every position is held at its value in
+// `u`. The coefficients held, those of the positions and those whose start is among `given` do not change. Returns false, with `u`
+// as it was, where the gain is 3 or less for each subject, where a direction is determined by nothing, or where that fit does not
+// converge or sends a coefficient towards infinity. The gain is how much the fit raises the log-likelihood of the rows less the
+// penalty of the effects (minus the logarithm of their density). `expected`: as in information_diagonal(). `trace` may be empty;
+// a stop request ends the fit and gives false.
+bool start_at_held_places(const fit_setup& s, const std::vector<start_value>& given, bool expected,
+                          const optimizers::optimizer_trace& trace, numbers& u);
+
 // From a model that check() accepts and `values`, by the names of the tables of a fit, to what simulate() reads: the lowering,
 // the penalties, the coordinates in `starts` and the free hyperparameters in `hyper_start`. `model` is not built. Refuses a
 // model with a number that has no value. With `drawn_effects` those of the levels need none, and their law needs all of its.

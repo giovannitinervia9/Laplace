@@ -1289,6 +1289,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   endif()
   if("gaussian1-breakpoint" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_break_point.cpp model/test_fit_break_point_states.cpp
+      model/test_fit_break_point_far_start.cpp
       model/test_fit_break_point_twin.cpp model/test_fit_break_point_new_rows.cpp model/test_fit_break_point_restricted.cpp
       model/test_fit_break_point_comparison.cpp model/test_fit_break_point_intervals.cpp model/test_fit_break_point_restricted_two.cpp
       model/test_fit_break_point_subject_errors.cpp model/test_save_break_points.cpp

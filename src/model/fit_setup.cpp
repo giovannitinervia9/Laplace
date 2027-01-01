@@ -384,7 +384,8 @@ std::vector<numbers> starts_of_law(const fit_setup& s, const row_model_builder& 
   }
 }
 
-// The diagonal of the information of the log-likelihood at x: the expected one where the law has it.
+}  // namespace
+
 numbers information_diagonal(const engine::row_model& m, bool expected, const numbers& x) {
   host_vector at("laplace::model::fit_start", x.size());
   auto host = Kokkos::create_mirror_view(at);
@@ -399,6 +400,8 @@ numbers information_diagonal(const engine::row_model& m, bool expected, const nu
       d[static_cast<std::size_t>(m.information_row[q])] += a.information[q];
   return d;
 }
+
+namespace {
 
 // The same with break-points, which the rows of the design do not have: each change is seen as if its break-point were at
 // the middle of the range of z, and each position as if a subject said of it what a law with an eighth of that range would.

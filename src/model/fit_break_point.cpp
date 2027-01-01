@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <exception>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <numeric>
@@ -31,6 +32,14 @@ namespace {
 using detail_names::number_text;
 using detail_names::quoted;
 using texts = std::vector<std::string>;
+
+// Where the variance of a coefficient at the end of a fit, times its information at the start, is above this, the rows do not hold
+// it back, as when a change separates the zeros from the ones. Correlated columns give at most some thousands.
+constexpr double separated_variance_ratio = 1e6;
+// The gain of a fit at the places of a start: how much it raises the log-likelihood of the rows less the penalty of the effects
+// (minus the logarithm of their density). Above this gain for each subject the start is far from the data. Nearer starts stay as
+// they are: with little information a change fitted at one place holds the search at that place.
+constexpr double far_start_gain = 3.0;
 
 std::string listed(const texts& names) {
   std::string text;
@@ -656,7 +665,8 @@ break_point_problem break_point_problem_of(const fit_setup& s, const break_point
 }
 
 break_point_solution solved(const std::string& law, break_point_problem& p, const fit_progress_callback& callback,
-                            std::exception_ptr& thrown) {
+                            std::exception_ptr& thrown,
+                            const std::function<void(const engine::break_point_fit_options&)>& before = {}) {
   const auto began = std::chrono::steady_clock::now();
   bool stopped = false;  // once it has asked to stop the user's function is not called again
   if (callback) {
@@ -686,6 +696,7 @@ break_point_solution solved(const std::string& law, break_point_problem& p, cons
 
   const break_point_solver solver = find_break_point_solver(law);
   if (!solver) throw std::logic_error("the plan names a law without a break-point unit");
+  if (before) before(p.fit);
   return solver(p);
 }
 
@@ -732,6 +743,118 @@ void add_break_points(lowered_model& low, const numbers& x, bool new_rows) {
     for (int& subject : spec.group) subject = std::max(subject, 0);  // the engine wants a level, of which such a row reads nothing
 }
 
+bool start_at_held_places(const fit_setup& s, const std::vector<start_value>& given, bool expected,
+                          const optimizers::optimizer_trace& trace, numbers& u) {
+  const lowered_model& low = s.lowered;
+  const std::size_t H = s.penalties.coordinates.size();
+  const auto C = static_cast<std::size_t>(low.spec.n_global);
+
+  numbers x = s.starts.front();
+  for (std::size_t c = 0; c < C; ++c) x[c] = u[H + c];
+
+  const std::vector<engine::penalty_hyperparameter> hyper = lowered_outer_hyperparameters(s.penalties);
+  numbers natural(H);
+  for (std::size_t a = 0; a < H; ++a) natural[a] = hyper[a].map.inverse(u[a]);
+
+  std::vector<int> held = s.fixed;
+  for (std::size_t c = 0; c < low.coordinates.size(); ++c) {
+    const lowered_coordinate& coord = low.coordinates[c];
+    const bool is_given = std::ranges::any_of(given, [&](const start_value& v) {
+      return v.parameter == coord.equation && v.term == coord.term && v.label == coord.label;
+    });
+    if (is_given) held.push_back(static_cast<int>(c));
+  }
+
+  engine::row_model_spec spec = low.spec;
+  const std::size_t rows = spec.group.size();
+  for (const lowered_break_point& b : low.break_points) {
+    const int block = static_cast<int>(b.group_effect.size()) / b.count;
+    for (int k = 0; k < b.count; ++k) {
+      const int pos_effect = (k + 1) * block - 1;
+      numbers psi(rows, 0.0);
+      for (const lowered_break_point_constant& c : b.constants) {
+        if (c.effect != pos_effect) continue;
+        held.push_back(c.coordinate);
+        const double xc = x[static_cast<std::size_t>(c.coordinate)];
+        for (std::size_t i = 0; i < rows; ++i)
+          psi[i] += xc * (c.value.empty() ? 1.0 : c.value[static_cast<std::size_t>(spec.group[i])]);
+      }
+      const int pos_group = b.group_effect[static_cast<std::size_t>(pos_effect)];
+      if (pos_group >= 0) {
+        for (int g = 0; g < spec.n_groups; ++g) held.push_back(spec.n_global + g * spec.group_width + pos_group);
+      }
+      for (int e = k * block; e <= (k + 1) * block - 2; ++e) {
+        const bool jump =
+            b.kind == break_point_change::jump || (b.kind == break_point_change::slope_and_jump && e % block == 1);
+        numbers base(rows);
+        for (std::size_t i = 0; i < rows; ++i) {
+          const double beyond = b.z[i] - psi[i];
+          base[i] = jump ? (beyond > 0.0 ? 1.0 : 0.0) : std::max(beyond, 0.0);
+        }
+        for (const lowered_break_point_constant& c : b.constants) {
+          if (c.effect != e) continue;
+          numbers v(rows);
+          for (std::size_t i = 0; i < rows; ++i)
+            v[i] = base[i] * (c.value.empty() ? 1.0 : c.value[static_cast<std::size_t>(spec.group[i])]);
+          spec.design.push_back(engine::design_column(b.predictor, v, c.coordinate));
+        }
+        const int chg_group = b.group_effect[static_cast<std::size_t>(e)];
+        if (chg_group >= 0)
+          spec.design.push_back(engine::design_group_effect(spec, b.predictor, std::move(base), chg_group));
+      }
+    }
+  }
+  std::ranges::sort(held);
+  held.erase(std::ranges::unique(held).begin(), held.end());
+
+  const auto host_copy = [](const numbers& v) {
+    optimizers::optimizer_vector o("laplace::model::start_at_held_places", v.size());
+    std::ranges::copy(v, o.data());
+    return o;
+  };
+
+  try {
+    const compiled_form_choice form = find_compiled_form(low.law, s.form_request);
+    const int parameters = form.form.write_instance(low.law, spec.response_dimension, spec);
+    engine::row_model model = engine::build_row_model(spec, parameters);
+    engine::attach_law(model, *form.form.operations);
+
+    std::vector<engine::penalty_term> terms = make_lowered_penalty_terms(s.penalties, 0);
+    for (const engine::penalty_term& t : terms)
+      if (t.penalty->kinks() != penalty::penalty_kink_geometry::none) return false;
+
+    engine::law_objective<optimizers::sparse_curvature_matrix> objective(
+        model, std::move(terms), natural, engine::row_curvature::observed_else_expected, held);
+
+    const auto moves = [&](std::size_t c) { return !std::ranges::binary_search(held, static_cast<int>(c)); };
+    const numbers information = information_diagonal(model, expected, x);
+    for (std::size_t c = 0; c < C; ++c)
+      if (moves(c) && !(information[c] > 0.0)) return false;
+
+    optimizers::newton_optimizer<> newton;
+    newton.trace = trace;
+    newton.max_iterations = 50;
+    newton.stop_rule.tolerance = 1e-6;
+    const engine::inner_fit_report report = engine::fit_inner(objective, host_copy(x), newton);
+    if (!optimizers::optimizer_succeeded(report.optimizer.status) || !std::isfinite(report.optimizer.value))
+      return false;
+
+    if (!(objective.value(host_copy(x)) - report.optimizer.value > far_start_gain * spec.n_groups)) return false;
+    const optimizers::optimizer_vector& end = report.optimizer.point;
+    engine::factorized_inner_curvature<engine::law_table> curvature(objective, end, held, engine::free_direction_rule::hold);
+    if (!curvature.undetermined().empty()) return false;
+    for (std::size_t c = 0; c < C; ++c) {
+      const int j = static_cast<int>(c);
+      if (!std::isfinite(end(c))) return false;
+      if (moves(c) && !(curvature.inverse_curvature_entry(j, j) * information[c] <= separated_variance_ratio)) return false;
+    }
+    for (std::size_t c = 0; c < C; ++c) u[H + c] = end(c);
+    return true;
+  } catch (const std::invalid_argument&) {
+    return false;
+  }
+}
+
 void fit_with_break_points(fitted_model_data& d, const data_table& data, const fit_options& options,
                            const fit_progress_callback& callback) {
   if (!Kokkos::SpaceAccessibility<Kokkos::HostSpace, Kokkos::DefaultExecutionSpace::memory_space>::accessible)
@@ -768,7 +891,24 @@ void fit_with_break_points(fitted_model_data& d, const data_table& data, const f
         if (s->roles[static_cast<std::size_t>(c)] == on_criterion) p.fit.on_criterion.push_back(c);
     }
 
-    const break_point_solution solution = solved(d.plan.law.law, p, callback, thrown);
+    const auto before = [&](const engine::break_point_fit_options& fit) {
+      bool stopped = false;
+      optimizers::optimizer_trace trace;
+      if (fit.progress) {
+        trace = [&](const optimizers::optimizer_trace_point& at) {
+          const optimizers::optimizer_request r = fit.progress({engine::break_point_stage::starts, 1, 0, -at.value});
+          if (r == optimizers::optimizer_request::stop) stopped = true;
+          return r;
+        };
+      }
+      for (numbers& u : p.starts) {
+        if (stopped || thrown) break;
+        start_at_held_places(*s, options.starts, d.plan.law.expected_information, trace, u);
+      }
+      if (thrown) std::rethrow_exception(thrown);
+    };
+
+    const break_point_solution solution = solved(d.plan.law.law, p, callback, thrown, before);
 
     fit_outcome o;
     place_estimates(*s, solution, o);
