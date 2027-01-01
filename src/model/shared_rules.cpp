@@ -421,9 +421,9 @@ class break_point_rules {
   // The search takes a break-point out by setting the coefficients of its change to zero, and moves one place at a time: the
   // coefficients of a change are read by it alone.
   void read_once(const placed_term& t, const place& here) {
-    effect e{t.equation, t.term, {}, {}};
-    if (const auto* u = std::get_if<block_coordinate_content>(&t.term->content))
-      e = {{}, nullptr, u->block, std::to_string(u->copy) + ":" + u->coordinate};
+    const auto* u = std::get_if<block_coordinate_content>(&t.term->content);
+    if (!u) return;  // only an effect of a block can be in two equations
+    const effect e{{}, nullptr, u->block, std::to_string(u->copy) + ":" + u->coordinate};
     const auto [at, added] = effects_.try_emplace(e, here);
     if (added || at->second.sum == here.sum || (!here.part && !at->second.part) || !refused_.insert(e).second) return;
     refuse(t, "it is in the equation of a change at a break-point and elsewhere, and the coefficients of a change are its own in this version",

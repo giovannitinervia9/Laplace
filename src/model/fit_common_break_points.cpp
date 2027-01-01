@@ -99,7 +99,10 @@ void start_places(fit_setup& s, std::vector<start_value>& starts) {
   for (lowered_break_point& b : low.break_points) {
     b.shares.assign(static_cast<std::size_t>(b.count), 0.0);
     for (int k = 0; k < b.count; ++k) {
-      const auto at = std::ranges::find(starts, position_name(b, k), &start_value::parameter);
+      // the equation of a second term with a break-point has its number, as in `mu.position[1] (2)`
+      const int j = working_coordinate(b, k);
+      const auto at = std::ranges::find(starts, j < 0 ? position_name(b, k) : low.coordinates[static_cast<std::size_t>(j)].equation,
+                                        &start_value::parameter);
       if (at == starts.end()) continue;
       b.places.push_back(at->value);
       starts.erase(at);
