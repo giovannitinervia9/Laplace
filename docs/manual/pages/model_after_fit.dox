@@ -265,6 +265,33 @@ With latent classes, the rows of a level share a class that is not observed, so 
 
 A fit with latent classes saved by a version of the library before these residuals is read, and asks to be fitted again for its residuals. An older version of the library does not open a fit with latent classes saved by this one.
 
+\anchor model_after_fit_working_residuals
+### Working residuals
+
+\ref laplace::model::working_residuals "working_residuals(fit, data, equation)" of `<laplace/model/working_residuals.hpp>` gives the working residual of each row on the scale of the linear predictor of one equation. For row \f$i\f$ and linear predictor \f$v\f$, with \f$\ell_i(v)\f$ the log-density of the row, score \f$s_i = \partial \ell_i / \partial v\f$ and weight \f$w_i = \mathrm{E}(-\partial^2 \ell_i / \partial v^2)\f$, the working residual is
+
+\f[
+r_i = \frac{s_i}{w_i} ,
+\f]
+
+evaluated at the estimates with the effects of the groupings at theirs. The observation weight of the row multiplies both \f$s_i\f$ and \f$w_i\f$ and cancels in \f$r_i\f$. For the mean of a Gaussian with the identity link \f$r_i = y_i - \mu_i\f$; for a Poisson with the log link \f$r_i = (y_i - \mu_i) / \mu_i\f$. Where the law has no expected information, as with censored rows, \f$w_i = -\partial^2 \ell_i / \partial v^2\f$, the observed information, is used in its place.
+
+Adding the curve of a term on the data of the fit to the working residuals gives the partial residuals of that term:
+
+\code{.cpp}
+#include <laplace/model/working_residuals.hpp>
+
+const lm::result_table curve = f.term_table("mu", "smooth(x)", data);
+const lm::result_table wr = lm::working_residuals(f, data, "mu");
+// partial residual of row i: curve.numbers("estimate")[i] + wr.numbers("residual")[i]
+\endcode
+
+The table has one row for each row of `data`, in their order, with four columns: `residual` (numbers), `weight` (numbers, \f$w_i\f$ times the observation weight of the row: close to zero the residual is large, and a plot can leave it out), `information` (text, `expected` or `observed`, the same in every row), and `no_residual_because` (text, empty where there is a residual).
+
+`residual` is NaN, and `no_residual_because` states why, for a row that is not in the fit (whose `weight` is NaN as well), for a row with \f$s_i = 0\f$ and \f$w_i = 0\f$ (such as a row of weight zero or with a missing component of a vector response), and for a row whose information is not positive or whose score is not finite.
+
+`working_residuals()` refuses a fit that did not reach an estimate, a model with break-points of each subject, a model with latent classes, hidden states or a recursion, an equation without coefficients (`unknown_name`), an equation belonging to a break-point, an equation without a linear predictor, a model at the maximum number of groupings, and data that are not those of the fit (`not_applicable`).
+
 ## New rows
 
 New data need the columns of the explanatory variables, the groupings and the data of the law, such as the number of trials. They need no response. Nothing is chosen again from them: the bases, the references and the levels are those of the fit (\ref model_lowering), so a row equal to one of the fit gets the same numbers. Beyond the interval of the fit, B-splines and Legendre polynomials go on as straight lines and periodic bases repeat.
@@ -440,8 +467,8 @@ A smooth of a value of the model is a function of that value, which has no colum
 
 | Code | When |
 |---|---|
-| `not_applicable` | a covariance of a fit that has not converged, of coefficients that are all held or on the criterion, or of a matrix without an inverse; the curve of a constant alone, of the effects of a grouping, of a formula or of a named curve; `predicted_correlations()` for a law without a correlation matrix; `covariance()` for a model with break-points of each subject (\ref model_break_points "Fitting a model with break-points"); a quantity of the row, \ref model_after_fit_residuals "residual" or \ref model_after_fit_simulation "simulation" that the model or the law does not support |
-| `unknown_name` | an equation, a term, or a column that the new data do not have |
+| `not_applicable` | a covariance of a fit that has not converged, of coefficients that are all held or on the criterion, or of a matrix without an inverse; the curve of a constant alone, of the effects of a grouping, of a formula or of a named curve; `predicted_correlations()` for a law without a correlation matrix; `covariance()` for a model with break-points of each subject (\ref model_break_points "Fitting a model with break-points"); a quantity of the row, \ref model_after_fit_residuals "residual" or \ref model_after_fit_simulation "simulation" that the model or the law does not support; \ref model_after_fit_working_residuals "working_residuals()" for a fit without an estimate, break-points of each subject, latent classes, hidden states, a recursion, an equation belonging to a break-point or without a linear predictor, a model at the maximum number of groupings, or data other than those of the fit |
+| `unknown_name` | an equation, a term, or a column that the new data do not have; in `working_residuals()`, an equation without coefficients |
 | `unknown_label`, `missing_value`, `wrong_kind`, `length_mismatch`, `not_constant_in_level` | new data that do not fit the model |
 | `unsupported_combination` | `predict()` on new rows of a model with a recursion or hidden states, while its fitted values exist; the simulation of such a model with a censored or limited response |
 | `capacity_exceeded` | a covariance that does not fit in memory |

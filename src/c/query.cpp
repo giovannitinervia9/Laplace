@@ -14,6 +14,7 @@
 #include <laplace/model/fit_comparison.hpp>
 #include <laplace/model/profile.hpp>
 #include <laplace/model/simulation.hpp>
+#include <laplace/model/working_residuals.hpp>
 
 #include <boost/json/value.hpp>
 
@@ -335,6 +336,12 @@ tables term_curve(json_object& request, const question_context& c) {
   return one_table("term_curve", c.fit().term_sum_table(equation, terms, *c.new_data, kind));
 }
 
+tables working_residuals(json_object& request, const question_context& c) {
+  const std::string equation = read_text(request.at("equation"));
+  request.finish();
+  return one_table("working_residuals", lm::working_residuals(c.fit(), *c.new_data, equation));
+}
+
 tables degrees_of_freedom(json_object& request, const question_context& c) {
   request.finish();
   return {table_of("degrees_of_freedom", c.fit().degrees_of_freedom_table()),
@@ -517,6 +524,7 @@ constexpr question questions[] = {
     {"prediction", false, true, true, prediction},
     {"simulation", false, true, true, simulation},
     {"term_curve", false, true, true, term_curve},
+    {"working_residuals", false, true, true, working_residuals},
     {"transition_probabilities", false, true, true, transition_probabilities},
     {"degrees_of_freedom", false, false, true, degrees_of_freedom},
     {"term_tests", false, false, true, member_table<&fm::term_test_table>},
