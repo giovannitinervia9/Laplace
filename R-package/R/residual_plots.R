@@ -256,7 +256,7 @@ autocorrelation_plot <- function(partial = FALSE, squared = FALSE) {
 #' With `entry` or `exit`, the simulated response of each observation lies between them, as the observed one does. Such a
 #' response is refused in a model with random effects when \code{\link{plot.laplace_fit}} draws the plot.
 #'
-#' A point or a curve outside the simulated ones shows where the model fails to describe the response. Copulas,
+#' A point or a curve outside the simulated ones shows where the model fails to describe the response.
 #' \code{\link{multinomial_distrib}}, \code{\link{dirichlet_distrib}}, \code{\link{box_cox_response}} and
 #' \code{\link{yeo_johnson_response}} are refused when \code{\link{plot.laplace_fit}} draws the plot.
 #'
@@ -812,7 +812,7 @@ draw_simulations <- function(f, nsim, difference) {
   law <- base_law(f@data$model@distrib)@name
   if (law == "bernoulli") return(draw_simulated_shares(f, nsim, difference, observed, y))
   if (law == "ordinal" || univariate_laws[[law]]$discrete) return(draw_simulated_counts(f, nsim, difference, observed, y))
-  possible <- possible_values(f@data$model)
+  possible <- possible_values(f@data$model@distrib)
   circular <- f@data$model@distrib@name == "vonmises"
   points <- points_of_mass(f@data$model@distrib)
   if (length(points) == 0L) return(draw_densities(observed, draws_of(f)(nsim %||% 20), possible, circular, difference, y))
@@ -847,14 +847,19 @@ points_of_mass <- function(d) {
 
 # Several continuous responses: the densities of each, side by side.
 draw_simulated_columns <- function(f, roles, nsim, difference) {
-  if (!is_vector_distrib(f@data$model@distrib) || !all(names(roles) == "y")) {
+  distrib <- f@data$model@distrib
+  # each response of a copula has a distrib of its own
+  margins <- if (S7::S7_inherits(distrib, copula_class)) distrib@values$margins
+  if ((is.null(margins) && !is_vector_distrib(distrib)) || !all(names(roles) == "y")) {
     stop_laplace("not_available", "`simulation_plot()` does not draw several responses with this distrib.", where = "`plot()`")
   }
   names <- unlist(roles[names(roles) == "y"], use.names = FALSE)
   drawn <- as.matrix(simulate(f, nsim = nsim))
   join_plots(lapply(seq_along(names), function(j) {
     own <- drawn[, seq(j, ncol(drawn), by = length(names)), drop = FALSE]
-    draw_densities(as.numeric(columns_of_rows(f)[[names[j]]]), own, c(-Inf, Inf), FALSE, difference, names[j])
+    own_distrib <- margins[[j]] %||% distrib
+    possible <- if (is.null(margins)) c(-Inf, Inf) else possible_values(own_distrib)
+    draw_densities(as.numeric(columns_of_rows(f)[[names[j]]]), own, possible, own_distrib@name == "vonmises", difference, names[j])
   })) + patchwork::plot_layout(guides = "collect") & ggplot2::theme(legend.position = "bottom")
 }
 

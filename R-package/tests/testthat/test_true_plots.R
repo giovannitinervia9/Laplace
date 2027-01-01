@@ -165,3 +165,27 @@ test_that("the observed values of any variable of the model can be drawn", {
   expect_equal(ggplot2::layer_data(p, 1L)$y, d$y[d$g != "c"])
   expect_length(unique(ggplot2::layer_data(p, 1L)$colour), 2L)
 })
+
+test_that("the responses of a copula are compared with simulated ones, each in the values that it can have", {
+  set.seed(8)
+  d <- data.frame(y1 = stats::rnorm(400))
+  d$y2 <- stats::qexp(stats::pnorm(0.6 * d$y1 + 0.8 * stats::rnorm(400)))
+  f <- laplace(
+    model = laplace_model(
+      response = c(y1, y2),
+      distrib = gaussian_copula(margins = list(gaussian1_distrib(), gamma1_distrib())),
+      formula = list(mu ~ 1)
+    ),
+    data = d
+  )
+  p <- plot(f)
+  expect_match(p$patches$annotation$caption, "residual_plot()", fixed = TRUE)
+  # near 0 the density of the positive response, close to 1, is not halved by what the kernel puts below 0
+  positive <- plot(f, what = simulation_plot(nsim = 3))[[2L]]
+  expect_true(all(positive$data$density[positive$data$x == min(positive$data$x)] > 0.6))
+  expect_equal(positive$labels$x, "y2")
+  expect_s3_class(plot(f, what = simulation_plot(nsim = 3, difference = TRUE)), "ggplot")
+  for (type in list(quantile_residuals(), pearson_residuals(), response_residuals())) {
+    expect_error(residuals(f, type = type), "a model with a copula has no residuals in this version", fixed = TRUE)
+  }
+})
