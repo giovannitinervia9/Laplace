@@ -4,8 +4,10 @@
 #include "row_laws.hpp"
 
 #include "../break_point_values.hpp"
+#include "../lower_plain.hpp"
 #include "../name_list.hpp"
 #include "../shared_rules.hpp"
+#include "../simulate_model.hpp"
 
 #include <laplace/distrib/generic_rng.hpp>
 #include <laplace/math/normal.hpp>
@@ -147,6 +149,9 @@ result_table fitted_model::simulate(const data_table& data, int draws, std::uint
   if (const char* const name = detail_shared::transform_name(response.kind))
     throw model_error(code::not_applicable, {},
                       std::string("a response with a ") + name + " transform is not simulated in this version");
+  const bool series = f.lowered.recursion.has_value() ||
+                      (f.lowered.law.components && f.lowered.law.components->kind == component_kind::hidden_states);
+  if (series) refuse_unobserved_series(f.description.content());
   std::vector<std::string> names;
   for (const lowered_column& c : f.lowered.columns) names.push_back(c.name);
   for (const std::string& limit : {response.entry_column, response.exit_column})
@@ -252,10 +257,15 @@ result_table fitted_model::simulate(const data_table& data, int draws, std::uint
     levels = static_cast<int>(data.labels(by).size());
   }
 
+  const std::vector<char> silent =
+      series ? rows_without_draw(f.description.content(), data, rows, request.missing) : std::vector<char>{};
+
   try {
-    lowered_model low = lower_new_rows(f.description, fitted, data, rows, request.new_levels);
+    lowered_model low =
+        series ? detail_lowering::lower_drawn_series(f.description, fitted, data, rows, request.new_levels, silent)
+               : lower_new_rows(f.description, fitted, data, rows, request.new_levels);
     if (effects.empty()) add_offsets(low.spec, effects_at_mean(f, low, data, rows, false).added);
-    const std::vector<numbers> of_law = counts_categories(f.lowered.law) ? *trials : law_data(low);
+    const std::vector<numbers> of_law = series ? std::vector<numbers>{} : (counts_categories(f.lowered.law) ? *trials : law_data(low));
     const std::size_t n = rows.size(), d = engine.size();
     std::vector<numbers> read;
     std::optional<engine::row_model> model;
@@ -267,20 +277,32 @@ result_table fitted_model::simulate(const data_table& data, int draws, std::uint
           lowered_model now = low;
           add_break_points(now, x, true);
           const law_of_new_rows law = write_law_of_new_rows(f, now);
+          if (series && law.form.form.form.windowed)
+            throw model_error(code::not_applicable, {},
+                              quoted(f.lowered.law.name) +
+                                  " is compiled only for a response censored or limited by row, and a series cannot be drawn from that form",
+                              "Compile the form `recursion` of the law");
           model = engine::build_row_model(now.spec, law.parameters);
           engine::attach_law(*model, *law.form.form.operations);
         }
-        const numbers v = engine::row_model_unit_law_values<engine::law_table>(*model, x).parameters;
-        const std::size_t count = v.size() / n;
-        read.assign(count, numbers(n));
-        for (std::size_t i = 0; i < v.size(); ++i) read[i % count][i / count] = v[i];
+        if (!series) {
+          const numbers v = engine::row_model_unit_law_values<engine::law_table>(*model, x).parameters;
+          const std::size_t count = v.size() / n;
+          read.assign(count, numbers(n));
+          for (std::size_t i = 0; i < v.size(); ++i) read[i % count][i / count] = v[i];
+        }
       }
-      std::vector<numbers> with_class;
-      if (levels > 0) draw_classes(low, level, levels, seed, static_cast<std::uint64_t>(s), with_class = read);
-      const unit_laws laws = laws_of_rows(f, levels > 0 ? with_class : read, of_law, window);
-      if (!laws.operations->abilities().draws)
-        throw model_error(code::not_applicable, {}, quoted(f.lowered.law.name) + " has no draws in this version");
-      const numbers y = laws.operations->unit_draws(laws.law, laws.units, seed, static_cast<std::uint64_t>(s) * n);
+      numbers y;
+      if (series) {
+        y = engine::row_model_simulated_responses<engine::law_table>(*model, x, seed, static_cast<std::uint64_t>(s) * n);
+      } else {
+        std::vector<numbers> with_class;
+        if (levels > 0) draw_classes(low, level, levels, seed, static_cast<std::uint64_t>(s), with_class = read);
+        const unit_laws laws = laws_of_rows(f, levels > 0 ? with_class : read, of_law, window);
+        if (!laws.operations->abilities().draws)
+          throw model_error(code::not_applicable, {}, quoted(f.lowered.law.name) + " has no draws in this version");
+        y = laws.operations->unit_draws(laws.law, laws.units, seed, static_cast<std::uint64_t>(s) * n);
+      }
       for (std::size_t k = 0; k < d; ++k) {
         const auto at = static_cast<std::size_t>(std::ranges::find(engine, shown[k]) - engine.begin());
         numbers& out = std::get<numbers>(columns[static_cast<std::size_t>(s) * d + k].values);

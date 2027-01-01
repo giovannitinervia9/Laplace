@@ -41,6 +41,21 @@ struct law_values : detail_validate::model_check {
   const std::vector<value_interval>& intervals() const { return values_; }
 };
 
+// The series of a model, which run() finds in the description.
+struct model_series : detail_validate::model_check {
+  explicit model_series(const model_content& m) : model_check(m, nullptr, missing_rule::refuse) { (void)run(); }
+  bool any() const { return !orders_.empty(); }
+  bool passes_without_response() const { return goes_on_without_response(); }
+  void check(const data_table& data, const std::vector<std::int64_t>& rows, missing_rule missing) {
+    data_ = &data, missing_ = missing, kept_ = rows;
+    with_recursion_ = with_recursion_ && std::ranges::all_of(m_.response->columns, [&](const auto& name) { return data.has_column(name); });
+    for (const auto& [order, series] : orders_)
+      attempt({}, [&, &order = order, &series = series] { check_order_values(order, series, {}); });
+    check_gaps();
+    if (!found_.empty()) throw found_.front();
+  }
+};
+
 // A value of `s` in (entry, exit]. Where there is none, one of `s`: validate() then refuses the row.
 double value_inside(const value_interval& s, double entry, double exit) {
   if (s.integers) {
@@ -114,6 +129,12 @@ data_table detail_fit::with_made_up_response(const model_content& m, const data_
       for (std::size_t i = 0; i < n; ++i)
         made[k][i] = value_inside(law.intervals()[k], std::isnan(from[i]) ? -infinity : from[i],
                                   std::isnan(to[i]) ? infinity : to[i]);
+    if (made.size() == 1 && data.has_column(r.columns.front()) && data.kind(r.columns.front()) == column_kind::numeric) {
+      const numbers given = numbers_of(r.columns.front());
+      if (std::ranges::any_of(given, [](double v) { return std::isnan(v); }) && model_series(m).passes_without_response())
+        for (std::size_t i = 0; i < n; ++i)
+          if (std::isnan(given[i])) made[0][i] = nan;
+    }
   }
 
   data_table out = data;
@@ -128,6 +149,39 @@ data_table detail_fit::with_made_up_response(const model_content& m, const data_
   return out;
 }
 
+bool detail_fit::has_series(const model_content& m) {
+  if (m.distrib && m.distrib->components && m.distrib->components->kind == component_kind::hidden_states) return true;
+  return model_series(m).any();
+}
+
+void detail_fit::refuse_unobserved_series(const model_content& m) {
+  const response_description& r = *m.response;
+  if (r.kind == response_kind::columns && r.entry_column.empty() && r.exit_column.empty()) return;
+  if (!has_series(m)) return;
+  const bool hidden = m.distrib && m.distrib->components && m.distrib->components->kind == component_kind::hidden_states;
+  throw model_error(code::unsupported_combination, {},
+                    std::string("a response that is censored or limited by row is not simulated in a model with ") +
+                        (hidden ? "hidden states" : "a recursion") +
+                        ": the state of a row depends on what was observed in the rows before it",
+                    "Simulate the model without the censoring and the limits");
+}
+
+std::vector<char> detail_fit::rows_without_draw(const model_content& m, const data_table& data,
+                                                const std::vector<std::int64_t>& rows, missing_rule missing) {
+  model_series s(m);
+  s.check(data, rows, missing);
+  if (!s.passes_without_response() || !m.response || m.response->columns.empty()) return {};
+  const std::string& column = m.response->columns.front();
+  if (!data.has_column(column) || data.kind(column) != column_kind::numeric) return {};
+  numbers y(static_cast<std::size_t>(data.rows()));
+  data.read_column(column, y);
+  std::vector<char> out(rows.size(), 0);
+  bool any = false;
+  for (std::size_t i = 0; i < rows.size(); ++i)
+    if (std::isnan(y[static_cast<std::size_t>(rows[i])])) out[i] = 1, any = true;
+  return any ? out : std::vector<char>{};
+}
+
 result_table simulate(const model_description& model, const data_table& data, const std::vector<start_value>& values, int draws,
                       std::uint64_t seed, const simulation_request& request) {
   if (request.missing == missing_rule::keep_observed)
@@ -140,6 +194,7 @@ result_table simulate(const model_description& model, const data_table& data, co
   if (const char* const name = detail_shared::transform_name(r.kind))
     throw model_error(code::not_applicable, {},
                       std::string("a response with a ") + name + " transform is not simulated in this version");
+  refuse_unobserved_series(m);
   if (r.kind != response_kind::columns && !r.columns.empty()) r.kind = response_kind::columns, r.columns.resize(1);
   for (std::string* limit : {&r.entry_column, &r.exit_column})
     if (!limit->empty() && !data.has_column(*limit)) limit->clear();

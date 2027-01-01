@@ -418,14 +418,16 @@ LAPLACE_HD void regime_add_lambda_d2(const recursion_view& rv, const double* w, 
 // read from a value of the model.
 
 // Pass A: the vector path z_t of every series, stored at columns cols.z .. cols.z + S - 1; returns F = -sum_t l_t
-template <class D, int E>
-double pq_path_pass(const row_model_view& M, const recursion_view& rv, const D& instance, const xview& x) {
+template <class D, int E, class Draw = no_draws>
+double pq_path_pass(const row_model_view& M, const recursion_view& rv, const D& instance, const xview& x,
+                    const Draw& draw = {}) {
   constexpr int P = D::n_params;
   constexpr int SC = vector_caps<E>::SC, TC = vector_caps<E>::TC, INC = vector_caps<E>::INC;
   const recursion_store_columns cols(E, rv.n_states, rv.n_step_slots, M.n_local());
   return recursion_reduce_with_xl(
       M, "laplace::engine::recursion_pq_path", rv.n_series,
       LAPLACE_KERNEL_LAMBDA(const int s, double* xl, double& fs) {
+        (void)draw;  // as in path_pass()
         double th[P], sw[scaled_score_ws_doubles(E, P)];
         leaf_value<E, 1> val[E + row_node_capacity];
         leaf_value<E, 1> out;
@@ -445,6 +447,9 @@ double pq_path_pass(const row_model_view& M, const recursion_view& rv, const D& 
           unit_forward<E, P, 1>(M, rv, x, i, z[0], xl, val, th);
           const double* rec = &M.unit_record(i, 0);
           const D d = distrib::distrib_at_unit(instance, th, rec + 1);
+          if constexpr (Draw::active) {
+            if (!is_silent_unit(rv, i)) draw(d, th, i);
+          }
           fs -= unit_eta_tensors<E, P, 1>(M, rv, i, d, rec[0], val, out);
           const leaf_value<E, 1>* pin[P];
           for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
@@ -567,10 +572,11 @@ LAPLACE_HD double pq_unit_terms(const row_model_view& M, const recursion_view& r
 }
 
 // Pass A: the vector path z_t of every series, stored at columns cols.z .. cols.z + S - 1; returns F = -sum_t l_t
-template <class D, int E>
-double vector_path_pass(const row_model_view& M, const recursion_view& rv, const D& instance, const xview& x) {
+template <class D, int E, class Draw = no_draws>
+double vector_path_pass(const row_model_view& M, const recursion_view& rv, const D& instance, const xview& x,
+                        const Draw& draw = {}) {
   if constexpr (!chain_only_v<D>) {
-    if (rv.step == 1 && !rv.has_term_values) return pq_path_pass<D, E>(M, rv, instance, x);
+    if (rv.step == 1 && !rv.has_term_values) return pq_path_pass<D, E>(M, rv, instance, x, draw);
   }
   constexpr int P = D::n_params;
   constexpr int SC = joint_caps<E>::SC, TC = joint_caps<E>::TC, UC = joint_caps<E>::UC, INC = joint_caps<E>::INC;
@@ -578,6 +584,7 @@ double vector_path_pass(const row_model_view& M, const recursion_view& rv, const
   return recursion_reduce_with_xl(
       M, "laplace::engine::recursion_vector_path", rv.n_series,
       LAPLACE_KERNEL_LAMBDA(const int s, double* xl, double& fs) {
+        (void)draw;  // as in path_pass()
         double th[P], sw[scaled_score_ws_doubles(E, P)];
         leaf_value<E, 1> val[E + row_node_capacity];
         leaf_value<E, 1> out;
@@ -601,6 +608,9 @@ double vector_path_pass(const row_model_view& M, const recursion_view& rv, const
           joint_unit_forward<E, P, 1>(M, rv, x, i, z, xl, val, th);
           const double* rec = &M.unit_record(i, 0);
           const D d = distrib::distrib_at_unit(instance, th, rec + 1);
+          if constexpr (Draw::active) {
+            if (!is_silent_unit(rv, i)) draw(d, th, i);
+          }
           const leaf_value<E, 1>* pin[P];
           for (int j = 0; j < P; ++j) pin[j] = &val[M.param_value[j]];
           bool ok = true;
@@ -1170,14 +1180,20 @@ void assemble_recursive_vector(const row_model& m, const D& instance, const xvie
 }
 
 // the filtered path alone (first state component z_{t,0}), in the units' input order
-template <class D>
-std::vector<double> recursive_vector_path(const row_model& m, const D& instance, const xview& x) {
-  at_predictor_count<D>(m.view.R, [&](auto e) { (void)vector_path_pass<D, decltype(e)::value>(m.view, m.rec, instance, x); });
+template <class D, class Draw>
+std::vector<double> recursive_vector_path(const row_model& m, const D& instance, const xview& x, const Draw& draw) {
+  at_predictor_count<D>(
+      m.view.R, [&](auto e) { (void)vector_path_pass<D, decltype(e)::value>(m.view, m.rec, instance, x, draw); });
   auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), m.rec.store);
   std::vector<double> z(m.order.size());
   for (std::size_t p = 0; p < m.order.size(); ++p) z[m.order[p]] = h(p, 0);
   z.resize(static_cast<std::size_t>(m.n_data_units()));  // without the units added before the series
   return z;
+}
+
+template <class D>
+std::vector<double> recursive_vector_path(const row_model& m, const D& instance, const xview& x) {
+  return recursive_vector_path<D, no_draws>(m, instance, x, no_draws{});
 }
 
 // the filtered paths of every level (z_{t, o_k} for k < K), each in the units' input order

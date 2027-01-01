@@ -27020,3 +27020,20 @@ CUDA was not run.
 | 300 | 5 | adjusted | 12618 | 0.083 |
 
 The cost does not grow with the mass of the points, as it would if a draw on a point were rejected. The shares of 200000 draws are within 5 standard errors of the probabilities, for one and two points, inflated and adjusted, on counts and on a continuous parent; the draw off the points has the uniform number that gave it between its two cumulative probabilities within 1e-11. The draws for a given seed are not those of before. CUDA was not run.
+
+## Draws of the responses of a recursion and of a hidden chain (2026-12-31)
+
+The path pass of the filter draws the response of each row after the law of that row is built and before the response is read, so the filter is written once. With hidden states the law of the row is the mixture with the predicted probabilities, and no state is drawn. gcc, 1 and 4 threads.
+
+**Against the filter.** The draws are given as data to a new model; at each row a draw from the law of the filter with the same uniform numbers is compared with the response. The difference is 0 in every case: `gas`, `gas_pq` and `gas_joint`, score powers 0, 0.5 and 1, coefficients with explanatory variables, rows without a response, chains of two and three states.
+
+**Against formulas.** 20000 series of 6 rows. The table has the largest distance from the exact value, in standard errors, over the rows and the lags 1 to 3; the bound is 4.5.
+
+| model | mean | variance | products or covariances |
+|---|---|---|---|
+| Poisson, identity link, score multiplied by the variance: mean 10, kappa 0.3, xi 0.6 | 1.01 | 1.62 | 1.84 |
+| Poisson chain, means 2 and 9 | 2.89 | 2.24 | 2.35 |
+
+**Against a fit.** The estimates on a simulated panel are within 0.93 standard errors of the values used for a Poisson recursion (30 series of 100 rows) and within 1.76 for a Poisson chain (20 series of 150 rows).
+
+CUDA was not run.

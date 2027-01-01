@@ -134,4 +134,12 @@ The probabilities of components and states are compared with sums written on the
 | 3 states, left with probability about 1e-6 | 3.8e-15 | 3.7e-15 | 5.9e-16 | 2.8e-12 |
 
 The probabilities of a unit add up to 1 within 9.2e-16. The levels of the last row lose digits in the step of the chain, which forms the filtered probability of the last state as a difference; when that probability is near 1e-6 its relative error is larger, and so is the error of the logarithms. In a mixture of two Poisson laws the probabilities of the components have an error of 2.4e-16, and of 6.1e-14 where the density of both components is below the range of a double.
+
+### Draws of a series
+
+\ref laplace::engine::row_model_simulated_responses "row_model_simulated_responses()" draws the responses of a model with a recursion or a hidden Markov chain at coordinates \f$x\f$. It draws row after row in each series from the law of the filter given the responses drawn before it, without drawing the state of a chain. Because \f$f(y_1, \dots, y_n) = \prod_{t=1}^n f(y_t \mid y_1, \dots, y_{t-1})\f$, the draws have the joint law of the model. A mixture draws the component with the first uniform number and the value from that component.
+
+Unit \f$i\f$ of the data uses the uniform numbers of counter `first + i` under `seed`. A unit marked in `row_recursion::no_response` has no draw and is NaN, and after a scaled score or a state that does not exist the later responses of the series are NaN. The responses stored in the model are overwritten by the draws, so the caller passes a model built for the purpose. Calling the function on a model without a recursion or hidden chain throws `std::invalid_argument`, alongside the refusals of `row_model_unit_law_values()`.
+
+The tests `tests/engine/test_simulated_series.cpp`, `tests/engine/test_simulated_series_scores.cpp`, and `tests/engine/test_simulated_chain.cpp` pass the drawn responses to a new model as data. At each row, a draw from the law of the filter with the same uniform numbers matches the drawn response within \f$10^{-12}\f$ relative.
 */

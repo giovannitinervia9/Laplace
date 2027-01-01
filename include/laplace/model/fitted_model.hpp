@@ -509,17 +509,25 @@ class fitted_model {
   ///
   /// The response is that before censoring, within the window of the row where `data` has the columns of its limits. A draw
   /// does not depend on the number of draws, nor on the number of threads.
+  ///
+  /// In a model with a recursion or hidden states the rows of each series are drawn one after the other, each from the law
+  /// given the responses drawn before it, and each series begins at its first row in `data` with the start of the model. A
+  /// row whose response column is in `data` and missing there, in a model that goes on without it, has no draw and is missing
+  /// in the result; the rows after a state that does not exist are missing. The order of the rows has the rules of a fit. The
+  /// states of a chain are not in the result. A response that is censored or limited by row is refused with a recursion or
+  /// hidden states.
   /// \param data The rows, those of the fit or others: the explanatory variables, the groupings and the data of the law. The
-  ///   response is not read.
+  ///   response is not read, except for missing values in a model with a recursion or hidden states that goes on without it.
   /// \param draws How many.
   /// \param seed Of the random numbers.
   /// \param request Which effects, and what to do with missing values.
   /// \return A column `draw[1]`, `draw[2]`, ... for each draw, or `draw[1](<column>)` for each column of a vector response, with a
   ///   row for each row of `data`.
-  /// \throw laplace::model::model_error What predict() refuses; new effects with a law that has kinks (such as `laplace1`),
+  /// \throw laplace::model::model_error What predict() refuses, except new rows of a recursion or of hidden states; the order and gap rules of a fit in a series
+  ///   (`repeated_position`, `missing_value`); new effects with a law that has kinks (such as `laplace1`),
   ///   with a joint Student t or power exponential law, or with explanatory variables in its law, or a response law without
-  ///   draws (`not_applicable`); new effects with more levels than the fit has (`unsupported_combination`); no draws
-  ///   (`invalid_number`).
+  ///   draws (`not_applicable`); new effects with more levels than the fit has, or a censored or limited response with a
+  ///   recursion or hidden states (`unsupported_combination`); no draws (`invalid_number`).
   result_table simulate(const data_table& data, int draws, std::uint64_t seed, const simulation_request& request = {}) const;
   /// \brief The law of each row of new data, one row for each of them, in their order.
   ///

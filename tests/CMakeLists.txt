@@ -923,6 +923,9 @@ set(LAPLACE_TEST_SOURCES
   engine/test_unit_scores_regime.cpp
   engine/test_unit_states_two.cpp
   engine/test_unit_states_three.cpp
+  engine/test_simulated_series.cpp
+  engine/test_simulated_series_scores.cpp
+  engine/test_simulated_chain.cpp
   engine/test_law_capabilities_values.cpp
   engine/test_law_capabilities_recursion.cpp
   engine/test_law_capabilities_smooth.cpp engine/test_positive_effects.cpp
@@ -948,7 +951,7 @@ if(TARGET laplace_formula)
     engine/test_vector_kinked_refusals.cpp)
 endif()
 laplace_kokkos_sources(main.cpp ${LAPLACE_TEST_SOURCES})
-set(LAPLACE_RECURSION_REGEX "^engine/(test_recursion|test_regime|test_hidden_chain|test_coordinate_chart|test_law_table_gas|test_law_table_regime|test_law_capabilities_recursion|test_law_capabilities_smooth|test_unit_values_recursion|test_unit_values_regime|test_unit_states|test_unit_scores_gas|test_unit_scores_joint|test_unit_scores_regime|test_unit_scores_recursion)")
+set(LAPLACE_RECURSION_REGEX "^engine/(test_recursion|test_regime|test_hidden_chain|test_coordinate_chart|test_law_table_gas|test_law_table_regime|test_law_capabilities_recursion|test_law_capabilities_smooth|test_unit_values_recursion|test_unit_values_regime|test_unit_states|test_unit_scores_gas|test_unit_scores_joint|test_unit_scores_regime|test_unit_scores_recursion|test_simulated_series|test_simulated_chain)")
 set(laplace_tests_engine_sources ${LAPLACE_TEST_SOURCES})
 list(FILTER laplace_tests_engine_sources INCLUDE REGEX "^engine/")
 set(laplace_tests_recursion_sources ${laplace_tests_engine_sources})
@@ -1233,6 +1236,10 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     list(APPEND laplace_tests_fit_sources model/test_selection_closed_form.cpp model/test_selection_marginal.cpp
       model/test_selection_parts.cpp model/test_selection_grid.cpp model/test_selection_refusals.cpp model/test_selection_after.cpp
       model/test_selection_information.cpp)
+    if("poisson-recursion" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "poisson-regime2" IN_LIST LAPLACE_LAW_UNIT_NAMES)
+      list(APPEND laplace_tests_fit_sources model/test_simulation_recursion.cpp
+        model/test_simulation_hidden_states.cpp model/test_simulation_series_refits.cpp)
+    endif()
   endif()
   if("poisson-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "bernoulli-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_prediction_averaged.cpp model/test_prediction_averaged_laws.cpp)

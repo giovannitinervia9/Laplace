@@ -13,6 +13,7 @@
 // path pass is compiled only for a recursive_distrib_list or a hidden_chain_distrib_list.
 
 #include <laplace/core/config.hpp>
+#include <laplace/distrib/generic_rng.hpp>
 #include <laplace/engine/coordinate_chart.hpp>
 #include <laplace/engine/row_kernels.hpp>
 #include <laplace/math/log_sum_exp_tensor.hpp>
@@ -21,6 +22,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -351,6 +353,12 @@ std::vector<double> in_data_order(const row_model& m, const View& v) {
   return out;
 }
 
+[[noreturn]] inline void refuse_uncompiled_recursion(const char* who) {
+  throw std::invalid_argument(std::string(who) + ": the model has a recursion, whose kernels are compiled only for "
+                              "a recursive_distrib_list: name the distribs in a recursive_distrib_list, or the mixtures "
+                              "of a hidden Markov chain in a hidden_chain_distrib_list");
+}
+
 // RecursionLaw: detail_recursion::law_in_passes of the list and D
 template <class D, class RecursionLaw>
 unit_law_values evaluate_law(const row_model& m, const xview& x) {
@@ -368,9 +376,7 @@ unit_law_values evaluate_law(const row_model& m, const xview& x) {
       // leaves the states in the recursion's store
       (void)detail_recursion::recursive_path<RecursionLaw>(m, RecursionLaw{instance}, x);
     } else {
-      throw std::invalid_argument(std::string(who) + ": the model has a recursion, whose kernels are compiled only for "
-                                  "a recursive_distrib_list: name the distribs in a recursive_distrib_list, or the mixtures "
-                                  "of a hidden Markov chain in a hidden_chain_distrib_list");
+      refuse_uncompiled_recursion(who);
     }
   }
   const int n = m.view.n;
@@ -413,6 +419,79 @@ unit_law_values evaluate_law(const row_model& m, const xview& x) {
   return r;
 }
 
+// A draw of the law of one unit. A mixture draws its component, then a value of that component.
+template <class D, class Gen>
+LAPLACE_HD double draw_of_law(const D& d, Gen& gen) {
+  constexpr int K = mixture_components<D>();
+  if constexpr (K > 0) {
+    double lpi[K];
+    d.log_weights(lpi);
+    double u = distrib::open_unit_uniform(gen);
+    int k = 0;
+    for (; k + 1 < K; ++k) {
+      const double p = math::exp(lpi[k]);
+      if (u < p) break;
+      u -= p;
+    }
+    return distrib::distrib_rng(d.component[k], gen);
+  } else {
+    return distrib::distrib_rng(d, gen);
+  }
+}
+
+// What the path passes of a recursion call to replace the response of a unit by a draw. The place of the unit in the data
+// gives its uniform numbers, so that they depend neither on the order of the series nor on the threads. D: the law without
+// the type of a hidden chain.
+template <class D>
+struct response_draws {
+  static constexpr bool active = true;
+  row_model_view::d2view record;
+  row_model_view::iview place;  // of each sorted unit in the data
+  int n_params;
+  std::uint64_t seed, first;
+  template <class L>
+  LAPLACE_HD void operator()(const L& law, const double* theta, int i) const {
+    double y = math::detail::quiet_nan();
+    bool finite = true;
+    for (int j = 0; j < n_params; ++j) finite = finite && Kokkos::isfinite(theta[j]);
+    if (finite) {  // a search on a law without parameters would not end
+      distrib::counter_uniform_source source{seed, first + static_cast<std::uint64_t>(place(i))};
+      y = draw_of_law(static_cast<const D&>(law), source);
+    }
+    record(i, 0) = y;
+  }
+};
+
+template <class D, class RecursionLaw>
+std::vector<double> draw_series(const row_model& m, const xview& x, std::uint64_t seed, std::uint64_t first) {
+  const char* const who = "row_model_simulated_responses";
+  detail_rows::check_distrib<D>(m);
+  detail_rows::check_response_compiled<D>(m, true, who);
+  const D instance = detail_rows::model_instance<D>(m);
+  if (m.rec.n_series == 0)
+    throw std::invalid_argument(std::string(who) +
+                                ": the model has neither a recursion nor a hidden chain, whose responses are drawn one "
+                                "after the other; draw those of the other models from the laws of their units");
+  if constexpr (std::is_void_v<RecursionLaw>) {
+    refuse_uncompiled_recursion(who);
+  } else {
+    const auto record = m.view.unit_record;
+    Kokkos::parallel_for(
+        "laplace::engine::clear_responses", Kokkos::RangePolicy<row_model_view::exec>(0, m.view.n),
+        LAPLACE_KERNEL_LAMBDA(const int i) { record(i, 0) = math::detail::quiet_nan(); });
+    Kokkos::View<int*, Kokkos::HostSpace> place_h("laplace::engine::response_place", m.order.size());
+    for (std::size_t p = 0; p < m.order.size(); ++p) place_h(p) = m.order[p];
+    const row_model_view::iview place = Kokkos::create_mirror_view_and_copy(mem(), place_h);
+    (void)detail_recursion::recursive_path<RecursionLaw>(
+        m, RecursionLaw{instance}, x, response_draws<D>{record, place, m.view.P, seed, first});
+    const std::vector<double> rows = in_data_order(m, m.view.unit_record);
+    const int n = m.n_data_units(), stride = m.view.unit_record_size;
+    std::vector<double> y(static_cast<std::size_t>(n));
+    for (int i = 0; i < n; ++i) y[static_cast<std::size_t>(i)] = rows[static_cast<std::size_t>(i) * stride];
+    return y;
+  }
+}
+
 // at the natural coordinates x, after the coordinate charts
 template <class List>
 unit_law_values unit_law_values_x(const row_model& m, const xview& x) {
@@ -425,6 +504,32 @@ unit_law_values unit_law_values_x(const row_model& m, const xview& x) {
   }(List{});
   if (!found) throw std::invalid_argument("row_model_unit_law_values: the distrib index is outside the list");
   return r;
+}
+
+// at the natural coordinates x, after the coordinate charts
+template <class List>
+std::vector<double> simulated_responses_x(const row_model& m, const xview& x, std::uint64_t seed, std::uint64_t first) {
+  std::vector<double> y;
+  bool found = false;
+  [&]<class... Ds>(distrib_list<Ds...>) {
+    int k = 0;
+    ((k++ == m.distrib
+          ? (y = draw_series<Ds, detail_recursion::law_in_passes<List, Ds>>(m, x, seed, first), found = true)
+          : false),
+     ...);
+  }(List{});
+  if (!found) throw std::invalid_argument("row_model_simulated_responses: the distrib index is outside the list");
+  return y;
+}
+
+// applies the coordinate charts and copies the natural coordinates to the device
+inline Kokkos::View<double*, mem> natural_coordinates(const row_model& m, const std::vector<double>& x) {
+  const std::vector<double> natural = row_model_chart_values(m, x);  // refuses an x of another length
+  Kokkos::View<double*, mem> xd("laplace::engine::unit_law_values_x", natural.size());
+  const auto h = Kokkos::create_mirror_view(xd);
+  for (std::size_t j = 0; j < natural.size(); ++j) h(j) = natural[j];
+  Kokkos::deep_copy(xd, h);
+  return xd;
 }
 
 }  // namespace detail_unit_values
@@ -455,12 +560,36 @@ unit_law_values unit_law_values_x(const row_model& m, const xview& x) {
  */
 template <class List>
 unit_law_values row_model_unit_law_values(const row_model& m, const std::vector<double>& x) {
-  const std::vector<double> natural = row_model_chart_values(m, x);  // refuses an x of another length
-  Kokkos::View<double*, row_model_view::mem> xd("laplace::engine::unit_law_values_x", natural.size());
-  const auto h = Kokkos::create_mirror_view(xd);
-  for (std::size_t j = 0; j < natural.size(); ++j) h(j) = natural[j];
-  Kokkos::deep_copy(xd, h);
-  return detail_unit_values::unit_law_values_x<List>(m, xd);
+  return detail_unit_values::unit_law_values_x<List>(m, detail_unit_values::natural_coordinates(m, x));
+}
+
+/**
+ * \ingroup engine_unit_values
+ * \brief Draws of the responses of a model `m` with a recursion or a hidden chain, at the coordinates `x`.
+ *
+ * Draws the responses row after row in each series: the law of a row is that of the filter given the responses drawn
+ * before it, so the draws have the joint law of the model; no state of a chain is drawn. The response of unit \f$i\f$
+ * of the data uses the uniform numbers of the counter `first + i` of `seed`. A unit marked in
+ * `row_recursion::no_response` has no draw and is NaN. Where the score or the state of a row does not exist the later
+ * responses of the series are NaN.
+ *
+ * The responses in `m` are replaced by the draws (copies of a row_model share them): give a model built for this.
+ *
+ * Throws `std::invalid_argument` if the model has neither a recursion nor a hidden chain, and what
+ * row_model_unit_law_values() throws; law_capability_error on law_table when the law does not compile what the model
+ * needs. Runs on the host.
+ * \tparam List A distrib list type that `m.distrib` indexes, or law_table (law_operations.hpp).
+ * \param m Built model from build_row_model(), whose responses are overwritten.
+ * \param x Coordinates; on a model with coordinate charts, the free ones, as in assemble_row_model().
+ * \param seed Seed of the counter uniform source.
+ * \param first Counter offset of unit 0 of the data.
+ * \return The drawn responses, in the order of the data.
+ * \see row_model_unit_law_values(), recursion_path(), \ref engine_unit_values
+ */
+template <class List>
+std::vector<double> row_model_simulated_responses(const row_model& m, const std::vector<double>& x,
+                                                  std::uint64_t seed, std::uint64_t first) {
+  return detail_unit_values::simulated_responses_x<List>(m, detail_unit_values::natural_coordinates(m, x), seed, first);
 }
 
 }  // namespace laplace::engine

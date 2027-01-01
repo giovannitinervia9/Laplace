@@ -58,6 +58,10 @@ class start_operations final : public le::law_operations {
   }
   void check_cumulants(const le::row_model&, const char*) const override { absent(); }
   std::vector<double> recursion_path(const le::row_model&, const std::vector<double>&) const override { absent(); }
+  std::vector<double> simulated_responses_at(const le::row_model&, const vector_view&, std::uint64_t,
+                                             std::uint64_t) const override {
+    absent();
+  }
 
  private:
   [[noreturn]] static void absent() { throw std::logic_error("start_operations: not compiled"); }

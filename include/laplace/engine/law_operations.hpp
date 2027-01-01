@@ -30,6 +30,7 @@
 
 #include <Kokkos_Core.hpp>
 
+#include <cstdint>
 #include <stdexcept>
 #include <string>
 #include <typeinfo>
@@ -117,6 +118,11 @@ class law_operations {
   /// \brief The parameters and the log-density of every unit at `x`, before any coordinate chart
   ///        (row_model_unit_law_values()).
   virtual unit_law_values unit_law_values_at(const row_model& m, const vector_view& x) const = 0;
+
+  /// \brief Draws of the responses of a model with a recursion or a hidden chain at `x`, before any coordinate chart
+  ///        (row_model_simulated_responses()).
+  virtual std::vector<double> simulated_responses_at(const row_model& m, const vector_view& x, std::uint64_t seed,
+                                                     std::uint64_t first) const = 0;
 
   /// \brief The score of every unit at `x`, before any coordinate chart (row_model_unit_scores()).
   virtual unit_score_rows unit_scores_at(const row_model& m, const vector_view& x) const = 0;
@@ -236,6 +242,12 @@ class law_operations_of final : public law_operations {
   unit_law_values unit_law_values_at(const row_model& m, const vector_view& x) const override {
     check_compiled(m, "row_model_unit_law_values");
     return detail_unit_values::unit_law_values_x<List>(m, x);
+  }
+
+  std::vector<double> simulated_responses_at(const row_model& m, const vector_view& x, std::uint64_t seed,
+                                             std::uint64_t first) const override {
+    check_compiled(m, "row_model_simulated_responses");
+    return detail_unit_values::simulated_responses_x<List>(m, x, seed, first);
   }
 
   unit_score_rows unit_scores_at(const row_model& m, const vector_view& x) const override {
@@ -379,6 +391,12 @@ namespace detail_unit_values {
 template <>
 inline unit_law_values unit_law_values_x<law_table>(const row_model& m, const xview& x) {
   return detail_law::model_law(m, "row_model_unit_law_values").unit_law_values_at(m, x);
+}
+
+template <>
+inline std::vector<double> simulated_responses_x<law_table>(const row_model& m, const xview& x, std::uint64_t seed,
+                                                            std::uint64_t first) {
+  return detail_law::model_law(m, "row_model_simulated_responses").simulated_responses_at(m, x, seed, first);
 }
 
 }  // namespace detail_unit_values

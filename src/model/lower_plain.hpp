@@ -28,4 +28,11 @@ lowered_model lower_rows_at_any_level(const model_description& model, const lowe
 // Whether the coordinate is the logarithm of an effect whose law is that of a positive variable: detail_shared::is_positive_law().
 bool is_log_of_effect(const model_content& m, const lowered_model& low, int coordinate);
 
+// lower_new_rows() for rows whose responses are drawn, also of a model with a recursion or hidden states, which
+// lower_new_rows() refuses. `no_response`: the rows, by place in `rows`, that a series passes through without a response;
+// empty: none.
+lowered_model lower_drawn_series(const model_description& model, const lowered_model& fitted, const data_table& data,
+                                 const std::vector<std::int64_t>& rows, new_level_rule new_levels,
+                                 const std::vector<char>& no_response);
+
 }  // namespace laplace::model::detail_lowering

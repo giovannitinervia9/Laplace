@@ -5,6 +5,7 @@
 
 #include <laplace/engine/law_operations.hpp>
 
+#include <cstdint>
 #include <stdexcept>
 #include <string>
 #include <typeinfo>
@@ -90,6 +91,11 @@ class law_operations_union final : public law_operations {
 
   unit_law_values unit_law_values_at(const row_model& m, const vector_view& x) const override {
     return member(m, "row_model_unit_law_values").unit_law_values_at(m, x);
+  }
+
+  std::vector<double> simulated_responses_at(const row_model& m, const vector_view& x, std::uint64_t seed,
+                                             std::uint64_t first) const override {
+    return member(m, "row_model_simulated_responses").simulated_responses_at(m, x, seed, first);
   }
 
   unit_score_rows unit_scores_at(const row_model& m, const vector_view& x) const override {

@@ -369,13 +369,14 @@ const lm::result_table s = f.simulate(data, 100, 1);  // 100 columns draw[1], dr
 
 - By default (`simulated_effects::drawn`), each draw has new effects of the levels from their law at the estimates of its parameters; rows of the same level share them. The law of an effect can be Gaussian, alone or joint with a covariance matrix, or one of `gaussian1`, `gaussian2`, `gaussian3`, `student_t1`, `student_t2`, `logistic`, `cauchy`, `gumbel`, `skewnormal`, `pseudohuber` and `gamma1` transformed by `log`. It may differ for each effect of a level, and its location need not be zero. Each effect is drawn from a normal score \f$z\f$ as \f$b = F^{-1}(\Phi(z))\f$, where \f$F\f$ is the distribution function of that effect's law and \f$\Phi\f$ is the standard normal distribution function. The scores of a level whose laws are joined by a Gaussian coupling have the correlation of the coupling. `simulated_effects::fitted` keeps the effects of the fit. In both, the other coefficients, including smooths and penalized terms without a grouping, stay at their estimates, so the draws do not contain the uncertainty of the estimates.
 - With latent classes, each level has one class in a draw.
+- In a model with a recursion or hidden states, the rows of each series are drawn one after the other. Each response comes from the law of its row given the responses drawn before it, by the filter of the fit. Each series begins at its first row in `data` with the start of the model; data that begin in the middle of a series start there again. With hidden states, the law of a row is the mixture with the predicted probabilities of the states, so the draws have the joint law of the model; the states are not in the result. A row has no draw, and is missing in the result, where the response column is in `data` and missing there and the model goes on without it (hidden states or `zero_score_if_missing`). After a state that does not exist, the rows of the series are missing. The order of the rows follows the rules of a fit (`repeated_position`, `missing_value`).
 - The response is that before censoring. It stays within the limits of a row when `data` has the columns of `entry` and `exit`.
 - A draw depends on `seed` and on its number only: the first draws are the same when more are asked, and with any number of threads.
 - With new effects, `data` can have levels that the fit does not have, at most as many levels as the fit.
 
 When a hyperparameter of the law has an equation, drawn effects take the law of each level, so the new data need the columns of the equation. Within one level of the grouping each column must have one value, or the call is refused with the code `not_constant_in_level`.
 
-Refusals include new effects with a law that has kinks such as `laplace1` or with a joint Student t or power exponential law. A response law without draws and a Box-Cox or Yeo-Johnson response are refused as well, together with what `predict()` refuses, such as recursions and hidden states.
+Refusals include new effects with a law that has kinks such as `laplace1` or with a joint Student t or power exponential law. A response law without draws and a Box-Cox or Yeo-Johnson response are refused as well, together with what `predict()` refuses, except new rows of a model with a recursion or hidden states. With a recursion or hidden states, a response that is censored or limited by row is refused because the state of a row depends on what was observed before it; `predict()` refuses their new rows.
 
 ### Without a fit
 
@@ -392,8 +393,8 @@ const lm::result_table s = lm::simulate(
 - The names and scales of `values` are those of \ref laplace::model::start_from "start_from()": a coefficient is on the scale of its equation, so here the standard deviation is \f$\exp(-0.7)\f$, and a hyperparameter is on its natural scale.
 - Every number without a value is named in one error.
 - With the default `simulated_effects::drawn`, new effects of the levels are drawn and need no value, while their law needs all of its hyperparameters; with `simulated_effects::fitted`, the effects are those given in `values`.
-- `data` needs no response, except the factor whose labels are the categories, and the columns of `entry` and `exit` are read when they are there.
-- The draws are before censoring.
+- `data` needs no response, except the factor whose labels are the categories, and the columns of `entry` and `exit` are read when they are there; the missing values of a response column that is present are read as above.
+- The draws are before censoring; with a recursion or hidden states, a censored response is refused.
 - The numbers of a smooth multiply functions that are made from the rows of `data`: their knots, their mean of zero and, where the smooth has labels `free[k]`, its free part. The numbers of a fit therefore mean the same curve only with the rows of the fit; for other rows use `simulate()` of the fit.
 - A smooth of a value needs its `range`.
 - `data` has at least as many rows, or trials in all, as categories.
@@ -442,7 +443,7 @@ A smooth of a value of the model is a function of that value, which has no colum
 | `not_applicable` | a covariance of a fit that has not converged, of coefficients that are all held or on the criterion, or of a matrix without an inverse; the curve of a constant alone, of the effects of a grouping, of a formula or of a named curve; `predicted_correlations()` for a law without a correlation matrix; `covariance()` for a model with break-points of each subject (\ref model_break_points "Fitting a model with break-points"); a quantity of the row, \ref model_after_fit_residuals "residual" or \ref model_after_fit_simulation "simulation" that the model or the law does not support |
 | `unknown_name` | an equation, a term, or a column that the new data do not have |
 | `unknown_label`, `missing_value`, `wrong_kind`, `length_mismatch`, `not_constant_in_level` | new data that do not fit the model |
-| `unsupported_combination` | new rows of a model with a recursion or with hidden states; its fitted values exist |
+| `unsupported_combination` | `predict()` on new rows of a model with a recursion or hidden states, while its fitted values exist; the simulation of such a model with a censored or limited response |
 | `capacity_exceeded` | a covariance that does not fit in memory |
 
 A prediction from a fit that has not converged is computed. `certificate()` says what the fit reached.

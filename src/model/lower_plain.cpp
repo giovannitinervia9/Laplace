@@ -96,6 +96,13 @@ class plain_lowering {
     return *this;
   }
 
+  // new rows whose responses are drawn one after the other in each series: a recursion and hidden states are then lowered as
+  // in the fit, and the rows marked here have no response (none: every row has one)
+  plain_lowering& with_drawn_series(const std::vector<char>& no_response) {
+    drawn_series_ = &no_response;
+    return *this;
+  }
+
   // the smooths whose free part is on the criterion
   plain_lowering& with_free_parts(const smooth_places& places) {
     free_parts_ = &places;
@@ -181,7 +188,7 @@ class plain_lowering {
 
   void refuse_what_is_not_plain() const {
     const bool hidden = m_.distrib && m_.distrib->components && m_.distrib->components->kind == component_kind::hidden_states;
-    if (fitted_ && (fitted_->recursion || hidden))
+    if (fitted_ && !drawn_series_ && !any_level_ && (fitted_->recursion || hidden))
       throw model_error(model_error_code::unsupported_combination, {},
                         std::string("new rows of a model with ") + (hidden ? "hidden states" : "a recursion") +
                             ": their state depends on the rows before them, and it is not computed in this version");
@@ -320,6 +327,9 @@ class plain_lowering {
     }
     if (fitted_) {
       if (fitted_->windowed) detail_lowering::lower_unobserved_rows(rows_.size(), out_);
+      if (drawn_series_)
+        for (std::size_t i = 0; i < drawn_series_->size(); ++i)
+          if ((*drawn_series_)[i]) s.y[i] = std::numeric_limits<double>::quiet_NaN();
       return;
     }
     const bool exact = r.kind == response_kind::columns || detail_shared::transform_name(r.kind) != nullptr;
@@ -1607,7 +1617,7 @@ class plain_lowering {
       const std::vector<std::string>& labels = data_.labels(factor);
       std::vector<char> begins(labels.size(), 0);
       for (const std::size_t i : first_rows_) begins[static_cast<std::size_t>(code[i])] = 1;
-      if (const auto at = std::ranges::find(begins, 0); at != begins.end())
+      if (const auto at = std::ranges::find(begins, 0); !fitted_ && at != begins.end())
         detail_lowering::refuse_recursion(model_error_code::not_identified, l.name, "start",
                                           "no series begins in the level " +
                                               quoted(labels[static_cast<std::size_t>(at - begins.begin())]) + " of " + quoted(factor) +
@@ -2012,6 +2022,7 @@ class plain_lowering {
   const data_table& data_;
   const std::vector<std::int64_t>& rows_;
   const lowered_model* fitted_;
+  const std::vector<char>* drawn_series_ = nullptr;
   new_level_rule new_levels_;
   bool any_level_ = false;
   const detail_lowering::argument_ranges* ranges_;
@@ -2110,6 +2121,12 @@ bool detail_lowering::is_log_of_effect(const model_content& m, const lowered_mod
 lowered_model detail_lowering::lower_rows_at_any_level(const model_description& model, const lowered_model& fitted,
                                                        const data_table& data, const std::vector<std::int64_t>& rows) {
   return plain_lowering(model.content(), data, rows, &fitted).at_any_level().run();
+}
+
+lowered_model detail_lowering::lower_drawn_series(const model_description& model, const lowered_model& fitted,
+                                                  const data_table& data, const std::vector<std::int64_t>& rows,
+                                                  new_level_rule new_levels, const std::vector<char>& no_response) {
+  return plain_lowering(model.content(), data, rows, &fitted, new_levels).with_drawn_series(no_response).run();
 }
 
 lowered_model lower_new_rows(const model_description& model, const lowered_model& fitted, const data_table& data,

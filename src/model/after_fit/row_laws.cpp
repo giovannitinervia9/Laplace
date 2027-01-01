@@ -263,7 +263,7 @@ law_of_new_rows write_law_of_new_rows(const fitted_model_data& f, lowered_model&
   const compiled_form_choice form =
       find_compiled_form(low.law, {.capabilities = f.form_request.capabilities, .windowed = low.windowed});
   // the law of a row alone: a class is drawn for each level, but its probabilities are those of the row's own weights
-  low.spec.reduction = {}, low.spec.latent_classes = 0;
+  if (low.spec.reduction.kind != engine::row_reduction_kind::recursion) low.spec.reduction = {}, low.spec.latent_classes = 0;
   if (low.spec.group_width == 0) low.spec.group.clear(), low.spec.n_groups = 0;  // levels without effects
   const int parameters = form.form.write_instance(low.law, low.spec.response_dimension, low.spec);
   return {form, parameters};
