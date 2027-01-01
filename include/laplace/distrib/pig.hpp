@@ -102,6 +102,8 @@
 #include <laplace/distrib/core.hpp>
 #include <laplace/distrib/poisson_mixture_cdf.hpp>
 #include <laplace/distrib/generic_info.hpp>
+#include <laplace/distrib/generic_rng.hpp>
+#include <laplace/distrib/poisson.hpp>
 #include <laplace/math/bessel_k.hpp>
 #include <laplace/math/chain_pair.hpp>
 #include <laplace/math/elementary.hpp>
@@ -113,6 +115,7 @@
 #include <Kokkos_Core.hpp>
 
 #include <cmath>
+#include <cstdint>
 
 namespace laplace::distrib {
 
@@ -552,6 +555,27 @@ LAPLACE_HD void info_alpha_dk_cut(const D& d, double* out) {
   }
 }
 
+// the mean from which a Poisson count is taken from the normal law: steps of 1 are lost to rounding above 2^53
+inline constexpr double poisson_normal_mean = 1e15;
+
+// The draw of an inverse Gaussian variate of mean 1 and shape lambda > 0 (variance 1 / lambda), by the transformation of
+// Michael, Schucany and Haas (1976): with N standard normal and h = N^2 / (2 lambda) the two roots are
+// r = 1 + h + sqrt(h (2 + h)) and 1 / r, and 1 / r is taken with probability 1 / (1 + 1 / r). No difference is formed.
+template <class Gen>
+LAPLACE_HD double unit_mean_inverse_gaussian(double lambda, Gen& gen) {
+  const double n = standard_normal_by_inversion(gen), h = 0.5 * n * n / lambda;
+  const double large = 1.0 + h + Kokkos::sqrt(h * (2.0 + h)), small = 1.0 / large;
+  return open_unit_uniform(gen) * (1.0 + small) <= 1.0 ? small : large;
+}
+
+// A Poisson count of mean m >= 0, one number of the stream
+template <class Gen>
+LAPLACE_HD double poisson_count(double m, Gen& gen) {
+  const double u = open_unit_uniform(gen);
+  if (!(m < poisson_normal_mean)) return Kokkos::round(m + Kokkos::sqrt(m) * math::Phi_inv(u));
+  return distrib_quantile(poisson_distrib{m}, u);
+}
+
 }  // namespace detail_pig
 
 /**
@@ -926,6 +950,43 @@ struct pig_distrib {
   /// generic sum's walk is long and \f$y \ge \mu\f$, by log_ccdf_dk_by_sum() otherwise.
   LAPLACE_HD sym_tensor<2, 6> log_ccdf_d6(double y) const {
     return detail_poisson_mixture::log_side_dk_by_rule<6>(*this, y, true);
+  }
+
+  /**
+   * \ingroup distrib_pig
+   * \brief Draw a variate from the Poisson-inverse Gaussian mixture using a uniform generator.
+   *
+   * Draws \f$Z\f$ from the inverse Gaussian distribution of mean \f$1\f$ and variance
+   * \f$1 / (s - \mu)\f$, with \f$s = \sqrt{\mu^2 + \alpha^2}\f$, and returns
+   * \f$Y \mid Z \sim \mathrm{Poisson}(\mu Z)\f$, so that \f$Y\f$ has mean \f$\mu\f$ and variance
+   * \f$\mu + \mu^2 / (s - \mu)\f$. Each draw takes three numbers of \p gen and has no rejection
+   * step, so it is reproducible across threads and backends. From a mean \f$\mu Z\f$ of
+   * \f$10^{15}\f$ the count is the rounded normal approximation.
+   *
+   * \tparam Gen Uniform source type satisfying the counter-based generator interface.
+   * \param gen Uniform variate source.
+   * \return A single draw \f$Y \sim \mathrm{PIG}(\mu, \alpha)\f$.
+   * \see distrib_pig
+   */
+  template <class Gen>
+  LAPLACE_HD double rng(Gen& gen) const {
+    const double lambda = alpha * (alpha / (radius() + mu));  // s - mu, without the overflow of alpha^2
+    const double z = detail_pig::unit_mean_inverse_gaussian(lambda, gen);
+    return detail_pig::poisson_count(mu * z, gen);
+  }
+
+  /**
+   * \ingroup distrib_pig
+   * \brief Draw a variate from the counter-based default stream for observation \p index under \p seed.
+   *
+   * \param seed 64-bit random seed.
+   * \param index Observation index defining the independent counter stream.
+   * \return A single draw \f$Y \sim \mathrm{PIG}(\mu, \alpha)\f$.
+   * \see rng(Gen&) const
+   */
+  LAPLACE_HD double rng(std::uint64_t seed, std::uint64_t index) const {
+    counter_uniform_source src{seed, index};
+    return rng(src);
   }
 
   /// \ingroup distrib_pig

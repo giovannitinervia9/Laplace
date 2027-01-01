@@ -16,5 +16,5 @@ TEST_CASE("check law: geometric") { check_right<ld::geometric_distrib>("the firs
 TEST_CASE("check law: poisson") { check_right<ld::poisson_distrib>("the quantiles; the first derivatives of the quantiles; the draws"); }
 TEST_CASE("check law: negbin1") { check_right<ld::negbin1_distrib>("the derivatives of the cumulative function; the quantiles; the first derivatives of the quantiles; the draws"); }
 TEST_CASE("check law: negbin2") { check_right<ld::negbin2_distrib>("the derivatives of the cumulative function; the quantiles; the first derivatives of the quantiles; the draws"); }
-TEST_CASE("check law: pig") { check_right<ld::pig_distrib>("the derivatives of the cumulative function; the quantiles; the first derivatives of the quantiles; the draws"); }
-TEST_CASE("check law: betabinom") { check_right<ld::betabinom_distrib>("the cumulative function; the derivatives of the cumulative function; the quantiles; the first derivatives of the cumulative function; the first derivatives of the quantiles; the draws"); }
+TEST_CASE("check law: pig") { check_right<ld::pig_distrib>("the derivatives of the cumulative function; the quantiles; the first derivatives of the quantiles"); }
+TEST_CASE("check law: betabinom") { check_right<ld::betabinom_distrib>("the cumulative function; the derivatives of the cumulative function; the quantiles; the first derivatives of the cumulative function; the first derivatives of the quantiles"); }

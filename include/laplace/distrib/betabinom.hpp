@@ -51,6 +51,7 @@
 #include <laplace/distrib/binomial.hpp>
 #include <laplace/distrib/betabinom_info.hpp>
 #include <laplace/distrib/core.hpp>
+#include <laplace/distrib/generic_rng.hpp>
 // for detail_negbin::dev_ratio_derivs, the deviance divided by its argument, D(1 + t)/t, with its
 // derivatives: the only piece of that file this family reads, and the same quantity the two
 // deviances of the route of bounded cost below are taken through
@@ -58,9 +59,12 @@
 #include <laplace/math/chain_pair.hpp>
 #include <laplace/math/detail/double_double.hpp>
 #include <laplace/math/elementary.hpp>
+#include <laplace/math/incomplete_inverse.hpp>
 #include <laplace/math/stirling.hpp>
 
 #include <Kokkos_Core.hpp>
+
+#include <cstdint>
 
 namespace laplace::distrib {
 
@@ -654,6 +658,44 @@ struct betabinom_distrib {
    */
   LAPLACE_HD expected_info_tensor<2, 4> expected_info_d4() const { return expected_info_dk<4>(); }
   /** @} */
+
+  /**
+   * \ingroup distrib_betabinom
+   * \brief Draw a variate from the beta-binomial mixture using a uniform generator.
+   *
+   * Draws \f$P \sim \mathrm{Beta}(\mu / \sigma, (1 - \mu) / \sigma)\f$ by inversion and returns
+   * \f$Y \mid P \sim \mathrm{Binomial}(n, P)\f$. Each draw takes two numbers of \p gen and has no
+   * rejection step, so it is reproducible across threads and backends. Where
+   * \f$n \sigma < 2^{-53}\f$ the variance of \f$Y\f$ differs from the binomial's by less than its
+   * rounding, and \f$P = \mu\f$ is taken directly.
+   *
+   * \tparam Gen Uniform source type satisfying the counter-based generator interface.
+   * \param gen Uniform variate source.
+   * \return A single draw \f$Y \sim \mathrm{BetaBinomial}(\mu, \sigma; n)\f$.
+   * \see distrib_betabinom
+   */
+  template <class Gen>
+  LAPLACE_HD double rng(Gen& gen) const {
+    const double u = open_unit_uniform(gen), v = open_unit_uniform(gen);
+    // P = mu where n sigma is below the rounding of 1, mu = 0 and mu = 1 included
+    const bool fixed = size * sigma < 0x1p-53 || mu == 0.0 || mu == 1.0;
+    const double p = fixed ? mu : math::ibeta_inv(mu / sigma, (1.0 - mu) / sigma, u);
+    return distrib_quantile(binomial_distrib{p, size}, v);
+  }
+
+  /**
+   * \ingroup distrib_betabinom
+   * \brief Draw a variate from the counter-based default stream for observation \p index under \p seed.
+   *
+   * \param seed 64-bit random seed.
+   * \param index Observation index defining the independent counter stream.
+   * \return A single draw \f$Y \sim \mathrm{BetaBinomial}(\mu, \sigma; n)\f$.
+   * \see rng(Gen&) const
+   */
+  LAPLACE_HD double rng(std::uint64_t seed, std::uint64_t index) const {
+    counter_uniform_source src{seed, index};
+    return rng(src);
+  }
 
   /// \ingroup distrib_betabinom
   /// \brief Lower bound of the support (0).

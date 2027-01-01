@@ -27188,3 +27188,38 @@ Paths of lasso, elastic net, mcp and scad lost points, or took many seconds, whe
 **Speed.** On standardized columns the times of the paths are those of before (`mtcars`, 500 rows and 10 columns, 2000 rows and 50 columns; lasso, elastic net and mcp). With 100 rows and 200 columns, where 22 of 25 points do not converge before or after, a path takes 88 s in place of 64.
 
 **What is left.** With 1e4 added to the columns rounding stops some fits before a tolerance of 1e-10, and beside a smooth term before 1e-8. With a lasso in the equation of sigma and the marginal criterion, the estimates depend on the origin of the columns: the criterion holds the intercept of sigma while it integrates the slopes, so an added constant changes the function that is maximized. 300 rows, 6 columns, 16 points: the log-likelihood of the second point is -417.845 on the original columns and -418.218 with 1 added, and with 100 added 14 points do not converge (before the repair none could be used). On the 500 rows of the table, by the marginal criterion, 21 of 25 points do not converge with 100 added and none is lost without. By penalized likelihood the 16 log-likelihoods are the same with up to 1e4 added.
+## Draws of pig and betabinom from their mixtures (2027-01-01)
+
+**Why.** A law without a generator of its own draws by inversion of its quantile (`rng_by_inversion()`), and the quantile of `pig` and of `betabinom` sums the mass. One draw of the response of a `pig` model with 56448 rows, with counts to about 3000, took 7.8 s at 3 threads.
+
+**What was measured.** The time of one draw by inversion for the laws of one response, in microseconds, gcc, one thread, the least of 4 repetitions, on a machine in use. Above 5 microseconds:
+
+| law | microseconds a draw by inversion |
+|---|---|
+| pig, mean 1 / 30 / 300 / 3000, alpha = 0.1, 1 and 10 times the mean | 18 to 167 / 99 to 127 / 307 to 428 / 2476 to 7001 |
+| betabinom, n = 1 / 30 / 300 / 3000, mu = 0.02 and 0.4, sigma = 0.001, 0.1 and 3 | 0.1 / 2.5 to 25 / 36 to 4252 / 238 to 585193 (the last, mu = 0.4 and sigma = 3 at n = 3000, was not measured) |
+| pseudohuber, nu = 0.1 / 1 / 10 | 1346 / 31445 / 17346 |
+| vonmises, s = 0.1 / 1 | 134 / 21 |
+| skewnormal, gamma = 0.1 / 0.9 | 7.1 / 12.0 |
+| student_t1, nu = 2.5 / 10 | 6.7 / 5.4 |
+| invgauss, phi = 0.01 | 6.6 |
+| negbin1, mean 300, theta = 0.1 / mean 3000, theta = 10 | 5.0 / 6.7 |
+
+poisson, geometric, negbin2, binomial, bernoulli, gamma1, beta and powerexp stay below 5. A wrapper without a generator of its own, such as `truncated_distrib`, inverts through its parent: with `pig` at mean 3000 truncated at 0 a draw takes 2.5 to 3.2 ms, before and after. `atom_mixture_distrib` draws with the generator of its parent: zero-inflated `pig` with a mass of 0.2 at 0 takes 0.4 microseconds at mean 1 and 0.7 to 1.0 from 30 to 3000.
+
+**pig.** Y given Z is Poisson of mean mu Z, and Z is inverse Gaussian of mean 1 and shape lambda = s - mu = alpha^2 / (s + mu), s = sqrt(mu^2 + alpha^2), so that the variance of Y is mu + mu^2 / (s - mu), as from the mass. Two routes for Z were compared:
+
+| Z | numbers of the stream | microseconds |
+|---|---|---|
+| transformation of Michael, Schucany and Haas (1976) | 2 | 0.05 to 0.06 |
+| quantile of `invgauss` | 1 | 2.9 to 7.0 |
+
+The transformation is kept. With N standard normal and h = N^2 / (2 lambda) its larger root is r = 1 + h + sqrt(h (2 + h)), and the smaller one is written 1 / r, so that no difference is formed. The quantile of the Poisson law steps by 1 and does not end at a mean of 1e18, where a count plus 1 is the same double; from a mean of 1e15 the draw is the normal approximation rounded to a whole number, whose skewness of 3e-8 is not seen.
+
+**betabinom.** Y given P is binomial, and P is beta with parameters mu / sigma and (1 - mu) / sigma. P by `ibeta_inv()` takes 0.8 to 1.9 microseconds and one number, as the ratio of two gamma variates 0.6 to 1.9 and two numbers; the two gamma variates both underflow to 0 when sigma is large, so `ibeta_inv()` is kept. At parameters of about 1e100 `ibeta_inv()` gives wrong values (0.3048 for a law concentrated at 0.3), and NaN when they overflow: where n sigma < 2^-53 the variance of Y differs from that of the binomial law by less than its rounding, and P = mu.
+
+**After.** pig 0.29 to 1.3 microseconds, betabinom 1.0 to 4.8, at the parameters of the first table. At n = 1 betabinom is slower than before (1.0 to 1.9 against 0.1).
+
+**Checks.** `tests/distrib/test_count_draws.cpp`, 20000 draws for each law. Pearson's statistic against the mass, in standard deviations of its chi-squared law, is between -1.6 and 2.0 at eleven sets of parameters (bound 5). The mean and the variance are within 0.9 standard errors of the closed moments in the cases to mu = 1e6 and n = 1e6 (bound 5). The draws are the same at 1 and 4 threads as in a loop on the host. The ends: alpha = 1e200 (the Poisson law), alpha = 1e-200, mu = 1e-300 and 1e20, sigma = 1e-300 (the binomial law) and 1e10, mu = 0 and 1, no trials.
+
+The draws of these two laws for a given seed are not those of the inversion, which they replace.

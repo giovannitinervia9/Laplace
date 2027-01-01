@@ -170,6 +170,7 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_poisson_mixture_cdf_negbin1.cpp
   distrib/test_poisson_mixture_cdf_pig.cpp
   distrib/test_count_ends.cpp
+  distrib/test_count_draws.cpp
   distrib/test_count_ends_derivatives.cpp distrib/test_mean_ends_values.cpp
   distrib/test_count_values.cpp
   distrib/test_location_scale.cpp
