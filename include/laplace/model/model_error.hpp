@@ -63,6 +63,12 @@ struct exceeded_capacity {
   std::string counted{};  ///< What is counted, a code such as `linear_predictors`; empty: nothing.
   double needed = std::numeric_limits<double>::quiet_NaN();  ///< The number needed; NaN when it is not known.
   double limit = std::numeric_limits<double>::quiet_NaN();   ///< The most that there can be; NaN when it is not known.
+
+  /// Nothing is counted.
+  exceeded_capacity() = default;
+  /// What is counted, the number needed and the limit. A constructor and not an aggregate: MSVC refuses integers here otherwise.
+  exceeded_capacity(std::string counted_code, double number_needed, double greatest)
+      : counted(std::move(counted_code)), needed(number_needed), limit(greatest) {}
 };
 
 /**

@@ -34,6 +34,7 @@ namespace detail {
 
 // Derivative <J, K> of minus the log-density of the law, its criterion term included, packed as value_dbeta_dk() packs
 // it; `extra` has L + 1 doubles. False, and `out` not to be read, where it is zero.
+LAPLACE_BREAK_POINT_NO_EXEC_CHECK
 template <int J, int K, class P>
 LAPLACE_HD bool break_point_law_derivative(const P& law, const typename P::state_type& st, const double* b, const int* idx,
                                            int L, double* out, double* extra, double* w) {
