@@ -2,6 +2,8 @@ name: docs
 
 # Builds the reference manual with Doxygen and publishes it to GitHub Pages.
 # Requires Settings > Pages > Source: GitHub Actions.
+# It also copies the R package for Windows from the newest release whose tag starts with "r-v" into r/, a repository for
+# install.packages(). After a new release, start this workflow by hand (workflow_dispatch).
 
 on:
   push:
@@ -36,6 +38,19 @@ jobs:
         run: python3 -I tools/docs/trim_navtree.py build-docs/html
       - name: Check the manual for unrendered markup
         run: python3 -I tools/docs/check_manual.py build-docs/html
+      - name: Add the R package for Windows
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName --jq 'map(select(.tagName | startswith("r-v")))[0].tagName // ""')
+          if [ -n "$tag" ]; then
+            binary=build-docs/html/r/bin/windows/contrib/4.6
+            source=build-docs/html/r/src/contrib
+            mkdir -p "$binary" "$source"
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$binary"
+            mv "$binary"/laplace_*.tar.gz "$source"/
+            tar -xzOf "$source"/laplace_*.tar.gz laplace/DESCRIPTION > "$source"/PACKAGES
+          fi
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

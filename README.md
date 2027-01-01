@@ -91,7 +91,7 @@ Compiling needs `g++`, which on Windows comes with Rtools45. The combinations th
 |---|---|---|
 | C++ library | Special functions, distributions, optimizers, the fitting engine and the model interface | working, API not stable |
 | C interface | One header, `laplace/c/laplace.h`, and a shared library; how other languages use Laplace | working, built and tested on Windows with GCC |
-| R package | `R-package/` | in development, not on CRAN; installed from source for now |
+| R package | `R-package/` | in development, not on CRAN; ready for Windows, from source elsewhere |
 | GPU | The kernels and the engine run on NVIDIA GPUs through CUDA from C++; the R package uses the CPU only | partial |
 | Python package | The same models from Python, through the C interface | planned |
 | Bayesian fits | Hamiltonian Monte Carlo on the same derivatives | planned |
@@ -100,7 +100,16 @@ Functions are checked against [mpmath](https://mpmath.org) references at 200 bit
 
 ## Installing the R package
 
-A ready-made package for Windows is in preparation. For now it is installed from source, with R 4.6, Rtools45 and the libraries listed under [Building](#building):
+On Windows, with R 4.6, these two lines install the package with the compiled library inside, and the packages that it needs from CRAN:
+
+```r
+options(timeout = 600)
+install.packages("laplace", repos = c("https://giovannitinervia9.github.io/Laplace/r", "https://cloud.r-project.org"))
+```
+
+The file is about 160 MB, and the first line gives R ten minutes to download it: by default R stops after one. Nothing has to be compiled. Only `compile_distrib()`, for the distributions that the library does not contain, needs [Rtools45](https://cran.r-project.org/bin/windows/Rtools/). The same file is among the [releases](https://github.com/giovannitinervia9/Laplace/releases), with the licences of the software that it contains.
+
+To install from source instead, use R 4.6, Rtools45 and the libraries listed under [Building](#building):
 
 ```sh
 cmake --preset cpu -DLAPLACE_BUILD_SHARED=ON -DLAPLACE_BUILD_TESTS=OFF -DLAPLACE_BUILD_BENCHMARKS=OFF
