@@ -23,8 +23,12 @@ Computes the residuals of the observations to which a model was fitted by \code{
 Random effects are evaluated at their estimates. In a model with a score-driven recursion or hidden states, the
 distribution of each observation conditions on the earlier observations of its series. Several responses have
 quantile residuals with the multivariate Gaussian and Student t distribs, \code{\link{multinomial_distrib}} and
-\code{\link{dirichlet_distrib}}, and not with the others. A model with
-\code{\link{mixture_distrib}} and \code{by} has no residuals, and neither has a model with a copula.
+\code{\link{dirichlet_distrib}}, and not with the others. A model with a copula has no residuals.
+
+In a model with \code{\link{mixture_distrib}} and \code{by}, the component is the same for all the rows of a level. The
+distribution of each observation then conditions on the earlier rows of its level, in the order of the data: the
+probability of each component starts at its weight and is updated with every row.
+
 For \code{\link{ordinal_distrib}}, the response and Pearson residuals have one column for each category, and the quantile
 residuals have one column.
 }

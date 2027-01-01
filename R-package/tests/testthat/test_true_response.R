@@ -1497,3 +1497,50 @@ test_that("several responses have a graph, with zeros in the matrix or in its in
     if (!is.null(every) && !is.null(same)) expect_equal(value(every), value(same), tolerance = 1e-7)
   }
 })
+
+test_that("simulated series of `gas()` and of hidden states depend on their own past as the observed ones do", {
+  skip_without_library()
+  grDevices::pdf(NULL)
+  on.exit(grDevices::dev.off())
+  set.seed(21)
+  n <- 600L
+  d <- data.frame(t = seq_len(n), state = cumsum(stats::runif(n) < 0.1) %% 2)
+  d$y <- as.numeric(stats::arima.sim(list(ar = 0.8), n))
+  d$count <- stats::rpois(n, c(2, 8)[d$state + 1])
+  lag_one <- function(v) stats::cor(v[-1L], v[-n])
+  models <- list(
+    y = laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + gas(time = t))),
+    count = laplace_model(
+      response = count, distrib = hidden_markov_distrib(distrib = poisson_distrib(), states = 2, time = t), formula = list(mu ~ 1)
+    )
+  )
+  for (response in names(models)) {
+    f <- laplace(model = models[[response]], data = d)
+    drawn <- simulate(f, nsim = 200, seed = 1)
+    expect_equal(mean(vapply(drawn, lag_one, 1)), lag_one(d[[response]]), tolerance = 0.12)
+    expect_lt(abs(mean(unlist(drawn)) - mean(d[[response]])), 0.15 * stats::sd(d[[response]]))
+    p <- plot(f, what = simulation_plot(nsim = 20))
+    expect_s3_class(p, "ggplot")
+    # the same description gives the same draws
+    all_of <- coef(f, all = TRUE)
+    expect_equal(simulate(models[[response]], nsim = 2, seed = 3, data = d, coefficients = all_of)[1:2], simulate(f, nsim = 2, seed = 3)[1:2], tolerance = 1e-10)
+  }
+})
+
+test_that("the rows of a level with one component have residuals given the earlier rows of the level", {
+  skip_without_library()
+  set.seed(22)
+  d <- data.frame(g = gl(150, 8))
+  d$y <- stats::rpois(nrow(d), c(2, 7)[stats::rbinom(150, 1, 0.4) + 1][d$g])
+  f <- laplace(
+    model = laplace_model(response = y, distrib = mixture_distrib(distrib = poisson_distrib(), components = 2, by = g), formula = list(mu ~ 1)),
+    data = d
+  )
+  r <- residuals(f, type = quantile_residuals(seed = 1))$residual
+  expect_length(r, nrow(d))
+  expect_lt(abs(stats::sd(r) - 1), 0.07)
+  # given the earlier rows there is no dependence left inside a level
+  first <- matrix(r, 8L)
+  expect_lt(abs(stats::cor(as.vector(first[-8L, ]), as.vector(first[-1L, ]))), 0.1)
+  expect_equal(nrow(residuals(f, type = pearson_residuals())), nrow(d))
+})

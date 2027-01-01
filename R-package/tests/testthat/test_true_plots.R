@@ -45,10 +45,17 @@ test_that("curve_plot(partial_residuals = TRUE) adds the residuals to the curve"
   points <- layer(p, match("GeomPoint", kinds(p)))
   curve <- term_curve(groups, term = "mu:s(age, by = group)", newdata = d[c("age", "group")])$estimate
   expect_equal(points$y, curve + d$y - fitted(groups)$mu)
-  expect_error(
-    plot(groups, what = curve_plot(term = "sigma:s(age)", partial_residuals = TRUE)), "partial residuals only for the curves of `mu`",
-    fixed = TRUE, class = "laplace_error_not_available"
-  )
+  # the working residual of log(sigma) is ((y - mu)^2 / sigma^2 - 1) / 2
+  p <- plot(groups, what = curve_plot(term = "sigma:s(age)", partial_residuals = TRUE))
+  points <- layer(p, match("GeomPoint", kinds(p)))
+  z <- (d$y - fitted(groups)$mu) / fitted(groups)$sigma
+  expect_equal(points$y, term_curve(groups, term = "sigma:s(age)", newdata = d["age"])$estimate + (z^2 - 1) / 2)
+  # and that of a Poisson mean with the log link is (y - mu) / mu
+  d$count <- rpois(n, exp(1 + sin(d$t)))
+  f <- laplace(laplace_model(response = count, distrib = poisson_distrib(), formula = list(mu ~ 1 + s(t))), d)
+  p <- plot(f, what = curve_plot(partial_residuals = TRUE))
+  points <- layer(p, match("GeomPoint", kinds(p)))
+  expect_equal(points$y, term_curve(f, term = "mu:s(t)", newdata = d["t"])$estimate + d$count / fitted(f)$mu - 1)
   expect_error(curve_plot(partial_residuals = "yes"), "partial_residuals", fixed = TRUE)
 })
 

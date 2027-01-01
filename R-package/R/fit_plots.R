@@ -25,18 +25,26 @@
 #' itself, so the vertical distance between two of them is not the difference between the two levels.
 #' \code{\link{prediction_plot}} compares the levels.
 #'
-#' With `partial_residuals = TRUE`, let \eqn{x_i} be the value in row \eqn{i}, \eqn{\hat{f}(x_i)} the curve at \eqn{x_i},
-#' \eqn{y_i} the response, and \eqn{\hat{\mu}_i} the fitted `mu`. The plot has one point for each row, at the height
-#' \eqn{\hat{f}(x_i) + y_i - \hat{\mu}_i}. When the shape of the curve is right, the points lie evenly around it.
+#' With `partial_residuals = TRUE`, let \eqn{x_i} be the value in row \eqn{i}, \eqn{\hat{f}(x_i)} the curve at \eqn{x_i}, and
+#' \eqn{r_i} the residual of the row on the scale of the curve. The plot has one point for each row, at the height
+#' \eqn{\hat{f}(x_i) + r_i}. When the shape of the curve is right, the points lie evenly around it.
+#'
+#' For a curve of `mu` with \code{\link{identity_link}}, \eqn{r_i = y_i - \hat{\mu}_i}, where \eqn{y_i} is the response and
+#' \eqn{\hat{\mu}_i} the fitted `mu`. For the other curves \eqn{r_i} is the working residual \eqn{U_i / I_i}. Here \eqn{U_i} is
+#' the derivative of the log-density of row \eqn{i} with respect to the linear predictor of the curve, and \eqn{I_i} is its
+#' expected information, which is the expected value of \eqn{U_i^2}. With \code{\link{poisson_distrib}} and
+#' \code{\link{log_link}}, \eqn{r_i = (y_i - \hat{\mu}_i) / \hat{\mu}_i}. For a censored response \eqn{I_i} is minus the second
+#' derivative of the log-density, and a row where it is not positive has no point.
 #'
 #' @param term Character vector of curve term names, such as `"mu:s(age)"`, or `NULL`, which draws every curve of the
 #'   model. Curves of more than two variables are refused when \code{\link{plot.laplace_fit}} draws the plot.
 #' @param separate_panels If `TRUE`, draws the curves of a factor `by` in one panel for each level. If `FALSE` (the
 #'   default), draws them together. A surface of two variables always has one panel for each level.
 #'
-#' @param partial_residuals If `TRUE`, adds the partial residuals as points. They are available for a curve of one variable in
-#'   the equation of `mu` with \code{\link{identity_link}}, one response that is not censored, and `keep_data = TRUE`. Curves
-#'   without them are drawn without points. The plot is refused when no curve has them.
+#' @param partial_residuals If `TRUE`, adds the partial residuals as points. They are available for a curve of one variable
+#'   when `keep_data = TRUE`. With \code{\link{gas}}, \code{\link{hidden_markov_distrib}}, \code{\link{mixture_distrib}} and
+#'   `by`, or break-points that differ between levels, only the curves of `mu` with \code{\link{identity_link}} have them.
+#'   Curves without them are drawn without points. The plot is refused when no curve has them.
 #'
 #' @return A plot specification of class `laplace_plot`.
 #' @seealso \code{\link{plot.laplace_fit}}, \code{\link{term_curve}}, \code{\link{random_effects_plot}},
@@ -347,7 +355,7 @@ S7::method(plot, fit_class) <- function(x, y, ..., what = diagnostic_plot(), lev
     residual <- if (what@values$partial_residuals) lapply(stats::setNames(names, names), function(name) partial_residuals_of(x, name, curves[[name]]))
     if (what@values$partial_residuals && all(vapply(residual, is.null, TRUE))) {
       stop_laplace(
-        "not_available", "this version has partial residuals only for the curves of `mu` with the identity link, one response and data kept in the fit.",
+        "not_available", "the curves of this model have no partial residuals in this version.",
         "Write `curve_plot()` for the curves alone.", "`plot()`"
       )
     }
@@ -546,18 +554,22 @@ around <- function(positions, values) {
   sort(at[at >= ends[1L] & at <= ends[2L]])
 }
 
-# For each row, the curve plus what the response has more than its fitted `mu`; `NULL` where this difference is not on the scale
-# of the curve.
+# For each row, the curve plus the residual on its scale; `NULL` where there is none.
 partial_residuals_of <- function(f, name, curve) {
   if (isTRUE(f@data$without_rows) || !is.null(curve$parameter) || length(curve$variables) > 1L || length(curve$others) > 0L) return(NULL)
-  if (scale_of_curve(f, name) != "mu" || !has_response_scale(f)) return(NULL)
   columns <- columns_of_rows(f)
   if (!is.null(curve$by) && !is.factor(columns[[curve$by]])) return(NULL)
+  residual <- if (scale_of_curve(f, name) == "mu" && has_response_scale(f)) {
+    as.numeric(columns[[response_roles(f@data$model@response)$y]]) - fitted(f, what = parameter_values(names = "mu"))[[1L]]
+  } else {
+    equation <- strsplit(names(f@names$terms)[match(name, f@names$terms)], "\r", fixed = TRUE)[[1L]][1L]
+    tryCatch(ask_fit(f, "working_residuals", equation = equation, data = f@data)$working_residuals$residual, laplace_error = function(e) NULL)
+  }
+  if (is.null(residual)) return(NULL)
   at <- columns[c(curve$variables, curve$by)]
-  y <- as.numeric(columns[[response_roles(f@data$model@response)$y]])
   out <- as.data.frame(at, optional = TRUE)
-  out$value <- term_curve(f, term = name, newdata = at)$estimate + y - fitted(f, what = parameter_values(names = "mu"))[[1L]]
-  out[!is.na(out$value), ]
+  out$value <- term_curve(f, term = name, newdata = at)$estimate + residual
+  out[is.finite(out$value), ]
 }
 
 # Whether `mu` is a value that the response can be compared with.

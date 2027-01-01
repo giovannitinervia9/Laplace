@@ -13,9 +13,10 @@ model. Curves of more than two variables are refused when \code{\link{plot.lapla
 \item{separate_panels}{If \code{TRUE}, draws the curves of a factor \code{by} in one panel for each level. If \code{FALSE} (the
 default), draws them together. A surface of two variables always has one panel for each level.}
 
-\item{partial_residuals}{If \code{TRUE}, adds the partial residuals as points. They are available for a curve of one variable in
-the equation of \code{mu} with \code{\link{identity_link}}, one response that is not censored, and \code{keep_data = TRUE}. Curves
-without them are drawn without points. The plot is refused when no curve has them.}
+\item{partial_residuals}{If \code{TRUE}, adds the partial residuals as points. They are available for a curve of one variable
+when \code{keep_data = TRUE}. With \code{\link{gas}}, \code{\link{hidden_markov_distrib}}, \code{\link{mixture_distrib}} and
+\code{by}, or break-points that differ between levels, only the curves of \code{mu} with \code{\link{identity_link}} have them.
+Curves without them are drawn without points. The plot is refused when no curve has them.}
 }
 \value{
 A plot specification of class \code{laplace_plot}.
@@ -47,9 +48,16 @@ from the smallest to the largest value of the variable that the level has in the
 itself, so the vertical distance between two of them is not the difference between the two levels.
 \code{\link{prediction_plot}} compares the levels.
 
-With \code{partial_residuals = TRUE}, let \eqn{x_i} be the value in row \eqn{i}, \eqn{\hat{f}(x_i)} the curve at \eqn{x_i},
-\eqn{y_i} the response, and \eqn{\hat{\mu}_i} the fitted \code{mu}. The plot has one point for each row, at the height
-\eqn{\hat{f}(x_i) + y_i - \hat{\mu}_i}. When the shape of the curve is right, the points lie evenly around it.
+With \code{partial_residuals = TRUE}, let \eqn{x_i} be the value in row \eqn{i}, \eqn{\hat{f}(x_i)} the curve at \eqn{x_i}, and
+\eqn{r_i} the residual of the row on the scale of the curve. The plot has one point for each row, at the height
+\eqn{\hat{f}(x_i) + r_i}. When the shape of the curve is right, the points lie evenly around it.
+
+For a curve of \code{mu} with \code{\link{identity_link}}, \eqn{r_i = y_i - \hat{\mu}_i}, where \eqn{y_i} is the response and
+\eqn{\hat{\mu}_i} the fitted \code{mu}. For the other curves \eqn{r_i} is the working residual \eqn{U_i / I_i}. Here \eqn{U_i} is
+the derivative of the log-density of row \eqn{i} with respect to the linear predictor of the curve, and \eqn{I_i} is its
+expected information, which is the expected value of \eqn{U_i^2}. With \code{\link{poisson_distrib}} and
+\code{\link{log_link}}, \eqn{r_i = (y_i - \hat{\mu}_i) / \hat{\mu}_i}. For a censored response \eqn{I_i} is minus the second
+derivative of the log-density, and a row where it is not positive has no point.
 }
 \examples{
 curve_plot()

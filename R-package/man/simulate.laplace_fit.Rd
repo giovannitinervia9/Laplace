@@ -35,6 +35,10 @@ By default the random effects of the groups are drawn again for each simulated r
 estimates. In a mixture with \code{by}, each group has one component in each simulated response. With
 \code{\link{simulated_effects}}, \code{newdata} can contain groups that the fit does not have, but not more groups than the
 fit.
+
+In a model with \code{\link{gas}} or \code{\link{hidden_markov_distrib}}, the rows of each series are drawn one after the
+other in the order of time, each given the responses already drawn. A simulated series therefore follows its own path and
+not that of the observed one.
 }
 \section{Usage}{
 

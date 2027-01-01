@@ -372,16 +372,7 @@ S7::method(confint, fit_class) <- function(object, parm = NULL, level = 0.95, ..
   rows[nzchar(none), c("lower_state", "upper_state")] <- none[nzchar(none)]
   rows[!is.na(known), ends] <- positions[known[!is.na(known)], ends]
   if (any(search)) {
-    found <- tryCatch(searched_ends(object, rows[search, ], level, test, by_t, where), laplace_error = function(e) {
-      # the library cannot hold a position when a jump comes after another term with break-points
-      if (!grepl("takes no start", conditionMessage(e), fixed = TRUE)) stop(e)
-      why <- "not available in this version when a jump comes after another term with break-points."
-      first <- "If the model has one term with a jump, write it before the others."
-      if (!by_default) stop_laplace("not_available", paste0("`", test@name, "()` is ", why), paste(first, "Or leave `test` out, for the Wald intervals."), where, "test")
-      told <- paste0("the likelihood ratio interval of ", quoted(rows$name[search]), " is ", why)
-      warning(warningCondition(paste0(where, ": ", told, "\n  ", first), class = c("laplace_warning_interval", "laplace_warning"), call = NULL))
-      data.frame(row = seq_len(sum(search)), lower = NA_real_, upper = NA_real_, lower_state = "not_computed", upper_state = "not_computed")
-    })
+    found <- searched_ends(object, rows[search, ], level, test, by_t, where)
     # the set of a break-point can be made of pieces, one row each
     at <- c(which(!search), which(search)[found$row])
     rows <- rows[at, ]

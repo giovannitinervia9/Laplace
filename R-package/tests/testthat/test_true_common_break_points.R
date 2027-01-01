@@ -131,21 +131,19 @@ test_that("`psi` gives the positions from which the search starts", {
   expect_error(fit(0.6, start = c("mu:jump(x):psi[1]:(Intercept)" = 0.4)), "given twice", fixed = TRUE)
 })
 
-test_that("the positions of two jumps in two terms have no interval, and the other estimates keep theirs", {
+test_that("a model with jumps in two terms has the intervals of all its positions, in any order of the terms", {
   skip_without_library()
   set.seed(5)
   d <- data.frame(age = stats::runif(240, 20, 70), t = stats::runif(240, 0, 10))
   d$y <- 2 + 0.1 * d$age - 0.25 * pmax(d$age - 45, 0) + 1.5 * (d$t > 6) + stats::rnorm(240, 0, 0.6)
   f <- laplace(model = laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(mu ~ 1 + jump(t) + jseg(age))), data = d)
-  expect_warning(ci <- confint(f), "is not available in this version when a jump comes after another term with break-points", class = "laplace_warning_interval")
-  at <- grepl(":psi[1]:", ci$parameter, fixed = TRUE)
-  expect_equal(sum(at), 2L)
-  expect_true(all(is.na(ci$lower[at])))
-  expect_true(all(is.finite(ci$lower[!at])))
-  expect_error(confint(f, test = lr_test()), "when a jump comes after another term with break-points", class = "laplace_error_not_available")
-  # one jump: the order of the terms decides
-  one <- function(form) laplace(model = laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(form)), data = d)
-  expect_warning(confint(one(mu ~ 1 + seg(age) + jump(t))), "write it before the others", class = "laplace_warning_interval")
-  expect_warning(ci <- confint(one(mu ~ 1 + jump(t) + seg(age))), NA)
-  expect_true(all(is.finite(ci$lower)))
+  expect_warning(ci <- confint(f), "a slope and a jump together", class = "laplace_warning_interval")
+  expect_true(all(is.finite(ci$lower) & is.finite(ci$upper)))
+  # the position 6 of the jump is in its interval, whichever term is written first
+  one <- function(form) confint(laplace(model = laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(form)), data = d))
+  after <- one(mu ~ 1 + seg(age) + jump(t))
+  before <- one(mu ~ 1 + jump(t) + seg(age))
+  position <- function(ci) unlist(ci[ci$parameter == "mu:jump(t):psi[1]:(Intercept)", c("lower", "upper")])
+  expect_equal(position(after), position(before), tolerance = 1e-6)
+  expect_true(position(after)[["lower"]] < 6.2 && position(after)[["upper"]] > 5.8)
 })

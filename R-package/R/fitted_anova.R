@@ -111,12 +111,7 @@ S7::method(anova, fit_class) <- function(object, ...) {
   names <- names[order]
   tests <- lapply(seq_along(fits)[-1L], function(i) {
     pair <- c(i - 1L, i)
-    test <- function(p) {
-      ask_fits(fits[p], "likelihood_ratio_test", where = paste0(where, " of ", paste0("`", names[pair], "`", collapse = " and ")))$likelihood_ratio_test
-    }
-    if (diff(vapply(rows[order][pair], function(r) r$df, 0)) > 0) return(test(pair))
-    # one model written in two ways is seen as such in one of the two orders only
-    tryCatch(test(pair), laplace_error = function(e) tryCatch(test(rev(pair)), laplace_error = function(other) stop(e)))
+    ask_fits(fits[pair], "likelihood_ratio_test", where = paste0(where, " of ", paste0("`", names[pair], "`", collapse = " and ")))$likelihood_ratio_test
   })
   of_tests <- function(name, none) c(none, vapply(tests, function(t) t[[name]], none))
   warn_no_test(of_tests("no_p_value_because", ""), where)

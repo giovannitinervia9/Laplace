@@ -170,8 +170,12 @@ pearson_residuals <- function() {
 #' Random effects are evaluated at their estimates. In a model with a score-driven recursion or hidden states, the
 #' distribution of each observation conditions on the earlier observations of its series. Several responses have
 #' quantile residuals with the multivariate Gaussian and Student t distribs, \code{\link{multinomial_distrib}} and
-#' \code{\link{dirichlet_distrib}}, and not with the others. A model with
-#' \code{\link{mixture_distrib}} and `by` has no residuals, and neither has a model with a copula.
+#' \code{\link{dirichlet_distrib}}, and not with the others. A model with a copula has no residuals.
+#'
+#' In a model with \code{\link{mixture_distrib}} and `by`, the component is the same for all the rows of a level. The
+#' distribution of each observation then conditions on the earlier rows of its level, in the order of the data: the
+#' probability of each component starts at its weight and is updated with every row.
+#'
 #' For \code{\link{ordinal_distrib}}, the response and Pearson residuals have one column for each category, and the quantile
 #' residuals have one column.
 #'
@@ -360,6 +364,10 @@ vector_residuals <- function(object, student, where) {
 #' \code{\link{simulated_effects}}, `newdata` can contain groups that the fit does not have, but not more groups than the
 #' fit.
 #'
+#' In a model with \code{\link{gas}} or \code{\link{hidden_markov_distrib}}, the rows of each series are drawn one after the
+#' other in the order of time, each given the responses already drawn. A simulated series therefore follows its own path and
+#' not that of the observed one.
+#'
 #' @section Usage:
 #' ```r
 #' simulate(object, nsim = 1, seed = NULL, ..., newdata = NULL, effects = simulated_effects())
@@ -440,8 +448,9 @@ named_draws <- function(out, labels, nsim) {
 #' `coefficients` and any held hyperparameters. All other coefficients stay at their given values. In each row of `data`,
 #' each parameter of the response distrib is evaluated from its equation at those coefficients and random effects. The
 #' response of each row is then drawn from that distrib. A censored response is drawn from the distrib before censoring.
-#' A model with break-points (\code{\link{seg}}, \code{\link{jump}}, or \code{\link{jseg}}), \code{\link{gas}},
-#' \code{\link{hidden_markov_distrib}}, or \code{\link{box_cox_response}} or \code{\link{yeo_johnson_response}} is refused.
+#' With \code{\link{gas}} or \code{\link{hidden_markov_distrib}}, the rows of each series are drawn one after the other, each
+#' given the responses already drawn. A model with break-points (\code{\link{seg}}, \code{\link{jump}}, or
+#' \code{\link{jseg}}), \code{\link{box_cox_response}} or \code{\link{yeo_johnson_response}} is refused.
 #'
 #' @section Usage:
 #' ```r
