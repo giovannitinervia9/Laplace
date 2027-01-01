@@ -1,4 +1,5 @@
 // fit() with a break-point term: progress, stopping, non-convergence, boundary, held coefficients, and option refusals.
+#include "on_device.hpp"
 #include "../../src/model/fit_setup.hpp"
 #include "break_point_exact.hpp"
 #include "fit_common.hpp"
@@ -58,7 +59,7 @@ void check_option_refused(const lm::model_description& m, const lm::data_table& 
 
 }  // namespace
 
-TEST_CASE("fit: break-point progress callback can stop the fit or throw") {
+TEST_CASE("fit: break-point progress callback can stop the fit or throw" * doctest::skip(on_device)) {
   const data& d = small();
 
   int calls = 0;
@@ -88,7 +89,7 @@ TEST_CASE("fit: break-point progress callback can stop the fit or throw") {
       "mine", std::invalid_argument);
 }
 
-TEST_CASE("fit: break-point progress phases and bit-identical estimates") {
+TEST_CASE("fit: break-point progress phases and bit-identical estimates" * doctest::skip(on_device)) {
   const data& d = small();
   std::vector<lm::fit_progress> seen;
   const lm::fitted_model f = lm::fit(d.model, d.table, {}, [&](const lm::fit_progress& p) {
@@ -112,7 +113,7 @@ TEST_CASE("fit: break-point progress phases and bit-identical estimates") {
   CHECK(f.hyper_table().numbers("estimate") == g.hyper_table().numbers("estimate"));
 }
 
-TEST_CASE("fit: break-point weighted points not converged when too few points are allowed") {
+TEST_CASE("fit: break-point weighted points not converged when too few points are allowed" * doctest::skip(on_device)) {
   if (!lm::find_break_point_solver("poisson")) return;
   const jump_data d = counts();
   lm::fit_options o;
@@ -145,7 +146,7 @@ TEST_CASE("fit: break-point weighted points not converged when too few points ar
   CHECK(one.certificate().criterion_search->iterations < f.certificate().criterion_search->iterations);
 }
 
-TEST_CASE("fit: break-point variance at the boundary") {
+TEST_CASE("fit: break-point variance at the boundary" * doctest::skip(on_device)) {
   // a change of slope at the same place in every subject: a jump would leave the average position free between two rows
   et::rng r(204);
   jump_data bd{24, 10, {}, {}, {}};
@@ -173,7 +174,7 @@ TEST_CASE("fit: break-point variance at the boundary") {
   for (const double se : f.coefficient_table().numbers("standard_error")) CHECK(std::isfinite(se));
 }
 
-TEST_CASE("fit: break-point fit with a held change coefficient") {
+TEST_CASE("fit: break-point fit with a held change coefficient" * doctest::skip(on_device)) {
   const data& d = small();
   lm::model_description m;
   m.response("y", lm::named_distrib("gaussian1"));
@@ -217,7 +218,7 @@ TEST_CASE("fit: a break-point without a start begins at the middle of its variab
   CHECK(positions == 2);
 }
 
-TEST_CASE("fit: break-point places and memory") {
+TEST_CASE("fit: break-point places and memory" * doctest::skip(on_device)) {
   const data& d = small();
   const lm::fitted_model three =
       lm::fit(d.model, d.table, {.break_points = lm::break_point_fit_settings{.places = 3, .intervals = false}});

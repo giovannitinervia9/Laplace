@@ -1,5 +1,6 @@
 // term_sum_table(): the sum of several terms of an equation against the predictor of predict() and against the covariance of
 // the coefficients; and the curves of terms with a matrix.
+#include "on_device.hpp"
 #include "prediction_error_reference.hpp"
 
 using namespace prediction_error_test;
@@ -95,7 +96,7 @@ TEST_CASE("term_table: a matrix is the columns that it has") {
   CHECK(error_of([&] { (void)matrix.term_table("mu", "linear(m)", lm::data_table{}); }).code() == code::unknown_name);
 }
 
-TEST_CASE("term_table: the curve of a break-point whose position reads a matrix") {
+TEST_CASE("term_table: the curve of a break-point whose position reads a matrix" * doctest::skip(on_device)) {
   et::rng r(311);
   numbers y, z, w;
   std::vector<int> id;

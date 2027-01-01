@@ -1,5 +1,6 @@
 // likelihood_ratio_test() of models with break-points of each subject, against the likelihood in closed form of a jump at a
 // random position.
+#include "on_device.hpp"
 #include "break_point_exact.hpp"
 #include "fit_common.hpp"
 
@@ -48,7 +49,7 @@ lm::term_sum one() { return lm::intercept_term(); }
 
 }  // namespace
 
-TEST_CASE("likelihood ratio test: a position held at a value, against the closed form") {
+TEST_CASE("likelihood ratio test: a position held at a value, against the closed form" * doctest::skip(on_device)) {
   const data& d = small();
   const lm::fitted_model smaller = lm::fit(model_with(one(), lm::intercept_term().hold(5.2) + lm::random_term("id")), d.table);
   const lm::fitted_model larger = lm::fit(model_with(one(), one() + lm::random_term("id")), d.table);
@@ -73,7 +74,7 @@ TEST_CASE("likelihood ratio test: a position held at a value, against the closed
   check_close("p-value", t.numbers("p_value")[0], std::erfc(std::sqrt(statistic / 2.0)), 1e-10);
 }
 
-TEST_CASE("likelihood ratio test: one more effect of the subjects") {
+TEST_CASE("likelihood ratio test: one more effect of the subjects" * doctest::skip(on_device)) {
   const jump_data jumps = simulate_jumps(
       24, 10, 201,
       [row = 0, effect = 0.0](et::rng& r, double eta) mutable {
@@ -111,7 +112,7 @@ TEST_CASE("likelihood ratio test: one more effect of the subjects") {
   CHECK(r.text("estimation")[0] == "reml");
 }
 
-TEST_CASE("likelihood ratio test: what break-points of each subject refuse") {
+TEST_CASE("likelihood ratio test: what break-points of each subject refuse" * doctest::skip(on_device)) {
   const data& d = small();
   const lm::fitted_model ml = lm::fit(d.model, d.table);
   const lm::fitted_model reml = lm::fit(d.model, d.table, {.method = lm::fit_method::marginal_laplace});

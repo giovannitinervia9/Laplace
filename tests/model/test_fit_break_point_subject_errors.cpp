@@ -1,5 +1,6 @@
 // The standard error of the curve of one known subject with a random break-point, against direct quadrature of the
 // conditional moments of its effects and their derivatives in the outer parameters.
+#include "on_device.hpp"
 #include "break_point_exact.hpp"
 #include "fit_common.hpp"
 #include "save_common.hpp"
@@ -247,7 +248,7 @@ lm::data_table query_rows(const std::string& subject_name, const numbers& zs) {
 
 }  // namespace
 
-TEST_CASE("break-points of each subject: the standard error of the curve of a subject against quadrature") {
+TEST_CASE("break-points of each subject: the standard error of the curve of a subject against quadrature" * doctest::skip(on_device)) {
   const fitted_pair& pair = fits();
   const std::array<std::pair<std::string, const lm::fitted_model*>, 2> methods{
       {{"maximum likelihood", &pair.ml}, {"restricted likelihood", &pair.reml}}};
@@ -295,7 +296,7 @@ TEST_CASE("break-points of each subject: the standard error of the curve of a su
   }
 }
 
-TEST_CASE("break-points of each subject: the two parts") {
+TEST_CASE("break-points of each subject: the two parts" * doctest::skip(on_device)) {
   const fitted_pair& pair = fits();
   const std::array<std::pair<std::string, const lm::fitted_model*>, 2> methods{
       {{"maximum likelihood", &pair.ml}, {"restricted likelihood", &pair.reml}}};
@@ -318,7 +319,7 @@ TEST_CASE("break-points of each subject: the two parts") {
   }
 }
 
-TEST_CASE("break-points of each subject: saved") {
+TEST_CASE("break-points of each subject: saved" * doctest::skip(on_device)) {
   const fitted_pair& pair = fits();
   const std::array<std::pair<std::string, const lm::fitted_model*>, 2> methods{
       {{"maximum likelihood", &pair.ml}, {"restricted likelihood", &pair.reml}}};
@@ -335,7 +336,7 @@ TEST_CASE("break-points of each subject: saved") {
   }
 }
 
-TEST_CASE("break-points of each subject: a variance that ends at zero") {
+TEST_CASE("break-points of each subject: a variance that ends at zero" * doctest::skip(on_device)) {
   et::rng r(204);
   jump_data bd{24, 10, {}, {}, {}};
   for (int g = 0; g < 24; ++g) {

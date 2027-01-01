@@ -1,5 +1,6 @@
 // fit() with a full break-point model (block effects, slope and jump change, subject covariate in position) against
 // the engine solver run by hand, and with an unused level of the grouping.
+#include "on_device.hpp"
 #include "fit_common.hpp"
 
 #include <laplace/distrib/mvgaussian1.hpp>
@@ -105,7 +106,7 @@ lm::fit_options twin_options() {
 
 }  // namespace
 
-TEST_CASE("fit: full break-point model matches the engine solver run by hand") {
+TEST_CASE("fit: full break-point model matches the engine solver run by hand" * doctest::skip(on_device)) {
   const full_data d;
   const lm::model_description desc = full_model();
   const lm::fit_options opt = twin_options();
@@ -257,7 +258,7 @@ TEST_CASE("fit: full break-point model matches the engine solver run by hand") {
   check_close("its error", r.certificate().break_points->laplace_error, by_hand.fit.laplace_error, 1e-12);
 }
 
-TEST_CASE("fit: break-point model drops an unused level of the grouping") {
+TEST_CASE("fit: break-point model drops an unused level of the grouping" * doctest::skip(on_device)) {
   const full_data d;
   const lm::model_description desc = full_model();
   const lm::fit_options opt = twin_options();

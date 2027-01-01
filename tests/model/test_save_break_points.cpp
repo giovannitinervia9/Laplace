@@ -1,10 +1,11 @@
 // Round-trip saving of a fit with a break-point term.
+#include "on_device.hpp"
 #include "break_point_exact.hpp"
 #include "save_common.hpp"
 
 using namespace save_test;
 
-TEST_CASE("save: a jump at a random position") {
+TEST_CASE("save: a jump at a random position" * doctest::skip(on_device)) {
   const break_point_exact::jump_data j = break_point_exact::simulate_jumps(
       24, 10, 201, [](engine_test::rng& r, double eta) { return eta + 0.6 * r.norm(); }, 1.0, 1.5, 5.0, 1.0);
   const lm::data_table data = break_point_exact::table_of(j);

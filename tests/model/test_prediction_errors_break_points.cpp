@@ -1,5 +1,6 @@
 // The standard errors of predict() with break-points: at places common to all the rows against differences, at places of
 // each subject against the covariance of the shared coefficients.
+#include "on_device.hpp"
 #include "common_break_point_data.hpp"
 #include "prediction_error_reference.hpp"
 
@@ -21,7 +22,7 @@ TEST_CASE("prediction errors: a change of slope common to all the rows") {
   CHECK(sum.numbers("standard_error")[0] == doctest::Approx(line.numbers("standard_error")[0]).epsilon(1e-12));
 }
 
-TEST_CASE("prediction errors: break-points of each subject") {
+TEST_CASE("prediction errors: break-points of each subject" * doctest::skip(on_device)) {
   et::rng r(311);
   numbers y, z;
   std::vector<int> id;

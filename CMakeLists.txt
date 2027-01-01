@@ -364,6 +364,9 @@ if(LAPLACE_BOOST_INCLUDE)  # the headers of Boost.JSON, for save_fit.cpp
 else()
   target_link_libraries(laplace_fit PRIVATE Boost::headers)
 endif()
+# Boost.JSON is compiled inside Laplace::model: without this MSVC asks the linker for the library of Boost
+set_source_files_properties(src/model/save/save_fit.cpp src/model/save/check_fitted_data.cpp PROPERTIES
+  COMPILE_DEFINITIONS BOOST_ALL_NO_LIB)
 
 # The C interface as a shared library: laplace_cpu or laplace_gpu
 option(LAPLACE_BUILD_SHARED "Build the shared library of the C interface" OFF)

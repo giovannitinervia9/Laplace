@@ -15,7 +15,7 @@ endif()
 target_include_directories(laplace_c INTERFACE $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 target_link_libraries(laplace_c PRIVATE Laplace::laplace Laplace::fit Laplace::model Laplace::catalogue Laplace::compiled_laws
   Laplace::law_plugins)
-target_compile_definitions(laplace_c PRIVATE LAPLACE_C_BUILD LAPLACE_LIBRARY_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(laplace_c PRIVATE BOOST_ALL_NO_LIB LAPLACE_C_BUILD LAPLACE_LIBRARY_VERSION="${PROJECT_VERSION}")
 if(TARGET laplace_formula)
   target_link_libraries(laplace_c PRIVATE laplace_formula)
   target_compile_definitions(laplace_c PRIVATE LAPLACE_C_HAS_FORMULA)

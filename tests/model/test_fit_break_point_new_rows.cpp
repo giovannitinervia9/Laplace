@@ -1,4 +1,5 @@
 // predict() and term_table() after a fit with break-points by subject, against curves written here from the tables of the fit.
+#include "on_device.hpp"
 #include "fit_common.hpp"
 
 #include <algorithm>
@@ -96,7 +97,7 @@ const std::vector<lm::predicted_quantity> both{lm::predicted_link_values(), lm::
 
 }  // namespace
 
-TEST_CASE("break-points on new rows: predict() at the rows of the fit gives their fitted values, in any order") {
+TEST_CASE("break-points on new rows: predict() at the rows of the fit gives their fitted values, in any order" * doctest::skip(on_device)) {
   const one_break_point& o = one();
   REQUIRE(o.f.certificate().state == lm::certificate_state::converged);
   columns back = o.d;
@@ -109,7 +110,7 @@ TEST_CASE("break-points on new rows: predict() at the rows of the fit gives thei
       check_close(name, there.numbers(name)[o.d.z.size() - 1 - i], fitted.numbers(name)[i], 1e-14);
 }
 
-TEST_CASE("break-points on new rows: the curve of a subject, of the average one and of a new one") {
+TEST_CASE("break-points on new rows: the curve of a subject, of the average one and of a new one" * doctest::skip(on_device)) {
   const one_break_point& o = one();
   const auto at = o.at();
   std::array<double, 6> c{};
@@ -137,7 +138,7 @@ TEST_CASE("break-points on new rows: the curve of a subject, of the average one 
   }
 }
 
-TEST_CASE("break-points on new rows: the table of the term, with standard errors for the average subject") {
+TEST_CASE("break-points on new rows: the table of the term, with standard errors for the average subject" * doctest::skip(on_device)) {
   const one_break_point& o = one();
   const auto at = o.at();
   std::array<double, 6> c{};
@@ -201,7 +202,7 @@ TEST_CASE("break-points on new rows: the table of the term, with standard errors
   CHECK(std::string(e.what()).find("`" + term + "`") != std::string::npos);
 }
 
-TEST_CASE("break-points on new rows: two break-points, with jumps and with changes of slope") {
+TEST_CASE("break-points on new rows: two break-points, with jumps and with changes of slope" * doctest::skip(on_device)) {
   const columns d = simulated(true);
   for (const lm::break_point_change kind : {lm::jump_change, lm::slope_change}) {
     CAPTURE(static_cast<int>(kind));

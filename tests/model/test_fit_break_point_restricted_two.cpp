@@ -1,6 +1,7 @@
 // The restricted likelihood of two jumps of each subject against its definition: the positions are far apart, so the likelihood
 // of a subject is a sum over the pairs of intervals between its rows, and the probability that the positions are in the other
 // order is below 1e-9.
+#include "on_device.hpp"
 #include "break_point_exact.hpp"
 #include "fit_common.hpp"
 #include "save_common.hpp"
@@ -222,7 +223,7 @@ restricted_value restricted_at(const two_jumps& d, numbers p) {
 
 }  // namespace
 
-TEST_CASE("fit: two jumps of each subject by restricted likelihood against its definition" * doctest::test_suite("slow")) {
+TEST_CASE("fit: two jumps of each subject by restricted likelihood against its definition" * doctest::test_suite("slow") * doctest::skip(on_device)) {
   const two_jumps d = simulate_two_jumps();
   lm::model_description m;
   m.response("y", lm::named_distrib("gaussian1"));

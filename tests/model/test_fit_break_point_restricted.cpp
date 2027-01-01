@@ -1,6 +1,7 @@
 // fit() of a model with one break-point of each subject by restricted likelihood, against the closed form of a jump at a
 // random position: the log-likelihood is a sum of normal probabilities, and the Laplace approximation needs only its
 // maximum and its second derivatives in the coefficients of the mean.
+#include "on_device.hpp"
 #include "break_point_exact.hpp"
 #include "fit_common.hpp"
 #include "save_common.hpp"
@@ -93,7 +94,7 @@ std::string role_of(const lm::fitted_model& f, const std::string& equation) {
 
 }  // namespace
 
-TEST_CASE("fit: one jump of each subject by restricted likelihood against its closed form") {
+TEST_CASE("fit: one jump of each subject by restricted likelihood against its closed form" * doctest::skip(on_device)) {
   const data& d = small();
   const lm::fitted_model f = lm::fit(d.model, d.table, restricted());
   CAPTURE(f.certificate().reason);
@@ -170,7 +171,7 @@ TEST_CASE("fit: one jump of each subject by restricted likelihood against its cl
               1e-12);
 }
 
-TEST_CASE("fit: the restricted likelihood of a break-point: a change on the criterion, Wald intervals, saved") {
+TEST_CASE("fit: the restricted likelihood of a break-point: a change on the criterion, Wald intervals, saved" * doctest::skip(on_device)) {
   const data& d = small();
   lm::model_description m;
   m.response("y", lm::named_distrib("gaussian1"));
@@ -214,7 +215,7 @@ TEST_CASE("fit: the restricted likelihood of a break-point: a change on the crit
   CHECK(ml.break_point_table().text("note")[0].empty());
 }
 
-TEST_CASE("fit: the restricted likelihood where the position hardly varies or the change is small") {
+TEST_CASE("fit: the restricted likelihood where the position hardly varies or the change is small" * doctest::skip(on_device)) {
   const auto fit_of = [](int subjects, int rows, std::uint64_t seed, double change) {
     const jump_data d = simulate_jumps(
         subjects, rows, seed, [](et::rng& r, double eta) { return eta + 0.6 * r.norm(); }, 1.0, change, 5.0, 1.0);
@@ -261,7 +262,7 @@ TEST_CASE("fit: the restricted likelihood where the position hardly varies or th
   }
 }
 
-TEST_CASE("fit: the restricted likelihood of a break-point by weighted points, and a stop" * doctest::test_suite("slow")) {
+TEST_CASE("fit: the restricted likelihood of a break-point by weighted points, and a stop" * doctest::test_suite("slow") * doctest::skip(on_device)) {
   const data& d = small();
   const auto by_points = [&](const lm::random_term_options& effects, bool in_sigma) {
     lm::model_description m;

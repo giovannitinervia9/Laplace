@@ -734,6 +734,11 @@ void add_break_points(lowered_model& low, const numbers& x, bool new_rows) {
 
 void fit_with_break_points(fitted_model_data& d, const data_table& data, const fit_options& options,
                            const fit_progress_callback& callback) {
+  if (!Kokkos::SpaceAccessibility<Kokkos::HostSpace, Kokkos::DefaultExecutionSpace::memory_space>::accessible)
+    throw model_error(model_error_code::unsupported_combination, {},
+                      "break-points with an effect of each subject are fitted on the processor only, and this library is built "
+                      "for a graphics card",
+                      "Use the library for the processor");
   std::optional<fit_setup> s;
   std::exception_ptr thrown;  // by the user's function, which the errors of the engine must not hide
   try {

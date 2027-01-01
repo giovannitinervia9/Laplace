@@ -1,5 +1,6 @@
 // fit() with a break-point term: the tables, the intervals, the information criteria, starting from a fit, and the
 // functions refused after the fit.
+#include "on_device.hpp"
 #include "break_point_exact.hpp"
 #include "fit_common.hpp"
 
@@ -46,7 +47,7 @@ labels column_names(const lm::result_table& t) {
 
 }  // namespace
 
-TEST_CASE("fit: break-point tables, row predictors, likelihood and criterion covariance") {
+TEST_CASE("fit: break-point tables, row predictors, likelihood and criterion covariance" * doctest::skip(on_device)) {
   const data& d = small();
   const lm::fitted_model f = lm::fit(d.model, d.table);
   CAPTURE(f.certificate().reason);
@@ -124,7 +125,7 @@ TEST_CASE("fit: break-point tables, row predictors, likelihood and criterion cov
               coefficient(f, "mu.change[1]", "intercept", "standard_error"), 1e-14);
 }
 
-TEST_CASE("fit: break-point intervals by Wald, by likelihood ratio, and omitted") {
+TEST_CASE("fit: break-point intervals by Wald, by likelihood ratio, and omitted" * doctest::skip(on_device)) {
   const data& d = small();
 
   lm::fit_options wald_opt;
@@ -167,7 +168,7 @@ TEST_CASE("fit: break-point intervals by Wald, by likelihood ratio, and omitted"
   CHECK(fn.hyper_table().numbers("estimate") == f.hyper_table().numbers("estimate"));
 }
 
-TEST_CASE("fit: break-point information criteria") {
+TEST_CASE("fit: break-point information criteria" * doctest::skip(on_device)) {
   const data& d = small();
   const lm::fitted_model f = lm::fit(d.model, d.table);
   REQUIRE(f.certificate().state == lm::certificate_state::converged);
@@ -185,7 +186,7 @@ TEST_CASE("fit: break-point information criteria") {
   CHECK(std::fabs(ic24.numbers("value")[1] - (std::log(24.0) * 5.0 - 2.0 * ll)) <= 1e-12);
 }
 
-TEST_CASE("fit: break-point fit started from a previous fit") {
+TEST_CASE("fit: break-point fit started from a previous fit" * doctest::skip(on_device)) {
   const data& d = small();
   const lm::fitted_model f = lm::fit(d.model, d.table);
   REQUIRE(f.certificate().state == lm::certificate_state::converged);
@@ -204,7 +205,7 @@ TEST_CASE("fit: break-point fit started from a previous fit") {
         0.05 * f.hyper_table().numbers("free_standard_error")[0]);
 }
 
-TEST_CASE("fit: after-fit functions refused for a model with a break-point term") {
+TEST_CASE("fit: after-fit functions refused for a model with a break-point term" * doctest::skip(on_device)) {
   const data& d = small();
   const lm::fitted_model f = lm::fit(d.model, d.table);
   REQUIRE(f.certificate().state == lm::certificate_state::converged);
@@ -228,7 +229,7 @@ TEST_CASE("fit: after-fit functions refused for a model with a break-point term"
   refused([&] { (void)lm::profile(f, d.table, {"sigma"}); });
 }
 
-TEST_CASE("fit: the limits of a position lie on their sides where the log-likelihood is almost flat between the rows") {
+TEST_CASE("fit: the limits of a position lie on their sides where the log-likelihood is almost flat between the rows" * doctest::skip(on_device)) {
   // The standard deviation of the position goes to 0, so the profile of its average is nearly a step function.
   const jump_data d = simulate_jumps(
       8, 8, 1007, [](et::rng& r, double eta) { return eta + 0.6 * r.norm(); }, 1.0, 1.0, 5.0, 1.0);

@@ -1,5 +1,6 @@
 // confidence_intervals() of models with break-points of each subject, against the likelihood in closed form of a jump at a
 // random position.
+#include "on_device.hpp"
 #include "break_point_exact.hpp"
 #include "fit_common.hpp"
 
@@ -70,7 +71,7 @@ lm::fitted_quantity coef_quantity(const lm::fitted_model& f, const std::string& 
 
 }  // namespace
 
-TEST_CASE("confidence intervals of break-points of each subject: Wald") {
+TEST_CASE("confidence intervals of break-points of each subject: Wald" * doctest::skip(on_device)) {
   const data& d = small();
   const lm::fitted_model f = lm::fit(d.model, d.table);
   CAPTURE(f.certificate().reason);
@@ -120,7 +121,7 @@ TEST_CASE("confidence intervals of break-points of each subject: Wald") {
   }
 }
 
-TEST_CASE("confidence intervals of break-points of each subject: likelihood ratio") {
+TEST_CASE("confidence intervals of break-points of each subject: likelihood ratio" * doctest::skip(on_device)) {
   const data& d = small();
   const lm::fitted_model f = lm::fit(d.model, d.table);
   CAPTURE(f.certificate().reason);
@@ -151,7 +152,7 @@ TEST_CASE("confidence intervals of break-points of each subject: likelihood rati
   }
 }
 
-TEST_CASE("confidence intervals of break-points of each subject: gradient and score") {
+TEST_CASE("confidence intervals of break-points of each subject: gradient and score" * doctest::skip(on_device)) {
   const data& d = small();
   const lm::fitted_model f = lm::fit(d.model, d.table);
   CAPTURE(f.certificate().reason);
@@ -190,7 +191,7 @@ TEST_CASE("confidence intervals of break-points of each subject: gradient and sc
   check_end(scor, true);
 }
 
-TEST_CASE("confidence intervals of break-points of each subject: usual statistics") {
+TEST_CASE("confidence intervals of break-points of each subject: usual statistics" * doctest::skip(on_device)) {
   const data& d = small();
   const lm::fitted_model f = lm::fit(d.model, d.table);
   CAPTURE(f.certificate().reason);
@@ -211,7 +212,7 @@ TEST_CASE("confidence intervals of break-points of each subject: usual statistic
   CHECK(t.numbers("upper")[1] == w.numbers("upper")[0]);
 }
 
-TEST_CASE("confidence intervals of break-points of each subject: after a fit by the restricted likelihood") {
+TEST_CASE("confidence intervals of break-points of each subject: after a fit by the restricted likelihood" * doctest::skip(on_device)) {
   const data& d = small();
   const lm::fitted_model f = lm::fit(d.model, d.table, {.method = lm::fit_method::marginal_laplace});
   CAPTURE(f.certificate().reason);
@@ -235,7 +236,7 @@ TEST_CASE("confidence intervals of break-points of each subject: after a fit by 
   CHECK(eff_err.code() == code::not_applicable);
 }
 
-TEST_CASE("confidence intervals of break-points of each subject: other data and a request to stop") {
+TEST_CASE("confidence intervals of break-points of each subject: other data and a request to stop" * doctest::skip(on_device)) {
   const data& d = small();
   const lm::fitted_model f = lm::fit(d.model, d.table);
   CAPTURE(f.certificate().reason);
@@ -258,7 +259,7 @@ TEST_CASE("confidence intervals of break-points of each subject: other data and 
   CHECK(stopped.text("upper_state")[0] == "stopped");
 }
 
-TEST_CASE("confidence intervals of break-points of each subject: a fit that leaves them out") {
+TEST_CASE("confidence intervals of break-points of each subject: a fit that leaves them out" * doctest::skip(on_device)) {
   const data& d = small();
   const lm::fitted_model with = lm::fit(d.model, d.table);
   CAPTURE(with.certificate().reason);

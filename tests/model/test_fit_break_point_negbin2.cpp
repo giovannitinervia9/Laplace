@@ -1,11 +1,12 @@
 // fit() with one random jump for the negbin2 law, against the likelihood in closed form.
+#include "on_device.hpp"
 #include "break_point_law_check.hpp"
 
 #include <cmath>
 
 using namespace break_point_exact;
 
-TEST_CASE("fit: break-points with the law negbin2, against the likelihood in closed form" * doctest::test_suite("slow")) {
+TEST_CASE("fit: break-points with the law negbin2, against the likelihood in closed form" * doctest::test_suite("slow") * doctest::skip(on_device)) {
   const auto draw = [](engine_test::rng& r, double eta) {
     const double rate = r.gamma(3.0) * std::exp(eta) / 3.0;
     int y = 0;

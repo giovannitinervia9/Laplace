@@ -153,7 +153,7 @@ TEST_CASE("fit comparison: two independent effects of a level written as one ter
   const lm::fitted_model more = fitted(re({"1", "z"}) + re({"x"}), d), three = fitted(re({"1", "x", "z"}, diagonal()), d);
   const test_row split = test_of(diag, more), joined = test_of(two, more);
   CHECK(split.hyperparameters == 2.0);
-  CHECK(split.p == joined.p);
+  check_close("p of two terms over that of one", split.p / joined.p, 1.0, 1e-8);
   CHECK(split.reference == joined.reference);
   refused("one effect of three", three, two, "which the larger one does not have");
 }

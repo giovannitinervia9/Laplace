@@ -14,8 +14,9 @@ using laplace::math::Phi_inv;
 
 double density(double z) { return std::exp(-0.5 * z * z) / std::sqrt(2.0 * std::acos(-1.0)); }
 
-const std::vector<lm::predicted_quantity> all{lm::predicted_mean(), lm::predicted_variance(), lm::predicted_quantile(0.9),
-                                              lm::predicted_probability_at_most(3.0)};
+// not `all`, a name that CUDA defines
+const std::vector<lm::predicted_quantity> all_quantities{lm::predicted_mean(), lm::predicted_variance(),
+                                                         lm::predicted_quantile(0.9), lm::predicted_probability_at_most(3.0)};
 
 struct line_data {
   numbers x, y;
@@ -40,7 +41,7 @@ lm::model_description line_model(lm::distrib_description law) {
 template <class Check>
 void on_both(const lm::fitted_model& f, const lm::data_table& more, const Check& check) {
   std::vector<lm::predicted_quantity> q{lm::predicted_parameters()};
-  q.insert(q.end(), all.begin(), all.end());
+  q.insert(q.end(), all_quantities.begin(), all_quantities.end());
   check(f.fitted_value_table(q));
   check(f.predict(more, {.quantities = q}));
 }
@@ -242,12 +243,12 @@ TEST_CASE("quantities: what is refused, and new data without rows") {
 
   lm::data_table none;
   none.add_column("x", numbers{std::nan("")});
-  const lm::result_table p = f.predict(none, {.quantities = all, .missing = lm::missing_rule::drop_rows});
+  const lm::result_table p = f.predict(none, {.quantities = all_quantities, .missing = lm::missing_rule::drop_rows});
   REQUIRE(p.row_count() == 1);
   for (const auto& c : p.columns()) CHECK(std::isnan(p.numbers(c.name)[0]));
 
   lm::model_description m = line_model(lm::named_distrib("gaussian1"));
   m.response(lm::box_cox_response("y"), lm::named_distrib("gaussian1"));
   const lm::fitted_model g = lm::fit(m, d.table);
-  for (const lm::predicted_quantity& q : all) CHECK(refusal(g, q) == code::not_applicable);
+  for (const lm::predicted_quantity& q : all_quantities) CHECK(refusal(g, q) == code::not_applicable);
 }
