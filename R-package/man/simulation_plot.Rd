@@ -37,7 +37,8 @@ For several continuous responses, there is one panel of densities for each respo
 For a response of whole numbers or ordered categories, each point is the number of observations that have one value of
 the response. The grey column behind the point is the distribution of the same number in the simulated responses. It is
 darkest at the number that occurs most often, so shades are compared within one column. When the response has more than
-30 values, neighbouring values are joined.
+30 values, neighbouring values are joined in at most 30 groups. The groups of small values are narrow and those of large
+values are wide, and the horizontal axis has a square root scale, so that a few large numbers do not hide the small ones.
 
 For a response of 0 and 1, the observations are divided into at most ten groups of similar size, in the order of their
 fitted probability of 1. Each point is the proportion of 1 in one group, at the mean fitted probability of the group. The

@@ -233,7 +233,8 @@ autocorrelation_plot <- function(partial = FALSE, squared = FALSE) {
 #' For a response of whole numbers or ordered categories, each point is the number of observations that have one value of
 #' the response. The grey column behind the point is the distribution of the same number in the simulated responses. It is
 #' darkest at the number that occurs most often, so shades are compared within one column. When the response has more than
-#' 30 values, neighbouring values are joined.
+#' 30 values, neighbouring values are joined in at most 30 groups. The groups of small values are narrow and those of large
+#' values are wide, and the horizontal axis has a square root scale, so that a few large numbers do not hide the small ones.
 #'
 #' For a response of 0 and 1, the observations are divided into at most ten groups of similar size, in the order of their
 #' fitted probability of 1. Each point is the proportion of 1 in one group, at the mean fitted probability of the group. The
@@ -1005,21 +1006,36 @@ draw_simulated_counts <- function(f, nsim, difference, observed, y) {
   drawn <- draws_of(f)
   part <- drawn(min(nsim, 100))
   ends <- range(observed, stats::quantile(part, c(0.005, 0.995), na.rm = TRUE, type = 1L))
-  # neighbouring values are joined when there are more than 30
-  width <- ceiling((diff(ends) + 1) / 30)
-  bars <- ceiling((diff(ends) + 1) / width)
-  counted <- function(v) {
-    bar <- (v - ends[1L]) %/% width + 1
-    tabulate(bar[!is.na(bar) & bar > 0], bars)
-  }
+  # more than 30 values are joined in groups of equal width on the scale sqrt(y + 1/2), which are narrow where the values are small
+  joined <- diff(ends) >= 30
+  starts <- if (joined) widening_groups(ends) else ends[1L]:(ends[2L] + 1)
+  bars <- length(starts) - 1L
+  counted <- function(v) tabulate(findInterval(v, starts), bars + 1L)[seq_len(bars)]
   counts <- count_draws(drawn, nsim, counted, bars, part)
-  middle <- ends[1L] + (seq_len(bars) - 1) * width + (width - 1) / 2
+  # the edges of value k are k - 1/2 and k + 1/2
+  edges <- if (joined) sqrt(starts) else starts - 0.5
+  middle <- (edges[-1L] + edges[-length(edges)]) / 2
+  half <- 0.4 * diff(edges)
   points <- data.frame(x = middle, observed = counted(observed))
   labels <- response_labels(f@data)
-  draw_shades(points, shades_of(counts, middle - 0.4 * width, middle + 0.4 * width), if (difference) rowMeans(counts)) +
+  ticks <- if (joined) square_root_breaks(ends)
+  draw_shades(points, shades_of(counts, middle - half, middle + half), if (difference) rowMeans(counts)) +
     (if (!is.null(labels)) ggplot2::scale_x_continuous(breaks = seq_along(labels), labels = labels, minor_breaks = NULL)) +
+    (if (joined) ggplot2::scale_x_continuous(breaks = (sqrt(ticks) + sqrt(ticks + 1)) / 2, labels = ticks, minor_breaks = NULL)) +
     ggplot2::scale_y_continuous(breaks = function(range) unique(floor(pretty(range)))) +
     ggplot2::labs(x = y, y = simulated_label("number of observations", difference, "number"))
+}
+
+# The first value of each group from `ends[1]` to `ends[2]`, and the one after the last group. No group is narrower than the one before.
+widening_groups <- function(ends) {
+  after <- ends[2L] + 1
+  starts <- unique(round(seq(sqrt(ends[1L]), sqrt(after), length.out = 31L)^2))
+  starts <- ends[1L] + c(0, cumsum(cummax(diff(starts))))
+  starts <- starts[starts < after]
+  # a last group that is too short becomes a part of the one before it
+  width <- diff(starts)
+  if (length(width) > 0L && after - starts[length(starts)] < width[length(width)]) starts <- starts[-length(starts)]
+  c(starts, after)
 }
 
 # A function that draws responses as a matrix with one column for each. A row with `entry` or `exit` is in the data only because its

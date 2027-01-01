@@ -340,6 +340,17 @@ test_that("the simulated numbers of observations and proportions of 1 are those 
   p <- plot(f, what = simulation_plot(nsim = 50))
   expect_lte(nrow(p$data), 30L)
   expect_equal(sum(p$data$observed), 146)
+  for (ends in list(c(0, 30), c(0, 81), c(0, 2931), c(500, 640), c(7, 1e5))) {
+    starts <- laplace:::widening_groups(ends)
+    expect_equal(range(starts), ends + c(0, 1))
+    expect_false(is.unsorted(diff(starts)))
+    expect_lte(length(starts), 31L)
+  }
+  # the smallest values keep a point each, at their label on the axis
+  expect_equal(p$data$observed[1:3], tabulate(MASS::quine$Days + 1L)[1:3])
+  axis <- ggplot2::ggplot_build(p)$layout$panel_params[[1L]]$x
+  expect_equal(as.numeric(axis$get_labels()[1L]), 0)
+  expect_equal(p$data$x[1L], axis$breaks[1L])
 
   # proportions of 1: the groups are the values of the probability when they are few
   d <- transform(MASS::bacteria, one = as.integer(y == "y"))
