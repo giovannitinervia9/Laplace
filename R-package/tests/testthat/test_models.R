@@ -32,3 +32,10 @@ test_that("a model saved with saveRDS prints the same after readRDS", {
   m2 <- readRDS(tf)
   expect_identical(capture.output(print(m2)), capture.output(print(m)))
 })
+
+test_that("a path of `lambda` or `sigma` needs two values, and the other parameters of a penalty one", {
+  with_term <- function(term) laplace_model(response = y, distrib = gaussian1_distrib(), formula = list(as.formula(paste("mu ~ 1 +", term))))
+  expect_error(with_term("lasso(X, n_lambda = 1)"), "`n_lambda` must be at least 2, not 1", fixed = TRUE)
+  expect_error(with_term("group_lasso(X, groups = 1:2, n_sigma = 1)"), "`n_sigma` must be at least 2, not 1", fixed = TRUE)
+  expect_no_error(with_term("enet(X, n_lambda = 2, n_alpha = 1)"))
+})

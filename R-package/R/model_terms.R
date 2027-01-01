@@ -531,7 +531,7 @@ NULL
 #'   \beta_j} for \eqn{d = 2}, and \eqn{\beta_{j+3} - 3 \beta_{j+2} + 3 \beta_{j+1} - \beta_j} for \eqn{d = 3}),
 #'   leaving polynomials of degree below \eqn{d} in \eqn{j} unpenalized; the model is refused if other terms already span
 #'   them, or if `penalty_weights` is also given.
-#' @param n_lambda Number of values on the logarithmically spaced path of `lambda` (a whole number of at least `1`,
+#' @param n_lambda Number of values on the logarithmically spaced path of `lambda` (a whole number of at least `2`,
 #'   default `25`).
 #' @param min_ratio Ratio \eqn{r \in (0, 1)} (default `1e-4`) of the smallest to the largest value on the logarithmically
 #'   spaced path of `lambda`, from \eqn{\lambda_{\max}} down to \eqn{r \lambda_{\max}} over `n_lambda` values. At the fit
@@ -606,7 +606,7 @@ NULL
 #' @param penalty_weights Positive finite weights \eqn{w_j}, one per column of `x`, that multiply each coefficient before
 #'   the penalty is applied (multiplying \eqn{|\beta_j|} by \eqn{w_j} and \eqn{\beta_j^2} by \eqn{w_j^2}), or `NULL` (the
 #'   default, where every \eqn{w_j = 1}). Non-positive weights are refused.
-#' @param n_lambda Number of values on the logarithmically spaced path of `lambda` (a whole number of at least `1`,
+#' @param n_lambda Number of values on the logarithmically spaced path of `lambda` (a whole number of at least `2`,
 #'   default `25`).
 #' @param n_alpha Number of candidate values of `alpha` (a whole number of at least `1`, default `5`), placed at the
 #'   midpoints \eqn{(k - 0.5) / n_\alpha} for \eqn{k = 1, \dots, n_\alpha}.
@@ -679,7 +679,7 @@ NULL
 #' @param penalty_weights Positive finite weights \eqn{w_j}, one per column of `x`, that multiply each coefficient before
 #'   the penalty is applied (so the penalty evaluates \eqn{q(w_j |\beta_j|; \lambda, a)}), or `NULL` (the default, where
 #'   every \eqn{w_j = 1}). Non-positive weights are refused.
-#' @param n_lambda Number of values on the logarithmically spaced path of `lambda` (a whole number of at least `1`,
+#' @param n_lambda Number of values on the logarithmically spaced path of `lambda` (a whole number of at least `2`,
 #'   default `25`).
 #' @param n_a Number of values tried for `a` (a whole number of at least `1`, default `5`). The values of \eqn{a - 2} go from a
 #'   quarter to four times that of `3.7`, at equal ratios: with 5 values, `a` is 2.425, 2.85, 3.7, 5.4 and 8.8.
@@ -752,7 +752,7 @@ NULL
 #' @param penalty_weights Positive finite weights \eqn{w_j}, one per column of `x`, that multiply each coefficient before
 #'   the penalty is applied (so the penalty evaluates \eqn{q(w_j |\beta_j|; \lambda, \gamma)}), or `NULL` (the default,
 #'   where every \eqn{w_j = 1}). Non-positive weights are refused.
-#' @param n_lambda Number of values on the logarithmically spaced path of `lambda` (a whole number of at least `1`,
+#' @param n_lambda Number of values on the logarithmically spaced path of `lambda` (a whole number of at least `2`,
 #'   default `25`).
 #' @param n_gamma Number of values tried for `gamma` (a whole number of at least `1`, default `5`). The values of
 #'   \eqn{\gamma - 1} go from a quarter to four times that of `3`, at equal ratios: with 5 values, `gamma` is 1.5, 2, 3, 5
@@ -822,7 +822,7 @@ NULL
 #' @param sigma Penalty scale \eqn{\sigma > 0} (smaller values give a stronger penalty). One number is held fixed; with a
 #'   vector of values, or with `NULL` (the default) for `n_sigma` logarithmically spaced values, \code{\link{laplace}}
 #'   chooses \eqn{\sigma} by \code{\link{cv}}.
-#' @param n_sigma Number of values on the logarithmically spaced path of `sigma` (a whole number of at least `1`, default
+#' @param n_sigma Number of values on the logarithmically spaced path of `sigma` (a whole number of at least `2`, default
 #'   `25`).
 #' @param min_ratio Ratio \eqn{r \in (0, 1)} (default `1e-4`) such that the path of `sigma` increases logarithmically from
 #'   \eqn{\sigma_{\min} = 1 / (2 \max_g \lVert g_g \rVert_2)} to \eqn{\sigma_{\min} / r}, where \eqn{g_g} is the

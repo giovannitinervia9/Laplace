@@ -8,34 +8,34 @@ ready_penalties <- list(
   lasso = list(
     law = "laplace2",
     params = list(
-      lambda = list(lower = 0, upper = Inf, path = "n_lambda", path_default = 25)
+      lambda = list(lower = 0, upper = Inf, path = "n_lambda", path_default = 25, path_least = 2)
     )
   ),
   enet = list(
     law = "enet",
     params = list(
-      lambda = list(lower = 0, upper = Inf, path = "n_lambda", path_default = 25),
-      alpha = list(lower = 0, upper = 1, path = "n_alpha", path_default = 5)
+      lambda = list(lower = 0, upper = Inf, path = "n_lambda", path_default = 25, path_least = 2),
+      alpha = list(lower = 0, upper = 1, path = "n_alpha", path_default = 5, path_least = 1)
     )
   ),
   scad = list(
     law = NULL,
     params = list(
-      lambda = list(lower = 0, upper = Inf, path = "n_lambda", path_default = 25),
-      a = list(lower = 2, upper = Inf, default = 3.7, path = "n_a", path_default = 5)
+      lambda = list(lower = 0, upper = Inf, path = "n_lambda", path_default = 25, path_least = 2),
+      a = list(lower = 2, upper = Inf, default = 3.7, path = "n_a", path_default = 5, path_least = 1)
     )
   ),
   mcp = list(
     law = NULL,
     params = list(
-      lambda = list(lower = 0, upper = Inf, path = "n_lambda", path_default = 25),
-      gamma = list(lower = 1, upper = Inf, default = 3, path = "n_gamma", path_default = 5)
+      lambda = list(lower = 0, upper = Inf, path = "n_lambda", path_default = 25, path_least = 2),
+      gamma = list(lower = 1, upper = Inf, default = 3, path = "n_gamma", path_default = 5, path_least = 1)
     )
   ),
   group_lasso = list(
     law = NULL,
     params = list(
-      sigma = list(lower = 0, upper = Inf, path = "n_sigma", path_default = 25)
+      sigma = list(lower = 0, upper = Inf, path = "n_sigma", path_default = 25, path_least = 2)
     )
   )
 )
@@ -216,7 +216,7 @@ read_penalized_ready <- function(call, fn, env, eq_where) {
     val <- optional(m, p, env, if (!isTRUE(ps$path %in% names(m$named))) ps$default)
     if (is.null(val)) {
       if (!is.null(ps$path)) {
-        n_val <- check_number(optional(m, ps$path, env, ps$path_default), ps$path, where, lower = 1, whole = TRUE)
+        n_val <- check_number(optional(m, ps$path, env, ps$path_default), ps$path, where, lower = ps$path_least, whole = TRUE)
         path[[p]] <- as.integer(n_val)
       }
     } else if (is_group && is.numeric(val) && length(val) > 1L) {
@@ -226,7 +226,7 @@ read_penalized_ready <- function(call, fn, env, eq_where) {
       val <- check_number(val, p, where, lower = ps$lower, upper = ps$upper, closed = FALSE)
       hyper[[p]] <- val
       if (!is.null(ps$path) && (ps$path %in% names(m$named))) {
-        check_number(eval(m$named[[ps$path]], env), ps$path, where, lower = 1, whole = TRUE)
+        check_number(eval(m$named[[ps$path]], env), ps$path, where, lower = ps$path_least, whole = TRUE)
       }
     }
   }

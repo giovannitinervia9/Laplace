@@ -20,7 +20,7 @@ equations with the same columns and penalty settings.}
 vector of values, or with \code{NULL} (the default) for \code{n_sigma} logarithmically spaced values, \code{\link{laplace}}
 chooses \eqn{\sigma} by \code{\link{cv}}.}
 
-\item{n_sigma}{Number of values on the logarithmically spaced path of \code{sigma} (a whole number of at least \code{1}, default
+\item{n_sigma}{Number of values on the logarithmically spaced path of \code{sigma} (a whole number of at least \code{2}, default
 \code{25}).}
 
 \item{min_ratio}{Ratio \eqn{r \in (0, 1)} (default \code{1e-4}) such that the path of \code{sigma} increases logarithmically from

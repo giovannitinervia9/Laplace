@@ -22,7 +22,7 @@ sample standard deviation \eqn{s_j} of column \eqn{j} (computed by \code{stats::
 the penalty is applied (multiplying \eqn{|\beta_j|} by \eqn{w_j} and \eqn{\beta_j^2} by \eqn{w_j^2}), or \code{NULL} (the
 default, where every \eqn{w_j = 1}). Non-positive weights are refused.}
 
-\item{n_lambda}{Number of values on the logarithmically spaced path of \code{lambda} (a whole number of at least \code{1},
+\item{n_lambda}{Number of values on the logarithmically spaced path of \code{lambda} (a whole number of at least \code{2},
 default \code{25}).}
 
 \item{n_alpha}{Number of candidate values of \code{alpha} (a whole number of at least \code{1}, default \code{5}), placed at the

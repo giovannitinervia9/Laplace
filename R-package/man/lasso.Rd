@@ -28,7 +28,7 @@ for \eqn{j = 1, \dots, p - d} (\eqn{\beta_{j+1} - \beta_j} for \eqn{d = 1}, \eqn
 leaving polynomials of degree below \eqn{d} in \eqn{j} unpenalized; the model is refused if other terms already span
 them, or if \code{penalty_weights} is also given.}
 
-\item{n_lambda}{Number of values on the logarithmically spaced path of \code{lambda} (a whole number of at least \code{1},
+\item{n_lambda}{Number of values on the logarithmically spaced path of \code{lambda} (a whole number of at least \code{2},
 default \code{25}).}
 
 \item{min_ratio}{Ratio \eqn{r \in (0, 1)} (default \code{1e-4}) of the smallest to the largest value on the logarithmically
