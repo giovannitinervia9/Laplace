@@ -431,7 +431,9 @@ struct term_values {
 // of a slope is a step from it, and that of a jump is taken as known. Otherwise it is the curve of the subject that each row
 // names if the grid has their column, or of the average subject, whose effects are zero; the curve of a subject reads its
 // deviations too.
-term_values break_point_values(const fitted_model_data& f, const lowered_break_point& b, const data_table& grid) {
+term_values break_point_values(const fitted_model_data& f, const lowered_break_point& b, const data_table& grid,
+                               const numbers* x = nullptr, const std::vector<int>* side = nullptr) {
+  const numbers& coords = x ? *x : f.x;
   const lowered_model& low = f.lowered;
   const lowered_term named{.equation = b.equation, .term = b.term};
   term_rows_builder own{low, named, grid};
@@ -467,11 +469,25 @@ term_values break_point_values(const fitted_model_data& f, const lowered_break_p
     for (std::size_t e = 0; e < count; ++e) {
       effects[e] = b.common && (e + 1) % block == 0 ? b.places[e / block]
                    : !of_subjects || b.group_effect[e] < 0 ? 0.0
-                                                           : f.x[static_cast<std::size_t>(coordinate(e))];
-      for (const auto& [j, v] : shared[e][i]) effects[e] += v * f.x[static_cast<std::size_t>(j)];
+                                                           : coords[static_cast<std::size_t>(coordinate(e))];
+      for (const auto& [j, v] : shared[e][i]) effects[e] += v * coords[static_cast<std::size_t>(j)];
     }
     for (std::size_t e = 0; e < count; e += block) {
-      const detail_fit::break_point_value at = detail_fit::break_point_value_at(b.kind, &effects[e], z[i]);
+      const int s = side ? (*side)[e / block] : 0;
+      detail_fit::break_point_value at;
+      if (s == 0) {
+        at = detail_fit::break_point_value_at(b.kind, &effects[e], z[i]);
+      } else if (s > 0) {
+        if (b.kind == break_point_change::jump) {
+          at = {effects[e], 1.0, 0.0, 0.0};
+        } else if (b.kind == break_point_change::slope_and_jump) {
+          const double beyond = z[i] - effects[e + 2];
+          at = {effects[e + 1] + effects[e] * beyond, beyond, 1.0, 0.0};
+        } else {
+          const double beyond = z[i] - effects[e + 1];
+          at = {effects[e] * beyond, beyond, 0.0, -effects[e]};
+        }
+      }
       estimate[i] += at.value;
       const auto add = [&](std::size_t effect, double derivative) {
         for (const auto& [j, v] : shared[effect][i]) slope[i][j] += derivative * v;
@@ -486,7 +502,7 @@ term_values break_point_values(const fitted_model_data& f, const lowered_break_p
 }
 
 term_values coefficient_term_values(const fitted_model_data& f, const lowered_term& t, const data_table& grid,
-                                    covariance_kind kind, const texts& added) {
+                                    covariance_kind kind, const texts& added, const numbers* x = nullptr) {
   term_rows_builder builder{f.lowered, t, grid};
   term_values out{{}, builder.rows(), {}};
   // the curve beside the constant, or the coefficient of its multiplier, that coefficient_table() shows; the term of that
@@ -502,9 +518,10 @@ term_values coefficient_term_values(const fitted_model_data& f, const lowered_te
         for (const auto& [j, mean] : c.means) out.rows[i][j] += mean * number;
       }
   }
+  const numbers& coords = x ? *x : f.x;
   for (const weights& w : out.rows) {
     double v = 0.0;
-    for (const auto& [j, a] : w) v += a * f.x[static_cast<std::size_t>(j)];
+    for (const auto& [j, a] : w) v += a * coords[static_cast<std::size_t>(j)];
     out.estimate.push_back(v);
   }
   if (kind == covariance_kind::conditional) out.no_error_because = curve_part_on_criterion(f, t, added);
@@ -514,6 +531,42 @@ term_values coefficient_term_values(const fitted_model_data& f, const lowered_te
 using term_place = std::pair<std::string, std::string>;  // the equation and the term
 
 }  // namespace
+
+detail_fit::sum_weights detail_fit::weights_of_terms(const fitted_model_data& fit, const std::string& equation,
+                                                     const std::vector<std::string>& terms, const data_table& grid,
+                                                     const std::vector<double>* places, const std::vector<double>* x,
+                                                     const std::vector<int>* side) {
+  sum_weights sum;
+  for (std::size_t k = 0; k < terms.size(); ++k) {
+    const std::string& term = terms[k];
+    const auto b = std::ranges::find_if(fit.lowered.break_points, [&](const lowered_break_point& one) {
+      return one.equation == equation && one.term == term;
+    });
+    term_values one;
+    if (b != fit.lowered.break_points.end()) {
+      if (b->common && places) {
+        lowered_break_point moved = *b;
+        moved.places = *places;
+        one = break_point_values(fit, moved, grid, x, side);
+      } else {
+        one = break_point_values(fit, *b, grid, x, side);
+      }
+    } else {
+      one = coefficient_term_values(fit, find_term(fit.lowered, equation, term, terms.size() > 1), grid,
+                                    covariance_kind::with_criterion_uncertainty, terms, x);
+    }
+    if (k == 0) {
+      sum.estimate = std::move(one.estimate);
+      sum.rows = std::move(one.rows);
+      continue;
+    }
+    for (std::size_t i = 0; i < one.rows.size(); ++i) {
+      sum.estimate[i] += one.estimate[i];
+      for (const auto& [j, v] : one.rows[i]) sum.rows[i][j] += v;
+    }
+  }
+  return sum;
+}
 
 result_table detail_fit::sum_of_terms(const fitted_model_data& f, const std::vector<term_place>& terms, const data_table& grid,
                                       std::optional<covariance_kind> asked, bool whole_equation) {

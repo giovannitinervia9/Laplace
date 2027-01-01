@@ -68,6 +68,18 @@ result_table sum_of_terms(const fitted_model_data& fit, const std::vector<std::p
 // The kind of the standard errors when `asked` is empty; refuses the joint one for break-points by subject.
 covariance_kind error_kind(const fitted_model_data& fit, std::optional<covariance_kind> asked);
 
+// What some terms of one equation add on each row of a grid, and the weights of that sum on the coordinates. `places`, `x`:
+// of a break-point term with common places and of the coefficients, in place of those of the fit; `side`: of each
+// break-point, -1 before it, 1 after it, 0 as the grid says. Null: those of the fit.
+struct sum_weights {
+  std::vector<double> estimate;
+  std::vector<std::map<int, double>> rows;
+};
+sum_weights weights_of_terms(const fitted_model_data& fit, const std::string& equation,
+                             const std::vector<std::string>& terms, const data_table& grid,
+                             const std::vector<double>* places = nullptr, const std::vector<double>* x = nullptr,
+                             const std::vector<int>* side = nullptr);
+
 extern const char* const no_effect_covariance;  // why the effects of a subject on its break-points have no standard error
 
 }  // namespace laplace::model::detail_fit

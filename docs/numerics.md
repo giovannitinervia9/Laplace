@@ -27119,3 +27119,38 @@ The laws are gamma, Student t, negative binomial, Poisson and Bernoulli. The sam
 **Differences between 0.01 and 0.03.** They come from the points. The log-likelihood of one fit has a standard error of 0.01 to 0.03 with 4096 points. Seven samples that differed by 0.013 to 0.051 were fitted again with 8192 or 16384 points: the differences became 0.012 at most, with either sign. One Bernoulli sample with 60 rows a subject, gain 3.9, ends 0.047 lower with the fits, with errors of 0.025 and 0.027 and both ends at a boundary.
 
 **Why the limit.** With little information a change fitted at one place holds the search at that place. In a Bernoulli sample four of the five starts with the changes at zero reached the best end, and none of the five with fitted changes did: the fit ended 0.71 lower. In others it ended 0.9 to 2.2 higher. A fit that leaves the changes at zero does not replace the rule: the sample of 375 counts then does not settle, at -1558.3.
+## Bands of a curve with a break-point (2027-01-01)
+
+**What.** `term_band()` in `src/model/after_fit/term_band.cpp`, with `fits_with_place_held()` of `engine/common_break_point_fits.hpp`. The curve f(x) - m with the band of o + f(x), o the other terms of the equation at their means. Three kinds: `standard_errors`; `likelihood_ratio` for a slope, the union over the places p in the confidence set of q_p(x) +- s_p(x) sqrt(z^2 - D(p)), at 15 places in each piece of the set; `both_sides` for a jump, which holds the curve before and after the change inside the interval of the place.
+
+**How it was measured.** Bands at 95%, 200 rows, x uniform on 0 to 10 and the same in every sample, place at 5 (two places: 3.5 and 7, the second change undoes the first), standard deviation 0.5 for the Gaussian response. Lowest coverage over 10 points, at 0.05, 0.2, 0.5, 1 and 3 on both sides of the first place. "New" is `likelihood_ratio` for a slope, `both_sides` for the others. Width: median at 0.05 after the place. Standard error of a share near 0.95: 0.007 with 1000 samples, 0.013 with 300, 0.015 with 200.
+
+| law, change | places | other term | bands of samples | standard errors | new | width, standard errors and new |
+|---|---|---|---|---|---|---|
+| Gaussian, slope -0.8 | 1 | no | 1000 of 1000 | 0.939 | 0.941 | 0.38, 0.35 |
+| Gaussian, slope -0.8 | 1 | yes | 1000 of 1000 | 0.937 | 0.941 | 0.38, 0.35 |
+| Gaussian, slope -0.8 | 2 | no | 300 of 300 | 0.917 | 0.947 | 0.42, 0.45 |
+| Gaussian, slope -0.2 | 1 | no | 998 of 1000 | 0.816 | 0.907 | 0.32, 0.31 |
+| Poisson, slope -0.3 | 1 | no | 999 of 1000 | 0.828 | 0.905 | 0.40, 0.38 |
+| Poisson, slope -0.3 | 1 | yes | 1000 of 1000 | 0.849 | 0.905 | 0.34, 0.31 |
+| Poisson, slope -0.3 | 2 | no | 186 of 300 | 0.774 | 0.887 | 0.38, 0.50 |
+| Poisson, slope -0.12 | 1 | no | 953 of 1000 | 0.700 | 0.860 | 0.24, 0.30 |
+| Gaussian, jump 1 | 1 | no | 1000 of 1000 | 0.772 | 0.946 | 0.19, 1.17 |
+| Gaussian, jump 1 | 1 | yes | 1000 of 1000 | 0.770 | 0.947 | 0.19, 1.18 |
+| Gaussian, jump 1 | 2 | no | 300 of 300 | 0.197 | 0.943 | 0.22, 0.24 |
+| Gaussian, jump 0.4 | 1 | no | 1000 of 1000 | 0.554 | 0.926 | 0.19, 0.61 |
+| Poisson, jump 0.6 | 1 | no | 1000 of 1000 | 0.554 | 0.938 | 0.22, 0.88 |
+| Poisson, jump 0.6 | 1 | yes | 1000 of 1000 | 0.568 | 0.927 | 0.18, 0.82 |
+| Poisson, jump 0.6 | 2 | no | 300 of 300 | 0.397 | 0.923 | 0.27, 0.96 |
+| Gaussian, jump 1 and slope -0.5 | 1 | no | 1000 of 1000 | 0.748 | 0.939 | 0.38, 1.32 |
+| Gaussian, jump 1 and slope -0.5 | 1 | yes | 1000 of 1000 | 0.745 | 0.938 | 0.38, 1.32 |
+| Gaussian, jump 1 and slope -0.5 | 2 | no | 200 of 200 | 0.200 | 0.940 | 0.42, 1.24 |
+| Poisson, jump 0.8 and slope -0.4 | 1 | no | 1000 of 1000 | 0.694 | 0.923 | 0.32, 1.15 |
+
+**What it says.** The other kind has the higher lowest coverage in all 19 settings. For a slope it is about as wide as the band by standard errors; for a jump it is 1.1 to 6 times as wide near the place. It stays below 95% for a slope that the data hardly show: 0.907 (Gaussian, -0.2), 0.905 (Poisson, -0.3), 0.860 (Poisson, -0.12). At 3 from the place the standard errors cover 0.90 to 0.96 with one place. With two jumps the standard errors cover 0.197 at 0.05 before the place, against 0.782 with one: x is the same in every sample, so the result depends on the gaps between its values there.
+
+**Samples without a band.** The shares count only the samples with a band. In the Poisson slope with two places 16 fits of 300 did not reach an estimate, 93 ended at the last place that the search may reach and in 5 the data do not locate a place; Poisson -0.12: 18 and 29 of 1000, Gaussian -0.2: 2 of 1000 at the last place.
+
+**Averaged derivatives.** A third band for a slope, by standard errors with the derivatives at the place averaged over the law of its estimate, covers less. Least squares, Gaussian response, 4000 samples, lowest coverage over 9 points, derivatives at the estimate and averaged: 0.744 and 0.689, 0.845 and 0.777, 0.900 and 0.844 with 50 rows and changes of -0.2, -0.5 and -1; 0.814 and 0.755, 0.906 and 0.855, 0.921 and 0.876 with 200 rows. It is not in the library.
+
+**Chosen.** The standard errors stay the default for every change, and the other two are asked for by name.

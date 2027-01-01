@@ -224,6 +224,39 @@ The result has one row for each separate piece of the set, in increasing order, 
 
 Without a statistic, or with \ref laplace::model::usual_statistics "usual_statistics" for the level and budget, a place uses the likelihood ratio and every other number uses Wald in the same call. The search across the places is described on \ref engine_common_break_points "the engine's page".
 
+\anchor model_break_points_band
+### The band of a curve
+
+\ref laplace::model::term_band "term_band(fit, data, grid, request)" of `<laplace/model/term_band.hpp>` gives the curve of a break-point term with places common to all the rows, alone or added to other terms of its equation, and a pointwise confidence band. With `f` a fit of a line with a change of slope, `data` its data and `grid` a table with the values of `z`:
+
+\code{.cpp}
+const lm::result_table band = lm::term_band(
+    f, data, grid, {.equation = "mu", .terms = {"linear(z)", "break_point(z)"}, .kind = lm::band_kind::likelihood_ratio});
+\endcode
+
+Let \f$f(x)\f$ be the sum of the named terms at the values \f$x\f$ of a row of the grid, \f$m\f$ the mean of \f$f\f$ over the rows of the fit, and \f$o\f$ the sum of the other terms of the equation at their means over those rows, where the effects of the groupings count as zero. The curve is \f$f(x) - m\f$. The band is that of \f$q(x) = o + f(x)\f$, moved down by \f$o + m\f$, so it contains the uncertainty of the constant of the equation, which the standard errors of `term_table()` do not.
+
+The member `kind` chooses the band. Let \f$z\f$ be the quantile \f$(1 + \text{level}) / 2\f$ of the standard Gaussian law, equal to \f$1.96\f$ at level \f$0.95\f$.
+
+| `kind` | Change | Band of \f$q(x)\f$ |
+|---|---|---|
+| `standard_errors`, the default | every kind | \f$q(x) \pm z \, s(x)\f$, with \f$s(x)\f$ the standard error at the estimates. It takes the place of a jump as known. For a slope it contains the uncertainty of the place by a linear approximation, which fails near the place, where the curve has a corner |
+| `likelihood_ratio` | `slope` | the union, over the places \f$p\f$ in the confidence set of the place, of \f$q_p(x) \pm s_p(x) \sqrt{z^2 - D(p)}\f$. Here \f$q_p(x)\f$ and \f$s_p(x)\f$ are the value and its standard error in the fit with the place held at \f$p\f$, and \f$D(p)\f$ is the likelihood ratio statistic of \f$p\f$ |
+| `both_sides` | `jump`, `slope_and_jump` | where \f$x\f$ is between the lowest and the highest end of the confidence set of the place, from the lowest to the highest limit of two intervals \f$\pm z\f$ standard errors: that of the curve before the change and that of the curve after it. Elsewhere it is the band by standard errors |
+
+With several places, `likelihood_ratio` moves each place alone, and `both_sides` takes every combination of sides of the places whose interval contains \f$x\f$. A kind that does not suit the change is refused with `not_applicable`, and the message names the one that does.
+
+Near a place the band by standard errors covers the curve much less often than its level says. The table has the lowest coverage of bands at 95 per cent among 10 points at distances from \f$0.05\f$ to \f$3\f$ from a place, in simulated Gaussian and Poisson data with 200 rows, one or two places and a variable uniform between 0 and 10:
+
+| Change | `standard_errors` | The other kind |
+|---|---|---|
+| `slope` | 70 to 94 per cent | 86 to 95 per cent with `likelihood_ratio` |
+| `jump` and `slope_and_jump` | 20 to 77 per cent | 92 to 95 per cent with `both_sides` |
+
+For a slope the lowest numbers are those of changes that the data hardly show, and there `likelihood_ratio` covers less than 95 per cent too. Near a jump the band by `both_sides` is up to 6 times as wide as the other, because it holds both levels. `likelihood_ratio` and `both_sides` fit the model again with the places held, as the confidence set of a place does; `standard_errors` needs no other fit.
+
+The result has a row for each row of `grid`, with the columns `estimate`, `lower`, `upper` and `note`. There is no band, and `lower` and `upper` are NaN, when a place is at the last one that its search may reach, when the data do not locate it, or when its confidence set is not found; `note` then says why. `data` are the data of the fit, with the rows that the fit dropped, which may have missing values. The grid may not.
+
 ### A test of one more break-point
 
 \ref laplace::model::break_point_test "break_point_test()" of `<laplace/model/break_point_test.hpp>` tests the \f$k\f$ common break-points that the fit has in one equation along one column against \f$k + 1\f$, where \f$k\f$ may be \f$0\f$. With `f` a fit of a line and `data` its data:

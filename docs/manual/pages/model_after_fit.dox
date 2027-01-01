@@ -461,7 +461,7 @@ The row \f$w\f$ is the sum of the rows of the terms, so \f$w^\top C w\f$ has the
 
 With `covariance_kind::conditional` a smooth beside a constant or a linear term on the criterion that shares a part with it, in any equation of the model that adds the two, directly or through named values, has no standard error alone, and has one in a sum that contains that term.
 
-A smooth of a value of the model is a function of that value, which has no column: the grid gives it in the column `argument`. Its \f$m\f$ is the mean over the rows of the fit at the values that the argument has at the estimates, taken as known. Beyond the interval of the fit the curves go on as in new rows. The table needs no other part of the model, so it exists for a model with hidden states too, which refuses new rows. The curve of a break-point term is on \ref model_break_points "its own page".
+A smooth of a value of the model is a function of that value, which has no column: the grid gives it in the column `argument`. Its \f$m\f$ is the mean over the rows of the fit at the values that the argument has at the estimates, taken as known. Beyond the interval of the fit the curves go on as in new rows. The table needs no other part of the model, so it exists for a model with hidden states too, which refuses new rows. The curve of a break-point term is on \ref model_break_points "its own page", and its confidence bands are in \ref model_break_points_band "The band of a curve".
 
 ## Refusals
 

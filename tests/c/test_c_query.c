@@ -321,6 +321,23 @@ int main(void) {
         CHECK(strcmp(column_of(t, "break_point_test", "method").texts[0], "score") == 0);
       }
       laplace_tables_free(t);
+      t = NULL;
+      CHECK_CODE(laplace_query(bp_one, 1,
+                               ASK_WITH("term_band", "\"equation\": \"mu\", \"terms\": [\"linear(t)\", \"break_point(t)\"], "
+                                                     "\"grid\": {\"t\": [3, 9.5, 17]}, \"kind\": \"likelihood_ratio\""),
+                               bp_d, NULL, NULL, &t),
+                 LAPLACE_OK);
+      CHECK(rows_of(t, "term_band") == 3);
+      if (rows_of(t, "term_band") == 3)
+        for (i = 0; i < 3; ++i) {
+          const double estimate = column_of(t, "term_band", "estimate").numbers[i];
+          CHECK(column_of(t, "term_band", "lower").numbers[i] < estimate);
+          CHECK(column_of(t, "term_band", "upper").numbers[i] > estimate);
+          CHECK(column_of(t, "term_band", "note").texts[i][0] == '\0');
+        }
+      laplace_tables_free(t);
+      refused(bp_one, 1, ASK_WITH("term_band", "\"equation\": \"mu\", \"terms\": [\"break_point(t)\"]"), bp_d, LAPLACE_INVALID_TEXT,
+              "grid");
       laplace_fitted_free(bp_fit);
     }
     laplace_data_free(bp_d);

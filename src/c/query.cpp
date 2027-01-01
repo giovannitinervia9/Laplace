@@ -14,10 +14,12 @@
 #include <laplace/model/fit_comparison.hpp>
 #include <laplace/model/profile.hpp>
 #include <laplace/model/simulation.hpp>
+#include <laplace/model/term_band.hpp>
 #include <laplace/model/working_residuals.hpp>
 
 #include <boost/json/value.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
@@ -342,6 +344,45 @@ tables working_residuals(json_object& request, const question_context& c) {
   return one_table("working_residuals", lm::working_residuals(c.fit(), *c.new_data, equation));
 }
 
+// a table from an object with an array for each column: of numbers, or of texts, which are the levels of a factor
+lm::data_table table_from(const json_node& at) {
+  lm::data_table table;
+  for (const auto& [name, node] : read_members(at)) {
+    const std::vector<json_node> elements = read_elements(node);
+    if (elements.empty() || !elements.front().value->is_string()) {
+      std::vector<double> v;
+      for (const json_node& one : elements) v.push_back(read_number(one));
+      table.add_column(name, std::move(v));
+      continue;
+    }
+    std::vector<std::string> labels;
+    std::vector<std::int32_t> codes;
+    for (const json_node& one : elements) {
+      const std::string label = read_text(one);
+      const auto found = std::ranges::find(labels, label);
+      codes.push_back(static_cast<std::int32_t>(found - labels.begin()));
+      if (found == labels.end()) labels.push_back(label);
+    }
+    table.add_factor(name, std::move(codes), std::move(labels));
+  }
+  return table;
+}
+
+tables term_band(json_object& request, const question_context& c) {
+  lm::term_band_request r;
+  r.equation = read_text(request.at("equation"));
+  for (const json_node& one : read_elements(request.at("terms"))) r.terms.push_back(read_text(one));
+  const lm::data_table grid = table_from(request.at("grid"));
+  if (const auto at = request.find("kind")) {
+    using enum lm::band_kind;
+    r.kind = read_choice<lm::band_kind>(
+        *at, {{"standard_errors", standard_errors}, {"likelihood_ratio", likelihood_ratio}, {"both_sides", both_sides}});
+  }
+  if (const auto at = request.find("level")) r.level = read_number(*at);
+  request.finish();
+  return one_table("term_band", lm::term_band(c.fit(), *c.new_data, grid, r));
+}
+
 tables degrees_of_freedom(json_object& request, const question_context& c) {
   request.finish();
   return {table_of("degrees_of_freedom", c.fit().degrees_of_freedom_table()),
@@ -525,6 +566,7 @@ constexpr question questions[] = {
     {"simulation", false, true, true, simulation},
     {"term_curve", false, true, true, term_curve},
     {"working_residuals", false, true, true, working_residuals},
+    {"term_band", false, true, true, term_band},
     {"transition_probabilities", false, true, true, transition_probabilities},
     {"degrees_of_freedom", false, false, true, degrees_of_freedom},
     {"term_tests", false, false, true, member_table<&fm::term_test_table>},
