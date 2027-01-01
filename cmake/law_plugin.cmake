@@ -9,12 +9,21 @@
 set(LAPLACE_LAW_PLUGIN_SOURCES "" CACHE STRING "C++ files that enter compiled laws, for the target laplace_law_plugin")
 set(LAPLACE_LAW_PLUGIN_NAME "laplace_laws" CACHE STRING "Name of the file that the target laplace_law_plugin makes")
 
-file(GLOB_RECURSE laplace_headers CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/include/laplace/*.hpp)
+# The sources of Laplace that a library of compiled laws holds compiled. Their text enters the hash that the library must
+# share with the program that loads it, as the headers do, those of src included.
+set(LAPLACE_LAW_LIBRARY_SOURCES src/model/compiled_forms.cpp src/model/distrib_catalogue.cpp
+  src/model/ordinal_response.cpp src/model/link_value.cpp src/engine/build_row_model.cpp
+  src/model/law_plugin_entry.cpp src/process_end.cpp)
+list(TRANSFORM LAPLACE_LAW_LIBRARY_SOURCES PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/ OUTPUT_VARIABLE laplace_law_library_files)
+
+file(GLOB_RECURSE laplace_headers CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/include/laplace/*.hpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/*.hpp)
 set(laplace_headers_hash ${CMAKE_CURRENT_BINARY_DIR}/law_plugin/laplace_headers_hash.hpp)
 add_custom_command(OUTPUT ${laplace_headers_hash}.stamp BYPRODUCTS ${laplace_headers_hash}
-  COMMAND ${CMAKE_COMMAND} -DHEADERS=${CMAKE_CURRENT_SOURCE_DIR}/include/laplace -DVERSION=${PROJECT_VERSION}
+  COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR} "-DSOURCES=${LAPLACE_LAW_LIBRARY_SOURCES}"
+    -DVERSION=${PROJECT_VERSION}
     -DOUT=${laplace_headers_hash} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/hash_headers.cmake
-  DEPENDS ${laplace_headers} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/hash_headers.cmake
+  DEPENDS ${laplace_headers} ${laplace_law_library_files} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/hash_headers.cmake
   COMMENT "Hashing the headers of Laplace" VERBATIM)
 add_custom_target(laplace_headers_hash DEPENDS ${laplace_headers_hash}.stamp)
 
@@ -45,7 +54,8 @@ function(laplace_add_law_plugin target)
   endif()
   add_library(${target} MODULE ${ARGN} $<TARGET_OBJECTS:laplace_law_plugin_entry>)
   set_target_properties(${target} PROPERTIES PREFIX "")
-  target_link_libraries(${target} PRIVATE Laplace::laplace Laplace::model laplace_link_value Laplace::dense Laplace::sparse)
+  target_link_libraries(${target} PRIVATE Laplace::laplace Laplace::model Laplace::engine laplace_link_value Laplace::dense
+    Laplace::sparse)
   if(WIN32)
     # the end of the process: src/process_end.cpp
     if(MINGW)

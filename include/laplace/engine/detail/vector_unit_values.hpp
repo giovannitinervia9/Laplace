@@ -83,17 +83,7 @@ struct unit_value_layout {
   }
 };
 
-inline detail_formula_node::formula_data host_formula_data(const row_model_view& M, int index) {
-  Kokkos::View<const detail_formula_node::formula_set*, row_model_view::mem, Kokkos::MemoryTraits<Kokkos::Unmanaged>>
-      d_set(M.formulas, 1);
-  Kokkos::View<detail_formula_node::formula_set*, Kokkos::HostSpace> h_set("laplace::engine::host_formula_set", 1);
-  Kokkos::deep_copy(h_set, d_set);
-  Kokkos::View<const detail_formula_node::formula_data*, row_model_view::mem, Kokkos::MemoryTraits<Kokkos::Unmanaged>>
-      d_fd(h_set(0).formula + index, 1);
-  Kokkos::View<detail_formula_node::formula_data*, Kokkos::HostSpace> h_fd("laplace::engine::host_formula_data", 1);
-  Kokkos::deep_copy(h_fd, d_fd);
-  return h_fd(0);
-}
+detail_formula_node::formula_data host_formula_data(const row_model_view& M, int index);
 
 inline unit_value_layout build_unit_value_layout(const char* who, const row_model_view& M, int P, int K,
                                                  unit_value_tables* tables = nullptr) {

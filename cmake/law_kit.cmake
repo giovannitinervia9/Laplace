@@ -6,10 +6,15 @@ if(Kokkos_ENABLE_CUDA OR NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
 endif()
 set(LAPLACE_LAW_KIT_LICENSES "" CACHE STRING "Files with the licences of Kokkos and Boost, copied in the kit of laplace_law_kit")
 
-# The part of Laplace that a library of laws holds beside its entry functions; the compiled objects are those of the build.
-add_library(laplace_law_library STATIC EXCLUDE_FROM_ALL
-  "$<FILTER:$<TARGET_OBJECTS:laplace_model>,INCLUDE,/(compiled_forms|distrib_catalogue|ordinal_response)[.]cpp>"
-  $<TARGET_OBJECTS:laplace_link_value>)
+# The part of Laplace that a library of laws holds: LAPLACE_LAW_LIBRARY_SOURCES, here without the entry functions, which the
+# kit has as objects of their own. The compiled objects are those of the build.
+list(TRANSFORM LAPLACE_LAW_LIBRARY_SOURCES REPLACE "^.*/([^/]+)[.]cpp$" "\\1" OUTPUT_VARIABLE laplace_kit_names)
+list(JOIN laplace_kit_names "|" laplace_kit_names)
+set(laplace_kit_objects "")
+foreach(target IN ITEMS laplace_model laplace_engine laplace_link_value)
+  list(APPEND laplace_kit_objects "$<FILTER:$<TARGET_OBJECTS:${target}>,INCLUDE,/(${laplace_kit_names})[.]cpp>")
+endforeach()
+add_library(laplace_law_library STATIC EXCLUDE_FROM_ALL ${laplace_kit_objects})
 set_target_properties(laplace_law_library PROPERTIES LINKER_LANGUAGE CXX)
 
 set(laplace_kit ${CMAKE_CURRENT_BINARY_DIR}/law_kit)
@@ -20,6 +25,7 @@ add_custom_command(OUTPUT ${laplace_kit}/compile_arguments
     -DKOKKOS=$<TARGET_FILE:Kokkos::kokkoscore> -DDEFINITIONS=$<$<NOT:$<BOOL:${LAPLACE_OWN_ELEMENTARY}>>:LAPLACE_PLATFORM_ELEMENTARY>
     "-DLICENSES=${LAPLACE_LAW_KIT_LICENSES}" -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/write_law_kit.cmake
   DEPENDS laplace_law_library laplace_law_plugin_entry $<TARGET_OBJECTS:laplace_law_plugin_entry> ${laplace_headers}
+    ${laplace_law_library_files}
     ${CMAKE_CURRENT_SOURCE_DIR}/cmake/write_law_kit.cmake ${CMAKE_CURRENT_SOURCE_DIR}/src/model/law_plugin.map
   COMMENT "Writing the kit that compiles a law" VERBATIM)
 add_custom_target(laplace_law_kit DEPENDS ${laplace_kit}/compile_arguments)

@@ -165,7 +165,7 @@ int main(int argc, char** argv) {
 }
 ```
 
-In CMake (`add_subdirectory(Laplace)` or `FetchContent`), link `Laplace::fit` with `Laplace::catalogue` and `Laplace::compiled_laws` for the models, `Laplace::laplace` alone (headers only) for the functions callable in Kokkos kernels, and `Laplace::dense` for the dense linear algebra and the optimizers. Per-observation functions are marked `LAPLACE_HD` and can be called inside Kokkos kernels, on CPU and GPU. For calling Laplace from C or other languages, see the [C interface](https://giovannitinervia9.github.io/Laplace/group__c__interface.html) page.
+In CMake (`add_subdirectory(Laplace)` or `FetchContent`), link `Laplace::fit` with `Laplace::catalogue` and `Laplace::compiled_laws` for the models, `Laplace::laplace` alone (headers only) for the functions callable in Kokkos kernels, `Laplace::engine` for a model built with `engine::build_row_model()`, and `Laplace::dense` for the dense linear algebra and the optimizers. Per-observation functions are marked `LAPLACE_HD` and can be called inside Kokkos kernels, on CPU and GPU. For calling Laplace from C or other languages, see the [C interface](https://giovannitinervia9.github.io/Laplace/group__c__interface.html) page.
 
 ## Repository layout
 

@@ -251,10 +251,10 @@ endif()
 target_compile_definitions(laplace_model PRIVATE BOOST_ALL_NO_LIB)
 
 # The marginal criterion and the inner fits on the table of operations per law (include/laplace/engine/law_operations.hpp),
-# compiled once for every law. The unit instantiates Kokkos kernels of the engine, so a CUDA build compiles it with nvcc.
-# It calls the dense and the sparse linear algebra.
-laplace_kokkos_sources(src/engine/law_criterion.cpp)
-add_library(laplace_engine STATIC src/engine/law_criterion.cpp)
+# and the functions that build a row_model from its specification, compiled once for every law. The units instantiate Kokkos
+# kernels of the engine, so a CUDA build compiles them with nvcc. They call the dense and the sparse linear algebra.
+laplace_kokkos_sources(src/engine/law_criterion.cpp src/engine/build_row_model.cpp)
+add_library(laplace_engine STATIC src/engine/law_criterion.cpp src/engine/build_row_model.cpp)
 add_library(Laplace::engine ALIAS laplace_engine)
 target_link_libraries(laplace_engine PUBLIC laplace laplace_dense laplace_sparse)
 

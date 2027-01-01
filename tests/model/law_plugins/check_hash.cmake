@@ -1,0 +1,37 @@
+# cmake -DSOURCES=<files> -DHASH=<hash_headers.cmake> -DOUT=<directory> -P check_hash.cmake: on a small tree of its own,
+# the hash changes with one character of any file of SOURCES or of a header, and with nothing else.
+cmake_minimum_required(VERSION 3.25)
+if(NOT SOURCES MATCHES "src/engine/build_row_model[.]cpp")
+  message(FATAL_ERROR "build_row_model.cpp is not among the sources that a library of laws holds: ${SOURCES}")
+endif()
+file(REMOVE_RECURSE ${OUT})
+set(headers include/laplace/engine/a.hpp src/model/b.hpp)
+set(others src/engine/law_criterion.cpp)
+foreach(file IN LISTS SOURCES headers others)
+  file(WRITE ${OUT}/${file} "int f() {\n  return 1;\n}\n")
+endforeach()
+
+function(hash_of_tree result)
+  execute_process(COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${OUT} "-DSOURCES=${SOURCES}" -DVERSION=1.0.0
+    -DOUT=${OUT}/hash.txt -P ${HASH} COMMAND_ERROR_IS_FATAL ANY)
+  file(STRINGS ${OUT}/hash.txt line REGEX "LAPLACE_HEADERS_HASH")
+  set(${result} "${line}" PARENT_SCOPE)
+endfunction()
+
+hash_of_tree(first)
+if(NOT first MATCHES "\"[0-9a-f]+\"")
+  message(FATAL_ERROR "no hash was written: ${first}")
+endif()
+foreach(file IN LISTS SOURCES headers others)
+  file(WRITE ${OUT}/${file} "int f() {\n  return 2;\n}\n")
+  hash_of_tree(changed)
+  file(WRITE ${OUT}/${file} "int f() {\r\n  return 1;\r\n}\r\n")  # other ends of the lines
+  hash_of_tree(again)
+  if(file IN_LIST others AND NOT changed STREQUAL first)
+    message(FATAL_ERROR "the hash changes with ${file}, which a library of laws does not hold")
+  elseif(NOT file IN_LIST others AND changed STREQUAL first)
+    message(FATAL_ERROR "the hash does not change with ${file}")
+  elseif(NOT again STREQUAL first)
+    message(FATAL_ERROR "the hash changes with the ends of the lines of ${file}")
+  endif()
+endforeach()

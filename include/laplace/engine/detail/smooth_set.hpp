@@ -11,7 +11,7 @@
 // members of the entry that move u_s, each used once: a predictor that u_s reads, or a channel of an earlier smooth
 // that it reads. The entries for which such an assignment does not exist are zero, and the list leaves them out.
 //
-// Included by row_model.hpp.
+// Included by row_model.hpp. The lists are built in src/engine/build_row_model.cpp.
 
 #include <laplace/core/config.hpp>
 #include <laplace/engine/detail/runtime_chain_rule.hpp>
@@ -83,145 +83,6 @@ struct smooth_list_storage {
   smooth_channel_list head;
 };
 
-// Whether every channel k of the entry x[0..m-1] has k members of its own that move its argument (a matching)
-inline bool entry_can_differ_from_zero(const int* x, int m, int R, int K, const std::vector<argument_reads>& reads) {
-  int unit[5], n_unit = 0;  // the smooth of each member needed
-  for (int j = 0; j < m; ++j) {
-    if (x[j] < R) continue;
-    for (int k = (x[j] - R) % K; k > 0; --k) {
-      if (n_unit == m) return false;
-      unit[n_unit++] = (x[j] - R) / K;
-    }
-  }
-  int taken[5] = {-1, -1, -1, -1, -1};
-  auto moves = [&](int s, int j) {
-    const auto& a = reads[static_cast<std::size_t>(s)];
-    return x[j] < R ? a.predictor[static_cast<std::size_t>(x[j])] != 0 : a.smooth[static_cast<std::size_t>((x[j] - R) / K)];
-  };
-  auto place = [&](auto&& self, int q, unsigned& seen) -> bool {
-    for (int j = 0; j < m; ++j) {
-      if ((seen >> j & 1u) || !moves(unit[q], j)) continue;
-      seen |= 1u << j;
-      if (taken[j] < 0 || self(self, taken[j], seen)) {
-        taken[j] = q;
-        return true;
-      }
-    }
-    return false;
-  };
-  for (int q = 0; q < n_unit; ++q) {
-    unsigned seen = 0;
-    if (!place(place, q, seen)) return false;
-  }
-  return true;
-}
-
-// Builds the list of a pass of order K for S smooths over R predictors.
-inline smooth_list_storage build_channel_list(int R, int S, int K, const std::vector<argument_reads>& reads) {
-  using tuple = std::array<int, 5>;
-  smooth_list_storage L;
-  const int NB = R + S * K, E = R + S;
-  std::map<tuple, int> at[6];
-  auto find = [&](const tuple& t, int m) {
-    const auto it = at[m].find(t);
-    return it == at[m].end() ? -1 : it->second;
-  };
-  L.head.K = K, L.head.NB = NB;
-  for (int m = 1; m <= K; ++m) {
-    L.head.begin[m] = static_cast<int>(L.entry.size());
-    auto add = [&](const int* x) {
-      if (!entry_can_differ_from_zero(x, m, R, K, reads)) return;
-      channel_entry e;
-      e.order = m;
-      tuple t{};
-      bool predictors = true;
-      for (int j = 0; j < m; ++j) e.x[j] = t[static_cast<std::size_t>(j)] = x[j], predictors = predictors && x[j] < R;
-      if (predictors) e.eta_position = detail_runtime::rt_packed_position(x, m, E);
-      for (int s = 0; s < S; ++s) {
-        const auto& a = reads[static_cast<std::size_t>(s)];
-        int own = -1, n_own = 0;
-        bool zero = false;
-        for (int j = 0; j < m; ++j) {
-          if (x[j] < R) zero = zero || !a.predictor[static_cast<std::size_t>(x[j])];
-          else if ((x[j] - R) / K == s) own = j, ++n_own;
-          else zero = zero || !a.smooth[static_cast<std::size_t>((x[j] - R) / K)];
-        }
-        const int k = own < 0 ? -1 : (x[own] - R) % K;
-        if (n_own > 1 || (k == 0 && m > 1)) zero = true;  // zeta_s is linear in c_s, and h_0 = 1 is constant
-        e.rest[s] = -1;
-        if (!zero && k > 0) {
-          tuple r{};
-          for (int j = 0, q = 0; j < m; ++j)
-            if (j != own) r[static_cast<std::size_t>(q++)] = x[j];
-          e.rest[s] = m > 1 ? find(r, m - 1) : -1;
-          if (e.rest[s] < 0) zero = true;
-        }
-        e.channel[s] = static_cast<signed char>(zero ? -2 : k);
-      }
-      at[m][t] = static_cast<int>(L.entry.size());
-      L.entry.push_back(e);
-    };
-    // the sorted tuples with at most m members needed in all: x[j ..] from base b, `need` members still allowed
-    int x[5] = {};
-    auto walk = [&](auto&& self, int j, int b, int need) -> void {
-      if (j == m) return add(x);
-      for (int q = b; q < NB; ++q) {
-        const int k = q < R ? 0 : (q - R) % K;
-        if (k > need) continue;
-        x[j] = q;
-        self(self, j + 1, q, need - k);
-      }
-    };
-    walk(walk, 0, 0, m - 1);
-    // the partitions of each entry whose blocks can all differ from zero, equal ones counted together
-    for (int q = L.head.begin[m]; q < static_cast<int>(L.entry.size()); ++q) {
-      std::map<std::vector<int>, int> count;
-      int rg[5] = {};
-      while (true) {
-        int nb = 0;
-        for (int i = 0; i < m; ++i) nb = std::max(nb, rg[i] + 1);
-        std::vector<int> blocks;
-        for (int j = 0; j < nb; ++j) {
-          tuple t{};
-          int c = 0;
-          for (int i = 0; i < m; ++i)
-            if (rg[i] == j) t[static_cast<std::size_t>(c++)] = L.entry[static_cast<std::size_t>(q)].x[i];
-          const int p = find(t, c);
-          bool any = p >= 0 && c == 1;
-          for (int s = 0; p >= 0 && s < S; ++s) any = any || L.entry[static_cast<std::size_t>(p)].channel[s] != -2;
-          if (!any) break;
-          blocks.push_back(p);
-        }
-        if (static_cast<int>(blocks.size()) == nb) {
-          std::sort(blocks.begin(), blocks.end());
-          ++count[blocks];
-        }
-        int i = m - 1;  // the next restricted growth string
-        for (; i > 0; --i) {
-          int mx = 0;
-          for (int h = 0; h < i; ++h) mx = std::max(mx, rg[h]);
-          if (rg[i] <= mx) {
-            ++rg[i];
-            for (int h = i + 1; h < m; ++h) rg[h] = 0;
-            break;
-          }
-        }
-        if (i == 0) break;
-      }
-      L.entry[static_cast<std::size_t>(q)].term_begin = static_cast<int>(L.term.size());
-      for (const auto& [blocks, c] : count) {
-        partition_term t;
-        t.coefficient = c, t.n = static_cast<int>(blocks.size());
-        for (int j = 0; j < t.n; ++j) t.block[j] = blocks[static_cast<std::size_t>(j)];
-        L.term.push_back(t);
-      }
-      L.entry[static_cast<std::size_t>(q)].term_end = static_cast<int>(L.term.size());
-    }
-  }
-  for (int m = K + 1; m < 7; ++m) L.head.begin[m] = static_cast<int>(L.entry.size());
-  return L;
-}
-
 // The smooths of a model and their lists: the set on the device, that the kernels read, and its copy on the host, whose
 // sizes and blocks the host reads (its pointers are the device's).
 struct smooth_storage {
@@ -232,65 +93,12 @@ struct smooth_storage {
   Kokkos::View<channel_entry*, mem> entry[6];
   Kokkos::View<partition_term*, mem> term[6];
   Kokkos::View<smooth_set*, mem> device;
-  void copy_to_device() {
-    auto h = Kokkos::create_mirror_view(device);
-    h(0) = host;
-    Kokkos::deep_copy(device, h);
-  }
+  void copy_to_device();
 };
 
 // Builds the list of a pass of order K if it is not built yet. The set on the
 // device is overwritten in place, so every copy of the model's view reads it.
-inline void prepare_smooth_list(smooth_storage* st, int K) {
-  if (!st || st->host.list[K].K == K) return;
-  const smooth_list_storage L = build_channel_list(st->R, st->host.n, K, st->reads);
-  st->entry[K] = detail_formula_node::copy_to_mem("laplace::engine::smooth_entries", L.entry);
-  st->term[K] = detail_formula_node::copy_to_mem("laplace::engine::smooth_terms", L.term);
-  st->host.list[K] = L.head;
-  st->host.list[K].entry = st->entry[K].data(), st->host.list[K].term = st->term[K].data();
-  st->copy_to_device();
-}
-
-// The smooths of a model at build time: what each argument depends on, and the lists of orders 1 and 2 of the row kernels
-inline std::shared_ptr<smooth_storage> make_smooth_storage(int R, const std::vector<pointwise_node>& nodes,
-                                                           const std::vector<formula_node_spec>& formulas,
-                                                           const std::vector<int>& smooth_nodes,
-                                                           const std::vector<smooth_of_value_block>& blocks) {
-  if (R < 0) throw std::invalid_argument("make_smooth_storage: a negative number of predictors");
-  auto st = std::make_shared<smooth_storage>();
-  st->R = R;
-  st->host.n = static_cast<int>(smooth_nodes.size());
-  std::vector<argument_reads> value(static_cast<std::size_t>(R) + nodes.size());  // of every value of the model
-  for (auto& v : value) v.predictor.assign(static_cast<std::size_t>(R), 0);
-  for (int r = 0; r < R; ++r) value[static_cast<std::size_t>(r)].predictor[static_cast<std::size_t>(r)] = 1;
-  int s = 0;
-  for (std::size_t k = 0; k < nodes.size(); ++k) {
-    const auto& nd = nodes[k];
-    auto& v = value[static_cast<std::size_t>(R) + k];
-    auto read = [&](int from) {
-      const auto& u = value[static_cast<std::size_t>(from)];
-      for (std::size_t r = 0; r < v.predictor.size(); ++r) v.predictor[r] = v.predictor[r] || u.predictor[r];
-      for (std::size_t j = 0; j < u.smooth.size(); ++j) v.smooth[j] = v.smooth[j] || u.smooth[j];
-    };
-    if (nd.kind == pointwise_node_kind::formula) {
-      for (int from : formulas[static_cast<std::size_t>(nd.formula)].input) read(from);
-    } else {
-      for (int j = 0; j < nd.n_inputs(); ++j) read(nd.input[j]);
-    }
-    st->host.of_node[k] = -1;
-    if (nd.kind != pointwise_node_kind::smooth_of_value) continue;
-    st->reads.push_back(v);  // of the argument: the smooth itself is added below
-    st->host.block[s] = blocks[static_cast<std::size_t>(s)];
-    st->host.node[s] = static_cast<int>(k), st->host.of_node[k] = s;
-    st->host.columns += smooth_of_value_node_type::row_width(blocks[static_cast<std::size_t>(s)]);
-    for (bool q : v.smooth) st->host.reads_smooth[s] = st->host.reads_smooth[s] || q;
-    v.smooth[static_cast<std::size_t>(s++)] = true;
-  }
-  st->device = Kokkos::View<smooth_set*, smooth_storage::mem>("laplace::engine::smooth_set", 1);
-  prepare_smooth_list(st.get(), 1);
-  prepare_smooth_list(st.get(), 2);
-  return st;
-}
+void prepare_smooth_list(smooth_storage* st, int K);
 
 // Doubles of a unit's columns, of the values on the list and of the spread over the coordinates, for a pass of order K
 // (carved by unit_columns_at() and list_values()); W design entries.

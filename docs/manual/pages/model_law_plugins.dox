@@ -105,7 +105,7 @@ Forms entered by direct calls to `enter_law()`, `enter_law_form()` or `enter_cop
 
 ## What the library must share with the program
 
-The two exchange C++ objects, so they must be built with the same headers of Laplace, the same compiler and standard library (up to the major version), and the same version, backend and options of Kokkos. The library carries a description of all these. It is read from the file before the library is loaded, and a library that differs is refused, without running any of its code, with the code `incompatible_library` and the first difference. A new version of Laplace therefore needs its libraries built again.
+The two exchange C++ objects, so they must be built with the same headers of Laplace and the same text of the sources that a library of laws contains compiled, the same compiler and standard library (up to the major version), and the same version, backend and options of Kokkos. The library carries a description of all these. It is read from the file before the library is loaded, and a library that differs is refused, without running any of its code, with the code `incompatible_library` and the first difference. A new version of Laplace therefore needs its libraries built again.
 
 The library contains its own copy of Kokkos. `load_law_plugin()` starts it with the number of threads that the program has then, laplace_start() changes the two numbers together, and it ends when the Kokkos of the program does. In a program that never finalizes its Kokkos, that of the library is not finalized either, and the process ends normally. Libraries of compiled laws have been tested with gcc on Windows; on Linux and with a CUDA backend they have not been tested.
 */

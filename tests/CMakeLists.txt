@@ -1104,7 +1104,7 @@ add_executable(laplace_tests_model main.cpp
   model/test_block_mvgaussian.cpp model/test_block_mvgaussian2.cpp model/test_block_mvpowerexp.cpp
   model/test_block_mvpowerexp2.cpp model/test_block_mvstudent.cpp model/test_block_mvstudent2.cpp model/test_block_independent.cpp model/test_block_quadratic.cpp
   model/test_matrix_factor.cpp model/test_smooth_factors.cpp)
-target_link_libraries(laplace_tests_model PRIVATE Laplace::laplace Laplace::block_laws Laplace::model Laplace::lowering
+target_link_libraries(laplace_tests_model PRIVATE Laplace::laplace Laplace::engine Laplace::block_laws Laplace::model Laplace::lowering
   Laplace::catalogue laplace_doctest)
 target_compile_definitions(laplace_tests_model PRIVATE LAPLACE_TEST_CUDA_STACK=${LAPLACE_TEST_CUDA_STACK}
   LAPLACE_REFERENCE_DIR="${PROJECT_SOURCE_DIR}/tests/data/reference"
@@ -1444,6 +1444,10 @@ if(CMAKE_STRIP)
   target_compile_definitions(laplace_tests_law_plugin PRIVATE LAPLACE_TEST_HAS_STRIPPED)
 endif()
 add_test(NAME laplace_tests_law_plugin COMMAND laplace_tests_law_plugin)
+# the hash that a library of laws must share with the program sees each source that the library holds compiled
+add_test(NAME laplace_test_law_library_hash COMMAND ${CMAKE_COMMAND} "-DSOURCES=${LAPLACE_LAW_LIBRARY_SOURCES}"
+  -DHASH=${PROJECT_SOURCE_DIR}/cmake/hash_headers.cmake -DOUT=${CMAKE_CURRENT_BINARY_DIR}/law_library_hash
+  -P ${CMAKE_CURRENT_SOURCE_DIR}/model/law_plugins/check_hash.cmake)
 
 # A process whose Kokkos nobody finalizes ends after it used a law of a library, and with its own code. The host library
 # starts Kokkos and keeps it alive as the library of the C interface does.
