@@ -184,6 +184,7 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_vonmises.cpp
   distrib/test_atom_mixture.cpp
   distrib/test_atom_kept_mass.cpp
+  distrib/test_atom_mixture_rng.cpp
   distrib/test_atom_renorm.cpp
   distrib/test_atom_tail_betabinom.cpp
   distrib/test_atom_tail_betabinom_two.cpp

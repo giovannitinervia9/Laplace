@@ -124,6 +124,32 @@ LAPLACE_HD double rng_by_inversion(const D& d, std::uint64_t seed, std::uint64_t
   return rng_by_inversion(d, src);
 }
 
+namespace detail_generic {
+template <class D, class Gen>
+concept draws_from_generator = requires(const D d, Gen& gen) { d.rng(gen); };
+}
+
+/**
+ * \ingroup distrib_generic
+ * \brief Random variate from the generator of the distribution, or by inversion where it has none.
+ *
+ * Calls `d.rng(gen)` when `D` provides a generator member taking `gen`, and falls back to
+ * rng_by_inversion(d, gen) otherwise.
+ *
+ * \tparam D Distribution type.
+ * \tparam Gen Generator type providing `std::uint64_t urand64()`.
+ * \param d Distribution object.
+ * \param gen Generator instance (e.g. counter_uniform_source or a Kokkos random pool state).
+ * \return A random draw from distribution `d`.
+ *
+ * \see rng_by_inversion(), open_unit_uniform(), counter_uniform_source
+ */
+template <class D, class Gen>
+LAPLACE_HD double distrib_rng(const D& d, Gen& gen) {
+  if constexpr (detail_generic::draws_from_generator<D, Gen>) return d.rng(gen);
+  else return rng_by_inversion(d, gen);
+}
+
 /**
  * \ingroup distrib_generic
  * \brief Standard normal draw \f$\Phi^{-1}(u)\f$ by inversion of one uniform variate.

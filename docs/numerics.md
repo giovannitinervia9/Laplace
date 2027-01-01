@@ -27003,3 +27003,20 @@ The 91 samples that converged have the same V in all the digits printed and the 
 The standard errors of the three are 0.020, 0.014 and 0.022.
 
 CUDA was not run.
+
+## Draws of a law with points of mass by its cells (2026-12-31)
+
+`atom_mixture_distrib::rng()` picks the cell with one uniform number and draws the parent with the parent's own generator. Before, a draw inverted the summed distribution function by a search. With adjusted points on a discrete parent the points are left out by one inversion: the mass of the points below the draw is added to the uniform number, and the parent's quantile is taken once, on the smaller tail. gcc, one thread, microseconds a draw, other programs running; `negbin2` with dispersion 2 and one point at 0, whose mass has the logit in the table.
+
+| mean of the parent | logit of the mass | mode | before | after |
+|---|---|---|---|---|
+| 3 | -1 | inflated | 54 | 0.83 |
+| 3 | -1 | adjusted | 74 | 0.97 |
+| 3 | 5 | inflated | 48 | 0.071 |
+| 3 | 5 | adjusted | 62 | 0.072 |
+| 300 | -1 | inflated | 7761 | 2.3 |
+| 300 | -1 | adjusted | 10555 | 2.4 |
+| 300 | 5 | inflated | 9611 | 0.089 |
+| 300 | 5 | adjusted | 12618 | 0.083 |
+
+The cost does not grow with the mass of the points, as it would if a draw on a point were rejected. The shares of 200000 draws are within 5 standard errors of the probabilities, for one and two points, inflated and adjusted, on counts and on a continuous parent; the draw off the points has the uniform number that gave it between its two cumulative probabilities within 1e-11. The draws for a given seed are not those of before. CUDA was not run.

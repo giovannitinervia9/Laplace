@@ -47,6 +47,7 @@
 #include <laplace/distrib/generic_expectation.hpp>
 #include <laplace/distrib/generic_info.hpp>
 #include <laplace/distrib/generic_quantile.hpp>
+#include <laplace/distrib/generic_rng.hpp>
 #include <laplace/distrib/generic_start.hpp>
 #include <laplace/distrib/removed_points_info.hpp>
 #include <laplace/math/elementary.hpp>
@@ -352,6 +353,8 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
   static constexpr bool adjusted_info_closed = D::kind == distrib_kind::discrete &&
                                                ((M == atom_mode::adjusted) && ...) &&
                                                detail_removed_info::support_free_parent<D>;
+  static constexpr bool has_removed_points =
+      D::kind == distrib_kind::discrete && ((M == atom_mode::adjusted) || ...);
 
   // The parent's factor of the information's parent block at order K: the parent's own information, or
   // the closed one of the parent renormalized off the atom points (whose route the caller has checked).
@@ -1075,6 +1078,50 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
   }
 
   /**
+   * \brief Draws a variate using an explicit uniform generator.
+   *
+   * Draws a variate: the cell with one uniform number, then, in the cell of the parent, a variate of the
+   * parent's own generator (distrib_rng()). With adjusted atoms on a discrete parent, the parent's variate
+   * is given that it is at none of them: one inversion of the parent, without rejection, whatever the mass
+   * of the points.
+   * \tparam Gen Generator type providing `std::uint64_t urand64()`.
+   * \param gen Generator instance.
+   * \return A random draw from this distribution.
+   */
+  template <class Gen>
+  LAPLACE_HD double rng(Gen& gen) const {
+    double pi[7];
+    {
+      double w[1];
+      cell_map().inverse(atom_alr, pi, w);
+    }
+    if (pi[n_atom_points] != pi[n_atom_points]) return math::detail::quiet_nan();
+    double u = open_unit_uniform(gen);
+    for (int i = 0; i < n_atom_points; ++i) {
+      if (u < pi[i]) return point[i];
+      u -= pi[i];
+    }
+    if constexpr (has_removed_points) return draw_off_removed_points(gen);
+    else return distrib_rng(parent, gen);
+  }
+
+  /**
+   * \brief Draws a variate using the default counter source keyed by `(seed, index)`.
+   *
+   * Draws a variate: the cell with one uniform number, then, in the cell of the parent, a variate of the
+   * parent's own generator (distrib_rng()). With adjusted atoms on a discrete parent, the parent's variate
+   * is given that it is at none of them: one inversion of the parent, without rejection, whatever the mass
+   * of the points.
+   * \param seed Global random seed.
+   * \param index Observation index.
+   * \return A random draw from this distribution.
+   */
+  LAPLACE_HD double rng(std::uint64_t seed, std::uint64_t index) const {
+    counter_uniform_source src{seed, index};
+    return rng(src);
+  }
+
+  /**
    * \brief Returns a starting value read from the sample itself.
    *
    * The cells start at the sample frequencies, an empty one at half an observation so that it starts
@@ -1338,6 +1385,60 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
     k.value = left;
     k.log_value = math::log(left);
     return k;
+  }
+
+  // A draw of the discrete parent given that it is at none of the adjusted points, by one inversion: with R the mass off
+  // them and u uniform, the value y has mass u R below it, the points left out; adding back the mass of the points below
+  // y gives a probability of the parent. Of the two tails the smaller one is inverted, so that nothing is lost where the
+  // points hold nearly all the mass. No rejection.
+  template <class Gen>
+  LAPLACE_HD double draw_off_removed_points(Gen& gen) const {
+    constexpr bool md[] = {(M == atom_mode::inflated)...};
+    const kept_mass kept = parent_kept_mass();  // kept.mass: of the adjusted points, in their order
+    const double R = math::exp(kept.log_value);
+    if (!(R > 0.0)) return math::detail::quiet_nan();  // underflow, as log_value(), and NaN
+    double at[6], mass[6];  // the adjusted points in increasing order, by insertion
+    int n = 0;
+    for (int i = 0; i < n_atom_points; ++i) {
+      if (md[i]) continue;
+      const double pt = point[i];
+      const double ms = kept.mass[n];
+      int pos = n;
+      while (pos > 0 && at[pos - 1] > pt) {
+        at[pos] = at[pos - 1];
+        mass[pos] = mass[pos - 1];
+        --pos;
+      }
+      at[pos] = pt;
+      mass[pos] = ms;
+      ++n;
+    }
+    const double u = open_unit_uniform(gen), low = u * R, high = (1.0 - u) * R;
+    double below = 0.0;  // the mass of the points passed
+    int k = 0;
+    for (; k < n; ++k) {
+      const double before = at[k] - 1.0;
+      const double F = before < parent.support_lower() ? 0.0 : math::exp(distrib_log_cdf(parent, before));
+      if (F != F) return F;
+      if (low <= F - below) break;
+      below += mass[k];
+    }
+    double above = 0.0;
+    for (int j = k; j < n; ++j) above += mass[j];
+    const double p = low + below, q = high + above;
+    double y = p <= q ? distrib_quantile(parent, p) : distrib_quantile_from_log_upper(parent, math::log(q));
+    if (y != y) return y;
+    // rounding alone can leave the gap between two points
+    if (k > 0 && y <= at[k - 1]) y = at[k - 1] + 1.0;
+    if (k < n && y >= at[k]) y = at[k] - 1.0;
+    const auto removed = [&](double v) {
+      for (int j = 0; j < n; ++j)
+        if (at[j] == v) return true;
+      return false;
+    };
+    while (removed(y) && y <= parent.support_upper()) y += 1.0;
+    while (removed(y) || y > parent.support_upper()) y -= 1.0;
+    return y;
   }
 
   template <int K, int T>

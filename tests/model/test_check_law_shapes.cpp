@@ -22,5 +22,5 @@ TEST_CASE("check law: vonmises") { check_right<ld::vonmises_distrib>("the deriva
 TEST_CASE("check law: a point of mass at zero") {
   using law_type = ld::atom_mixture_distrib<ld::gamma1_distrib, ld::atom_mode::adjusted>;
   law_type law{.parent = ld::gamma1_distrib{1.0, 1.0}, .atom_alr = {}, .point = {0.0}};
-  check_right<law_type>("the derivatives of the cumulative function; the draws", law);
+  check_right<law_type>("the derivatives of the cumulative function", law);
 }
