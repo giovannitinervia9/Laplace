@@ -68,7 +68,7 @@ kernel_choice choose_on_device(const panel_case& c, const panels& pan) {
   Kokkos::View<unsigned char*, Kokkos::LayoutRight> kept("kept", pairs);
   Kokkos::View<int*, Kokkos::LayoutRight> result("result", 1);
 
-  const double limit = dt::held_factor * dt::panel_limit;
+  const double limit = dt::fine_panels.held_factor * dt::fine_panels.limit;
   const double within = 30.0;
   const double cut = le::detail::break_point_negligible;
 
@@ -203,7 +203,7 @@ TEST_CASE("break_point_panels: the pairs left out change nothing") {
       for (const double ratio : {0.2, 0.04, 0.01}) {
         for (const bool random : {false, true}) {
           const panel_case c = simulated(kind, K, random, 12, ratio, 0, false);
-          const panels pan = divided(c, 6, dt::panel_limit);
+          const panels pan = divided(c, 6, dt::fine_panels.limit);
           choice kept_ch;
           choice all_ch;
           choose(c, pan, true, kept_ch);
@@ -254,7 +254,7 @@ TEST_CASE("break_point_panels: the pairs left out change nothing") {
 TEST_CASE("break_point_panels: the same choice in a kernel") {
   for (const int kind : {0, 2}) {
     const panel_case c = simulated(kind, 2, true, 12, 0.04, 0, false);
-    const panels pan = divided(c, 6, dt::panel_limit);
+    const panels pan = divided(c, 6, dt::fine_panels.limit);
     const le::break_point_subject u = view(c);
     le::break_point_nodes nodes[2];
     for (int k = 0; k < 2; ++k) {
@@ -267,7 +267,7 @@ TEST_CASE("break_point_panels: the same choice in a kernel") {
     numbers bound(pairs, 0.0);
     std::vector<unsigned char> host_kept(pairs, 0);
     const bool host_narrow = le::detail::break_point_choose_panels<true>(
-        u, nodes, pan.per_panel, dt::held_factor * dt::panel_limit, 30.0, le::detail::break_point_negligible, work.data(),
+        u, nodes, pan.per_panel, dt::fine_panels.held_factor * dt::fine_panels.limit, 30.0, le::detail::break_point_negligible, work.data(),
         bound.data(), host_kept.data(), nullptr);
     const kernel_choice dev = choose_on_device(c, pan);
     MESSAGE("MEASURE kernel kind " << kind << " narrow " << dev.narrow << " pairs " << pairs);

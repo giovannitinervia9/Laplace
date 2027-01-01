@@ -56,7 +56,9 @@ struct break_point_progress {
   break_point_stage stage = break_point_stage::starts;  ///< what the fit is doing
   int rounds = 0;               ///< choices of the points so far, the present one included; in the intervals, those for the present side
   int n_points = 0;             ///< points of each subject; normals of a history for merged_histories
-  double log_likelihood = 0.0;  ///< at the last accepted point; in the restricted stage, the restricted log-likelihood
+  /// At the last accepted point; in the restricted stage, the restricted log-likelihood. By merged histories the search
+  /// from the starts computes it with fewer nodes, and it is a little different from that of the later stages.
+  double log_likelihood = 0.0;
 };
 
 /**
@@ -723,7 +725,13 @@ break_point_fit_result maximize(break_point_subjects<List>& c, std::vector<std::
       out.maxima.push_back(std::numeric_limits<double>::quiet_NaN());
       continue;
     }
+    c.set_coarse_panels(histories);
     found.push_back(s.run(u, seed, 0.1, 6));
+    c.set_coarse_panels(false);
+    if (histories && std::isfinite(found.back().value)) {  // the starts are compared by the likelihood of the fit
+      c.place_points(search::view(found.back().u));
+      found.back().value = c.value(search::view(found.back().u));
+    }
     const double v = found.back().value;
     out.maxima.push_back(std::isfinite(v) ? -v : std::numeric_limits<double>::quiet_NaN());
   }

@@ -25106,6 +25106,40 @@ With r = 0.01 the rule before gave a log-likelihood wrong by 1.8e-4 at the same 
 
 **What it does not cover.** The width alone is measured, not how steep the term is at the end of a panel. Where the rows of a jump put the position in an interval far from where the law expects it, the panel holds only a tail: with the near end 3 standard deviations from the peak and a panel at the limit the error is 7e-8, at 4 it is 5e-7 and at 5 it is 3e-6. Under the law such subjects are rare, and the mean of the error over it is 6e-9. The same holds with two positions that the law puts in the wrong order: with correlation 0.9 the error reaches 3e-5 where the order is about 6.7 standard deviations away.
 
+### Coarse panels in the search from the starts (2026-12-31)
+
+**What.** The search from the starts took more than half of a fit by maximum likelihood with two changes of slope: with 100 subjects 1.6 to 1.8 times the evaluations of the rule before, because many trials were refused where the density had become more than three times narrower, and 1.5 to 1.7 times the cost of each one, because of about three times the pairs of panels. That search only has to find which maximum a start leads to. It now takes 4 points a panel, half a panel up to 2 standard deviations when the nodes are placed and 9 times as much while they are held; the later stages keep 6 points, 1 and 3.
+
+**Measured**, the ten starts together, 100 subjects of 12 units with two changes of slope, 2 threads, the machine in use: evaluations with the gradient, and their seconds.
+
+| points, limit, held factor | r = 0.2 | r = 0.04 |
+|---|---|---|
+| 6, 1, 3 | 1018, 484 | 1005, 459 |
+| 6, 2, 3 | 972, 155 | 1049, 164 |
+| 4, 1, 3 | 1011, 253 | 1007, 236 |
+| 6, 1, 9 | 550, 239 | 613, 230 |
+| 4, 2, 3 | 1004, 89 | 1100, 95 |
+| 4, 2, 9 | 723, 57 | 780, 54 |
+
+**Whole fits**, seconds, the same samples and machine, one run each, all the starts with the rule of the fit and then with the coarse one:
+
+| subjects | r | starts | fit | starts, coarse | fit, coarse |
+|---|---|---|---|---|---|
+| 12 | 0.2 | 28 | 50 | 5 | 25 |
+| 12 | 0.04 | 30 | 64 | 6 | 40 |
+| 12 | 0.01 | 73 | 107 | 14 | 49 |
+| 100 | 0.2 | 473 | 829 | 58 | 401 |
+| 100 | 0.04 | 395 | 748 | 61 | 435 |
+| 100 | 0.01 | 649 | 1094 | 191 | 686 |
+
+The six maxima agree within 1e-9 and the estimates within 1e-6 standard errors; so do the three fits by restricted likelihood with 12 subjects. In every sample the ten starts reach one maximum by both rules, and there the coarse values are within 1.3e-3 of the others. With r = 0.01 and 100 subjects two of the ten coarse searches ended without settling, at that same maximum. What remains is mostly the intervals of the positions, 320 to 450 s with 100 subjects.
+
+**When the two rules order the starts differently.** The coarse value never orders them: the likelihood at the end of each search is computed again with the panels of the fit, and by that value the best `n_finished` go on. The times above do not contain this one evaluation a start.
+
+**The rule of the fit is fine enough for the restricted likelihood.** Against 8 points and half a panel up to 0.5, 12 subjects, r = 0.2, 0.04 and 0.01: criterion within 1e-9, estimates within 2e-6 standard errors, standard errors equal in six digits, in 2 to 4 times the time.
+
+**What it does not cover.** Samples whose starts reach different maxima were not measured. By weighted points nothing changes.
+
 ## Fourth derivatives of the log-density of a subject with one or two random break-points, and the covariance matrix of the restricted estimates without differences (2026-12-28)
 
 **What.** The covariance matrix of the estimates by restricted likelihood needs the second derivatives of the criterion V in the entries that are searched. With M minus the marginal log-likelihood, H its second derivatives in the integrated coefficients b, r_k the columns of a root of the inverse of H, m_a the direction of entry a with the movement of b that follows it, and T(r) the sum over l of M[r, r_l, r_l], they are

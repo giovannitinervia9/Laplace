@@ -40,7 +40,7 @@ void check_orders(int K, const std::vector<double>& ratios, const std::vector<in
             choose(c, ref_pan, false, ref_ch);
             const auto ref = evaluate(c, ref_ch.nodes, ref_pan.per_panel, seed);
 
-            const panels pan = divided(c, 6, dt::panel_limit);
+            const panels pan = divided(c, 6, dt::fine_panels.limit);
             REQUIRE(pan.narrow);
             choice ch;
             choose(c, pan, true, ch);
@@ -99,7 +99,7 @@ TEST_CASE("break_point_panels: two positions that the law moves in opposite dire
       choice fine;
       choice used;
       const panels fine_panels = divided(c, 14, 0.7);
-      const panels used_panels = divided(c, 6, dt::panel_limit);
+      const panels used_panels = divided(c, 6, dt::fine_panels.limit);
       choose(c, fine_panels, false, fine);
       choose(c, used_panels, true, used);
       const auto ref = evaluate(c, fine.nodes, 14, 0);

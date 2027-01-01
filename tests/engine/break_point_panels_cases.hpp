@@ -155,7 +155,7 @@ inline void choose(const panel_case& c, const panels& p, bool skip, choice& out)
     out.nodes[k] = {static_cast<int>(s.x.size()), s.x.data(), s.log_weight.data(), s.interval.data(), nullptr};
   }
   if (skip) {
-    (void)dt::choose_panels(view(c), out.nodes, c.K == 2, p.per_panel, dt::held_factor * dt::panel_limit, 30.0,
+    (void)dt::choose_panels(view(c), out.nodes, c.K == 2, p.per_panel, dt::fine_panels.held_factor * dt::fine_panels.limit, 30.0,
                             le::detail::break_point_negligible, out.scratch, nullptr);
   } else {
     out.nodes[2] = out.nodes[0];

@@ -30,6 +30,7 @@ using namespace break_point_slopes_test;
 constexpr double value_bound = 3e-9;     // measured 5.4e-10
 constexpr double gradient_bound = 2e-8;  // measured 4.3e-9
 constexpr double fit_bound = 3e-9;       // measured 5.6e-10
+constexpr double coarse_bound = 1e-3;     // measured 3.2e-4
 
 // G subjects of 12 Gaussian units with K changes of slope whose positions alone are random.
 problem precise(int seed, int G, int K, double ratio) {
@@ -192,6 +193,34 @@ TEST_CASE("break_point_panels: a fit with precise units") {
   CHECK(f.r.converged);
   CHECK(f.r.doubtful.empty());
   CHECK(ll_err < fit_bound);
+}
+
+TEST_CASE("break_point_panels: the coarse rule serves the search from the starts alone") {
+  if constexpr (on_device) return;
+  const problem p = precise(0, 4, 1, 0.04);
+  const le::row_model model = le::build_row_model(p.spec, 2, 4);
+  le::break_point_subjects<distribs> c(
+      model, p.terms, p.laws, std::vector<le::penalty_hyperparameter>(static_cast<std::size_t>(p.n_hyperparameters)),
+      fitted::options(histories));
+  const auto at = [&](const std::vector<double>& u) {
+    c.place_points(search::view(u));
+    return c.value(search::view(u));
+  };
+  const double fine = at(p.start);
+  c.set_coarse_panels(true);
+  const double coarse = at(p.start);
+  MESSAGE("MEASURE coarse_rule value " << std::abs(coarse - fine));
+  CHECK(coarse != fine);
+  CHECK(std::abs(coarse - fine) < coarse_bound);
+
+  le::break_point_fit_options o = by_likelihood();
+  o.level_intervals = false;
+  const auto r = le::fit_break_points(c, {p.start}, o);
+  CHECK(r.converged);
+  CHECK(-r.log_likelihood == at(r.estimate));  // by the fine rule, which the fit leaves in place
+  CHECK(r.maxima.at(0) <= r.log_likelihood + 1e-9);
+  c.set_coarse_panels(false);
+  CHECK(-r.log_likelihood == at(r.estimate));
 }
 
 TEST_CASE("break_point_panels: a subject too precise for the quadrature") {

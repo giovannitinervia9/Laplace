@@ -90,7 +90,25 @@ TEST_CASE("fit_break_points: a stop inside a round keeps the last accepted point
   CHECK(f.r.rounds == 1);
   CHECK(f.r.estimate != p.start);
   MESSAGE("MEASURE log-likelihood at the stop less the one told: " << f.r.log_likelihood - told[2]);
-  CHECK(f.r.log_likelihood == doctest::Approx(told[2]).epsilon(1e-9));
+  // While the fit searches from the starts it tells the value by the coarse panels; measured 1.8e-5.
+  CHECK(std::abs(f.r.log_likelihood - told[2]) < 1e-4);
+}
+
+TEST_CASE("fit_break_points: after the starts the value told is the one of the fit" * doctest::skip(on_device)) {
+  const problem p = slopes(1002, 20, 1.0);
+  for (const auto stage : {le::break_point_stage::finish, le::break_point_stage::limits}) {
+    CAPTURE(static_cast<int>(stage));
+    double told = 0.0;
+    le::break_point_fit_options o = by_likelihood();
+    o.progress = [&](const le::break_point_progress& q) {
+      told = q.log_likelihood;
+      return q.stage == stage ? lo::optimizer_request::stop : lo::optimizer_request::proceed;
+    };
+    const fitted f(p, histories, o);
+    CHECK(f.r.stopped);
+    MESSAGE("MEASURE log-likelihood at the stop less the one told: " << f.r.log_likelihood - told);
+    CHECK(f.r.log_likelihood == doctest::Approx(told).epsilon(1e-9));
+  }
 }
 
 TEST_CASE("fit_break_points: entries held at a value" * doctest::skip(on_device)) {
