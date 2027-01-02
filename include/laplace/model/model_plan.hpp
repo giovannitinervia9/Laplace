@@ -134,6 +134,8 @@ struct planned_options {
   std::optional<kink_integral_kind> kink_integral;      ///< not set: no penalty with kinks, or chosen from their number
   int kink_orthant_limit = 3;                           ///< the most kinks for which the sum over orthants is used
   int integral_points = 0;                              ///< the points of each effect (adaptive_quadrature); 0: the Laplace approximation
+  /// The least number of different values of the column before, between and after places common to all the rows.
+  int least_distinct_values_per_segment = 3;
   int restarts = 1;                                     ///< the automatic starts of a law with components, each searched to its end
   /// The rule that chooses among candidate values, the default one when the options name none; not set: no candidates.
   std::optional<selection_rule> selection;

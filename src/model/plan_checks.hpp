@@ -12,6 +12,7 @@
 #include "shared_rules.hpp"
 #include "validate_checks.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -174,6 +175,10 @@ class plan_check : public detail_validate::model_check {
   bool windowed_ = false;                      // the response is censored or has limits by row
   bool by_subject_ = false;                    // a break-point term has a place for each subject
   // with break-points of each subject: the coefficients that feed the location are integrated too
+  // for the places common to all the rows; check_numbers() refuses a number below 1
+  int least_values() const {
+    return std::max(1, options_.least_distinct_values_per_segment.value_or(planned_options{}.least_distinct_values_per_segment));
+  }
   bool restricted() const { return by_subject_ && options_.method == fit_method::marginal_laplace; }
   bool jump_integrated_ = false;               // a jump at a place common to all the rows has integrated coefficients
   int formulas_ = 0, value_smooths_ = 0, recursion_formulas_ = 0;

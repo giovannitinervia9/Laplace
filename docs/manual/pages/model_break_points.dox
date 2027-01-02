@@ -183,14 +183,18 @@ The likelihood is the same at every place between two neighbouring values of the
 
 ### Starts, certificate and what follows the fit
 
-The column needs at least 3 different values before the first place, between two places and after the last. `fit_options::starts` may give the places where the search begins, one for each position of the term, under the name of the position, such as `mu.position[1]`, the term `intercept` and the label `intercept`; the search then compares them with other places all the same.
+The \f$K\f$ places of a term divide its column in \f$K + 1\f$ segments: before the first place, between two places and after the last. Each segment has at least \f$m\f$ different values of the column, so the column needs \f$m (K + 1)\f$ of them. \f$m\f$ is the option \ref laplace::model::fit_options::least_distinct_values_per_segment "least_distinct_values_per_segment", \f$3\f$ when it is not set and at least \f$1\f$. It counts values and not rows, and one number holds for all the terms with common places. The confidence set of a place, the band of a curve, `profile()` and a saved fit keep the number of the fit.
+
+A larger \f$m\f$ is needed where a short segment can be fitted exactly. With a break-point in the equation of `sigma`, for instance, the other terms of the model can pass through the few rows of a segment, and the likelihood has no limit as the standard deviation of those rows goes to zero. This can happen when \f$m\f$ is not above the number of coefficients of the mean. In one sample of \f$80\f$ rows with a change of slope in the logarithm of `sigma`, a smooth of \f$5\f$ coefficients and two coefficients with a lasso, the search ends with \f$m = 3\f$ or \f$4\f$ at a place after the fourth row, with the state `unknown`; with \f$m\f$ from \f$5\f$ to \f$20\f$ it converges at one place, \f$2.94\f$ on a column from \f$0\f$ to \f$8\f$. The mean has \f$8\f$ coefficients there, so with \f$m\f$ from \f$5\f$ to \f$8\f$ the search converged while the likelihood still had no bound: a fit that converges does not show that \f$m\f$ is large enough. Choose \f$m\f$ above the number of coefficients of the mean, and well above it with few rows.
+
+`fit_options::starts` may give the places where the search begins, one for each position of the term, under the name of the position, such as `mu.position[1]`, the term `intercept` and the label `intercept`; the search then compares them with other places all the same.
 
 The certificate adds this to the states of \ref model_fits "a fit":
 
 | How the search ended | State |
 |---|---|
 | no better place among those that the search fitted, for one or for two break-points at a time | that of the last fit. Other minima are possible |
-| at the last place that leaves 3 values on each side | `boundary`, with the position in the table of the boundary: the data support fewer changes |
+| at the last place that leaves \f$m\f$ different values on each side | `boundary`, with the position in the table of the boundary: the data support fewer changes |
 | the data do not locate the place of a slope | `unknown` |
 | before the places settled, by a fit that failed, or by the callback | `not_converged` |
 
@@ -265,7 +269,7 @@ The result has a row for each row of `grid`, with the columns `estimate`, `lower
 const lm::result_table one_more = lm::break_point_test(f, data, {.equation = "mu", .column = "z", .change = lm::break_point_change::slope});
 \endcode
 
-For each candidate place \f$c\f$ of the new change, let \f$U_c\f$ be the derivative of the log-likelihood, at the fit, in the coefficients of the change at \f$c\f$, taken at zero, and \f$J_c\f$ its covariance matrix after the other coefficients are estimated. The score statistic at \f$c\f$ is \f$T(c) = U_c^\top J_c^{-1} U_c\f$, and the test statistic is the largest \f$T(c)\f$ over the candidates. No model with \f$k + 1\f$ break-points is fitted. The candidates are \f$50\f$ evenly spaced places for a slope, and the middles between neighbouring values, at most \f$200\f$ of them evenly chosen, for a jump and for a slope with a jump. Places that leave fewer than three different values on a side, or between two break-points, are not candidates. \ref engine_break_point_scan "The engine's page" has the details.
+For each candidate place \f$c\f$ of the new change, let \f$U_c\f$ be the derivative of the log-likelihood, at the fit, in the coefficients of the change at \f$c\f$, taken at zero, and \f$J_c\f$ its covariance matrix after the other coefficients are estimated. The score statistic at \f$c\f$ is \f$T(c) = U_c^\top J_c^{-1} U_c\f$, and the test statistic is the largest \f$T(c)\f$ over the candidates. No model with \f$k + 1\f$ break-points is fitted. The candidates are \f$50\f$ evenly spaced places for a slope, and the middles between neighbouring values, at most \f$200\f$ of them evenly chosen, for a jump and for a slope with a jump. Places that leave fewer than \f$m\f$ different values on a side, or between the candidate and a break-point of the fit, are not candidates: \f$m\f$ is the member `least_distinct_values_per_segment` of the request and, when it is not set, that of the fit, which the samples of the bootstrap use in their own fits. \ref engine_break_point_scan "The engine's page" has the details.
 
 A usual chi-squared law does not hold for this statistic because the place exists only when there is a change, and the statistic is the largest of many. The option `method` selects how the p-value is computed:
 
@@ -291,8 +295,9 @@ What \ref model_plans refuses is refused with the same codes. In addition:
 | Code | When |
 |---|---|
 | `not_compiled` | the program has no compiled unit of kind `breakpoint` for the law of the response |
-| `not_applicable` | `covariance()`, `degrees_of_freedom_table()` or `profile()` on a fit with break-points of each subject; a table with `covariance_kind::with_criterion_uncertainty`; the options `seed` or `outer_tolerance`; a `wald_statistic` interval with `with_criterion_uncertainty` or `satterthwaite` |
-| `invalid_number` | a member of `break_point_fit_settings` outside its range |
+| `not_applicable` | the option `least_distinct_values_per_segment` without places common to all the rows; `covariance()`, `degrees_of_freedom_table()` or `profile()` on a fit with break-points of each subject; a table with `covariance_kind::with_criterion_uncertainty`; the options `seed` or `outer_tolerance`; a `wald_statistic` interval with `with_criterion_uncertainty` or `satterthwaite` |
+| `invalid_number` | a member of `break_point_fit_settings` outside its range; `least_distinct_values_per_segment` below 1 |
+| `not_identified` | the column of a term has fewer than \f$m (K + 1)\f$ different values |
 | `capacity_exceeded` | the points of the subjects require more memory than `fit_options::memory_limit` allows |
 
 ## References

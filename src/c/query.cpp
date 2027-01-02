@@ -520,6 +520,8 @@ tables break_point_test(json_object& request, const question_context& c) {
     r.method = read_choice<lm::break_point_test_method>(
         *at, {{"automatic", automatic}, {"score", score}, {"bootstrap", bootstrap}});
   }
+  if (const auto at = request.find("least_distinct_values_per_segment"))
+    r.least_distinct_values_per_segment = int(read_integer(*at, 1, 1000000));
   if (const auto at = request.find("samples")) r.samples = int(read_integer(*at, 19, 1000000));
   if (const auto at = request.find("seed")) r.seed = seed_of(*at);
   request.finish();

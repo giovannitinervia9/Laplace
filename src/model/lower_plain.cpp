@@ -196,8 +196,9 @@ class plain_lowering {
     if (!m_.response || !m_.distrib) throw model_error(model_error_code::missing_statement, {}, "the model has no response");
     const response_description& r = *m_.response;
     if (detail_shared::transform_name(r.kind)) detail_shared::check_transform(r, *m_.distrib);
-    // the rules of the model, which the fit has kept, and of the data of the fit; check_new_columns() has those of new rows
-    if (!fitted_) detail_shared::check_break_points(m_, &data_, rows_, [](const model_error& e) { throw e; });
+    // the rules of the model, which the fit has kept, and of the data of the fit; check_new_columns() has those of new rows.
+    // How many values a place needs is an option of the fit, which check() has applied: here the least that any fit may ask.
+    if (!fitted_) detail_shared::check_break_points(m_, &data_, rows_, 1, [](const model_error& e) { throw e; });
   }
 
   // ---- the columns, at the rows kept

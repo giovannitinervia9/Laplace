@@ -322,17 +322,17 @@ bool breaks_by_subject(const model_content& m) {
   return any;
 }
 
-bool places_are_admissible(std::vector<double> column, const std::vector<double>& places) {
+bool places_are_admissible(std::vector<double> column, const std::vector<double>& places, int least_values) {
   std::ranges::sort(column);
   column.erase(std::ranges::unique(column).begin(), column.end());
   std::ptrdiff_t before = 0;
   for (std::size_t k = 0; k < places.size(); ++k) {
     if (!std::isfinite(places[k]) || (k > 0 && !(places[k] > places[k - 1]))) return false;
     const std::ptrdiff_t at = std::ranges::upper_bound(column, places[k]) - column.begin();
-    if (at - before < common_break_point_values) return false;
+    if (at - before < least_values) return false;
     before = at;
   }
-  return std::ssize(column) - before >= common_break_point_values;
+  return std::ssize(column) - before >= least_values;
 }
 
 namespace {
@@ -340,8 +340,8 @@ namespace {
 class break_point_rules {
  public:
   break_point_rules(const model_content& m, const data_table* data, const std::vector<std::int64_t>& rows,
-                    const std::function<void(const model_error&)>& report)
-      : m_(m), data_(data), rows_(rows), report_(report) {}
+                    int least_values, const std::function<void(const model_error&)>& report)
+      : m_(m), data_(data), rows_(rows), least_values_(least_values), report_(report) {}
 
   void run() {
     bool any = false, by_subject = false;
@@ -447,11 +447,11 @@ class break_point_rules {
       data_->read_column(c.column, all);
       for (const std::int64_t i : rows_) values.insert(all[static_cast<std::size_t>(i)]);
     }
-    const int needed = common_break_point_values * (c.options.count + 1);
+    const std::int64_t needed = std::int64_t{least_values_} * (c.options.count + 1);
     if (data_ && c.options.count <= common_break_point_limit && std::ssize(values) < needed)
       refuse(t, quoted(c.column) + " has " + std::to_string(values.size()) + " different values, and " +
                     std::to_string(c.options.count) + (c.options.count == 1 ? " break-point needs " : " break-points need ") +
-                    std::to_string(needed) + ": " + std::to_string(common_break_point_values) + " before, between and after the places",
+                    std::to_string(needed) + ": " + std::to_string(least_values_) + " before, between and after the places",
              c.options.count > 1 ? "Ask for fewer break-points" : "Use a column with more values, or leave the term out", model_error_code::not_identified);
 
     const auto& parts = parts_.emplace_back(break_point_parts(c));
@@ -559,6 +559,7 @@ class break_point_rules {
   const model_content& m_;
   const data_table* data_;  // null: their values are not checked
   const std::vector<std::int64_t>& rows_;
+  const int least_values_;
   const std::function<void(const model_error&)>& report_;
   bool common_ = false;  // the places are common to all the rows
   int sums_ = 0;
@@ -572,8 +573,8 @@ class break_point_rules {
 }  // namespace
 
 void check_break_points(const model_content& m, const data_table* data, const std::vector<std::int64_t>& rows,
-                        const std::function<void(const model_error&)>& report) {
-  break_point_rules(m, data, rows, report).run();
+                        int least_values, const std::function<void(const model_error&)>& report) {
+  break_point_rules(m, data, rows, least_values, report).run();
 }
 
 }  // namespace laplace::model::detail_shared

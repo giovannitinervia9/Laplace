@@ -410,6 +410,7 @@ TEST_CASE("description reader: fit options round trip and empty text") {
   o.iteration_budget = 200;
   o.starts = {{"mu", "smooth(times)", "3", 1.5}};
   o.restarts = 4;
+  o.least_distinct_values_per_segment = 12;
   o.selection = lm::cross_validation({.folds = 5});
   o.missing = lm::missing_rule::drop_rows;
   o.memory_limit = 8000000000ull;

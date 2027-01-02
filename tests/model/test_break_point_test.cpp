@@ -57,7 +57,7 @@ struct ref_scan {
   double place = std::numeric_limits<double>::quiet_NaN();
 };
 
-numbers candidate_places(const numbers& z, lm::break_point_change kind, const numbers& found_places) {
+numbers candidate_places(const numbers& z, lm::break_point_change kind, const numbers& found_places, std::ptrdiff_t least = 3) {
   const numbers v = distinct(z);
   const auto n_distinct = static_cast<std::ptrdiff_t>(v.size());
   const auto left_count = [&](double c) {
@@ -69,10 +69,10 @@ numbers candidate_places(const numbers& z, lm::break_point_change kind, const nu
 
   const auto admissible = [&](double c) {
     const std::ptrdiff_t left = left_count(c);
-    if (left < 3 || n_distinct - left < 3) return false;
+    if (left < least || n_distinct - left < least) return false;
     for (const std::ptrdiff_t fl : found_left) {
       const std::ptrdiff_t gap = left >= fl ? left - fl : fl - left;
-      if (gap < 3) return false;
+      if (gap < least) return false;
     }
     return true;
   };
@@ -91,7 +91,8 @@ numbers candidate_places(const numbers& z, lm::break_point_change kind, const nu
 
 // Reference score statistic T(c) = n (rss(X0) - rss(X0, N(c))) / rss(X0) over all admissible candidate places.
 ref_scan reference_scan(const numbers& z, const numbers& y, bool has_z, lm::break_point_change found_kind,
-                        const numbers& found_places, lm::break_point_change new_kind) {
+                        const numbers& found_places, lm::break_point_change new_kind,
+                        std::ptrdiff_t least = 3) {
   const numbers unit(z.size(), 1.0);
   std::vector<numbers> x0{unit};
   if (has_z) x0.push_back(z);
@@ -103,7 +104,7 @@ ref_scan reference_scan(const numbers& z, const numbers& y, bool has_z, lm::brea
   const double n = static_cast<double>(y.size());
 
   ref_scan best;
-  for (const double c : candidate_places(z, new_kind, found_places)) {
+  for (const double c : candidate_places(z, new_kind, found_places, least)) {
     std::vector<numbers> x1 = x0;
     if (new_kind == lm::slope_change || new_kind == lm::slope_and_jump_change) x1.push_back(beyond(z, c));
     if (new_kind == lm::jump_change || new_kind == lm::slope_and_jump_change) x1.push_back(after(z, c));
@@ -226,6 +227,93 @@ TEST_CASE("break-point test: jump and slope with jump, the statistic") {
         lm::break_point_test(f, d.table, {"mu", "z", kind, lm::break_point_test_method::score, 199, 2});
     CHECK(std::fabs(t_other.numbers("p_value")[0] - t.numbers("p_value")[0]) <= 0.03);
   }
+}
+
+TEST_CASE("break-point test: the least values of a segment") {
+  // a change near an end: with 3 values on a side the largest statistic is there, with 15 it is elsewhere
+  et::rng r(5);
+  numbers y, z;
+  for (int i = 0; i < 80; ++i) {
+    z.push_back(20.0 * (i + r.unif()) / 80.0);
+    y.push_back(1.0 + 0.2 * z.back() + 2.0 * std::max(z.back() - 18.5, 0.0) + 0.35 * r.norm());
+  }
+  lm::data_table table;
+  table.add_column("y", y), table.add_column("z", z);
+  const auto score = [](const std::string& column, lm::break_point_change kind, std::optional<int> least) {
+    return lm::break_point_test_request{
+        .equation = "mu", .column = column, .change = kind, .method = lm::break_point_test_method::score, .least_distinct_values_per_segment = least};
+  };
+  const lm::fitted_model line = lm::fit(model_of(one() + lm::linear_term("z")), table, likelihood_options());
+  for (const lm::break_point_change kind : {lm::slope_change, lm::jump_change}) {
+    const double usual = lm::break_point_test(line, table, score("z", kind, {})).numbers("place")[0];
+    for (const int least : {1, 3, 15}) {
+      CAPTURE(least);
+      const lm::result_table t = lm::break_point_test(line, table, score("z", kind, least));
+      const ref_scan ref = reference_scan(z, y, true, kind, {}, kind, least);
+      check_close("no change: statistic", t.numbers("statistic")[0], ref.statistic, 1e-6);
+      CHECK(std::fabs(t.numbers("place")[0] - ref.place) <= 1e-12);
+      if (least == 3) CHECK(t.numbers("place")[0] == usual);
+      if (least == 15) CHECK(t.numbers("place")[0] != usual);
+    }
+  }
+
+  // with a change in the fit: the number of the test, smaller or larger than that of the fit, and that of the fit without one
+  const lm::model_description m = model_of(one() + lm::linear_term("z") + breaks());
+  lm::fit_options o = likelihood_options();
+  for (const int own : {3, 15}) {
+    o.least_distinct_values_per_segment = own;
+    const slope_data d(120, true);
+    const lm::fitted_model f = lm::fit(m, d.table, o);
+    REQUIRE(f.certificate().state == lm::certificate_state::converged);
+    const numbers places = f.break_point_table().numbers("position");
+    for (const std::optional<int> least : {std::optional<int>{}, std::optional<int>{5}, std::optional<int>{30}}) {
+      CAPTURE(own);
+      CAPTURE(least.value_or(0));
+      const lm::result_table t = lm::break_point_test(f, d.table, score("z", lm::slope_change, least));
+      const ref_scan ref = reference_scan(d.z, d.y, true, lm::slope_change, places, lm::slope_change, least.value_or(own));
+      check_close("one change: statistic", t.numbers("statistic")[0], ref.statistic, 1e-5);
+      CHECK(std::fabs(t.numbers("place")[0] - ref.place) <= 1e-12);
+    }
+  }
+
+  CHECK(error_of([&] { (void)lm::break_point_test(line, table, score("z", lm::slope_change, 0)); }).code() ==
+        lm::model_error_code::invalid_number);
+  const lm::model_error none = error_of([&] { (void)lm::break_point_test(line, table, score("z", lm::jump_change, 41)); });
+  CHECK(none.code() == lm::model_error_code::not_applicable);
+  CHECK(std::string(none.what()).find("at least 41 different values on each side") != std::string::npos);
+}
+
+TEST_CASE("break-point test: the bootstrap fits its samples with the least values of the fit") {
+  et::rng r(61);
+  numbers y, z;
+  for (int i = 0; i < 40; ++i) z.push_back(i), y.push_back((i > 19 ? 1.0 : 0.0) + r.norm());
+  lm::data_table table;
+  table.add_column("y", y), table.add_column("z", z);
+  const lm::model_description m = model_of(one() + breaks(lm::jump_change));
+  lm::fit_options o = likelihood_options();
+  o.least_distinct_values_per_segment = 12;
+  const lm::fitted_model f = lm::fit(m, table, o);
+  REQUIRE(f.certificate().state == lm::certificate_state::converged);
+  lm::break_point_test_request q{.equation = "mu", .column = "z", .change = lm::jump_change, .samples = 19, .seed = 3};
+  q.least_distinct_values_per_segment = 4;
+  const lm::result_table t = lm::break_point_test(f, table, q);
+  CHECK(t.numbers("samples_used")[0] == 19.0);
+  q.method = lm::break_point_test_method::score;
+  const double observed = lm::break_point_test(f, table, q).numbers("statistic")[0];
+  const lm::result_table draws = f.simulate(table, 19, 3);
+  const auto as_large = [&](const lm::fit_options& options) {
+    numbers out;
+    for (int b = 1; b <= 19; ++b) {
+      lm::data_table one_draw = table;
+      one_draw.remove_column("y"), one_draw.add_column("y", draws.numbers("draw[" + std::to_string(b) + "]"));
+      out.push_back(lm::break_point_test(lm::fit(m, one_draw, options), one_draw, q).numbers("statistic")[0]);
+    }
+    return out;
+  };
+  const numbers own = as_large(o), usual = as_large(likelihood_options());
+  CHECK(own != usual);  // the samples tell the two rules apart
+  const auto count = std::ranges::count_if(own, [&](double v) { return v >= observed; });
+  CHECK(std::fabs(t.numbers("p_value")[0] - (1.0 + static_cast<double>(count)) / 20.0) <= 1e-12);
 }
 
 TEST_CASE("break-point test: the bootstrap counts what the test counts") {

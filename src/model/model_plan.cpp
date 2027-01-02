@@ -210,7 +210,7 @@ void plan_check::refuse_combinations() {
     return std::ranges::any_of(b.second.hyper, [](const auto& h) { return detail_hyper::is_equation(h.second); });
   });
   if (transform_) attempt({}, [&] { detail_shared::check_transform(*m_.response, *m_.distrib); });
-  detail_shared::check_break_points(m_, data_, kept_, [&](const model_error& e) {
+  detail_shared::check_break_points(m_, data_, kept_, least_values(), [&](const model_error& e) {
     refuse(e.code(), {}, e.sentence(), e.remedy(), e.place());
   });
   const auto not_verified = [&](bool together, const std::string& first, const std::string& second) {

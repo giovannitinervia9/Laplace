@@ -200,10 +200,11 @@ void fields(A& a, planned_start& v) {
 template <class A>
 void fields(A& a, planned_options& v) {
   auto& [determinant_information, inner_curvature, kink_correction, kink_integral, kink_orthant_limit, integral_points,
-         restarts, selection] = v;
+         least_distinct_values_per_segment, restarts, selection] = v;
   a("determinant_information", determinant_information), a("inner_curvature", inner_curvature);
   a("kink_correction", kink_correction), a("kink_integral", kink_integral);
   a("kink_orthant_limit", kink_orthant_limit), a("integral_points", integral_points);
+  a("least_distinct_values_per_segment", least_distinct_values_per_segment);
   a("restarts", restarts), a("selection", selection);
 }
 

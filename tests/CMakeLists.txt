@@ -1279,7 +1279,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
       model/test_fit_common_break_point_beside.cpp model/test_fit_common_break_point_states.cpp
       model/test_common_break_point_intervals.cpp model/test_common_break_point_other_intervals.cpp
       model/test_common_break_point_two_terms.cpp model/test_term_band.cpp
-      model/test_break_point_test.cpp
+      model/test_break_point_test.cpp model/test_least_values_of_segments.cpp
       model/test_fit_common_break_point_oracle.cpp)
   set(units gaussian1-windowed gaussian1-response binomial-plain poisson-plain poisson-inflated poisson-mixture2 poisson-latent2
     mvgaussian-scaled)

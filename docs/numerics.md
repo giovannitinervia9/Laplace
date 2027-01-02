@@ -27357,3 +27357,21 @@ The bound of the tests is 1e-10. Three log-likelihoods are also compared with on
 | standard errors, conditional and joint | the covariance with differences of the predictions | 1.0e-11 | 1e-10 |
 
 With mu = 0 and sigma = 1 on the scale of the transform, the share of 4000 draws at the end of the response is within four standard deviations of the normal probability beyond the range, at e = 2 and -1 (Box-Cox) and e = -1 and 4 (Yeo-Johnson). The test is `tests/model/test_response_transform_after_fit.cpp`.
+## The least number of values of a segment, for places common to all the rows
+
+**What.** `fit_options::least_distinct_values_per_segment` is the least number m of different values of the column before the first place of a term, between two places and after the last. The engine's search has had this rule as `break_point_place_options::least_values`, and the model layer held it at 3. It is now an option of the fit, with the same default. No formula changes.
+
+**Why.** Let p be the number of coefficients of the mean. When log sigma is a line in z with a change of slope at psi and no more than p rows are before psi, the mean can pass through all of them; the penalties of its coefficients are finite there. The slope of log sigma before psi can then grow without limit, sigma goes to zero at those rows only, and the likelihood has no upper bound. m above p excludes this case. With few rows it is not a proof that the likelihood is bounded, since the two slopes can also share the exact rows between the two ends.
+
+**Measured.** 80 rows, z evenly spaced from 0 to 8, log sigma = -0.6 + 0.05 z + 0.35 (z - 4)_+, a mean with a constant, a smooth of 5 coefficients and two coefficients under a lasso with rate 5 (p = 8; data of `test_least_values_of_segments.cpp`). "Value" is what the fit minimizes.
+
+| m | route | place | value | end of the search |
+|---|---|---|---|---|
+| 3, 4 | penalized likelihood | 0.3038 | 85.2986 | `not_located`, state `unknown` |
+| 5, 6, 7, 8, 9, 10, 12, 15, 20 | penalized likelihood | 2.9367 | 118.6193 | `converged` |
+| 3, 4 | marginal criterion | 0.3038 | 119.7630 | `fit_failed`, state `not_converged` |
+| 5, 6, 7, 8, 9, 10, 12, 15, 20 | marginal criterion | 2.9367 | 123.0154 | `converged` |
+
+With m from 5 to 8 the likelihood still has no bound: the search starts far from there and stops at the maximum inside. Without the lasso, or without the smooth, the search converges with every m from 3 to 20 at one place.
+
+**Chosen.** The default stays 3.

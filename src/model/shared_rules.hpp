@@ -150,11 +150,9 @@ struct constant_use {
 constant_use find_constants(const std::vector<read_equation>& equations, const data_table& data);
 
 // What the engine holds with a break-point of each subject (laplace/engine/break_point_subjects.hpp), and what its search
-// takes for the places common to all the rows (laplace/engine/common_break_points.hpp): break-points in a term, and
-// different values of the column on each side of a place.
+// holds for the places common to all the rows (laplace/engine/common_break_points.hpp): break-points in a term.
 inline constexpr int break_point_predictor_limit = 4;
 inline constexpr int common_break_point_limit = 5;
-inline constexpr int common_break_point_values = 3;
 
 // The changes and the position of each break-point of a term, in the order in which the engine counts the effects.
 struct break_point_part {
@@ -169,8 +167,9 @@ std::vector<break_point_part> break_point_parts(const break_point_content& c);
 bool is_common(const model_content& m, const break_point_content& c);
 // The model has a break-point term with effects in a position, which the fit integrates out subject by subject.
 bool breaks_by_subject(const model_content& m);
-// Whether the search takes these places: increasing, with enough different values of the column before, between and after.
-bool places_are_admissible(std::vector<double> column, const std::vector<double>& places);
+// Whether the search takes these places: increasing, with at least `least_values` different values of the column before,
+// between and after.
+bool places_are_admissible(std::vector<double> column, const std::vector<double>& places, int least_values);
 
 // Whether the start of a recursion takes the term: it is linear in its coefficients, and none of its hyperparameters is that of a
 // curve. What the refusals of another term, and of a factor whose columns contain the constant, say after its name.
@@ -182,7 +181,8 @@ inline constexpr const char* full_coding_in_start =
 inline constexpr const char* full_coding_remedy = "Give the start a constant and the factor the coding `treatment` or `sum`";
 
 // Reports what a model with a break-point term cannot have in this version; nothing for a model without one.
+// `least_values`: the least number of different values of the column before, between and after places common to all the rows.
 void check_break_points(const model_content& m, const data_table* data, const std::vector<std::int64_t>& rows,
-                        const std::function<void(const model_error&)>& report);
+                        int least_values, const std::function<void(const model_error&)>& report);
 
 }  // namespace laplace::model::detail_shared

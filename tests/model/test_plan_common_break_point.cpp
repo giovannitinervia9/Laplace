@@ -83,6 +83,10 @@ TEST_CASE("plan of common break-points: route, roles, starts and remarks") {
   refuse("a start of two", gaussian(one() + breaks(2)), "there are 1 start for 2 places", o, code::missing_statement);
   o.starts[0].value = 1.0;  // two values are not beyond it on the left
   refuse("a start that leaves two values", gaussian(one() + breaks()), "with at least 3 different values of `x`", o, code::invalid_number);
+  o.least_distinct_values_per_segment = 2;
+  CHECK(accepted(gaussian(one() + breaks()), long_table(), o) == "");
+  CHECK(plan_of(gaussian(one() + breaks()), long_table(), o).options.least_distinct_values_per_segment == 2);
+  CHECK(p.options.least_distinct_values_per_segment == 3);
 }
 
 TEST_CASE("plan of common break-points: what is refused") {
@@ -92,6 +96,13 @@ TEST_CASE("plan of common break-points: what is refused") {
   refuse("role of a position", gaussian(one() + breaks().position(intercept_term().role(on_criterion))), "has a role");
   refuse("smooth in a change", gaussian(one() + breaks().change(smooth_term("z"))), "`smooth(z)` is none of these");
   refuse("too few values", gaussian(one() + breaks(4)), "`x` has 12 different values, and 4 break-points need 15", {}, code::not_identified);
+  refuse("too few values for the option", gaussian(one() + breaks()), "`x` has 12 different values, and 1 break-point needs 14: 7 before",
+         {.least_distinct_values_per_segment = 7}, code::not_identified);
+  CHECK(accepted(gaussian(one() + breaks()), long_table(), {.least_distinct_values_per_segment = 6}) == "");
+  CHECK(accepted(gaussian(one() + breaks(4)), long_table(), {.least_distinct_values_per_segment = 2}) == "");
+  const std::vector<std::string> none = refusals(gaussian(one() + breaks()), long_table(), {.least_distinct_values_per_segment = 0});
+  REQUIRE(none.size() == 1);
+  CHECK(none[0].find("option `least_distinct_values_per_segment`: it must be at least 1") != std::string::npos);
   refuse("too many", gaussian(one() + breaks(6)), "the search holds 5", {}, code::capacity_exceeded);
   refuse("two roles", gaussian(one() + breaks().change(intercept_term().role(on_criterion) + linear_term("z"))), "have two roles");
   CHECK(accepted(gaussian(one() + breaks(1, jump_change)), long_table()) == "");
@@ -106,16 +117,23 @@ TEST_CASE("plan of common break-points: what is refused") {
 
 TEST_CASE("common break-points: the places of the checks are those of the search") {
   const numbers z{5, 1, 1, 2, 3, 3, 4, 6, 7, 8, 9, 10};
+  int least = 1;
   const auto same = [&](const numbers& places) {
     CAPTURE(places.size());
-    const bool here = detail_shared::places_are_admissible(z, places);
-    CHECK(here == laplace::engine::break_point_places_are_admissible(z, places, detail_shared::common_break_point_values));
+    const bool here = detail_shared::places_are_admissible(z, places, least);
+    CHECK(here == laplace::engine::break_point_places_are_admissible(z, places, least));
     return here;
   };
-  int taken = 0;
-  for (double a = 0.0; a <= 11.0; a += 0.5) {
-    taken += same({a});
-    for (double b = 0.0; b <= 11.0; b += 0.5) taken += same({a, b});
+  int before = 1000;
+  for (; least <= 4; ++least) {
+    CAPTURE(least);
+    int taken = 0;
+    for (double a = 0.0; a <= 11.0; a += 0.5) {
+      taken += same({a});
+      for (double b = 0.0; b <= 11.0; b += 0.5) taken += same({a, b});
+    }
+    CHECK(taken > 0);
+    CHECK(taken < before);
+    before = taken;
   }
-  CHECK(taken > 10);
 }

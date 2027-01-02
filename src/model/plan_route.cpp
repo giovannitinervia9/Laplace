@@ -734,7 +734,8 @@ void plan_check::check_numbers() {
   for (const auto& [value, name] : {std::pair(o.inner_tolerance, "inner_tolerance"), std::pair(o.outer_tolerance, "outer_tolerance")})
     wrong(value && !(*value > 0.0 && std::isfinite(*value)), name, "it must be a number above 0");
   for (const auto& [value, name] : {std::pair(o.iteration_budget, "iteration_budget"), std::pair(o.restarts, "restarts"),
-                                    std::pair(o.threads, "threads")})
+                                    std::pair(o.threads, "threads"),
+                                    std::pair(o.least_distinct_values_per_segment, "least_distinct_values_per_segment")})
     wrong(value && *value < 1, name, "it must be at least 1");
   wrong(o.memory_limit && *o.memory_limit == 0, "memory_limit", "it must be at least 1");
   if (o.break_points) {
@@ -874,6 +875,9 @@ void plan_check::choose_options() {
     }
   }
 
+  p.least_distinct_values_per_segment = least_values();
+  if (o.least_distinct_values_per_segment && (break_points_.empty() || by_subject_))
+    no_effect("least_distinct_values_per_segment", "the model has no break-point at places common to all the rows");
   if (approximated && o.break_points) no_effect("break_points", "the model has no break-point term");
   if (o.restarts && !recursion_ && component_count() == 0)
     no_effect("restarts", "the model has no recursion and no components, and starts from one point");
@@ -947,9 +951,9 @@ void plan_check::check_starts_of_places() {
     }
     std::vector<double> z;
     for (const std::int64_t row : kept_) z.push_back(numbers(c.column)[static_cast<std::size_t>(row)]);
-    if (!detail_shared::places_are_admissible(std::move(z), places))
+    if (!detail_shared::places_are_admissible(std::move(z), places, least_values()))
       refuse(code::invalid_number, at,
-             "they must increase, with at least " + std::to_string(detail_shared::common_break_point_values) + " different values of " +
+             "they must increase, with at least " + std::to_string(least_values()) + " different values of " +
                  quoted(c.column) + " before the first, between two and after the last",
              "Move the starts, or leave them out");
   }

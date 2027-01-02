@@ -186,7 +186,7 @@ common_place_problem common_place_problem_of(fit_setup& s, const model_plan& pla
   p.marginal = plan.route == fit_route::marginal_criterion;
 
   engine::common_break_point_options<list> o;
-  o.places.least_values = detail_shared::common_break_point_values;
+  o.places.least_values = plan.options.least_distinct_values_per_segment;
   o.scan_information =
       plan.law.expected_information ? engine::row_quantity::expected_information : engine::row_quantity::observed_information;
   o.inner_curvature = engine_curvature(plan.options.inner_curvature);

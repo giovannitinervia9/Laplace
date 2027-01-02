@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 
 #include <laplace/model/data_table.hpp>
@@ -29,6 +30,9 @@ struct break_point_test_request {
   break_point_test_method method = break_point_test_method::automatic;  ///< how to compute the p-value
   int samples = 199;                                     ///< the simulated responses of the bootstrap
   std::uint64_t seed = 1;                                ///< the seed of the bootstrap, and of the normal draws of the score
+  /// The least number of different values of the column on each side of a candidate place, and between it and a place of the
+  /// fit, at least 1; not set: fit_options::least_distinct_values_per_segment of the fit.
+  std::optional<int> least_distinct_values_per_segment{};
 };
 
 /// \ingroup model_fits

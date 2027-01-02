@@ -321,6 +321,9 @@ int main(void) {
         CHECK(strcmp(column_of(t, "break_point_test", "method").texts[0], "score") == 0);
       }
       laplace_tables_free(t);
+      refused(bp_one, 1, ASK_WITH("break_point_test", "\"equation\": \"mu\", \"column\": \"t\", "
+                                                      "\"least_distinct_values_per_segment\": 60"),
+              bp_d, LAPLACE_NOT_APPLICABLE, "at least 60 different values on each side");
       t = NULL;
       CHECK_CODE(laplace_query(bp_one, 1,
                                ASK_WITH("term_band", "\"equation\": \"mu\", \"terms\": [\"linear(t)\", \"break_point(t)\"], "

@@ -261,6 +261,9 @@ TEST_CASE("plan of break-points: roles, starts and options") {
   with({.kink_integral = kink_integral_kind::expectation_propagation}, "kink_integral");
   with({.integral = adaptive_quadrature{}}, "integral");
   with({.kink_orthant_limit = 2}, "kink_orthant_limit");
+  check_refused(plain, code::not_applicable,
+                "option `least_distinct_values_per_segment`: the model has no break-point at places common to all the rows",
+                {.least_distinct_values_per_segment = 5});
   with({.inner_tolerance = 1e-6}, "inner_tolerance");
   with({.selection = marginal_criterion_rule()}, "selection");
   check_refused(plain, code::not_applicable, "option `method`: a model with a break-point term is fitted by maximum likelihood",

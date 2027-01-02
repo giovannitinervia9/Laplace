@@ -699,6 +699,7 @@ std::string fit_options_text(const fit_options& v) {
   optional_member(w, "starts", v.starts);
   optional_member(w, "restarts", v.restarts);
   optional_member(w, "break_points", v.break_points);
+  optional_member(w, "least_distinct_values_per_segment", v.least_distinct_values_per_segment);
   optional_member(w, "selection", v.selection);
   optional_member(w, "missing", v.missing);
   optional_member(w, "memory_limit", v.memory_limit);

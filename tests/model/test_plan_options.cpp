@@ -53,6 +53,8 @@ TEST_CASE("plan options: options without effect") {
     check_refusal(m, code::not_applicable, "option `" + std::string(option) + "`: " + why + ". Leave it out", o);
   };
   const auto likelihood = [](auto& o) { o.method = lm::fit_method::penalized_likelihood; };
+  refused(plain(), "least_distinct_values_per_segment", "the model has no break-point at places common to all the rows",
+          with([](auto& o) { o.least_distinct_values_per_segment = 5; }));
   refused(plain(), "determinant_information", "the penalized likelihood has no determinant", with([&](auto& o) {
             likelihood(o), o.determinant_information = lm::information_kind::observed;
           }));

@@ -787,6 +787,9 @@ struct fit_options {
   std::vector<start_value> starts;                          ///< starting values given by the user
   std::optional<int> restarts;                              ///< the number of automatic starts
   std::optional<break_point_fit_settings> break_points;     ///< for a model with a break-point term
+  /// For break-points at places common to all the rows, which divide the column in segments: the least number of different
+  /// values of the column in each segment, that is before the first place, between two and after the last. Not set: 3.
+  std::optional<int> least_distinct_values_per_segment;
   std::optional<selection_rule> selection;                  ///< the rule for candidate values; not set: the default of check()
   std::optional<missing_rule> missing;                      ///< what is done with missing values
   std::optional<std::uint64_t> memory_limit;                ///< the most memory, in bytes

@@ -755,6 +755,7 @@ void read(const json_node& at, fit_options& out) {
   take(object, "starts", out.starts);
   take(object, "restarts", out.restarts);
   take(object, "break_points", out.break_points);
+  take(object, "least_distinct_values_per_segment", out.least_distinct_values_per_segment);
   take(object, "selection", out.selection);
   take(object, "missing", out.missing);
   take(object, "memory_limit", out.memory_limit);

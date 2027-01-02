@@ -142,13 +142,14 @@ void add_rule(summary_builder& out, const std::string& prefix, const selection_r
 
 void add_options(summary_builder& out, const planned_options& options) {
   const auto& [determinant_information, inner_curvature, kink_correction, kink_integral, kink_orthant_limit, integral_points,
-               restarts, selection] = options;
+               least_distinct_values_per_segment, restarts, selection] = options;
   out.add_text("determinant_information", enum_name(determinant_information));
   out.add_text("inner_curvature", enum_name(inner_curvature));
   out.add_text("kink_correction", optional_enum_name(kink_correction));
   out.add_text("kink_integral", optional_enum_name(kink_integral));
   out.add_number("kink_orthant_limit", static_cast<double>(kink_orthant_limit));
   out.add_number("integral_points", static_cast<double>(integral_points));
+  out.add_number("least_distinct_values_per_segment", static_cast<double>(least_distinct_values_per_segment));
   out.add_number("restarts", static_cast<double>(restarts));
   if (selection) add_rule(out, "selection_", *selection);
 }

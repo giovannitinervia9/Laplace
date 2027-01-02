@@ -3,6 +3,7 @@
 
 #include "common_places.hpp"
 
+#include "../break_point_values.hpp"
 #include "../name_list.hpp"
 
 #include <laplace/engine/break_point_scan.hpp>
@@ -76,6 +77,22 @@ bool has_kinked_penalty(const std::vector<engine::penalty_term>& penalties) {
   });
 }
 
+// The places where a new change is tried: evenly spaced for a slope, else the middles between neighbouring values, with at
+// least `least_values` different values of z on each side and between each and every one of `others`.
+numbers candidate_places(const numbers& z, break_point_change change, const numbers& others, engine::break_point_place_options o,
+                         int least_values) {
+  o.least_values = least_values;
+  if (change != break_point_change::slope)
+    return engine::places_between_values(z, engine::break_point_kind::jump, others, o).place;
+  numbers out;
+  for (const double place : engine::evenly_spaced_places(z))
+    if (engine::break_point_places_are_admissible(z, {place}, least_values) && std::ranges::all_of(others, [&](double other) {
+          return engine::break_point_places_are_admissible(z, {std::min(place, other), std::max(place, other)}, least_values);
+        }))
+      out.push_back(place);
+  return out;
+}
+
 engine::break_point_scan scan_of(const fitted_model& fit, const data_table& data, const break_point_test_request& r) {
   const std::unique_ptr<opened_places> opened = open_common_places(fit, data);
   const lowered_model& lowered = opened->setup.lowered;
@@ -89,10 +106,27 @@ engine::break_point_scan scan_of(const fitted_model& fit, const data_table& data
     }
   }
 
+  const int least_values = r.least_distinct_values_per_segment.value_or(opened->search.options.places.least_values);
+  const auto too_few_values = [&] {
+    return model_error(code::not_applicable, {.parameter = r.equation, .column = r.column},
+                       "the column " + quoted(r.column) + " has no place for one more break-point with at least " +
+                           std::to_string(least_values) + " different values on each side");
+  };
+
   try {
     if (term >= 0) {
+      numbers place;  // empty: the engine's own, by the rule of the fit
+      if (r.least_distinct_values_per_segment) {
+        const lowered_break_point& b = lowered.break_points[static_cast<std::size_t>(term)];
+        place = candidate_places(b.z, b.kind, opened->found.place[static_cast<std::size_t>(term)], opened->search.options.places,
+                                 least_values);
+        if (place.empty()) throw too_few_values();
+        // the engine holds the places of the fit to its rule as well, and they follow that of the fit
+        int& rule = opened->search.options.places.least_values;
+        rule = std::min(rule, least_values);
+      }
       return engine::scan_one_more_break_point<engine::law_table>(opened->search.problem, opened->search.options,
-                                                                  opened->found, term);
+                                                                  opened->found, term, place);
     }
 
     const engine::common_break_point_problem& p = opened->search.problem;
@@ -156,9 +190,7 @@ engine::break_point_scan scan_of(const fitted_model& fit, const data_table& data
     if (r.change == break_point_change::slope) {
       if (std::ranges::all_of(z, [](double v) { return std::isfinite(v); })) {
         try {
-          for (const double place : engine::evenly_spaced_places(z))
-            if (engine::break_point_places_are_admissible(z, {place}, o.places.least_values))
-              cand.place.push_back(place);
+          cand.place = candidate_places(z, r.change, {}, o.places, least_values);
         } catch (const std::invalid_argument&) {
           // evenly_spaced_places refuses equal trimmed ends; leave cand.place empty for the model_error below.
         }
@@ -166,11 +198,9 @@ engine::break_point_scan scan_of(const fitted_model& fit, const data_table& data
         (void)engine::evenly_spaced_places(z);
       }
     } else {
-      cand.place = engine::places_between_values(z, engine::break_point_kind::jump, {}, o.places).place;
+      cand.place = candidate_places(z, r.change, {}, o.places, least_values);
     }
-    if (cand.place.empty())
-      throw model_error(code::not_applicable, {.parameter = r.equation, .column = r.column},
-                        "the column " + quoted(r.column) + " has too few different values for a break-point");
+    if (cand.place.empty()) throw too_few_values();
 
     return engine::scan_break_points(fitted.rows, fitted.penalty, fitted.held, cand);
   } catch (const std::logic_error& e) {
@@ -210,6 +240,8 @@ fit_options bootstrap_fit_options(const fitted_model_data& d) {
   if (d.description.content().distrib && d.description.content().distrib->components)
     options.restarts = d.plan.options.restarts;
   options.selection = d.plan.options.selection;
+  if (has_common_break_points(d.lowered))
+    options.least_distinct_values_per_segment = d.plan.options.least_distinct_values_per_segment;
   options.inner_tolerance = d.certificate.coefficient_search.tolerance;
   if (d.certificate.criterion_search) options.outer_tolerance = d.certificate.criterion_search->tolerance;
   options.missing = missing_rule::drop_rows;
@@ -264,6 +296,8 @@ result_table break_point_test(const fitted_model& fit, const data_table& data, c
 
   if (request.samples < 19)
     throw model_error(code::invalid_number, place, "at least 19 samples are needed");
+  if (request.least_distinct_values_per_segment && *request.least_distinct_values_per_segment < 1)
+    throw model_error(code::invalid_number, place, "`least_distinct_values_per_segment` must be at least 1");
 
   const break_point_test_method method =
       request.method != break_point_test_method::automatic ? request.method
