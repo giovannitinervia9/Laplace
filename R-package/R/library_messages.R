@@ -482,5 +482,7 @@ events_in_words <- function(events) {
   known <- events$name %in% names(event_words)
   events$text[known] <- event_words[events$name[known]]
   events$text[!known] <- vapply(events$text[!known], plain_words, "", USE.NAMES = FALSE)
+  left <- events$name == "points_left_out"
+  events$text[left] <- sub("the ([0-9]+) (candidates|values)", "the \\1 values tried for the penalty", events$text[left])
   events
 }

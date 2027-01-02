@@ -487,6 +487,7 @@ status_words <- c(
 
 # The events that change how the estimates are read. The others say how the search went, and stay in `@events`.
 useful_events <- c(
+  "points_left_out",
   "few_effective_points", "too_few_points", "standard_errors_depend_on_points", "restricted_likelihood_inexact",
   "restricted_likelihood_not_computed", "strongest_candidate", "weakest_candidate", "flat_start", "thresholds_meet"
 )

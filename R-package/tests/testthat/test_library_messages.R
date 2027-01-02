@@ -212,3 +212,10 @@ test_that("two gas() that are not compared are told by their arguments", {
     "the `gas()` terms of `mu` in the two models differ in `scaling`, `init`, so the larger model does not contain the smaller one"
   )
 })
+
+test_that("the event of the values that the choice of a penalty left out says what the values are", {
+  said <- "19 of the 25 candidates are left out of the choice: their fits did not converge or cannot be compared with the others."
+  events <- laplace:::events_in_words(data.frame(name = "points_left_out", text = said))
+  expect_match(events$text, "^19 of the 25 values tried for the penalty are left out of the choice: ")
+  expect_true("points_left_out" %in% laplace:::useful_events)
+})

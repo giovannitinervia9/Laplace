@@ -547,7 +547,8 @@ test_that("penalty_path() gives the fits along the path", {
   e$X <- matrix(stats::rnorm(600), 120, dimnames = list(NULL, paste0("v", 1:5)))
   e$y <- drop(e$X[, 1:2] %*% c(1, -0.5)) + e$z + stats::rnorm(120)
   model <- function(formula, ...) laplace_model(response = y, distrib = gaussian1_distrib(), formula = formula, ...)
-  f <- laplace(model = model(list(mu ~ 1 + z + lasso(X))), data = e, sparse_criterion = cv(nfolds = 5), seed = 1)
+  close <- laplace_control(inner_tolerance = 1e-10)
+  f <- laplace(model = model(list(mu ~ 1 + z + lasso(X))), data = e, sparse_criterion = cv(nfolds = 5), seed = 1, control = close)
   path <- penalty_path(f)
   p <- path@points
   expect_identical(names(p), c("mu:lasso(X):lambda", "chosen", "cv", "se", "nonzero", "log_likelihood", "state"))
@@ -555,9 +556,9 @@ test_that("penalty_path() gives the fits along the path", {
   expect_true(!is.unsorted(rev(p[[1L]])) && p$nonzero[1L] == 0)
   b <- path@coefficients[path@coefficients$point == which(p$chosen), ]
   expect_equal(b$estimate, unname(coef(f)[b$name]), tolerance = 1e-6)
-  # a point of the path is a fit with that strength; the two searches stop within 4e-6 of each other
-  held <- laplace(model = model(list(mu ~ 1 + z + lasso(X)), fixed = c("mu:lasso(X):lambda" = p[[1L]][4L])), data = e)
-  expect_equal(path@coefficients$estimate[path@coefficients$point == 4L], unname(coef(held)[b$name]), tolerance = 1e-5)
+  # a point of the path is a fit with that strength
+  held <- laplace(model = model(list(mu ~ 1 + z + lasso(X)), fixed = c("mu:lasso(X):lambda" = p[[1L]][4L])), data = e, control = close)
+  expect_equal(path@coefficients$estimate[path@coefficients$point == 4L], unname(coef(held)[b$name]), tolerance = 1e-6)
   expect_output(print(path), "chosen by cv()", fixed = TRUE)
   expect_match(utils::capture.output(print(path)), "^  cv +[0-9.]+ \\(se [0-9.]+\\)$", all = FALSE)
   expect_error(penalty_path(held), "no term that chooses its penalty on a path", fixed = TRUE, class = "laplace_error_not_applicable")
