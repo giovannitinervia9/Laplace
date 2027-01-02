@@ -66,6 +66,7 @@ moved_number find_number(const fitted_model_data& d, const fitted_quantity& p, b
   };
   const std::size_t hypers = d.penalties.coordinates.size();
   const auto of_coefficient = [&](std::size_t j) {
+    refuse_centered_penalized(d, j, place);
     if (std::ranges::any_of(d.centred, [&](const centred_intercept& c) { return c.coordinate == static_cast<int>(j); }))
       refuse((p.name.empty() || p.name == "intercept" ? "the constant" : "the coefficient " + quoted(p.name)) + " of " +
              quoted(p.equation) + " is shown with the means of the smooths beside it, and is no single number of the criterion");

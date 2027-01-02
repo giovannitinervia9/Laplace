@@ -1256,7 +1256,9 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   endif()
   laplace_tests_with_units(laplace_tests_fit_sources "poisson-plain" model/test_selection_closed_form.cpp model/test_selection_marginal.cpp
       model/test_selection_parts.cpp model/test_selection_grid.cpp model/test_selection_refusals.cpp model/test_selection_after.cpp
-      model/test_selection_information.cpp model/test_selection_left_out.cpp model/test_selection_units.cpp)
+      model/test_selection_information.cpp model/test_selection_left_out.cpp model/test_selection_units.cpp
+      model/test_centered_columns.cpp model/test_centered_columns_cases.cpp
+      model/test_centered_columns_after.cpp model/test_selection_centered.cpp)
   laplace_tests_with_units(laplace_tests_fit_sources "poisson-plain;poisson-recursion;poisson-regime2"
     model/test_simulation_recursion.cpp model/test_simulation_hidden_states.cpp model/test_simulation_series_refits.cpp)
   laplace_tests_with_units(laplace_tests_fit_sources "poisson-plain;bernoulli-plain" model/test_prediction_averaged.cpp model/test_prediction_averaged_laws.cpp)

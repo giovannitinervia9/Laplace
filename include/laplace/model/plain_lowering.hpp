@@ -264,6 +264,16 @@ struct lowered_break_point {
 };
 
 /// \ingroup model_lowering
+/// \brief The columns of a penalized term from which a linear predictor has the means subtracted.
+struct lowered_centered_columns {
+  int term = 0;                  ///< the term, by index in lowered_model::terms
+  int predictor = 0;             ///< the linear predictor
+  std::vector<int> coordinates;  ///< the coefficients of the columns, in increasing order
+  std::vector<double> mean;      ///< the mean of the column of each, over the rows of the fit
+  bool operator==(const lowered_centered_columns&) const = default;
+};
+
+/// \ingroup model_lowering
 /// \brief The engine's model of a description, and what its coordinates are.
 ///
 /// `spec.distrib` and `spec.distrib_instance` keep their defaults: the compiled form of the law is chosen elsewhere, from
@@ -290,6 +300,7 @@ struct lowered_model {
   std::optional<lowered_recursion> recursion;   ///< the recursion driven by scores, if the model has one
   std::vector<lowered_break_point> break_points;  ///< the break-point terms, which `spec` does not have
   std::vector<held_coordinate> held;            ///< the coordinates to keep fixed in the fit, in increasing order
+  std::vector<lowered_centered_columns> centered;  ///< the penalized columns without their means
   std::vector<lowering_decision> decisions;     ///< what was chosen
 };
 

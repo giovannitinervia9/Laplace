@@ -270,14 +270,14 @@ target_link_libraries(laplace_catalogue PUBLIC Laplace::laplace Laplace::model)
 # because the engine's structures and the bases are in headers that include Kokkos, and Laplace::model is not to need it.
 # It launches no kernel and names no law; the constraint of a smooth calls the dense linear algebra. The penalties of its
 # blocks (include/laplace/model/penalty_lowering.hpp) are those of Laplace::block_laws.
-laplace_kokkos_sources(src/model/lower_plain.cpp src/model/lower_nonlinear.cpp src/model/lower_recursion.cpp
+laplace_kokkos_sources(src/model/lower_plain.cpp src/model/center_columns.cpp src/model/lower_nonlinear.cpp src/model/lower_recursion.cpp
   src/model/lower_latent.cpp src/model/lower_response.cpp src/model/lower_smooth.cpp src/model/link_value.cpp
   src/model/lower_penalties.cpp src/model/new_rows.cpp src/model/start_values.cpp
   src/model/lower_hyper_equation.cpp src/model/coefficient_names.cpp)
 # The maps of a description as those of the engine: by itself, because a compiled law under a map reads it too.
 add_library(laplace_link_value STATIC src/model/link_value.cpp)
 target_link_libraries(laplace_link_value PUBLIC laplace laplace_model)
-add_library(laplace_lowering STATIC src/model/lower_plain.cpp src/model/lower_nonlinear.cpp src/model/lower_recursion.cpp
+add_library(laplace_lowering STATIC src/model/lower_plain.cpp src/model/center_columns.cpp src/model/lower_nonlinear.cpp src/model/lower_recursion.cpp
   src/model/lower_latent.cpp src/model/lower_response.cpp src/model/lower_smooth.cpp
   src/model/lower_penalties.cpp src/model/new_rows.cpp src/model/start_values.cpp
   src/model/lower_hyper_equation.cpp src/model/coefficient_names.cpp)

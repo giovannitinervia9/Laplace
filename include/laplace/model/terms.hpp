@@ -194,6 +194,7 @@ struct penalized_term_options {
   std::vector<int> groups{};              ///< the group of each column, counted from one; empty: no groups
   std::vector<double> weights{};          ///< multiply the coefficients in the law: a ridge penalty carries their squares; empty: all one
   std::optional<int> difference_order{};  ///< the law applies to the differences of this order between coefficients
+  bool centered = false;  ///< subtract the mean of each column, where this changes the fit; the constant is given back on the origin of the data
   bool operator==(const penalized_term_options&) const = default;
 };
 

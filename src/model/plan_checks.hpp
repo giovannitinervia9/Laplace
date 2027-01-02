@@ -152,6 +152,9 @@ class plan_check : public detail_validate::model_check {
   void remark_break_points();
   void remark_common_break_points();
   void remark_slopes_without_line();
+  bool is_equation_constant(const model_term& t) const;
+  bool is_constant_on_criterion(const std::string& equation, const model_term& t) const;
+  void remark_columns_not_centered();
   void assign_common_break_points(const placed& t, bool location, const std::string& why);
   void check_starts_of_places();
   void refuse_break_point_options();

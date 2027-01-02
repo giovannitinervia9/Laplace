@@ -343,16 +343,23 @@ void fields(A& a, lowered_break_point& v) {
 }
 
 template <class A>
+void fields(A& a, lowered_centered_columns& v) {
+  auto& [term, predictor, coordinates, mean] = v;
+  a("term", term), a("predictor", predictor), a("coordinates", coordinates), a("mean", mean);
+}
+
+template <class A>
 void fields(A& a, lowered_model& v) {
   auto& [spec, rows, law, windowed, response_coordinates, parameters, coordinates, terms, groupings, smooths, factors,
-         columns, nonlinear_terms, value_bases, recursion, break_points, held, decisions] = v;
+         columns, nonlinear_terms, value_bases, recursion, break_points, held, centered, decisions] = v;
   a("response_dimension", spec.response_dimension), a("first_response", spec.y);
   a("rows", rows), a("law", law), a("windowed", windowed);
   a("response_coordinates", response_coordinates), a("parameters", parameters), a("coordinates", coordinates);
   a("terms", terms), a("groupings", groupings), a("smooths", smooths), a("factors", factors);
   a("columns", columns), a("nonlinear_terms", nonlinear_terms);
   (void)value_bases;  // the data make them again
-  a("recursion", recursion), a("break_points", break_points), a("held", held), a("decisions", decisions);
+  a("recursion", recursion), a("break_points", break_points), a("held", held), a("centered", centered);
+  a("decisions", decisions);
 }
 
 // ---------------------------------------------------------------- distrib_catalogue.hpp

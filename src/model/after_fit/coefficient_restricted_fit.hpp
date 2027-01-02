@@ -3,6 +3,7 @@
 #pragma once
 
 #include "criterion_profile.hpp"
+#include "../name_list.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -20,8 +21,32 @@ struct restricted_place {
   bool available = false;
 };
 
+inline void refuse_centered_penalized(const fitted_model_data& d, std::size_t j, const model_error_place& place = {}) {
+  const auto entry = std::ranges::find(d.centred, static_cast<int>(j), &centred_intercept::coordinate);
+  if (entry == d.centred.end()) return;
+  for (const lowered_centered_columns& r : d.lowered.centered) {
+    const bool has = std::ranges::any_of(entry->means, [&](const auto& m) {
+      return std::ranges::binary_search(r.coordinates, m.first);
+    });
+    if (!has) continue;
+    const lowered_coordinate& coord = d.lowered.coordinates[j];
+    const lowered_term& term = d.lowered.terms[static_cast<std::size_t>(r.term)];
+    const bool is_constant = coord.label.empty() || coord.label == "intercept";
+    const std::string subject = is_constant
+                                    ? "the constant of " + detail_names::quoted(coord.equation)
+                                    : "the coefficient " + detail_names::quoted(coord.label) + " of " +
+                                          detail_names::quoted(coord.equation);
+    const std::string computed = is_constant ? "computes the constant" : "computes it";
+    throw model_error(model_error_code::not_applicable, place,
+                      subject + " has no profile and no interval by refitting, because the fit subtracts the means of the columns of " +
+                          detail_names::quoted(term.term) + " and " + computed + " from the other coefficients",
+                      "Ask for its Wald interval, or write `standardize = FALSE` in that term");
+  }
+}
+
 inline void refuse_restricted_coefficient(const fitted_model_data& d, std::size_t j,
                                           const std::vector<engine::penalty_term>& terms) {
+  refuse_centered_penalized(d, j);
   if (std::ranges::any_of(d.centred, [&](const centred_intercept& c) { return c.coordinate == static_cast<int>(j); }))
     throw model_error(model_error_code::not_applicable, {},
                       "a coefficient shown with the means of the smooths beside it is a sum of coordinates, and has no single-coordinate "

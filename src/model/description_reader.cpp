@@ -422,6 +422,7 @@ void read(const json_node& at, model_term& out) {
     take(object, "groups", c.options.groups);
     take(object, "weights", c.options.weights);
     take(object, "difference_order", c.options.difference_order);
+    take(object, "centered", c.options.centered);
     take(object, "joined", c.joined_name);
     out.content = std::move(c);
   } else if (kind == "formula") {

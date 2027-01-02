@@ -899,6 +899,30 @@ void plan_check::check_memory() {
   const std::uint64_t limit = options_.memory_limit.value_or(default_memory);
   add_count("bytes of the dense block of a thread", static_cast<std::int64_t>(bytes), {},
             text(block) + " coefficients");
+  double filled = 0.0, largest_filled = 0.0;
+  std::string largest_filled_term, largest_filled_equation;
+  if (plan_.route == fit_route::marginal_criterion) {
+    for (const auto& [equation, term] : assigned_) {
+      const auto* p = std::get_if<penalized_content>(&term->content);
+      if (!p || !p->options.centered) continue;
+      if (std::ranges::none_of(p->columns, [&](const std::string& col) { return data_->kind(col) == column_kind::sparse_matrix; }))
+        continue;
+      const bool has_constant_on_criterion = std::ranges::any_of(assigned_, [&](const auto& other) {
+        return other.first == equation && is_constant_on_criterion(equation, *other.second);
+      });
+      if (!has_constant_on_criterion) continue;
+      std::int64_t width = 0;
+      for (const std::string& col : p->columns) width += data_->width(col);
+      const double term_bytes = 12.0 * static_cast<double>(plan_.rows.size()) * static_cast<double>(width);
+      filled += term_bytes;
+      if (term_bytes > largest_filled) {
+        largest_filled = term_bytes;
+        largest_filled_term = term_identifier(*term);
+        largest_filled_equation = equation;
+      }
+    }
+  }
+  if (filled > 0.0) add_count("bytes of the centered columns", static_cast<std::int64_t>(filled), {}, "");
   if (bytes * threads > static_cast<double>(limit))
     refuse(code::capacity_exceeded, {},
            "the largest part of a dense block of " + text(block) + " is " + number_of(largest_.first, "coefficient") + " of " + quoted(largest_.second) +
@@ -907,6 +931,15 @@ void plan_check::check_memory() {
                bytes_text(static_cast<double>(limit)),
            "Declare them as effects of a grouping, reduce them, or raise `memory_limit`",
            {.capacity = exceeded_capacity("memory_bytes", bytes * threads, limit)});
+  else if (filled > 0.0 && bytes * threads + filled > static_cast<double>(limit))
+    refuse(code::capacity_exceeded, {},
+           "the columns of " + quoted(largest_filled_term) + " in the equation of " + quoted(largest_filled_equation) +
+               " take " + bytes_text(filled) +
+               " when their means are subtracted, because every row then reads all of them, above the limit of " +
+               bytes_text(static_cast<double>(limit)),
+           "Write `standardize = FALSE` in that term, or raise `memory_limit`",
+           {.parameter = largest_filled_equation, .term = largest_filled_term,
+            .capacity = exceeded_capacity("memory_bytes", bytes * threads + filled, limit)});
 }
 
 }  // namespace laplace::model::detail_plan

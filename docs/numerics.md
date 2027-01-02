@@ -27397,3 +27397,23 @@ With m = max(w0, a) and w = m e^s the integrand is m g(m) exp(a s - m (e^s - 1))
 The first line comes from the stop rule of the quadrature (1e-9 between two levels); there the residual is near 0 and its error is of the same size, 1e-11. Bounds of the test: 2e-11 and 1e-14. One value takes 60 to 160 microseconds on one thread, so 10000 rows of 3 components take about 3 seconds; the other laws have no quadrature.
 
 **Not done.** `joint` with an observed discrete component of a copula: the scores of the row must be drawn together from the Gaussian law within the rectangle of the row, and residuals drawn one by one do not have the correlations R.
+
+## The origin of penalized columns when the constant is on the criterion (2027-01-01)
+
+With a shift of the columns the same model has the constant c - sum_j s_j b_j and the same slopes b_j. The Laplace criterion that integrates the slopes and holds the constant is not the same function after the shift: for each value of the constant on the criterion it integrates along other directions. So a ridge or a lasso in the equation of sigma, by restricted likelihood, and one in any equation by maximum likelihood depended on the origin of the columns. `penalized_term_options::centered` subtracts the means of the columns in that case only; penalized likelihood, and an integrated constant, give the same bits with and without it.
+
+Lasso in mu and in sigma, restricted likelihood, 500 rows, 10 columns, 25 points, gcc 14.2, one thread, other programs running:
+
+| added to the columns | not centered: points lost, time, log-likelihood | centered |
+|---|---|---|
+| 0 | 0, 1.8 s, -733.6114 | 0, 1.7 s, -733.6157 |
+| 1 | 4, 1.7 s, -734.5586 | 0, 1.4 s, -733.6157 |
+| 100 | 21, 29.8 s, -739.8546 | 0, 0.7 s, -733.6157 |
+
+The value at 0 changes too, since the means of the columns are not exactly zero.
+
+**Errors.** 150 rows, 4 columns, 50 added, against the fit without the shift, relative, at 1 and 4 threads: estimates, standard errors, hyperparameters, degrees of freedom and criterion within 6.9e-13 (ridge in mu with the constant on the criterion, in sigma, beside a factor coded in full, in both equations, for counts; lasso with its rate held). After the fit, predictions with their standard errors, linear combinations, Wald limits and simulated responses are within 1.8e-15. Response weights, rows left out for a missing value, a sparse matrix and a smooth term beside the ridge agree with their reference within 2.9e-15. The path of 5 by 5 rates with 100 added agrees with that without within 5.8e-14, in the same time.
+
+**Cost.** A sparse matrix is filled, 12 bytes for each row and column, which the plan compares with the memory limit. A ridge on a factor in the equation of sigma, 3000 rows: 60 levels 3.5 s sparse and 1.9 s filled, 150 levels 8.1 and 6.4 s.
+
+**What is not centered.** A recursion with a given or estimated start: the constant is inside the step, and a shift of the columns is not a shift of the constant. A constant that is held, or that another equation without these columns also reads. The plan has a remark in each case.

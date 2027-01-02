@@ -77,6 +77,7 @@ model_plan plan_check::make() {
   choose_likelihood();
   choose_route();
   check_kinks();
+  remark_columns_not_centered();
   refuse_combinations();
   check_memory();
   choose_options();

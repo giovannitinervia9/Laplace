@@ -10,6 +10,7 @@
 #include <laplace/model/block_laws.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -249,6 +250,16 @@ void check_fitted_data(const fitted_model_data& d) {
            low.spec.y.size() == static_cast<std::size_t>(d.response_dimension),
        "the response");
   for (const held_coordinate& h : low.held) need(fits(h.coordinate, 1, n), "the held coefficients");
+  for (const lowered_centered_columns& c : low.centered) {
+    const std::string what = "the means of the penalized columns";
+    need(c.term >= 0 && static_cast<std::size_t>(c.term) < low.terms.size(), what);
+    const lowered_term& t = low.terms[static_cast<std::size_t>(c.term)];
+    need(t.grouping < 0 && t.source && std::holds_alternative<penalized_content>(t.source->content), what);
+    need(c.predictor >= 0 && c.mean.size() == c.coordinates.size(), what);
+    need(std::ranges::adjacent_find(c.coordinates, std::greater_equal<>()) == c.coordinates.end(), what);
+    for (const int coord : c.coordinates) need(coord >= t.first && coord < t.first + t.count, what);
+    for (const double m : c.mean) need(std::isfinite(m), what);
+  }
   for (const centred_intercept& c : d.centred) {
     need(fits(c.coordinate, 1, n), "the centred constants");
     for (const auto& [j, mean] : c.means) need(fits(j, 1, n), "the centred constants");

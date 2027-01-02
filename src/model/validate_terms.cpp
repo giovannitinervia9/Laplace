@@ -866,6 +866,14 @@ void model_check::check(const penalized_content& c, const model_term&, const che
     refuse(model_error_code::invalid_number, at,
            std::to_string(*width) + (*width == 1 ? " coefficient has" : " coefficients have") + " no differences of order " +
                std::to_string(*o.difference_order));
+  if (o.centered && o.difference_order && *o.difference_order != 0)
+    refuse(model_error_code::unsupported_combination, at,
+           "its columns cannot be centered when the law is that of the differences between coefficients",
+           "Leave out the centering or the differences");
+  if (o.centered && detail_shared::is_positive_law(c.law))
+    refuse(model_error_code::unsupported_combination, at,
+           "its columns cannot be centered when its effects are positive",
+           "Leave out the centering");
   if (c.law.name == "quadratic" && data_ && width && data_->has_auxiliary_matrix(c.law.matrix) &&
       data_->auxiliary_rows(c.law.matrix) == data_->auxiliary_columns(c.law.matrix) &&
       data_->auxiliary_rows(c.law.matrix) != *width)

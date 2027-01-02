@@ -399,6 +399,7 @@ struct content_writer {
     optional_member(w, "groups", c.options.groups);
     optional_member(w, "weights", c.options.weights);
     optional_member(w, "difference_order", c.options.difference_order);
+    if (c.options.centered) member(w, "centered", true);
     optional_member(w, "joined", c.joined_name);
   }
   void operator()(const formula_content& c) const {

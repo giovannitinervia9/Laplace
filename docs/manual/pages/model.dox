@@ -92,7 +92,7 @@ Terms are added with `+`. What an option leaves unset stays unset in the descrip
 | `smooth_term(column)` | a penalized curve | `basis`, `dimension`, `degree`, `penalty`, `period`, `origin`, `range`, `by`, `common_to_levels`, `shared_curve`, `hyper` |
 | `tensor_smooth_term(columns)` | a penalized surface | `margins`, `common_to_margins`, `by`, `common_to_levels`, `hyper` |
 | `random_term(grouping, columns)` | effects of the levels of a grouping | `structure`, `law`, `hyper` |
-| `penalized_term(columns, law)` | coefficients with a law that penalizes them | `groups`, `weights`, `difference_order`; `joined(name)` |
+| `penalized_term(columns, law)` | coefficients with a law that penalizes them | `groups`, `weights`, `difference_order`, `centered`; `joined(name)` |
 | `formula_term(text, parameters)` | a function written as text | for each parameter an equation, a link and a start |
 | `curve_term(name, columns, parameters)` | a curve given by name, of one column, or of the dose and the time for `compartment1` | for each parameter an equation, a link and a start |
 | `smooth_of_term(value)` | a penalized curve of a sum of terms | `basis`, `dimension`, `degree`, `penalty`, `range`, `by`, `hyper` |

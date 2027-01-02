@@ -507,7 +507,9 @@ term_values coefficient_term_values(const fitted_model_data& f, const lowered_te
   term_values out{{}, builder.rows(), {}};
   // the curve beside the constant, or the coefficient of its multiplier, that coefficient_table() shows; the term of that
   // coefficient has what the curve gives up
-  const auto beside = std::ranges::find_if(f.centred, [&](const centred_intercept& c) { return has_means_of(c, t); });
+  const auto beside = detail_lowering::smooth_of(f.lowered, t.equation, t.term)
+                          ? std::ranges::find_if(f.centred, [&](const centred_intercept& c) { return has_means_of(c, t); })
+                          : f.centred.end();
   for (std::size_t i = 0; i < out.rows.size(); ++i) {
     if (beside != f.centred.end())  // every constant beside the curve has the same means
       for (const auto& [j, mean] : beside->means)

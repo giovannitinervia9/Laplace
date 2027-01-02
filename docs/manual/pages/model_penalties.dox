@@ -62,6 +62,23 @@ The weight of a penalized coefficient multiplies the coefficient: the law is tha
 
 A law on the differences of order \f$k\f$ leaves without a penalty every polynomial of degree below \f$k\f$ in the place of the coefficient: with \f$k = 1\f$ the common value of the coefficients, with \f$k = 2\f$ also a line. The term is refused when the rest of the model gives such a part already, as the constant of the equation does when the columns sum to one.
 
+## Centered columns
+
+With `penalized_term_options::centered`, which is `false` by default, the fit centers the columns of the term around their means. Let \f$x_{ij}\f$ be the value of column \f$j\f$ in row \f$i\f$ and \f$m_j\f$ its mean over the rows of the fit without weights. Let \f$b_j\f$ be its coefficient and \f$c\f$ the constant of the equation. The fit replaces \f$x_{ij}\f$ by \f$x_{ij} - m_j\f$. The coordinate of the constant is then \f$C = c + \sum_j m_j b_j\f$. The tables show \f$c = C - \sum_j m_j b_j\f$ with its standard error and covariances, and the coefficients \f$b_j\f$ do not change their meaning.
+
+Under the marginal criterion, the coefficients \f$b_j\f$ are integrated. When \f$c\f$ is on the criterion, adding a number to a column changes the function that is maximized, so the fit depends on the origin of the columns. With `centered`, it does not. Centering is done only when the coefficients of the term are integrated and the constant is on the criterion. In a fit by penalized likelihood, or with the constant integrated, the means do not change the result and nothing is subtracted.
+
+The constant is the intercept of the same equation, or a factor coded in full, where every level takes the shift. Nothing is subtracted when the equation has no constant. Nothing is subtracted either, and a remark of `check()` says so, when the constant is held or when another equation that lacks these columns reads it. The same holds for a recursion with a start of its own, whose constant is inside the step.
+
+\code{.cpp}
+lm::model_description m;
+m.response("y", lm::named_distrib("gaussian1"));
+m.parameter("mu") = lm::intercept_term();
+m.parameter("sigma") = lm::intercept_term() + lm::penalized_term({"x1", "x2"}, lm::ridge_law(), {.centered = true});
+\endcode
+
+A sparse matrix becomes dense in the fit, taking 12 bytes for each row and column, which `check()` compares with `fit_options::memory_limit`. After centering, the constant has a Wald interval, but no profile and no interval by refitting. Using `centered` together with `difference_order`, or for a law of positive effects, is refused. The means are stored in `lowered_model::centered`, are saved with the fit, and are subtracted from new rows.
+
 ## Effects that depend on each other across the levels
 
 With `across_levels()` the levels of a grouping are the coordinates of one law, in the order of the column that the description names, or in that of the factor:

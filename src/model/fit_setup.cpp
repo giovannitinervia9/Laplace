@@ -2,6 +2,7 @@
 #include "fit_setup.hpp"
 
 #include "break_point_values.hpp"
+#include "center_columns.hpp"
 #include "lower_plain.hpp"
 #include "lower_smooth.hpp"
 #include "name_list.hpp"
@@ -1125,7 +1126,6 @@ fit_setup prepare_fit(const model_description& model, const data_table& data, co
   fit_options coefficients = options;  // without the starts of places common to all the rows, which are no coefficients
   const bool common = has_common_break_points(s.lowered);
   if (common) start_places(s, coefficients.starts);
-  s.model = build(s.lowered);
 
   s.roles = coordinate_roles(model, s.lowered, s.penalties, plan.route == fit_route::penalized_likelihood);
   const bool by_subject = plan.route == fit_route::break_points;
@@ -1141,11 +1141,26 @@ fit_setup prepare_fit(const model_description& model, const data_table& data, co
     const bool shared = by_subject && static_cast<int>(c) < s.lowered.spec.n_global;
     if (s.roles[c] == on_criterion || (shared && s.roles[c])) s.on_criterion.push_back(static_cast<int>(c));
   }
+  const auto shift = plan.route == fit_route::marginal_criterion
+                         ? detail_lowering::center_penalized_columns(s.lowered, s.roles)
+                         : std::map<int, std::vector<std::pair<int, double>>>{};
+  s.model = build(s.lowered);
   const bool something = !s.on_criterion.empty() || !s.penalties.coordinates.empty() ||
                          (plan.options.selection && plan.options.selection->kind == selection_kind::marginal_criterion);
   if (something != (plan.route != fit_route::penalized_likelihood))
     throw std::logic_error("the plan and the fit disagree on what is on the criterion");
   s.centred = centred_intercepts(s, data, plan.rows);
+  if (!shift.empty()) {
+    for (const auto& [coord, means] : shift) {
+      auto at = std::ranges::find(s.centred, coord, &centred_intercept::coordinate);
+      if (at == s.centred.end()) {
+        s.centred.push_back({coord, means});
+      } else {
+        at->means.insert(at->means.end(), means.begin(), means.end());
+      }
+    }
+    std::ranges::sort(s.centred, {}, &centred_intercept::coordinate);
+  }
   s.log_of_effect = logs_of_effects(model, s.lowered);
   for (const penalized_block& b : s.penalties.blocks)
     for (std::size_t k = 0; k < b.sources.size(); ++k) {

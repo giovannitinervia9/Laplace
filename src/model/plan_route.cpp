@@ -614,6 +614,76 @@ void plan_check::remark_slopes_without_line() {
     if (row.terms()) walk(*row.terms(), row.name);
 }
 
+bool plan_check::is_equation_constant(const model_term& t) const {
+  if (is<intercept_content>(t)) return true;
+  const auto* lin = std::get_if<linear_content>(&t.content);
+  return lin && lin->options.coding == factor_coding::full &&
+         std::ranges::any_of(lin->columns, [&](const std::string& col) { return data_->kind(col) == column_kind::factor; });
+}
+
+bool plan_check::is_constant_on_criterion(const std::string& equation, const model_term& t) const {
+  if (!is_equation_constant(t)) return false;
+  const std::string id = term_identifier(t);
+  return std::ranges::any_of(plan_.terms, [&](const planned_term& pt) {
+    return pt.equation == equation && pt.term == id && pt.role == coordinate_role::on_criterion;
+  });
+}
+
+void plan_check::remark_columns_not_centered() {
+  if (plan_.route != fit_route::marginal_criterion) return;
+  const auto start_of = [&](const std::string& equation) {  // of the recursion of the equation; stationary without one
+    for (const auto& [other_eq, other_term] : assigned_) {
+      if (other_eq != equation) continue;
+      if (const auto* sd = std::get_if<score_driven_content>(&other_term->content);
+          sd && sd->options.start)
+        return sd->options.start->kind;
+    }
+    for (const auto& [name, r] : m_.recursions) {
+      const auto at = r.levels.find(equation);
+      if (at == r.levels.end()) continue;
+      const std::optional<recursion_start>& start = at->second.start ? at->second.start : r.start;
+      if (start) return start->kind;
+    }
+    return recursion_start_kind::stationary;
+  };
+  for (const auto& [equation, term] : assigned_) {
+    const auto* p = std::get_if<penalized_content>(&term->content);
+    if (!p || !p->options.centered) continue;
+    const model_term* constant = nullptr;
+    for (const auto& [other_eq, other_term] : assigned_) {
+      if (other_eq == equation && other_term != term && is_equation_constant(*other_term)) {
+        constant = other_term;
+        break;
+      }
+    }
+    if (!constant) continue;
+    const std::string prefix = "The means of the columns of " + quoted(term_identifier(*term)) +
+                               " in the equation of " + quoted(equation) + " are not subtracted, because ";
+    if (!constant->held_values.empty() || !constant->held_coefficients.empty()) {
+      remark("columns_not_centered_held_constant", prefix + "the constant of the equation is held at a value.");
+      continue;
+    }
+    // an estimated start takes the shift with an integrated constant; a given one never does
+    const recursion_start_kind start = start_of(equation);
+    if (start == recursion_start_kind::given ||
+        (start == recursion_start_kind::free && is_constant_on_criterion(equation, *constant))) {
+      remark("columns_not_centered_start",
+             prefix + "the recursion has a start of its own, and the fit depends on the origin of these columns. "
+                      "Subtract their means in the data, or give the recursion a stationary start.");
+      continue;
+    }
+    const bool shared_elsewhere = std::ranges::any_of(constant->shared_coefficients, [&](const auto& sc) {
+      return std::ranges::any_of(assigned_, [&](const auto& other) {
+        return other.first != equation &&
+               std::ranges::any_of(other.second->shared_coefficients,
+                                   [&](const auto& os) { return os.second == sc.second; });
+      });
+    });
+    if (shared_elsewhere)
+      remark("columns_not_centered_shared_constant", prefix + "another equation reads the same constant.");
+  }
+}
+
 void plan_check::remark_common_break_points() {
   remark_slopes_without_line();
   const bool jump = std::ranges::any_of(break_points_, [](const placed& t) {

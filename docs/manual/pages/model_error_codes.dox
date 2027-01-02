@@ -125,4 +125,7 @@ An error of code `capacity_exceeded` has in `place().capacity` what was counted,
 | `default_selection_rule` | the rule that chooses among candidate values is the default one |
 | `many_fits` | the choice among candidate values takes many fits |
 | `parts_divide_groups` | the parts of the cross-validation divide the rows of a group |
+| `columns_not_centered_held_constant` | the columns of a penalized term are not centered because the constant of the equation is held |
+| `columns_not_centered_start` | the columns of a penalized term are not centered because the recursion has a start of its own |
+| `columns_not_centered_shared_constant` | the columns of a penalized term are not centered because another equation reads the same constant |
 */

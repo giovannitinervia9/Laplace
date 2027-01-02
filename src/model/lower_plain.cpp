@@ -5,6 +5,7 @@
 // model, so their rows are kept aside and written at the end.
 //
 // lower_new_rows() is the same walk with a pointer to the model of the fit: what is chosen from the data comes from there.
+#include "center_columns.hpp"
 #include "engine_map.hpp"
 #include "lower_latent.hpp"
 #include "lower_nonlinear.hpp"
@@ -146,6 +147,8 @@ class plain_lowering {
       if (out_.coordinates != fitted_->coordinates || out_.nonlinear_terms != fitted_->nonlinear_terms) another_model();
       out_.smooths = fitted_->smooths, out_.factors = fitted_->factors, out_.columns = fitted_->columns;
       out_.held = fitted_->held, out_.decisions = fitted_->decisions;
+      out_.centered = fitted_->centered;
+      detail_lowering::subtract_means(out_.spec, out_.terms, out_.centered);
       return std::move(out_);
     }
     for (const auto& [t, r] : term_rows_) hold_coefficients(t);
