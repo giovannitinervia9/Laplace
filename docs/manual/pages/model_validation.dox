@@ -114,6 +114,7 @@ These parts of a model are refused together: a score-driven recursion with hidde
 | groupings with effects or latent classes | 4 |
 | parameters of a formula or of a curve, one that is itself a formula counting as one | 8 |
 | columns of a vector response; of a copula; with a graph correlation | 32; 16; 16 |
+| discrete responses of a copula in one row; a missing value does not count | 3 |
 | points of mass; components; hidden states | 6; 6; 4 |
 | degree of a spline; order of the operator that the penalty of a smooth squares | 10; 6 |
 | lags of a score-driven term; lags and levels of a declared recursion | 4; 8 and 4 |

@@ -122,10 +122,15 @@ TEST_CASE("validate law: weights and transitions") {
 TEST_CASE("validate law: vectors") {
   using lm::copula_distrib;
   const lm::structure_description free = lm::unstructured_correlation();
-  check_error(with_law({"y", "y2"}, copula_distrib({named_distrib("gamma1"), named_distrib("poisson")}, free)),
+  check_error(with_law({"y", "y2"}, copula_distrib({named_distrib("gamma1"), named_distrib("binomial")}, free)),
               code::not_applicable,
-              "response: `copula`: the margin of `y2`, `poisson`, must be a continuous law of one number, without points of "
-              "mass or components");
+              "response: `copula`: the margin of `y2`, `binomial`, needs `size`, a number for each row, which a margin "
+              "does not take in this version. With one trial for each row, take `bernoulli`");
+  check_error(with_law({"y", "y2"},
+                       copula_distrib({named_distrib("gamma1"), named_distrib("poisson")}, lm::student_coupling(free))),
+              code::not_applicable,
+              "response: `copula`: the margin of `y2`, `poisson`, is discrete, and a Student t copula joins continuous "
+              "laws only. Take the Gaussian copula");
   lm::model_description m =
       with_law({"y", "y2"}, copula_distrib({named_distrib("gamma1"), named_distrib("gamma1")}, free));
   check_valid(m);

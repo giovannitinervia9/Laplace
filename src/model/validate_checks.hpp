@@ -33,6 +33,7 @@ inline constexpr int grouping_limit = 4;
 inline constexpr int formula_input_limit = 8;
 inline constexpr int vector_response_limit = 32;
 inline constexpr int copula_limit = 16;
+inline constexpr int interval_response_limit = 3;  // of a copula in one row: the discrete ones
 inline constexpr int graph_limit = 16;
 inline constexpr int atom_limit = 6;
 inline constexpr int component_limit = 6;

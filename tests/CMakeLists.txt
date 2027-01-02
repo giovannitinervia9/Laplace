@@ -1052,7 +1052,7 @@ laplace_kokkos_sources(model/test_plan_law.cpp model/test_law_unit_source.cpp mo
   model/test_matrix_factor.cpp model/test_smooth_factors.cpp
   model/test_block_values.cpp model/test_block_coupled.cpp model/test_block_on_scores.cpp model/test_block_correlation_d1.cpp model/test_block_refusals.cpp
   model/test_gamma_effects_describe.cpp
-  model/test_block_data_grid.cpp model/test_block_links.cpp)
+  model/test_block_data_grid.cpp model/test_block_links.cpp model/test_copula_limit.cpp)
 add_executable(laplace_tests_model main.cpp
   model/test_data_table_columns.cpp model/test_data_table_matrices.cpp
   model/test_data_table_missing.cpp model/test_data_table_refusals.cpp
@@ -1105,7 +1105,8 @@ add_executable(laplace_tests_model main.cpp
   model/test_block_correlation_d1.cpp model/test_block_data_grid.cpp model/test_block_links.cpp
   model/test_block_mvgaussian.cpp model/test_block_mvgaussian2.cpp model/test_block_mvpowerexp.cpp
   model/test_block_mvpowerexp2.cpp model/test_block_mvstudent.cpp model/test_block_mvstudent2.cpp model/test_block_independent.cpp model/test_block_quadratic.cpp
-  model/test_matrix_factor.cpp model/test_smooth_factors.cpp)
+  model/test_matrix_factor.cpp model/test_smooth_factors.cpp
+  model/test_copula_discrete_law.cpp model/test_copula_limit.cpp)
 target_link_libraries(laplace_tests_model PRIVATE Laplace::laplace Laplace::engine Laplace::block_laws Laplace::model Laplace::lowering
   Laplace::catalogue laplace_doctest)
 target_compile_definitions(laplace_tests_model PRIVATE LAPLACE_TEST_CUDA_STACK=${LAPLACE_TEST_CUDA_STACK}
@@ -1132,6 +1133,7 @@ list(APPEND laplace_compared_units mvstudent2-scaledinversegraph mvpowerexp2-sca
 foreach(correlation IN ITEMS unstructured ar1 compound_symmetry toeplitz graph inversegraph)
   list(APPEND laplace_compared_units gaussian_copula-${correlation}-gaussian1-gamma1 student_copula-${correlation}-beta)
 endforeach()
+list(APPEND laplace_compared_units gaussian_copula-unstructured-gaussian1-poisson-bernoulli gaussian_copula-ar1-geometric-negbin1-negbin2-pig)
 list(REMOVE_DUPLICATES laplace_compared_units)
 foreach(unit IN LISTS laplace_compared_units)
   laplace_law_unit_source(${unit} written)
@@ -1342,12 +1344,17 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
       poisson-mixture2 poisson-mixture3
       mvgaussian2-scaledinversegraph mvstudent2-scaledinversegraph mvpowerexp2-scaledinversegraph
       gaussian_copula-graph-gaussian1-gamma1 gaussian_copula-inversegraph-gaussian1-gamma1
-      student_copula-graph-gaussian1-gamma1 student_copula-inversegraph-gaussian1-gamma1)  # those not in the set
+      student_copula-graph-gaussian1-gamma1 student_copula-inversegraph-gaussian1-gamma1
+      gaussian_copula-unstructured-gaussian1-poisson-bernoulli)  # those not in the set
     if(NOT unit IN_LIST LAPLACE_LAW_UNIT_NAMES)
       laplace_law_unit_source(${unit} written)
       list(APPEND laplace_tests_fit_sources ${written})
     endif()
   endforeach()
+  list(APPEND laplace_tests_fit_sources model/test_fit_copula_count.cpp)
+  if("poisson-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "bernoulli-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
+    list(APPEND laplace_tests_fit_sources model/test_fit_copula_margins.cpp)
+  endif()
   laplace_kokkos_sources(${laplace_tests_fit_sources})
   add_executable(laplace_tests_fit main.cpp model/test_plan_tables.cpp ${laplace_tests_fit_sources})
   target_link_libraries(laplace_tests_fit PRIVATE Laplace::fit Laplace::model Laplace::catalogue Laplace::compiled_laws

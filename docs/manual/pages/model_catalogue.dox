@@ -162,7 +162,9 @@ m.parameter("cost.nu") = lm::intercept_term();                      // of the ma
 
 When the data do not call for dependence in the tails, `nu` grows without bound and has no estimate; hold it with `hold("nu", 5.0)`, or take the Gaussian copula (see \ref distrib_elliptical_copula). The starting values of a copula are those of the laws of its margins, each on its own column, with correlations at zero and `nu` at 5. Neither copula has an expected information.
 
-For a vector law `described_parameters()` also refuses coordinates that are missing, repeated or not as many as the law needs, a structure of the levels of a grouping, a margin that is not a continuous law of one number, and a truncation, a transformation or a point of mass on the vector.
+The margins of a Gaussian copula can be discrete: `bernoulli`, `geometric`, `negbin1`, `negbin2`, `pig` and `poisson`. The value of such a margin is an interval of its normal score; the numbers of the correlation matrix are those of the normal scores and not of the counts, whose correlation is smaller in absolute value. At most 3 of them can have a value in one row of the data; a missing value does not count, so a model can have more discrete margins than that when no row has more than 3 of their values.
+
+For a vector law `described_parameters()` also refuses coordinates that are missing, repeated or not as many as the law needs, a structure of the levels of a grouping, a margin that is not a law of one number, has points of mass, components or a number of trials, a discrete margin of a Student t copula, and a truncation, a transformation or a point of mass on the vector.
 
 ## Adding a law
 

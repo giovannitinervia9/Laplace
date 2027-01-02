@@ -113,10 +113,27 @@ void add_margins(std::vector<described_parameter>& table, const distrib_descript
   for (std::size_t k = 0; k < coordinates.size(); ++k) {
     const distrib_description& margin = law.margins[k];
     const distrib_catalogue_entry& entry = distrib_catalogue().entry(margin.name);
-    if (entry.vector || entry.kind != distrib_value_kind::continuous || !margin.atoms.empty() || margin.components)
+    const std::string margin_of =
+        quoted(law.name) + ": the margin of " + quoted(coordinates[k]) + ", " + quoted(margin.name);
+    if (entry.vector)
       throw model_error(model_error_code::not_applicable, {.column = coordinates[k]},
-                        quoted(law.name) + ": the margin of " + quoted(coordinates[k]) + ", " + quoted(margin.name) +
-                            ", must be a continuous law of one number, without points of mass or components");
+                        margin_of + (margin.name == "ordinal"
+                                         ? ", is a law of categories, which a margin does not take"
+                                         : ", is a law of several numbers, and a margin takes a law of one"),
+                        margin.name == "ordinal" ? "With two categories, take `bernoulli`" : "");
+    if (!margin.atoms.empty() || margin.components)
+      throw model_error(model_error_code::not_applicable, {.column = coordinates[k]},
+                        margin_of + ", has points of mass or components, which a margin does not take",
+                        "Leave them out");
+    if (!entry.data_fields.empty())
+      throw model_error(model_error_code::not_applicable, {.column = coordinates[k]},
+                        margin_of + ", needs " + quoted(entry.data_fields.front().name) +
+                            ", a number for each row, which a margin does not take in this version",
+                        "With one trial for each row, take `bernoulli`");
+    if (entry.kind == distrib_value_kind::discrete && law.coupling->name == "student")
+      throw model_error(model_error_code::not_applicable, {.column = coordinates[k]},
+                        margin_of + ", is discrete, and a Student t copula joins continuous laws only",
+                        "Take the Gaussian copula");
     for (described_parameter& p : described_parameters(margin)) {
       p.name = coordinates[k] + "." + p.name;
       p.meaning = coordinates[k] + ": " + p.meaning;

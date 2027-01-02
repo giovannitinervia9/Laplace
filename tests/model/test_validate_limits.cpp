@@ -27,6 +27,7 @@ TEST_CASE("validate limits: the capacities are those of the engine") {
   using copula = laplace::distrib::elliptical_copula_distrib<
       laplace::distrib::mvgaussian1_distrib<laplace::pdmat::ar1_pdmat>, laplace::distrib::gaussian1_distrib>;
   CHECK(lv::copula_limit == copula::max_dim);
+  CHECK(lv::interval_response_limit == laplace::distrib::detail_mv_unit::max_censored);
   CHECK(lv::term_lag_limit == laplace::engine::gas_pq_step_type::max_lags);
   CHECK(lv::recursion_lag_limit == laplace::engine::gas_joint_step_type::max_states);
   CHECK(lv::recursion_level_limit == laplace::engine::gas_joint_step_type::max_levels);

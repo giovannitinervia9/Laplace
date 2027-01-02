@@ -140,6 +140,9 @@ template <class D, bool Student>
 constexpr void check_margin() {
   static_assert(D::kind == distrib_kind::continuous || !Student,
                 "elliptical_copula_distrib: every margin of a Student t copula must be a continuous distribution");
+  static_assert(D::kind != distrib_kind::continuous || distrib_n_atoms<D>() == 0,
+                "elliptical_copula_distrib: a continuous margin must have no point of mass, whose value is known by an "
+                "interval of its score and not by a density");
   static_assert(std::is_trivially_copyable_v<D>,
                 "elliptical_copula_distrib: every margin must be trivially copyable");
   static_assert(sizeof(D) >= static_cast<std::size_t>(D::n_params) * sizeof(double),

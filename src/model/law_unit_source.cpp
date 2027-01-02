@@ -90,7 +90,10 @@ std::string copula_source(const std::string& unit, const std::vector<std::string
                          (inverse ? include_line("pdmat/unit_diagonal_inverse") : "");
   std::string type = law_type(scores) + "<laplace::pdmat::" + correlation + ">", names;
   for (std::size_t i = 2; i < parts.size(); ++i) {
-    if (!contains(continuous_laws, parts[i])) no_such_unit(unit);
+    const bool ok = contains(continuous_laws, parts[i]) ||
+                    (parts[0] == "gaussian_copula" && contains(discrete_laws, parts[i]) && parts[i] != "binomial" &&
+                     parts[i] != "betabinom");
+    if (!ok) no_such_unit(unit);
     includes += include_line("distrib/" + std::string(parts[i]));
     type += ", " + law_type(parts[i]);
     names += (i > 2 ? ", \"" : "\"") + std::string(parts[i]) + "\"";

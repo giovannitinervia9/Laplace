@@ -458,6 +458,30 @@ void model_check::check_vector_response() {
                outside.text() + ", and the values of " + quoted(law) + " are " + values_[k].text(),
            {}, {.column = column, .row = outside.first + 1});
   }
+  if (entry_->takes_margins) {
+    faulty_rows many;
+    for (const std::int64_t i : kept_) {
+      int observed = 0;
+      for (std::size_t k = 0; k < r.columns.size(); ++k)
+        if (values_[k].integers && !std::isnan((*y[k])[static_cast<std::size_t>(i)])) ++observed;
+      if (observed > interval_response_limit) many.add(i);
+    }
+    if (many.count > 0) {
+      std::vector<std::string> names;
+      for (std::size_t k = 0; k < r.columns.size(); ++k)
+        if (values_[k].integers && !std::isnan((*y[k])[static_cast<std::size_t>(many.first)]))
+          names.push_back(r.columns[k]);
+      std::string listed;
+      for (std::size_t j = 0; j < names.size(); ++j)
+        listed += std::string(j == 0 ? "" : j + 1 == names.size() ? " and " : ", ") + quoted(names[j]);
+      const int c = static_cast<int>(names.size());
+      refuse(model_error_code::capacity_exceeded, at,
+             std::to_string(c) + " discrete responses have a value, " + listed + "," + many.text() + ", and " +
+                 quoted(entry_->name) + " takes at most " + std::to_string(interval_response_limit) + " in a row",
+             "Leave out one of these columns, or take a continuous law for one of them",
+             {.row = many.first + 1, .capacity = exceeded_capacity("interval_responses", c, interval_response_limit)});
+    }
+  }
   const bool counts = entry_->name == "multinomial";
   if (!inside || (!counts && entry_->name != "dirichlet")) return;
   const std::vector<double>* size = counts ? &numbers(r.fields.at("size")) : nullptr;

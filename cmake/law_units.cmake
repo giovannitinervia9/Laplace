@@ -21,8 +21,9 @@
 # <unit>-pass<n>.cpp, so that no file compiles all of them: some have the inner passes, the others the outer ones. With
 # LAPLACE_SPLIT_LAW_UNITS there are more files, each with fewer passes.
 #
-# A copula is named <gaussian|student>_copula-<correlation>-<law>-<law>..., with the continuous laws that its margins may have
-# and the correlation unstructured, ar1, compound_symmetry, toeplitz, graph or inversegraph, whose zeros are in the inverse:
+# A copula is named <gaussian|student>_copula-<correlation>-<law>-<law>..., with the laws that its margins may have: the
+# continuous ones and, in the Gaussian copula, bernoulli, geometric, negbin1, negbin2, pig and poisson, and the correlation
+# unstructured, ar1, compound_symmetry, toeplitz, graph or inversegraph, whose zeros are in the inverse:
 # student_copula-unstructured-gaussian1-gamma1. A unit with a graph serves every graph.
 #
 # On gcc a unit of the default set takes 0.3 to 4 CPU minutes and 0.9 to 2.1 GB of memory.
@@ -35,6 +36,8 @@ option(LAPLACE_SPLIT_LAW_UNITS "Compile a law's hidden chain in more files, for 
 set(LAPLACE_LAWS_CONTINUOUS beta cauchy chisq exponential gamma1 gamma2 gaussian1 gaussian2 gaussian3 gumbel invgauss laplace1
   laplace2 logistic lognormal1 lognormal2 powerexp pseudohuber skewnormal skewt student_t1 student_t2 vonmises weibull)
 set(LAPLACE_LAWS_DISCRETE bernoulli betabinom binomial geometric negbin1 negbin2 pig poisson)
+set(LAPLACE_LAWS_DISCRETE_MARGINS ${LAPLACE_LAWS_DISCRETE})
+list(REMOVE_ITEM LAPLACE_LAWS_DISCRETE_MARGINS betabinom binomial)  # their number of trials changes by row
 set(LAPLACE_LAWS_WITH_STRUCTURE mvgaussian mvstudent mvgaussian2 mvstudent2 mvpowerexp mvpowerexp2)
 set(LAPLACE_LAWS_OF_SHARES multinomial dirichlet ordinal)
 
@@ -106,6 +109,7 @@ function(laplace_law_unit_source unit variable)
   set(source ${CMAKE_CURRENT_BINARY_DIR}/law_units/${unit}.cpp)
   set(${variable} ${source} PARENT_SCOPE)
   if(unit MATCHES "^(gaussian|student)_copula-(unstructured|ar1|compound_symmetry|toeplitz|graph|inversegraph)-([a-z0-9_-]+)$")
+    set(copula ${CMAKE_MATCH_1})
     set(scores mvgaussian1)
     set(scores_of_inverse mvgaussian2)
     if(CMAKE_MATCH_1 STREQUAL "student")
@@ -126,8 +130,10 @@ function(laplace_law_unit_source unit variable)
     set(LAW_INCLUDES "#include <laplace/distrib/${scores}.hpp>\n${matrix_includes}")
     set(LAW_NAMES "")
     foreach(law IN LISTS margins)
-      if(NOT law IN_LIST LAPLACE_LAWS_CONTINUOUS)
-        message(FATAL_ERROR "LAPLACE_LAW_UNITS: '${unit}': '${law}' is not a continuous law of one number")
+      if(NOT law IN_LIST LAPLACE_LAWS_CONTINUOUS
+          AND NOT (copula STREQUAL "gaussian" AND law IN_LIST LAPLACE_LAWS_DISCRETE_MARGINS))
+        message(FATAL_ERROR
+          "LAPLACE_LAW_UNITS: '${unit}': '${law}' is not a law that a margin of this copula takes")
       endif()
       string(APPEND LAW_TYPE ", laplace::distrib::${law}_distrib")
       string(APPEND LAW_INCLUDES "#include <laplace/distrib/${law}.hpp>\n")

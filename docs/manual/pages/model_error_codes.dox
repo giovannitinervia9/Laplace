@@ -48,6 +48,7 @@ An error of code `capacity_exceeded` has in `place().capacity` what was counted,
 | `components` | the components of the law |
 | `hidden_states` | the states of a hidden chain |
 | `response_columns` | the columns of a vector response |
+| `interval_responses` | the discrete responses of a copula that have a value in one row |
 | `response_categories` | the categories of a response |
 | `graph_coordinates` | the coordinates of a graph correlation |
 | `coupled_coordinates` | the coordinates of a block joined by a coupling |

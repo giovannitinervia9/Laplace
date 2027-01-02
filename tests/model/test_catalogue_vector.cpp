@@ -238,12 +238,33 @@ TEST_CASE("vector law: refusals of margins, properties and names") {
   refused(code::missing_statement, "", "`copula`: the correlation is missing", uncoupled);
   refused(code::unknown_name, "", "there is no copula `clayton`; the copulas are `gaussian` and `student`",
           lm::copula_distrib({g, g}, lm::coupling_description{"clayton", lm::ar1_correlation()}));
-  for (const auto& margin : {lm::named_distrib("poisson"), lm::mvgaussian_distrib(),
-                             lm::named_distrib("gamma1").adjusted_at(0), lm::named_distrib("gamma1").mixture(2)})
-    refused(code::not_applicable, "b",
-            "`copula`: the margin of `b`, `" + margin.name +
-                "`, must be a continuous law of one number, without points of mass or components",
-            lm::copula_distrib({g, margin}, lm::ar1_correlation()));
+  refused(code::not_applicable, "b",
+          "`copula`: the margin of `b`, `mvgaussian`, is a law of several numbers, and a margin takes a law of one",
+          lm::copula_distrib({g, lm::mvgaussian_distrib()}, lm::ar1_correlation()));
+  refused(code::not_applicable, "b",
+          "`copula`: the margin of `b`, `ordinal`, is a law of categories, which a margin does not take. With two "
+          "categories, take `bernoulli`",
+          lm::copula_distrib({g, lm::named_distrib("ordinal")}, lm::ar1_correlation()));
+  refused(code::not_applicable, "b",
+          "`copula`: the margin of `b`, `gamma1`, has points of mass or components, which a margin does not take. Leave "
+          "them out",
+          lm::copula_distrib({g, lm::named_distrib("gamma1").adjusted_at(0)}, lm::ar1_correlation()));
+  refused(code::not_applicable, "b",
+          "`copula`: the margin of `b`, `gamma1`, has points of mass or components, which a margin does not take. Leave "
+          "them out",
+          lm::copula_distrib({g, lm::named_distrib("gamma1").mixture(2)}, lm::ar1_correlation()));
+  refused(code::not_applicable, "b",
+          "`copula`: the margin of `b`, `binomial`, needs `size`, a number for each row, which a margin does not take in "
+          "this version. With one trial for each row, take `bernoulli`",
+          lm::copula_distrib({g, lm::named_distrib("binomial")}, lm::ar1_correlation()));
+  refused(code::not_applicable, "b",
+          "`copula`: the margin of `b`, `betabinom`, needs `size`, a number for each row, which a margin does not take in "
+          "this version. With one trial for each row, take `bernoulli`",
+          lm::copula_distrib({g, lm::named_distrib("betabinom")}, lm::ar1_correlation()));
+  refused(code::not_applicable, "b",
+          "`copula`: the margin of `b`, `poisson`, is discrete, and a Student t copula joins continuous laws only. Take "
+          "the Gaussian copula",
+          lm::copula_distrib({g, lm::named_distrib("poisson")}, lm::student_coupling(lm::ar1_correlation())));
   const std::string scalar_only =
       "`mvgaussian` is the law of a vector: a transformation, a truncation and a point of mass are properties of the "
       "law of one number";
