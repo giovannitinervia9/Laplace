@@ -363,6 +363,42 @@ TEST_CASE("fit infinite: finite estimates do not trigger detection") {
   }
 }
 
+TEST_CASE("fit infinite: columns without effect have finite estimates beside a random effect") {
+  et::rng r(3);
+  const int groups = 30, rows = 8, columns = 20;
+  numbers y;
+  std::vector<int> h;
+  labels h_names, x_names;
+  std::vector<numbers> x(static_cast<std::size_t>(columns));
+  for (int k = 0; k < groups; ++k) {
+    h_names.push_back("h" + std::to_string(k));
+    const double u = 0.6 * r.norm();
+    for (int i = 0; i < rows; ++i) {
+      h.push_back(k);
+      for (numbers& column : x) column.push_back(r.norm());
+      y.push_back(draw_poisson(r, std::exp(0.5 + u)));
+    }
+  }
+  lm::data_table t;
+  t.add_column("y", std::move(y));
+  for (int j = 0; j < columns; ++j) {
+    x_names.push_back("x" + std::to_string(j));
+    t.add_column(x_names.back(), std::move(x[static_cast<std::size_t>(j)]));
+  }
+  t.add_factor("h", std::move(h), h_names);
+  lm::model_description m;
+  m.response("y", lm::named_distrib("poisson"));
+  const auto role = lm::coordinate_role::on_criterion;
+  m.parameter("mu") = lm::intercept_term().role(role) + lm::linear_term(x_names).role(role) + lm::random_term("h");
+  const lm::fitted_model f = lm::fit(m, t);
+  REQUIRE(f.certificate().state == lm::certificate_state::converged);
+  check_all_finite_no_infinite(f, true);
+  int small = 0;  // the coefficients below 0.1 of their standard error, which the fit examines for an end at infinity
+  for (const std::string& name : x_names)
+    small += std::abs(coefficient(f, "mu", name)) < 0.1 * coefficient(f, "mu", name, "standard_error");
+  CHECK(small >= 2);
+}
+
 TEST_CASE("fit infinite: term_test_table and covariance for a linear term with an infinite estimate") {
   const four_level_data d = make_four_level_data(false, 4, 0, 101);
   lm::model_description m;

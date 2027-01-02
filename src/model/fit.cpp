@@ -230,6 +230,19 @@ int flat_side(engine::law_criterion& c, const numbers& u, double value, const st
   return rounding(16.0) > rounding(-16.0) ? 1 : -1;
 }
 
+// Whether the criterion rises by more than 0.25 on both sides of u at one standard error along coordinate `a`: the coefficient
+// then has a finite estimate, and two values say it in place of the many of flat_side(). A quadratic rises by 0.5; towards an
+// end at infinity one side falls. `curvature`: the second derivative of the criterion at u along `a`, above zero.
+bool rises_on_both_sides(engine::law_criterion& c, const numbers& u, double value, std::size_t a, double curvature) {
+  for (const double step : {1.0, -1.0}) {
+    numbers other = u;
+    other[a] += step / std::sqrt(curvature);
+    const double rise = c.value(host_copy(other)) - value;
+    if (!(std::isfinite(rise) && rise > 0.25)) return false;
+  }
+  return true;
+}
+
 // Where the criterion flattens towards a boundary its slope falls and its rounding grows, and a search that lands far out
 // stalls: the derivatives there are rounding, and even the value may be. The flat coordinates go back towards the start, the
 // farthest one first, until the rounding is small, and the search goes on from there with steps that do not jump over the
@@ -964,6 +977,7 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
       if (g == 0.0 && way == 0) continue;
       double unit = 1.0;
       if (coefficient && curvature > 0.0) {
+        if (rises_on_both_sides(c, o.u, o.value, a, curvature)) continue;
         const double allowed = std::max(10.0 * tolerance, different_values_multiple * criterion_rounding(c, o.u, o.value, {a}, {1.0 / std::sqrt(curvature)}));
         if (std::isfinite(allowed)) unit = 0.5 * std::sqrt(10.0 * allowed / curvature);
       }
