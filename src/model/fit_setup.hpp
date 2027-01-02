@@ -59,6 +59,7 @@ struct positive_mean {
   int mean = -1, scale = -1;  // in the numbers on the criterion; no scale: it is held, or has an equation, or the law has none
   int beside = -1;            // a coordinate
   double scale_step = -2.0;   // of the free scale when the logarithm of the mean moves by 1 towards that end
+  std::vector<int> effects;   // the coordinates of the logarithms of the effects
 };
 
 struct fit_setup {

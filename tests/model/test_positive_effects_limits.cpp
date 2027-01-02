@@ -17,8 +17,8 @@ struct constant_effect_data {
   labels groups;
   lm::data_table table;
 
-  constant_effect_data() {
-    et::rng r(7000 + 3);
+  explicit constant_effect_data(int seed = 3) {
+    et::rng r(7000 + seed);
     for (int k = 0; k < 40; ++k) {
       groups.push_back("g" + std::to_string(k));
       (void)r.unif();
@@ -96,6 +96,17 @@ TEST_CASE("limits: weibull reaches the boundary without an estimate of the mean"
   const constant_effect_data d;
   const lm::fitted_model f = lm::fit(bare("weibull", false, false), d.table);
   check_mean_without_estimate(f, "m", "sigma");
+}
+
+// The criterion falls so slowly as the mean grows that its derivatives are rounding before the tolerance is reached: with one
+// thread the first search of most of these samples stalls.
+TEST_CASE("limits: weibull reaches the boundary where the search over the mean stalls") {
+  for (const int seed : {2, 4, 7, 10, 14}) {
+    CAPTURE(seed);
+    const constant_effect_data d(seed);
+    const lm::fitted_model f = lm::fit(bare("weibull", false, false), d.table);
+    check_mean_without_estimate(f, "m", "sigma");
+  }
 }
 
 TEST_CASE("limits: gamma1 with held mean has no mean_without_estimate event") {

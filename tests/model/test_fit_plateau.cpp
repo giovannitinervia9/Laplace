@@ -11,7 +11,7 @@ using namespace fit_test;
 
 namespace {
 
-lm::data_table straight_curve_sample(int seed) {
+lm::data_table straight_curve_sample(int seed, double less = 0.0) {
   et::rng r(seed);
   numbers y, x, z;
   std::vector<int> id;
@@ -24,7 +24,7 @@ lm::data_table straight_curve_sample(int seed) {
       id.push_back(g);
       x.push_back(r.norm());
       z.push_back(r.unif());
-      y.push_back(1.0 + b0 + (0.5 + b1) * x.back() + 0.8 * z.back() + 0.5 * r.norm());
+      y.push_back(1.0 + b0 + (0.5 + b1) * x.back() + 0.8 * z.back() + 0.5 * r.norm() - less);
     }
   }
   lm::data_table t;
@@ -106,6 +106,22 @@ TEST_CASE("fit: a flat smooth ends at the same boundary from every start") {
     }
   }
   CHECK(moved > 0);  // the samples are chosen so that one of these searches at least stalls
+}
+
+// At the end of these searches, with one thread or four, the steps of the intercept are rounding, and lambda goes on. In the
+// samples of the second part the intercept of the search, which has the smooth centred, is between 1e-6 and 2e-4, so that such a
+// step is a sizable part of it. Its standard error is about 0.15.
+TEST_CASE("fit: a finite intercept beside a flat smooth keeps its standard error") {
+  struct sample { int seed; double less; };
+  for (const auto& [seed, less] : std::vector<sample>{{26, 0.0}, {100, 0.0}, {142, 0.0}, {324, 0.0}, {345, 0.0}, {190, 0.0}, {211, 0.0},
+                                                     {23, 1.845}, {142, 1.862}, {153, 1.671}, {190, 1.749}, {345, 1.617}}) {
+    CAPTURE(seed);
+    CAPTURE(less);
+    const auto f = lm::fit(random_slope_model(), straight_curve_sample(seed, less));
+    CHECK(f.certificate().state == lm::certificate_state::boundary);
+    CHECK(std::ranges::all_of(f.coefficient_table().text("state"), [](const std::string& s) { return s == "estimated"; }));
+    CHECK(std::ranges::all_of(f.coefficient_table().numbers("standard_error"), [](double e) { return std::isfinite(e); }));
+  }
 }
 
 // In these samples the first search ends where the value of the criterion itself is rounding (8 and 41), or one smooth goes

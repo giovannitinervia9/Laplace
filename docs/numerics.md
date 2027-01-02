@@ -27223,3 +27223,53 @@ The transformation is kept. With N standard normal and h = N^2 / (2 lambda) its 
 **Checks.** `tests/distrib/test_count_draws.cpp`, 20000 draws for each law. Pearson's statistic against the mass, in standard deviations of its chi-squared law, is between -1.6 and 2.0 at eleven sets of parameters (bound 5). The mean and the variance are within 0.9 standard errors of the closed moments in the cases to mu = 1e6 and n = 1e6 (bound 5). The draws are the same at 1 and 4 threads as in a loop on the host. The ends: alpha = 1e200 (the Poisson law), alpha = 1e-200, mu = 1e-300 and 1e20, sigma = 1e-300 (the binomial law) and 1e10, mu = 0 and 1, no trials.
 
 The draws of these two laws for a given seed are not those of the inversion, which they replace.
+
+## Ends of a search that depended on the number of threads (2027-01-02)
+
+A search over the criterion that ends where its derivatives are rounding ends by chance: the sums of the kernels, and with them the last digits, change with the number of threads. Two such ends changed what a fit says.
+
+**A finite coefficient named as infinite.** When a smooth is flat its lambda goes to infinity, and the gain of a Newton step falls by exp(-1) each time, as for a coefficient on its way to infinity. The steps of the other coefficients are then rounding, 5e-8 to 9e-7 of an intercept of about 1.7 with a standard error of about 0.15: above the floor of 1e-10, and above 1e-6 of the largest part of the second derivative, which is itself 1e-7 to 3e-5 there. Now the standard error of a named coefficient must also grow by a factor 1.3 in the last step. In all the samples below it grows by 1.54 or more on the way to infinity (1.65 in the limit) and by 1.00 for a finite coefficient.
+
+A floor of 1e-4 on the step over its coefficient was tried first. It is enough where the coefficient is not near zero (on the way to infinity the step is at least 0.015 of it), and fails where it is. Gaussian response, 10 to 20 groups of 10 rows, random intercept and slope, a smooth without effect; fits with a finite coefficient named, by the rules applied to the steps of the same searches:
+
+| Fits | Before | Floor of 1e-4 | Standard error that grows |
+| --- | --- | --- | --- |
+| 2000, one thread, 5 starts | 21 | 0 | 0 |
+| 1100, 4 threads, 5 starts | 12 | 0 | 0 |
+| 1776, the response moved so that the intercept is within 6e-4 of zero | 23 | 22 | 0 |
+
+The coefficients that do go to infinity are found as before: 2000 data sets for each line, one explanatory variable and 30 rows, or 200 counts.
+
+| Model | To infinity | Missed, before and after | False, before and after |
+| --- | --- | --- | --- |
+| bernoulli, logit, probit, cauchit, cloglog | 96 each | 0, 0 | 0, 0 |
+| negbin2, the size, maximum likelihood | 1054 | 0, 0 | 1, 1 |
+
+With a random effect and a level of zeros, 200 data sets for each of the 6 lines of the section of 2026-12-30, the same coefficients are named as before.
+
+**The mean of a positive effect.** When the data do not tell a positive law from one of location and scale, the mean m goes to infinity and the criterion falls like 1/m: a `weibull` effect, restricted likelihood, m held:
+
+| m | 10 | 100 | 1000 | 10000 | free |
+| --- | --- | --- | --- | --- | --- |
+| criterion | 249.57544 | 249.51098 | 249.50451 | 249.50387 | 249.50380 |
+
+At m about 1e4 the search stalls or ends by chance. After a stall, a failed line search or the default number of iterations, the mean is now doubled while the criterion falls by more than the tolerance, and held there in a search over the other numbers. That end is kept when it is not above the stall and the criterion does not rise further on, which is the rule of the certificate. When the mean doubles the coefficients move by as much, and the inner search failed from the old ones: it now starts again where each effect and the constant beside it keep their sum.
+
+Fits that are not converged at 1, 4, 8 and 16 threads. Effects that are constant: 40 samples, maximum and restricted likelihood; Gaussian effects: 30 samples, restricted likelihood, at 1, 4 and 8 threads before.
+
+| Law, effects | Fits | Before | After |
+| --- | --- | --- | --- |
+| weibull, constant | 80 | 27, 17, 19, 14 | 0 |
+| gamma1, constant | 80 | 0, 1, 0, 0 | 0 |
+| weibull, sd 0.1 | 30 | 8, 10, 7 | 0 |
+| weibull, sd 0.3 | 30 | 0, 2, 3 | 0 |
+| gamma1, sd 0.1 | 30 | 0, 0, 0 | 0 |
+| gamma1, sd 0.3 | 30 | 3, 3, 4 | 0 |
+| lognormal1, sd 0.3 | 30 | 6, 7, not run | 0 |
+| lognormal1, sd 0.1 | 30 | 24, 24, 24 | 24 |
+
+Every repaired fit is at the boundary, with a criterion that is not higher. No fit went from converged to the boundary. In the two tables of constant effects no fit that converged has another value or other estimates. After the change none of these fits has a state that depends on the number of threads. The values of the criterion still do, by 8.4e-5 at most, since some searches converge at m = 1e4 and the others go on to 1e5 or more.
+
+The 24 fits of `lognormal1` have another cause, which the certificate names in each of them: with the observed second derivative in the determinant the mode of an effect disappears, and the criterion falls without end towards such points. With `determinant_information = expected` the 30 fits all converge, 12 inside and 18 at the boundary, and 10 of 10 samples do with 25 points and maximum likelihood, where 9 of 10 do not with the Laplace approximation. What the new steps add to them is within the spread of the times (8 samples, one thread: 9.6 and 10.3 s before, 9.1 and 10.3 s after).
+
+**What still depends on the threads.** One of the 300 slope fits (60 samples, 5 starts) ends in one of two minima, at 82.505 and 80.276.

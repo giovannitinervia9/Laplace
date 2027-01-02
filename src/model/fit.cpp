@@ -19,6 +19,7 @@
 #include <limits>
 #include <memory>
 #include <new>
+#include <numbers>
 #include <numeric>
 #include <stdexcept>
 #include <type_traits>
@@ -456,16 +457,99 @@ std::vector<std::pair<int, int>> constants_beside_means(const fit_setup& s) {
   return out;
 }
 
-// The change of the criterion from u, where it is `value`, when the mean of `m` grows by a factor exp(2) and its law goes on
-// towards one of location and scale, with the predictor at the mean fixed.
-double rise_along_mean(engine::law_criterion& c, const fit_setup& s, const positive_mean& m, const numbers& u, double value) {
+// The point where the mean of `m` is exp(step) times that at u and its law has gone on towards one of location and scale,
+// with the predictor at the mean fixed.
+numbers along_mean(const fit_setup& s, const positive_mean& m, numbers u, double step) {
   const double mean = std::exp(u[static_cast<std::size_t>(m.mean)]);
-  numbers further = u;
-  further[static_cast<std::size_t>(m.mean)] += 2.0, further[static_cast<std::size_t>(m.scale)] += 2.0 * m.scale_step;
+  u[static_cast<std::size_t>(m.mean)] += step, u[static_cast<std::size_t>(m.scale)] += step * m.scale_step;
   for (const positive_mean& same : s.positive_means)  // the columns of one law have one mean
     if (const int at = same.mean == m.mean ? number_on_criterion(s, same.beside) : -1; at >= 0)
-      further[static_cast<std::size_t>(at)] -= mean * std::expm1(2.0);
-  return c.value(host_copy(further)) - value;
+      u[static_cast<std::size_t>(at)] -= mean * std::expm1(step);
+  return u;
+}
+
+// The criterion at along_mean(s, m, u, step), from `mode`, the coefficients at u. Far out the coefficients move so much that the
+// search over them can fail from there; then it starts where each effect and the coefficient beside it leave their sum unchanged.
+double value_along_mean(engine::law_criterion& c, const fit_setup& s, const positive_mean& m, const numbers& u, const numbers& mode,
+                        double step) {
+  const optimizer_vector further = host_copy(along_mean(s, m, u, step));
+  const double v = c.value(further);
+  if (std::isfinite(v)) return v;
+  const double added = std::exp(u[static_cast<std::size_t>(m.mean)]) * std::expm1(step);
+  numbers start = mode;
+  for (const positive_mean& same : s.positive_means) {
+    if (same.mean != m.mean) continue;
+    for (const int j : same.effects) start[static_cast<std::size_t>(j)] = std::log(std::exp(start[static_cast<std::size_t>(j)]) + added);
+    if (same.beside >= 0) start[static_cast<std::size_t>(same.beside)] -= added;
+  }
+  const bool starts = c.recursion_starts();
+  (void)c.value_at_mode(further, start);
+  c.set_recursion_starts(starts);  // forgets the value at `start`, which is not the mode
+  return c.value(further);
+}
+
+// The change of the criterion from u, where it is `value` and was evaluated last, when the mean grows by a factor exp(2).
+double rise_along_mean(engine::law_criterion& c, const fit_setup& s, const positive_mean& m, const numbers& u, double value) {
+  return value_along_mean(c, s, m, u, numbers(c.inner_point()), 2.0) - value;
+}
+
+// Where the mean of a positive effect goes to infinity the criterion can fall so slowly, like one over the mean, that its
+// derivatives are rounding before the tolerance is reached, and whether a search ends or stalls is chance. The values are
+// good there: the mean is doubled while the criterion falls by more than the tolerance, and then held in a search over the
+// other numbers. Its end replaces the stall when it is not above it and the criterion does not rise further on, which is
+// the rule of the certificate for a mean without a finite estimate.
+void search_with_mean_far_out(const fit_setup& s, held_criterion& c, const optimizers::newton_optimizer<>& outer, bool budget_given,
+                              engine::marginal_fit_report& r, const progress_caller& progress) {
+  using enum optimizers::optimizer_status;
+  const auto status = r.optimizer.status;
+  if (status != stalled && status != line_search_failed && (status != iteration_budget || budget_given)) return;
+  const double tolerance = outer.stop_rule.tolerance;
+  if (s.positive_means.empty()) return;
+  if (r.inner_point_at_optimum.empty()) {
+    if (!r.criterion_at_optimum) (void)c.value(r.optimizer.point);
+    r.inner_point_at_optimum = c.inner_point();
+  }
+  r.criterion_at_optimum = false;  // the evaluations move the criterion
+  numbers u = to_numbers(r.optimizer.point), mode = r.inner_point_at_optimum;
+  double value = r.optimizer.value;
+  const auto goes_on = [&](const positive_mean& m) {
+    return m.beside >= 0 && m.scale >= 0 && value_along_mean(c, s, m, u, mode, 2.0) - value <= 10.0 * tolerance;
+  };
+  std::vector<const positive_mean*> far;
+  for (const positive_mean& m : s.positive_means) {
+    if (progress.stopped()) return;
+    if (std::ranges::find(far, m.mean, &positive_mean::mean) != far.end() || !goes_on(m)) continue;
+    far.push_back(&m);
+    for (;;) {
+      const double v = value_along_mean(c, s, m, u, mode, std::numbers::ln2);
+      if (progress.stopped() || !(v < value - tolerance)) break;  // also where it has no value
+      u = along_mean(s, m, u, std::numbers::ln2), value = v, mode = c.inner_point();
+    }
+  }
+  if (far.empty() || progress.stopped()) return;
+  const std::vector<int> before = c.held;
+  for (const positive_mean* m : far) c.held.push_back(m->mean);
+  (void)c.value_at_mode(host_copy(u), mode);
+  c.set_recursion_starts(true);
+  engine::marginal_fit_report again = search_at_means(c, u, outer);
+  c.held = before;
+  const bool stopped = again.optimizer.status == stopped_by_request;
+  if (!stopped && !optimizers::optimizer_succeeded(again.optimizer.status)) return;
+  if (!(again.optimizer.value <= r.optimizer.value)) return;
+  if (!stopped) {
+    if (again.inner_point_at_optimum.empty()) {
+      if (!again.criterion_at_optimum) return;
+      again.inner_point_at_optimum = c.inner_point();
+    }
+    again.criterion_at_optimum = false;
+    u = to_numbers(again.optimizer.point), value = again.optimizer.value, mode = again.inner_point_at_optimum;
+    if (!std::ranges::all_of(far, [&](const positive_mean* m) { return goes_on(*m); })) return;
+  }
+  again.optimizer.iterations += r.optimizer.iterations;
+  again.optimizer.value_evaluations += r.optimizer.value_evaluations;
+  again.optimizer.gradient_evaluations += r.optimizer.gradient_evaluations;
+  again.optimizer.curvature_evaluations += r.optimizer.curvature_evaluations;
+  r = std::move(again);
 }
 
 // Where the scale of a joined effect goes to 0 its correlations have nothing to determine them, but on the scale of the
@@ -734,6 +818,7 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
   search_without_vanished(s, c, outer, u0, o, r, progress);
   const numbers hyper_unit = units_of_hyperparameters(s.penalties);
   o.moved_search_tolerance = move_back_from_plateau(c, outer, u0, hyper_unit, r);
+  if (!progress.stopped()) search_with_mean_far_out(s, c, outer, options.iteration_budget.has_value(), r, progress);
   if (!progress.stopped()) (void)engine::search_stalled_recursion(r, c, outer);
   // The numbers reported are those of one point and one mode. A search can end with a trial that it refuses, whose mode can be
   // another one, and an inner fit from there at the best point can end in another minimum than that of the search.

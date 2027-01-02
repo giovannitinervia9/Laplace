@@ -1154,9 +1154,11 @@ fit_setup prepare_fit(const model_description& model, const data_table& data, co
       const auto own = [&](std::size_t j) { return b.table.laws.size() == 1 || static_cast<std::size_t>(h.law) == j; };
       const bool scaled = k + 1 < b.sources.size() && b.table.hyperparameters[k + 1].law == h.law;
       for (std::size_t j = 0; j < b.replicates.front().size(); ++j)
-        if (const int c = b.replicates.front()[j]; own(j) && s.log_of_effect[static_cast<std::size_t>(c)])
+        if (const int c = b.replicates.front()[j]; own(j) && s.log_of_effect[static_cast<std::size_t>(c)]) {
           s.positive_means.push_back({b.sources[k].coordinate, scaled ? b.sources[k + 1].coordinate : -1, coefficient_beside(s, c),
-                                      b.table.laws[static_cast<std::size_t>(h.law)].law == "log_weibull" ? 1.0 : -2.0});
+                                      b.table.laws[static_cast<std::size_t>(h.law)].law == "log_weibull" ? 1.0 : -2.0, {}});
+          for (const auto& replicate : b.replicates) s.positive_means.back().effects.push_back(replicate[j]);
+        }
     }
   for (const lowered_smooth& m : s.lowered.smooths) s.smooth_products.push_back(products_of_columns(s.lowered, m, data, plan.rows));
   if (plan.route == fit_route::marginal_criterion) s.free_part_constant = constant_of_free_parts(s, data, plan.rows);
