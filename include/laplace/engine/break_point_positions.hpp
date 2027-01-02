@@ -169,10 +169,11 @@ LAPLACE_HD void break_point_rows_information(const break_point_subject& u, const
 }
 
 // LU factors of the q x q matrix `a` in place, with partial pivoting. Returns the logarithm of the determinant, NaN
-// when it is not positive.
+// when it is not positive; `pivot` is then complete too, since the callers solve without a look at the determinant.
 LAPLACE_HD double break_point_lu(double* a, int q, int* pivot) {
   double log_det = 0.0;
   bool positive = true;
+  for (int c = 0; c < q; ++c) pivot[c] = c;
   for (int c = 0; c < q; ++c) {
     int best = c;
     for (int r = c + 1; r < q; ++r)

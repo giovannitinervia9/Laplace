@@ -854,6 +854,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_break_point_positions.cpp
   engine/test_break_point_positions_cells.cpp
   engine/test_break_point_positions_second.cpp
+  engine/test_break_point_positions_singular.cpp
   engine/test_break_point_positions_third.cpp
   engine/test_break_point_positions_fourth.cpp
   engine/test_break_point_panels.cpp
