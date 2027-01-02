@@ -87,6 +87,7 @@ struct break_point_fit_options {
   double min_effective_points = 100.0;  ///< a subject with fewer effective points is reported as doubtful
   bool level_intervals = true;          ///< whether the result has the interval of the average level of every position; without them the message says so
   interval_request interval{lrt_statistic{}, 0.95, 30};  ///< statistic, level and, in `iteration_budget`, the choices of the points in one held search
+  bool refine_standard_errors = true;  ///< whether standard errors by weighted points that change by more than 10 per cent with the choice of the points are computed again with four times the points, and once more; only by maximum likelihood
   break_point_criterion criterion = break_point_criterion::automatic;  ///< criterion maximized by the fit
   std::vector<int> on_criterion;        ///< shared coefficients, as global coordinates of the model, that are not integrated although they enter the predictor of a break-point
   std::vector<break_point_held> held;   ///< entries left at a value, in every start, in the fit and in its intervals
@@ -181,6 +182,9 @@ struct break_point_fit_result {
   /// between those reported and those from a second choice of the points at the estimates. Above 0.1 `message` says it;
   /// infinite when the second choice gives none, and then the standard errors are NaN; NaN where nothing was compared.
   double standard_error_change = std::numeric_limits<double>::quiet_NaN();
+  /// Points of each subject in the second derivatives behind `standard_error` and `covariance_root`, where these were
+  /// computed again with more points than the fit; 0 otherwise.
+  int standard_error_points = 0;
   double log_likelihood = -std::numeric_limits<double>::infinity();  ///< at `estimate`
   double log_likelihood_error = 0.0;       ///< its numerical standard error, from the effective shares
   double numerical_error = 0.0;            ///< largest difference of an estimate between two sets of points, in standard errors; 0 where the second set accepts the estimates without a step, infinite without standard errors
@@ -196,6 +200,9 @@ struct break_point_fit_result {
   /// \f$M\f$, by rows, with \f$MM^\top\f$ the covariance matrix of `estimate`, from the second derivatives that gave
   /// `standard_error`: zero in the rows of `at_limit`.
   std::vector<double> covariance_root;
+  /// Where the standard errors were computed again with more points, `standard_error` and `covariance_root` with the
+  /// points of the fit: the held searches of an interval take their coordinates from them. Empty otherwise.
+  std::vector<double> search_standard_error, search_root;
   std::vector<break_point_interval> levels;  ///< average level of every position over the subjects; empty when the fit did not converge or `level_intervals` leaves them out
   break_point_criterion criterion = break_point_criterion::maximum_likelihood;  ///< criterion whose estimates these are; never `automatic`
   break_point_route route = break_point_route::automatic;  ///< how the effects were integrated out; never `automatic` in the result of a fit
@@ -1183,20 +1190,24 @@ void statistic_limit(search<List>& s, const break_point_fit_options& o,
                  " searches with this value held, all that are allowed, ran out before one settled at the limit.";
 }
 
+// Standard error of weights'u with the covariance matrix M M'; NaN without one.
+inline double combination_error(const std::vector<double>& M, const std::vector<double>& weights) {
+  const std::size_t A = weights.size();
+  double variance = 0.0;
+  for (std::size_t b = 0; b < A && M.size() == A * A; ++b) {
+    double t = 0.0;
+    for (std::size_t a = 0; a < A; ++a) t += M[a * A + b] * weights[a];
+    variance += t * t;
+  }
+  return variance > 0.0 && std::isfinite(variance) ? std::sqrt(variance) : std::numeric_limits<double>::quiet_NaN();
+}
+
 inline void wald_limits(break_point_interval& out, const break_point_fit_result& r, double target) {
   const std::size_t A = r.estimate.size();
   double est = 0.0;
   for (std::size_t a = 0; a < A; ++a) est += out.weights[a] * r.estimate[a];
   out.estimate = est;
-  double variance = 0.0;
-  if (r.covariance_root.size() == A * A) {
-    for (std::size_t b = 0; b < A; ++b) {
-      double t = 0.0;
-      for (std::size_t a = 0; a < A; ++a) t += r.covariance_root[a * A + b] * out.weights[a];
-      variance += t * t;
-    }
-  }
-  out.standard_error = variance > 0.0 && std::isfinite(variance) ? std::sqrt(variance) : std::numeric_limits<double>::quiet_NaN();
+  out.standard_error = combination_error(r.covariance_root, out.weights);
   if (out.standard_error > 0.0 && std::isfinite(out.standard_error)) {
     for (const double sign : {-1.0, 1.0}) {
       break_point_limit& L = sign < 0.0 ? out.lower : out.upper;
@@ -1346,6 +1357,7 @@ break_point_interval break_point_profile_interval(break_point_subjects<List>& c,
   out.request = o.interval;
   for (std::size_t a = 0; a < A; ++a) out.estimate += weights[a] * fit.estimate[a];
   const double noise = std::max(0.05, 3.0 * fit.log_likelihood_error);
+  const bool refined = !fit.search_root.empty();  // the search does not depend on whether the standard errors were
 
   for (const double sign : {-1.0, 1.0}) {
     break_point_limit& L = sign < 0.0 ? out.lower : out.upper;
@@ -1361,7 +1373,7 @@ break_point_interval break_point_profile_interval(break_point_subjects<List>& c,
     }
     c.place_points(search::view(fit.estimate));
     const double top = c.value(search::view(fit.estimate));
-    s.adopt(fit.covariance_root, fit.standard_error);
+    s.adopt(refined ? fit.search_root : fit.covariance_root, refined ? fit.search_standard_error : fit.standard_error);
     vec v;
     double variance = s.along(weights, v);
     if (limit) {  // a first step of one in the entry, which alone moves
@@ -1376,7 +1388,7 @@ break_point_interval break_point_profile_interval(break_point_subjects<List>& c,
       out.message += " No " + where + " limit: the second derivatives of the fit do not give its first step.";
       continue;
     }
-    if (!limit) out.standard_error = std::sqrt(variance);
+    if (!limit) out.standard_error = refined ? detail_break_point_fit::combination_error(fit.covariance_root, weights) : std::sqrt(variance);
     if (wald && !o.level_intervals) continue;
     s.hold(weights, v);
     s.within_noise();
@@ -1590,20 +1602,36 @@ std::string narrow_position(break_point_subjects<List>& c, const std::vector<dou
   return {};
 }
 
+// Largest relative difference of two sets of standard errors, the larger over the smaller less one; infinite where only
+// one of them has an entry.
+inline double largest_change(const std::vector<double>& one, const std::vector<double>& two) {
+  double change = 0.0;
+  for (std::size_t a = 0; a < one.size(); ++a) {
+    if (std::isfinite(one[a]) != std::isfinite(two[a])) return std::numeric_limits<double>::infinity();
+    if (std::isfinite(one[a])) change = std::max(change, std::max(one[a], two[a]) / std::min(one[a], two[a]) - 1.0);
+  }
+  return change;
+}
+
+constexpr double accepted_change = 0.1;  // of a standard error, with the choice of the points
+
+// That the standard errors depend on the choice of the points, as the message of the result says it.
+template <class List>
+std::string unreliable_sentence(break_point_subjects<List>& c, const break_point_fit_result& out) {
+  return " With another choice of the points" +
+         (out.standard_error_points > 0 ? ", " + std::to_string(out.standard_error_points) + " for each subject," : std::string()) +
+         " a standard error changes by " + number(100.0 * out.standard_error_change) +
+         " per cent, above the limit of 10: the standard errors are not reliable." + steadiest_position(c, out.estimate);
+}
+
 // What a second choice of the points, with the standard errors `again`, says of those of the result.
 template <class List>
 void judge_standard_errors(break_point_subjects<List>& c, break_point_fit_result& out, const std::vector<double>& again) {
-  double change = 0.0;
-  for (std::size_t a = 0; a < out.standard_error.size(); ++a) {
-    const double first = out.standard_error[a], second = again[a];
-    if (std::isfinite(first) != std::isfinite(second)) change = std::numeric_limits<double>::infinity();
-    else if (std::isfinite(first)) change = std::max(change, std::max(first, second) / std::min(first, second) - 1.0);
-  }
+  const double change = largest_change(out.standard_error, again);
   out.standard_error_change = change;
-  if (change <= 0.1) return;
+  if (change <= accepted_change) return;
   if (std::isfinite(change)) {
-    out.message += " With another choice of the points a standard error changes by " + number(100.0 * change) +
-                   " per cent, above the limit of 10: the standard errors are not reliable." + steadiest_position(c, out.estimate);
+    out.message += unreliable_sentence(c, out);
     return;
   }
   const double nan = std::numeric_limits<double>::quiet_NaN();
@@ -1631,6 +1659,74 @@ void compare_standard_errors(break_point_subjects<List>& c, break_point_fit_resu
   c.place_points(search<List>::view(out.estimate), false, 3);  // the fit uses the seeds 1 and 2
   s.measure(out.estimate);
   judge_standard_errors(c, out, s.standard_errors());
+}
+
+// Standard errors that depend on the choice of the points, computed again at the same estimates with four times the
+// points, and once more when that is not enough. The estimates, the log-likelihood and the limits found by held fits stay.
+template <class List>
+void refine_standard_errors(break_point_subjects<List>& c, break_point_fit_result& out, const break_point_fit_options& o) {
+  constexpr int most_points = 65536;
+  if (!o.refine_standard_errors || out.stopped || c.route() != break_point_route::weighted_points ||
+      !(out.standard_error_change > accepted_change) || !std::isfinite(out.standard_error_change))
+    return;
+  const std::string before = unreliable_sentence(c, out);
+  const std::vector<double> se = out.standard_error, root = out.covariance_root;
+  const auto u = search<List>::view(out.estimate);
+  for (int pass = 1, points = 4 * out.n_points; pass <= 2 && points <= most_points && out.standard_error_change > accepted_change;
+       ++pass, points *= 4) {
+    try {
+      c.set_accuracy(points, c.n_normals());
+    } catch (const break_point_refusal&) {  // no memory for so many points
+      break;
+    }
+    search<List> s(c, o);
+    for (const int e : out.held) s.fix(static_cast<std::size_t>(e));
+    for (const int e : out.at_limit) s.stay(static_cast<std::size_t>(e));
+    c.place_points(u, false, 1);
+    s.measure(out.estimate);
+    const std::vector<double> one = s.standard_errors();
+    c.place_points(u, false, 3);
+    s.measure(out.estimate);
+    const double change = largest_change(one, s.standard_errors());
+    if (!std::isfinite(change) || !std::isfinite(largest_change(se, one))) break;  // not those of a maximum: the ones before stay, with their warning
+    out.standard_error = s.standard_errors();
+    out.covariance_root = s.root();
+    out.standard_error_change = change;
+    out.standard_error_points = points;
+  }
+  c.set_accuracy(out.n_points, c.n_normals());
+  c.place_points(u);
+  if (out.standard_error_points == 0) return;
+  out.search_standard_error = se;
+  out.search_root = root;
+
+  const auto replace = [&](const std::string& old, const std::string& now) {
+    const auto at = out.message.find(old);
+    if (at != std::string::npos) out.message.replace(at, old.size(), now);
+  };
+  replace(before, out.standard_error_change > accepted_change
+                      ? unreliable_sentence(c, out)
+                      : " The standard errors are computed with " + std::to_string(out.standard_error_points) +
+                            " points for each subject, because with " + std::to_string(out.n_points) + " they depended on the choice of the points.");
+  for (auto& level : out.levels) {
+    if (!std::holds_alternative<wald_statistic>(level.request.statistic)) {
+      if (std::isfinite(level.standard_error)) level.standard_error = combination_error(out.covariance_root, level.weights);
+      continue;
+    }
+    const std::string old = level.message;
+    std::string tail;
+    bool explained = true;
+    for (const bool e : {true, false}) {
+      const std::string sentence = level_sentence(level, e);
+      if (old.compare(0, sentence.size(), sentence) != 0) continue;
+      explained = e;
+      tail = old.substr(sentence.size());
+      break;
+    }
+    wald_limits(level, out, confidence_root(level.request.level));
+    level.message = level_sentence(level, explained) + tail;
+    replace(old, level.message);
+  }
 }
 
 template <class List>
@@ -2358,6 +2454,7 @@ break_point_fit_result fit_break_points(break_point_subjects<List>& c, const std
   out.criterion_value = out.log_likelihood;
   out.route = c.route();
   if (o.criterion != break_point_criterion::maximum_likelihood) detail_break_point_fit::restrict_fit(c, out, o);
+  if (out.criterion == break_point_criterion::maximum_likelihood) detail_break_point_fit::refine_standard_errors(c, out, o);
   return out;
 }
 

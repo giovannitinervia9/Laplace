@@ -13,6 +13,7 @@ le::break_point_fit_options held_deviation(double sd) {
   o.held = {{3, std::log(sd)}};  // the standard deviation of the position
   o.first_points = o.last_points = o.max_points = 1024;
   o.level_intervals = false;
+  o.refine_standard_errors = false;
   return o;
 }
 }  // namespace

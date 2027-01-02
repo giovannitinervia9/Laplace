@@ -24612,6 +24612,31 @@ At shape 1 the curvature is that of the Gaussian law to the last bit, at a group
 
 **Open.** The threshold of 0.1 was chosen before the measure and was not tuned. CUDA was not run.
 
+## Standard errors by weighted points that depend on the points are computed again with more of them (2027-01-02)
+
+**What.** The section "The standard errors by weighted points say when they depend on the points" has the comparison of two choices of the points. By maximum likelihood, where a standard error changes by more than 0.1, `fit_break_points()` now computes the second derivatives again at the same estimates with four times the points for every subject, and a second time with four times more when the first does not settle it, at most 65536. The same comparison, with the same limit, is made at each number of points. `standard_error`, `covariance_root` and the Wald limits come from the last computation, `standard_error_points` is its number of points, and the warning stays only when that one does not settle either. The estimates, the log-likelihood and the limits by likelihood ratio, score and gradient do not change, because the searches keep the second derivatives of the fit. `refine_standard_errors = false` leaves the repetition out.
+
+**Measure.** 24 fits with one break-point and Gaussian responses, 18 rows for each subject, 4096 points, the standard deviation of the position held at 0.03, 0.05, 0.1 or 0.35. "Error": the largest relative difference of a standard error from that of the merged histories at their own estimates. The 8 fits above the limit:
+
+| subjects, sample, deviation | change, before and after | error, before and after | points | seconds, without and with, 2 threads |
+|---|---|---|---|---|
+| 8, 1002, 0.03 | 0.123, 0.047 | 0.081, 0.024 | 65536 | 14, 27 |
+| 8, 1002, 0.05 | 0.648, 0.079 | 0.389, 0.030 | 65536 | 14, 29 |
+| 8, 1003, 0.03 | 0.114, 0.048 | 0.187, 0.030 | 65536 | 12, 24 |
+| 8, 1005, 0.1 | 0.236, 0.024 | 0.145, 0.128 | 16384 | 12, 17 |
+| 15, 1002, 0.03 | 0.172, 0.045 | 0.105, 0.008 | 65536 | 23, 54 |
+| 15, 1003, 0.03 | 0.986, 0.010 | 0.033, 0.040 | 65536 | 21, 53 |
+| 15, 1003, 0.05 | 0.261, 0.039 | 0.023, 0.020 | 65536 | 23, 53 |
+| 15, 1005, 0.03 | 0.260, 0.008 | 0.075, 0.038 | 65536 | 20, 46 |
+
+All settle. The other 16 fits give the same numbers with the option and without it, and the log-likelihood is the same to the last digit printed in all 24.
+
+The error that stays at 0.128 (8 subjects, sample 1005, deviation 0.1) comes from the estimates and not from the points of the second derivatives. The estimates of the two routes differ by at most 0.032 standard errors. With 65536 points the standard errors at the estimates by points differ from the reference by up to 0.11, and those at the estimates by merged histories by up to 0.011. So the comparison measures the effect of the choice of the points at the estimates, and not the whole error of a standard error.
+
+**Time and memory.** For 15 subjects with an explanatory variable in the position, 2 threads, one choice of the points and its second derivatives take 5 to 11 s with 16384 points and 18 to 41 s with 65536, for a Bernoulli and two Poisson responses. Each number of points needs two choices. For 100 subjects, where the option is on by default as well, the points take 16 MB at 4096, 66 MB at 16384 and 262 MB at 65536, and the peak of the whole program is 50, 102 and 308 MB.
+
+**Not done.** By restricted likelihood the comparison and its warning are as before, without a repetition. The limit of 0.1 is that of the comparison and was not tuned. CUDA was not run.
+
 ## One or two break-points of a subject: rows and linear effects in closed form (2026-12-27)
 
 **What.** `break_point_positions_log_density()`, its order probability and their gradients replace the merged histories as the route `merged_histories` of `break_point_subjects`. Given the positions the rows and the linear effects of a subject are jointly Gaussian. With Lambda the sum over the rows of a a'/s^2 (a the columns of a row, s^2 its variance), xi the sum of a r/s^2 (r the response less the line at the prior mean), and mu and Omega the mean and the covariance matrix of the effects given the positions, the logarithm of the density of the rows is, up to a constant in mu, mu' xi - mu' Lambda mu / 2 - log det(I + Lambda Omega)/2 + c' Omega (I + Lambda Omega)^-1 c / 2, with c = xi - Lambda mu. Lambda and xi come from sums over the rows after a position, computed once for a subject, so a node costs the same for any number of rows. Only I + Lambda Omega is factorized: Omega may be singular, as with a change that is the same for every subject. The sum is over the nodes of the positions, 6 Gauss-Legendre points a panel. No normal is merged and the value has no jumps.

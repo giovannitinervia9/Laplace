@@ -76,6 +76,7 @@ The field `break_points` of \ref laplace::model::fit_options "fit_options" holds
 | `tolerance` | `0.1` | largest accepted numerical error of an estimate, in standard errors |
 | `places` | `5` | places along the column for starting the positions (`1` to `100`) |
 | `intervals` | `true` | whether intervals are computed for the average positions |
+| `refine_standard_errors` | `true` | whether standard errors that depend on the choice of the points are computed again with more points, by maximum likelihood |
 | `interval` | `lrt_statistic{}`, `0.95`, `30` | statistic, confidence level and round budget per restricted fit |
 
 To check the numerical error, the engine estimates again at the end of the search with other points of the same number. While any estimate moves by more than `tolerance` standard errors, the number of points is doubled up to `max_points`. Merged histories have nothing to check.

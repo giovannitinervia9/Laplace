@@ -500,7 +500,7 @@ TEST_CASE("description reader: the options of a fit with break-points") {
     CHECK(*back.break_points == b);
   };
   same({});
-  same({.points = 512, .max_points = 2048, .tolerance = 0.25, .places = 3, .intervals = false});
+  same({.points = 512, .max_points = 2048, .tolerance = 0.25, .places = 3, .intervals = false, .refine_standard_errors = false});
   for (const interval_statistic& s :
        {interval_statistic(wald_statistic{}), interval_statistic(score_statistic{}), interval_statistic(gradient_statistic{}),
         interval_statistic(wald_statistic{covariance_kind::conditional, wald_reference::chi_squared}),

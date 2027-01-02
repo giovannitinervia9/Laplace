@@ -340,7 +340,10 @@ fit_certificate break_point_certificate(const fit_setup& s, const break_point_so
                         (std::isinf(r.fit.standard_error_change)
                              ? std::string("With another choice of the points the second derivatives are not those of a maximum: "
                                            "the standard errors are left out.")
-                             : "With another choice of the points a standard error changes by " +
+                             : "With another choice of the points" +
+                                   (r.fit.standard_error_points > 0 ? ", " + std::to_string(r.fit.standard_error_points) + " for each subject,"
+                                                                    : std::string()) +
+                                   " a standard error changes by " +
                                    number_text(100.0 * r.fit.standard_error_change) + " per cent: they are not reliable.") +
                             " This happens where a position hardly varies among the subjects."});
   if (r.fit.sent_on > 0)
@@ -656,6 +659,7 @@ break_point_problem break_point_problem_of(const fit_setup& s, const break_point
   p.fit.max_points = used.max_points;
   p.fit.tolerance = used.tolerance;
   p.fit.level_intervals = used.intervals;
+  p.fit.refine_standard_errors = used.refine_standard_errors;
   p.fit.interval = used.interval;
   if (options.iteration_budget) p.fit.max_rounds = *options.iteration_budget;
   p.fit.optimizer = options.outer_optimizer;

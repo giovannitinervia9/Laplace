@@ -773,12 +773,14 @@ struct break_point_fit_settings {
   bool intervals = true;   ///< whether the average positions have an interval
   /// The statistic, the level and the budget of each search of the intervals.
   engine::interval_request interval{engine::lrt_statistic{}, 0.95, 30};
+  /// Whether standard errors that depend on the choice of the points are computed again with more points, by maximum likelihood.
+  bool refine_standard_errors = true;
   bool operator==(const break_point_fit_settings& o) const;
 };
 
 inline bool break_point_fit_settings::operator==(const break_point_fit_settings& o) const {
   if (points != o.points || max_points != o.max_points || tolerance != o.tolerance || places != o.places ||
-      intervals != o.intervals || interval.level != o.interval.level ||
+      intervals != o.intervals || refine_standard_errors != o.refine_standard_errors || interval.level != o.interval.level ||
       interval.iteration_budget != o.interval.iteration_budget ||
       interval.statistic.index() != o.interval.statistic.index())
     return false;

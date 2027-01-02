@@ -782,6 +782,7 @@ void read(const json_node& at, break_point_fit_settings& out) {
   take(object, "tolerance", out.tolerance);
   take(object, "places", out.places);
   take(object, "intervals", out.intervals);
+  take(object, "refine_standard_errors", out.refine_standard_errors);
   take(object, "interval", out.interval);
   object.finish();
 }

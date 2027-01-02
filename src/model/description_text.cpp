@@ -643,6 +643,7 @@ void write(json_writer& w, const break_point_fit_settings& v) {
   if (v.tolerance != def.tolerance) member(w, "tolerance", v.tolerance);
   if (v.places != def.places) member(w, "places", v.places);
   if (v.intervals != def.intervals) member(w, "intervals", v.intervals);
+  if (v.refine_standard_errors != def.refine_standard_errors) member(w, "refine_standard_errors", v.refine_standard_errors);
   break_point_fit_settings only_interval;
   only_interval.interval = v.interval;
   if (only_interval != def) {
