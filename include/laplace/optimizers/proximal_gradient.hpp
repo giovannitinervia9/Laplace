@@ -53,6 +53,14 @@
 // the measure there is at y; when a rule accepts it, the momentum is reset and
 // the step retried from x, and convergence is declared only on a measure read at
 // the point reported.
+//
+// With a weakly convex penalty the verification from x can fail for ever: the
+// measure at x is just above the tolerance, the rounding of s makes f(z) > f(x),
+// x stays, and the rule holds again at the next y. When a verification starts from
+// the x, t and gamma_max of the previous one, every later iteration would be the
+// same, and the run ends "stalled". One failed step from x is not enough, because
+// the next steps with momentum can still lower f. The status is not "converged at
+// resolution": proximal Newton too never reads that from the prox mapping.
 
 #include "laplace/optimizers/minimize.hpp"
 #include "laplace/optimizers/objective.hpp"
@@ -120,7 +128,8 @@ double largest_weak_convexity(O& objective) {
  * (Barzilai and Borwein, 1988). The measure passes to `stop_rule` as `prox_mapping` and is stored in
  * `optimizer_report::decrement`; when accepted at \f$y \ne x_k\f$, momentum resets and the step is retried from \f$x_k\f$.
  * Possible `optimizer_report::status` values are `converged`, `converged_at_resolution`, `stopped_on_change`,
- * `stalled` (a step from \f$x_k\f$ does not move it), `line_search_failed` (more than `max_backtracks` shrinkings),
+ * `stalled` (a step from \f$x_k\f$ does not move it, or the verification from \f$x_k\f$ has failed and would be repeated
+ * with the same \f$x_k\f$, \f$t\f$ and \f$\gamma_{\max}\f$), `line_search_failed` (more than `max_backtracks` shrinkings),
  * `iteration_budget`, `evaluation_budget`, and `start_not_admissible`. In the returned `optimizer_report`,
  * `gradient` is \f$\nabla s\f$ at `point`. See \ref optimizers_proximal for measured accuracy.
  *
@@ -235,6 +244,9 @@ struct proximal_gradient_optimizer {
 
     double theta = 1.0, f_previous = f_x, last_measure = std::numeric_limits<double>::quiet_NaN();
     bool y_is_x = true;  // no momentum: the step is taken from x itself
+    // the last reset at which the rule was verified from x, while x has not moved since
+    bool verified_from_x = false;
+    double t_verified = 0.0, gamma_verified = 0.0, measure_at_x = std::numeric_limits<double>::quiet_NaN();
 
     for (int k = 0;;) {
       // backtracking at y
@@ -276,6 +288,7 @@ struct proximal_gradient_optimizer {
       // (1/2) max(t, gamma_max) |G_t|^2: with t = 1/L alone the measure is smaller
       // than f - f* by up to L / mu (measured 450 on equicorrelated columns)
       measure *= std::max(t, gamma_max) / (2.0 * t * t);
+      if (y_is_x) measure_at_x = measure;
 
       // the stop rule, with the measure at y; convergence only when y is x
       stop_rule_input in;
@@ -291,6 +304,11 @@ struct proximal_gradient_optimizer {
         s_y = objective.value_gradient(y, gy);
         ++report.value_evaluations, ++report.gradient_evaluations;
         record_secant();
+        // x, t and gamma_max are those of the last reset that verified the rule from x, so the run would repeat the same
+        // iterations up to its limit
+        if (verified_from_x && t == t_verified && gamma_max == gamma_verified)
+          return finish(optimizer_status::stalled, measure_at_x, true);
+        verified_from_x = true, t_verified = t, gamma_verified = gamma_max;
         continue;
       }
       if (y_is_x && !moved) return finish(optimizer_status::stalled, measure, true);
@@ -316,13 +334,14 @@ struct proximal_gradient_optimizer {
         for (int i = 0; i < n; ++i) y(i) = z(i) + (theta - 1.0) / theta_next * (z(i) - x(i));
         Kokkos::deep_copy(x, z);
         f_x = f_z;
+        verified_from_x = false;
       } else {
         const bool take_z = f_z <= f_x;
         for (int i = 0; i < n; ++i) x_new(i) = take_z ? z(i) : x(i);
         for (int i = 0; i < n; ++i)
           y(i) = x_new(i) + theta / theta_next * (z(i) - x_new(i)) + (theta - 1.0) / theta_next * (x_new(i) - x(i));
         Kokkos::deep_copy(x, x_new);
-        if (take_z) f_x = f_z;
+        if (take_z) f_x = f_z, verified_from_x = false;
       }
       theta = theta_next;
       y_is_x = true;

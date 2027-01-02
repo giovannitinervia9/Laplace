@@ -9,6 +9,7 @@
 #include <laplace/math/normal.hpp>
 #include <laplace/engine/weighted_points.hpp>
 #include <laplace/optimizers/bfgs.hpp>
+#include <laplace/optimizers/chosen_optimizer.hpp>
 #include <laplace/optimizers/objective.hpp>
 
 #include <algorithm>
@@ -94,6 +95,10 @@ struct break_point_fit_options {
   /// the last accepted point, with `break_point_fit_result::stopped`, and it is not called again; one that returns
   /// nothing always proceeds; empty: none.
   optimizers::request_callback<break_point_progress> progress;
+  /// The optimizer that moves the estimates while the points are fixed; empty: BFGS with its default settings. Its budget holds
+  /// for one choice of the points. Newton and the trust region are refused with `std::invalid_argument`, because the second
+  /// derivatives are not computed there.
+  std::optional<optimizers::smooth_optimizer_choice> optimizer;
 };
 
 /**
@@ -312,6 +317,22 @@ struct round_objective {
   }
 };
 
+// The search of the estimates while the points are fixed: the tolerance, in the log-likelihood, is about a hundredth of a
+// standard error.
+template <class Objective>
+optimizers::optimizer_report search_at_fixed_points(const break_point_fit_options& o, Objective& f,
+                                                    const optimizers::optimizer_point& x0, const optimizers::optimizer_trace& trace) {
+  constexpr double tolerance = 1e-4;
+  if (o.optimizer) {
+    optimizers::smooth_objective_view<Objective> view(f);
+    return optimizers::run_optimizer(*o.optimizer, view, x0, {.tolerance = tolerance}, trace);
+  }
+  optimizers::bfgs_optimizer<> bfgs;
+  bfgs.stop_rule.tolerance = tolerance;
+  bfgs.trace = trace;
+  return bfgs.run(f, x0);
+}
+
 template <class List>
 class search {
  public:
@@ -357,10 +378,9 @@ class search {
       if (!std::isfinite(before)) return s;
       const vec old = s.u;
       round_objective<List> f{c_, o_.keep_share, old, M_, optimizers::optimizer_vector("u", A), optimizers::optimizer_vector("g", A)};
-      optimizers::bfgs_optimizer<> bfgs;
-      bfgs.stop_rule.tolerance = 1e-4;  // of the log-likelihood: about a hundredth of a standard error
-      if (o_.progress) bfgs.trace = [this](const optimizers::optimizer_trace_point& p) { return tell(p.value); };
-      const auto report = bfgs.run(f, view(vec(A, 0.0)));
+      optimizers::optimizer_trace trace;
+      if (o_.progress) trace = [this](const optimizers::optimizer_trace_point& p) { return tell(p.value); };
+      const auto report = search_at_fixed_points(o_, f, view(vec(A, 0.0)), trace);
       f.move(report.point);
       s.u.assign(f.u.data(), f.u.data() + A);
       s.value = report.value;
@@ -1858,10 +1878,9 @@ void restrict_fit(break_point_subjects<List>& c, break_point_fit_result& out, co
       };
 
       restricted_objective obj{rl, theta0, S, vec(n), vec(n)};
-      optimizers::bfgs_optimizer<> bfgs;
-      bfgs.stop_rule.tolerance = 1e-4;
-      if (o.progress) bfgs.trace = [&](const optimizers::optimizer_trace_point& p) { return reporter.tell(p.value); };
-      const auto report = bfgs.run(obj, search<List>::view(vec(n, 0.0)));
+      optimizers::optimizer_trace trace;
+      if (o.progress) trace = [&](const optimizers::optimizer_trace_point& p) { return reporter.tell(p.value); };
+      const auto report = search_at_fixed_points(o, obj, search<List>::view(vec(n, 0.0)), trace);
       vec theta_end(n), g_end;
       for (std::size_t i = 0; i < n; ++i) theta_end[i] = theta0[i] + S[i] * report.point(i);
       double val = rl.value_gradient(theta_end, g_end);

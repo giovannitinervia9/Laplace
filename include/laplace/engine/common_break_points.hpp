@@ -191,6 +191,8 @@ struct common_break_point_options {
   row_curvature inner_curvature = row_curvature::observed_else_expected;  ///< curvature of the fits of \f$F\f$ (for those of the criterion: `configure`)
   optimizers::newton_optimizer<> inner;                                ///< inner Newton optimizer options
   optimizers::newton_optimizer<> outer;                                ///< outer Newton optimizer options
+  std::optional<inner_optimizer_options> inner_optimizer;              ///< the optimizer that runs before `inner` in the fits of \f$F\f$ (for those of the criterion: `configure`); empty: none
+  std::optional<optimizers::smooth_optimizer_choice> outer_optimizer;  ///< the optimizer of the criterion, with the tolerance, the budget and the trace of `outer`; empty: `outer` itself
   std::function<void(laplace_marginal_criterion<List>&)> configure;    ///< called on every criterion built, may be empty
   /// called after every fit; a stop, from here or from the `trace` of `inner` or `outer`, ends the search; may be empty
   std::function<optimizers::optimizer_request(const common_break_point_progress&)> trace;
@@ -792,6 +794,8 @@ struct search_context {
     return out;
   }
 
+  const inner_optimizer_options* chosen_inner() const { return options.inner_optimizer ? &*options.inner_optimizer : nullptr; }
+
   f_fit_result objective_fit(const std::vector<double>& flat_places, const std::vector<double>& flat_shares,
                              const std::vector<double>& x0, const std::vector<double>& hyper_u,
                              const std::vector<char>& free_working) {
@@ -813,7 +817,7 @@ struct search_context {
     if (!meta.has_kinked) {
       row_model_objective<List, optimizers::sparse_curvature_matrix> obj(
           model, problem.penalties, h_nat, options.inner_curvature, held);
-      const inner_fit_report rep = fit_inner(obj, optimizers::optimizer_point(x0v), options.inner);
+      const inner_fit_report rep = fit_inner_with(obj, optimizers::optimizer_point(x0v), options.inner, chosen_inner());
       report(rep.optimizer.status, false, rep.optimizer.value, flat_places);
       if (!optimizers::optimizer_succeeded(rep.optimizer.status) || !std::isfinite(rep.optimizer.value)) return res;
       (void)obj.value_gradient(optimizers::optimizer_point(rep.optimizer.point), gv);
@@ -830,8 +834,11 @@ struct search_context {
     optimizers::proximal_newton_optimizer<> prox;
     prox.stop_rule = options.inner.stop_rule;
     prox.max_iterations = std::max(prox.max_iterations, options.inner.max_iterations);
+    if (options.inner_optimizer)
+      if (const auto* s = std::get_if<optimizers::proximal_newton_settings>(&options.inner_optimizer->choice))
+        prox = optimizers::make_optimizer(*s, options.inner_optimizer->limits);
     prox.trace = options.inner.trace;
-    const inner_fit_report rep = fit_inner(obj, optimizers::optimizer_point(x0v), prox);
+    const inner_fit_report rep = fit_inner_with(obj, optimizers::optimizer_point(x0v), prox, chosen_inner());
     report(rep.optimizer.status, false, rep.optimizer.value, flat_places);
     if (!optimizers::optimizer_succeeded(rep.optimizer.status) || !std::isfinite(rep.optimizer.value)) return res;
     (void)obj.value_gradient(optimizers::optimizer_point(rep.optimizer.point), gv);
@@ -1003,7 +1010,13 @@ struct search_context {
       return res;
     }
 
-    const marginal_fit_report rep = fit_marginal(crit, optimizers::optimizer_point(u0), options.outer);
+    const marginal_fit_report rep =
+        options.outer_optimizer
+            ? fit_marginal(crit, optimizers::optimizer_point(u0),
+                           optimizers::chosen_optimizer{*options.outer_optimizer,
+                                                        {options.outer.stop_rule.tolerance, options.outer.max_iterations},
+                                                        options.outer.trace})
+            : fit_marginal(crit, optimizers::optimizer_point(u0), options.outer);
     report(rep.optimizer.status, true, rep.optimizer.value, flat_places);
     if (!optimizers::optimizer_succeeded(rep.optimizer.status) || !std::isfinite(rep.optimizer.value)) return res;
     if (!rep.criterion_at_optimum) {

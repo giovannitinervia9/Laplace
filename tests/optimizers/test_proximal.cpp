@@ -671,3 +671,44 @@ TEST_CASE("proximal methods: a held kink whose free block is indefinite keeps th
     CHECK(std::isnan(r.decrement));
   }
 }
+
+namespace proximal_test {
+
+// (1/2) x^2 whose value is 1e-9 too large below the value at 1e-5, as the rounding of a long sum can make it: no step
+// from 1e-5 lowers the computed value
+struct raised_quadratic {
+  double value(const lo::optimizer_point& x) const {
+    const double v = 0.5 * x(0) * x(0);
+    return v < 0.5e-10 * (1.0 - 1e-6) ? v + 1e-9 : v;
+  }
+  double value_gradient(const lo::optimizer_point& x, const lo::optimizer_vector& g) const {
+    g(0) = x(0);
+    return value(x);
+  }
+  double nonsmooth_value(const lo::optimizer_point&) const { return 0.0; }
+  void nonsmooth_prox(const lo::optimizer_point& v, double, const lo::optimizer_vector& z) const { z(0) = v(0); }
+  int nonsmooth_block_count() const { return 1; }
+  double weak_convexity_constant(int) const { return 3.96; }  // bounds t to 0.25 and selects the monotone method
+};
+
+}  // namespace proximal_test
+
+TEST_CASE("proximal methods: proximal gradient ends when its verification at x repeats itself") {
+  using namespace proximal_test;
+  raised_quadratic objective;
+  lo::optimizer_vector x0("x0", 1);
+  x0(0) = 1e-5;
+  lo::proximal_gradient_optimizer<> mfista;
+  mfista.max_iterations = 1000;  // the run reaches it without the rule
+  // the measure is 5e-11 at x0 and 3.6e-11 at the point of the momentum
+  mfista.stop_rule.tolerance = 4e-11;
+  const auto repeated = lo::minimize(mfista, objective, x0);
+  CHECK(repeated.status == lo::optimizer_status::stalled);
+  CHECK(repeated.point(0) == 1e-5);
+  CHECK(repeated.iterations <= 5);
+  CHECK(repeated.decrement == doctest::Approx(5e-11).epsilon(1e-6));
+  mfista.stop_rule.tolerance = 6e-11;
+  const auto converged = lo::minimize(mfista, objective, x0);
+  CHECK(converged.status == lo::optimizer_status::converged);
+  CHECK(converged.iterations == 0);
+}

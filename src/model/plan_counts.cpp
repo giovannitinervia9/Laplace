@@ -29,15 +29,6 @@ bool is_node(const model_term& t) {
 
 std::string text(std::int64_t n) { return std::to_string(n); }
 
-std::string bytes_text(double bytes) {
-  const char* const units[] = {"bytes", "kB", "MB", "GB", "TB"};
-  int unit = 0;
-  while (bytes >= 1000.0 && unit < 4) bytes /= 1000.0, ++unit;
-  char buffer[32];
-  std::snprintf(buffer, sizeof buffer, "%.3g %s", bytes, units[unit]);
-  return buffer;
-}
-
 const term_sum& constant() {
   static const term_sum one{intercept_term()};
   return one;
@@ -887,6 +878,13 @@ void plan_check::count_starts() {
            "the break-points are searched from " + text(starts) + " starts, and the limit is " + text(break_point_start_limit),
            "Give a start for the constant of each position",
            {.capacity = exceeded_capacity("starts", starts, break_point_start_limit)});
+}
+
+double plan_check::integrated_coefficients() {
+  double n = static_cast<double>(ordinary_ - on_criterion_);
+  for (const auto& [factor, coefficients] : in_level_)
+    for (const std::string& column : level_columns_.at(factor)) n += static_cast<double>(coefficients * levels_used(column));
+  return n;
 }
 
 void plan_check::check_memory() {

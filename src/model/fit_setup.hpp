@@ -212,6 +212,7 @@ struct fit_outcome {
   bool second_start = false;  // the criterion had no value at the first start, and the search began from another
   std::optional<vanishing_mode> vanishing;  // of a search that did not converge, or that ended where the criterion has no minimum
   double inner_tolerance = 1e-6, outer_tolerance = 1e-6;
+  std::optional<search_summary> first_coefficient_search{};  // of a chosen optimizer, before those of Newton
   std::optional<quadrature_check> integral{};  // of the effects by points
 };
 
@@ -304,6 +305,20 @@ numbers units_of_hyperparameters(const lowered_penalties& p);
 // Rethrows an exception of the engine as a model_error in the terms of the user.
 [[noreturn]] void throw_engine_refusal(const std::string& text, const lowered_model* lowered,
                                        const std::vector<std::int64_t>& rows);
+
+// The optimizers of the options. The tolerance of a search is that of its optimizer, or the option, or `otherwise`.
+//
+// Of the criterion: the tolerance and the iterations that the settings have are in `limits`, where the checks after the search
+// read them. Only the tolerance of an optimizer that stops by a length stays in its settings.
+optimizers::chosen_optimizer outer_optimizer_of(const fit_options& options, double otherwise);
+// Of the inner fit; empty: Newton with its default settings. The tolerance is that of the optimizer itself: one that runs
+// before Newton hands over to it there, and Newton ends at inner_tolerance_of().
+std::optional<engine::inner_optimizer_options> inner_optimizer_of(const fit_options& options, double otherwise);
+double inner_tolerance_of(const fit_options& options, double otherwise);
+// The iterations, the optimizer and the curvature of the inner fits of a criterion, for fit() alone: what evaluates it again
+// starts at the estimates, with Newton.
+void set_inner_search(engine::laplace_marginal_criterion<engine::law_table>& c, const planned_options& planned,
+                      const fit_options& options, double inner_tolerance);
 
 // Shared by fit() and what evaluates its criterion again.
 engine::row_curvature engine_curvature(curvature_kind k);

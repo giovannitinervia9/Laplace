@@ -139,6 +139,8 @@ struct planned_options {
   int restarts = 1;                                     ///< the automatic starts of a law with components, each searched to its end
   /// The rule that chooses among candidate values, the default one when the options name none; not set: no candidates.
   std::optional<selection_rule> selection;
+  std::optional<optimizers::any_optimizer_choice> inner_optimizer;     ///< not set: no inner fit
+  std::optional<optimizers::smooth_optimizer_choice> outer_optimizer;  ///< not set: nothing is searched on a criterion
   bool operator==(const planned_options&) const = default;
 };
 

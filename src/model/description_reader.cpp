@@ -6,6 +6,7 @@
 #include "description_parts.hpp"
 #include "json_reader.hpp"
 #include "name_list.hpp"
+#include "optimizer_settings.hpp"
 
 #include <array>
 #include <charconv>
@@ -103,6 +104,8 @@ void read(const json_node& at, start_value& out);
 void read(const json_node& at, break_point_fit_settings& out);
 void read(const json_node& at, adaptive_quadrature& out);
 void read(const json_node& at, engine::interval_request& out);
+void read(const json_node& at, optimizers::any_optimizer_choice& out);
+void read(const json_node& at, optimizers::smooth_optimizer_choice& out);
 
 void read(const json_node& at, std::pair<int, int>& out) {
   const auto elements = read_elements(at);
@@ -742,6 +745,30 @@ void read(const json_node& at, engine::interval_request& out) {
   object.finish();
 }
 
+// The settings of the alternative of `out` that has the name in `kind`.
+template <class... Settings>
+void read_optimizer(const json_node& at, std::variant<Settings...>& out) {
+  json_object object(at);
+  std::string kind;
+  require(object, "kind", kind);
+  const auto read_as = [&]<class One>(std::type_identity<One>) {
+    if (kind != One::name) return false;
+    One settings;
+    detail_optimizers::each_setting(settings, [&](const char* name, auto& value, detail_optimizers::setting_range) {
+      take(object, name, value);
+    });
+    out = settings;
+    return true;
+  };
+  if (!(read_as(std::type_identity<Settings>{}) || ...)) {
+    const std::vector<std::string> names{std::string(Settings::name)...};
+    refuse(at, "unknown optimizer " + detail_names::quoted(kind), "The optimizers are " + detail_names::listed_names(names, kind));
+  }
+  object.finish();
+}
+void read(const json_node& at, optimizers::any_optimizer_choice& out) { read_optimizer(at, out); }
+void read(const json_node& at, optimizers::smooth_optimizer_choice& out) { read_optimizer(at, out); }
+
 void read(const json_node& at, adaptive_quadrature& out) {
   json_object object(at);
   take(object, "points", out.points);
@@ -769,6 +796,8 @@ void read(const json_node& at, fit_options& out) {
   take(object, "kink_integral", out.kink_integral);
   take(object, "kink_orthant_limit", out.kink_orthant_limit);
   take(object, "integral", out.integral);
+  take(object, "inner_optimizer", out.inner_optimizer);
+  take(object, "outer_optimizer", out.outer_optimizer);
   take(object, "inner_tolerance", out.inner_tolerance);
   take(object, "outer_tolerance", out.outer_tolerance);
   take(object, "iteration_budget", out.iteration_budget);

@@ -658,6 +658,7 @@ break_point_problem break_point_problem_of(const fit_setup& s, const break_point
   p.fit.level_intervals = used.intervals;
   p.fit.interval = used.interval;
   if (options.iteration_budget) p.fit.max_rounds = *options.iteration_budget;
+  p.fit.optimizer = options.outer_optimizer;
   for (int c = 0; c < C; ++c)
     if (!s.roles[static_cast<std::size_t>(c)])
       p.fit.held.push_back({H + c, s.starts.front()[static_cast<std::size_t>(c)]});

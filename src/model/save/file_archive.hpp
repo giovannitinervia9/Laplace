@@ -42,7 +42,8 @@ void check_fitted_data(const fitted_model_data& data);
 template <class T>
 inline constexpr bool is_description_part =
     std::same_as<T, model_term> || std::same_as<T, map_description> || std::same_as<T, distrib_description> ||
-    std::same_as<T, structure_description> || std::same_as<T, hyper_setting> || std::same_as<T, smooth_penalty>;
+    std::same_as<T, structure_description> || std::same_as<T, hyper_setting> || std::same_as<T, smooth_penalty> ||
+    std::same_as<T, optimizers::any_optimizer_choice> || std::same_as<T, optimizers::smooth_optimizer_choice>;
 
 template <class T>
 struct is_optional_type : std::false_type {};

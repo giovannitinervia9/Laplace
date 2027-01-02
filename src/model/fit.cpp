@@ -251,19 +251,19 @@ bool rises_on_both_sides(engine::law_criterion& c, const numbers& u, double valu
 // stalls, and a sixth one has ten times the tolerance. The search ends by its own rule or the stall stays. Returns the
 // tolerance with which it ended; empty: `r` is as it was.
 template <class Criterion>
-std::optional<double> move_back_from_plateau(Criterion& c, optimizers::newton_optimizer<> outer, const numbers& start,
+std::optional<double> move_back_from_plateau(Criterion& c, optimizers::chosen_optimizer outer, const numbers& start,
                                              const numbers& hyper_unit, engine::marginal_fit_report& r) {
   using enum optimizers::optimizer_status;
   c.limit_component_steps(1.0);
   const std::size_t hypers = static_cast<std::size_t>(c.n_hyperparameters());
-  const double tolerance = outer.stop_rule.tolerance;
+  const double tolerance = outer.limits.tolerance;
   const double stalled_value = r.optimizer.value;
   double rounding = 0.0;  // where the first search stalled
   engine::marginal_fit_report last = r;
   for (int round = 0; round < 6; ++round) {
     if ((last.optimizer.status != stalled && last.optimizer.status != line_search_failed) || !last.outer_hessian_available) return {};
     // along V = a + b exp(-u) a decrement d leaves V 2 d above its limit
-    const double left = round == 5 ? 2.0 * (outer.stop_rule.tolerance = 10.0 * tolerance) : 0.0;
+    const double left = round == 5 ? 2.0 * (outer.limits.tolerance = 10.0 * tolerance) : 0.0;
     numbers u = to_numbers(last.optimizer.point);
     std::vector<std::size_t> away, flat;
     for (std::size_t a = 0; a < u.size(); ++a)
@@ -312,7 +312,7 @@ std::optional<double> move_back_from_plateau(Criterion& c, optimizers::newton_op
         (optimizers::optimizer_succeeded(last.optimizer.status) &&
          last.optimizer.value <= stalled_value + left + 10.0 * std::max(tolerance, rounding))) {
       r = std::move(last);
-      return outer.stop_rule.tolerance;
+      return outer.limits.tolerance;
     }
   }
   return {};
@@ -387,6 +387,7 @@ struct held_criterion : engine::law_criterion {
   std::vector<std::pair<int, int>> beside;  // c and m, both in u
   bool on_centred = false;
 
+  bool is_held(int a) const { return std::ranges::find(held, a) != held.end(); }
   numbers centred(numbers u) const {
     for (const auto& [c, m] : beside) u[static_cast<std::size_t>(c)] += std::exp(u[static_cast<std::size_t>(m)]);
     return u;
@@ -428,7 +429,7 @@ struct held_criterion : engine::law_criterion {
 
 // The search from u0, over the predictor at the mean of positive effects where there are any. The report is in the coordinates of
 // the engine, those of u0.
-engine::marginal_fit_report search_at_means(held_criterion& c, numbers u0, const optimizers::newton_optimizer<>& outer) {
+engine::marginal_fit_report search_at_means(held_criterion& c, numbers u0, const optimizers::chosen_optimizer& outer) {
   if (c.beside.empty()) return engine::fit_marginal(c, host_copy(u0), outer);
   u0 = c.centred(std::move(u0));
   const long hessians = engine::detail_marginal_fit::hessian_evaluations(c);
@@ -511,12 +512,12 @@ double rise_along_mean(engine::law_criterion& c, const fit_setup& s, const posit
 // good there: the mean is doubled while the criterion falls by more than the tolerance, and then held in a search over the
 // other numbers. Its end replaces the stall when it is not above it and the criterion does not rise further on, which is
 // the rule of the certificate for a mean without a finite estimate.
-void search_with_mean_far_out(const fit_setup& s, held_criterion& c, const optimizers::newton_optimizer<>& outer, bool budget_given,
+void search_with_mean_far_out(const fit_setup& s, held_criterion& c, const optimizers::chosen_optimizer& outer,
                               engine::marginal_fit_report& r, const progress_caller& progress) {
   using enum optimizers::optimizer_status;
   const auto status = r.optimizer.status;
-  if (status != stalled && status != line_search_failed && (status != iteration_budget || budget_given)) return;
-  const double tolerance = outer.stop_rule.tolerance;
+  if (status != stalled && status != line_search_failed && (status != iteration_budget || outer.limits.max_iterations)) return;
+  const double tolerance = outer.limits.tolerance;
   if (s.positive_means.empty()) return;
   if (r.inner_point_at_optimum.empty()) {
     if (!r.criterion_at_optimum) (void)c.value(r.optimizer.point);
@@ -569,13 +570,13 @@ void search_with_mean_far_out(const fit_setup& s, held_criterion& c, const optim
 // effects the approximation has an error that changes with them, and the search follows it. They are held at 0, and the
 // search goes on as that of a separate law; it is kept when the scale goes to 0 again. A small scale where the criterion
 // has a minimum is an estimate like another, before and after.
-void search_without_vanished(const fit_setup& s, held_criterion& c, const optimizers::newton_optimizer<>& outer, numbers& start,
+void search_without_vanished(const fit_setup& s, held_criterion& c, const optimizers::chosen_optimizer& outer, numbers& start,
                              fit_outcome& o, engine::marginal_fit_report& r, const progress_caller& progress) {
   const auto determined = [&](const engine::marginal_fit_report& f, const vanished_scale& v) {
     const std::size_t n = f.optimizer.point.extent(0);
     return optimizers::optimizer_succeeded(f.optimizer.status) && f.outer_hessian_available &&
            std::ranges::any_of(v.coordinates, [&](int a) {
-             return f.outer_hessian[static_cast<std::size_t>(a) * (n + 1)] >= flat_curvature_multiple * outer.stop_rule.tolerance;
+             return f.outer_hessian[static_cast<std::size_t>(a) * (n + 1)] >= flat_curvature_multiple * outer.limits.tolerance;
            });
   };
   // a correlation of 0; the degrees of freedom of a Student t copula of two effects stay at their start
@@ -679,11 +680,11 @@ struct laplace_end {
   bool determined = true;
 };
 laplace_end laplace_estimates(const fit_setup& s, const std::vector<int>& fixed, const model_plan& plan, const fit_options& options,
-                              const optimizers::newton_optimizer<>& inner, const optimizers::newton_optimizer<>& outer, const numbers& u0,
+                              const optimizers::newton_optimizer<>& inner, const optimizers::chosen_optimizer& outer, const numbers& u0,
                               const numbers& x0) {
   held_criterion c(s.model, make_lowered_penalty_terms(s.penalties, 0), lowered_outer_hyperparameters(s.penalties), s.on_criterion,
                    fixed, x0, inner);
-  if (options.iteration_budget) c.set_inner_iteration_budget(*options.iteration_budget);
+  set_inner_search(c, plan.options, options, inner.stop_rule.tolerance);
   set_criterion_options(c, plan.options);
   if (!s.counted.empty()) c.count_held_coordinates(s.counted);
   c.beside = constants_beside_means(s);
@@ -691,27 +692,28 @@ laplace_end laplace_estimates(const fit_setup& s, const std::vector<int>& fixed,
   laplace_end end{.u = to_numbers(r.optimizer.point), .mode = r.inner_point_at_optimum.empty() ? c.inner_point() : r.inner_point_at_optimum};
   end.determined = optimizers::optimizer_succeeded(r.optimizer.status) && r.outer_hessian_available;
   for (std::size_t a = 0; end.determined && a < s.penalties.coordinates.size(); ++a)
-    end.determined = r.outer_hessian[a * (u0.size() + 1)] > flat_curvature_multiple * outer.stop_rule.tolerance;
+    end.determined = r.outer_hessian[a * (u0.size() + 1)] > flat_curvature_multiple * outer.limits.tolerance;
   for (const positive_mean& m : s.positive_means)
     if (end.determined && m.beside >= 0 && m.scale >= 0)
-      end.determined = rise_along_mean(c, s, m, end.u, r.optimizer.value) > 10.0 * outer.stop_rule.tolerance;
+      end.determined = rise_along_mean(c, s, m, end.u, r.optimizer.value) > 10.0 * outer.limits.tolerance;
   return end;
 }
 
 fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, const model_plan& plan, const fit_options& options,
                             planned_options& used, progress_caller& progress) {
   fit_outcome o;
-  o.inner_tolerance = options.inner_tolerance.value_or(o.inner_tolerance);
-  o.outer_tolerance = options.outer_tolerance.value_or(o.outer_tolerance);
+  optimizers::chosen_optimizer outer = outer_optimizer_of(options, o.outer_tolerance);
+  o.inner_tolerance = inner_tolerance_of(options, o.inner_tolerance);
+  o.outer_tolerance = outer.limits.tolerance;
   const int points = plan.options.integral_points;
   std::optional<lowered_point_integral> by_points;
   if (points > 0) by_points = lower_point_integral(s.penalties);
   const std::vector<engine::penalty_hyperparameter> hyper =
       by_points ? by_points->hyperparameters : lowered_outer_hyperparameters(s.penalties);
-  optimizers::newton_optimizer<> inner, outer;
+  optimizers::newton_optimizer<> inner;
   inner.stop_rule.tolerance = o.inner_tolerance;
-  outer.stop_rule.tolerance = o.outer_tolerance;
-  if (options.iteration_budget) outer.max_iterations = *options.iteration_budget;
+  // the decrements of Newton tell a search that ended around a minimum; the measure of the others does not
+  const bool by_newton = std::holds_alternative<optimizers::newton_settings>(outer.choice);
   decrement_watch watch;
   inner.trace = progress.trace(fit_phase::coefficient_search);
   outer.trace = watch.around(progress.trace(fit_phase::criterion_search));
@@ -719,7 +721,7 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
   std::optional<held_criterion> criterion;
   const auto build = [&](const numbers& start) {
     criterion.emplace(s.model, terms, hyper, s.on_criterion, fixed, start, inner);
-    if (options.iteration_budget) criterion->set_inner_iteration_budget(*options.iteration_budget);
+    set_inner_search(*criterion, plan.options, options, o.inner_tolerance);
     set_criterion_options(*criterion, plan.options);
     if (!s.counted.empty()) criterion->count_held_coordinates(s.counted);
     if (by_points) criterion->integrate_by_points(by_points->effects, points);
@@ -813,7 +815,7 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
     from_higher_modes();
     if (laplace && !progress.stopped()) {
       build(laplace->mode);
-      if (c.value(host_copy(laplace->u)) < r.optimizer.value - outer.stop_rule.tolerance) {
+      if (c.value(host_copy(laplace->u)) < r.optimizer.value - outer.limits.tolerance) {
         engine::marginal_fit_report again = search_at_means(c, laplace->u, outer);
         ++o.starts_tried;
         // a lower value where the search then stops without converging can be an error of the sum: it does not replace a minimum
@@ -831,7 +833,7 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
   search_without_vanished(s, c, outer, u0, o, r, progress);
   const numbers hyper_unit = units_of_hyperparameters(s.penalties);
   o.moved_search_tolerance = move_back_from_plateau(c, outer, u0, hyper_unit, r);
-  if (!progress.stopped()) search_with_mean_far_out(s, c, outer, options.iteration_budget.has_value(), r, progress);
+  if (!progress.stopped()) search_with_mean_far_out(s, c, outer, r, progress);
   if (!progress.stopped()) (void)engine::search_stalled_recursion(r, c, outer);
   // The numbers reported are those of one point and one mode. A search can end with a trial that it refuses, whose mode can be
   // another one, and an inner fit from there at the best point can end in another minimum than that of the search.
@@ -913,6 +915,11 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
   o.coefficient_search.gradient_evaluations = o.counts.inner_kernels.calls[1];
   o.coefficient_search.curvature_evaluations =
       o.counts.inner_kernels.calls[2] + o.counts.inner_kernels.calls[3] + o.counts.inner_kernels.calls[4];
+
+  if (o.counts.first_searches > 0)
+    o.first_coefficient_search = {.status = o.counts.first_searches_not_converged == 0 ? "converged" : "not_converged",
+                                  .tolerance = inner_optimizer_of(options, o.inner_tolerance)->limits.tolerance,
+                                  .iterations = o.counts.first_search_iterations};
 
   // The boundaries last, because they move the criterion. Where V flattens its slope and curvature vanish together, and
   // V two units further on is no larger; a point that is only badly determined has a minimum, and V rises.
@@ -1097,7 +1104,7 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
   std::vector<infinite_estimate> found;
   const std::size_t hypers = s.penalties.coordinates.size();
   if (!kinked && optimizers::optimizer_succeeded(r.optimizer.status) && !progress.stopped()) {
-    if (!s.on_criterion.empty() && watch.may_go_on()) {
+    if (!s.on_criterion.empty() && (!by_newton || watch.may_go_on())) {
       c.on_centred = !c.beside.empty();  // a constant beside a mean that goes to 0 moves with it, and has a finite value
       const tail_of_search tail = tail_after_search<optimizers::dense_curvature_matrix>(
           optimizer_point(host_copy(c.centred(o.u))),
@@ -1190,14 +1197,15 @@ fit_outcome maximize_marginal(const fit_setup& s, const model_plan& plan, const 
 fit_outcome maximize_likelihood(const fit_setup& s, const model_plan& plan, const fit_options& options,
                                 progress_caller& progress) {
   fit_outcome o;
-  o.inner_tolerance = options.inner_tolerance.value_or(o.inner_tolerance);
+  const std::optional<engine::inner_optimizer_options> first = inner_optimizer_of(options, o.inner_tolerance);
+  o.inner_tolerance = inner_tolerance_of(options, o.inner_tolerance);
   const engine::row_curvature curvature = engine_curvature(plan.options.inner_curvature);
   const std::vector<engine::penalty_term> terms = make_lowered_penalty_terms(s.penalties, 0);
   using matrix = optimizers::sparse_curvature_matrix;
 
-  const auto run = [&](auto& objective, auto newton) {
-    newton.stop_rule.tolerance = o.inner_tolerance;
-    if (options.iteration_budget) newton.max_iterations = *options.iteration_budget;
+  const auto run = [&]<class Settings>(auto& objective, const Settings& otherwise) {
+    const Settings* const own = first ? std::get_if<Settings>(&first->choice) : nullptr;
+    auto newton = optimizers::make_optimizer(own ? *own : otherwise, {o.inner_tolerance, own ? first->limits.max_iterations : options.iteration_budget});
     std::optional<engine::inner_fit_report> best;
     decrement_watch best_watch;
     o.starts_tried = 0;
@@ -1205,7 +1213,7 @@ fit_outcome maximize_likelihood(const fit_setup& s, const model_plan& plan, cons
       ++o.starts_tried;
       decrement_watch watch;
       newton.trace = watch.around(progress.trace(fit_phase::coefficient_search));
-      engine::inner_fit_report r = engine::fit_inner(objective, optimizer_point(host_copy(x)), newton);
+      engine::inner_fit_report r = engine::fit_inner_with(objective, optimizer_point(host_copy(x)), newton, first ? &*first : nullptr);
       const auto rank = [](const engine::inner_fit_report& f) {
         return std::pair(!optimizers::optimizer_succeeded(f.optimizer.status),
                          std::isfinite(f.optimizer.value) ? f.optimizer.value : std::numeric_limits<double>::infinity());
@@ -1220,6 +1228,11 @@ fit_outcome maximize_likelihood(const fit_setup& s, const model_plan& plan, cons
     o.coefficient_search = summary_of(best->optimizer, o.inner_tolerance);
     o.coefficient_search_ended_well = optimizers::optimizer_succeeded(best->optimizer.status);
     o.counts.inner_kernels = best->kernels;
+    if (best->first_search) {
+      o.first_coefficient_search = summary_of(*best->first_search, first->limits.tolerance);
+      o.counts.first_searches = 1;
+      o.counts.first_searches_not_converged = !optimizers::optimizer_succeeded(best->first_search->status);
+    }
     o.at_kink.assign(o.x.size(), 0);
     o.variance.assign(o.x.size(), nan);
     o.closed = closed_components(s, o.x);
@@ -1265,10 +1278,10 @@ fit_outcome maximize_likelihood(const fit_setup& s, const model_plan& plan, cons
   }
   if (kinked) {
     engine::law_composite_objective<matrix> objective(s.model, terms, {}, curvature, s.fixed);
-    run(objective, optimizers::proximal_newton_optimizer<>{});
+    run(objective, optimizers::proximal_newton_settings{});
   } else {
     engine::law_objective<matrix> objective(s.model, terms, {}, curvature, s.fixed);
-    run(objective, optimizers::newton_optimizer<>{});
+    run(objective, optimizers::newton_settings{});
   }
   return o;
 }
@@ -1361,6 +1374,50 @@ engine::row_curvature engine_curvature(curvature_kind k) {
     case curvature_kind::expected: return engine::row_curvature::expected;
     default: return engine::row_curvature::observed_else_expected;
   }
+}
+
+// The tolerance and the iterations that the settings of an optimizer have, moved into the limits of its search.
+template <class Choice>
+optimizers::optimizer_limits limits_taken_from(Choice& choice, double tolerance, std::optional<int> iterations) {
+  return std::visit([&]<class Settings>(Settings& own) {
+    using namespace optimizers;
+    constexpr bool by_length = std::is_same_v<Settings, nelder_mead_settings> || std::is_same_v<Settings, compass_settings> ||
+                               std::is_same_v<Settings, brent_settings>;
+    optimizer_limits limits{tolerance, own.max_iterations ? own.max_iterations : iterations};
+    own.max_iterations.reset();
+    if (!by_length && own.tolerance) limits.tolerance = *std::exchange(own.tolerance, std::nullopt);
+    return limits;
+  }, choice);
+}
+
+optimizers::chosen_optimizer outer_optimizer_of(const fit_options& options, double otherwise) {
+  optimizers::chosen_optimizer out;
+  if (options.outer_optimizer) out.choice = *options.outer_optimizer;
+  out.limits = limits_taken_from(out.choice, options.outer_tolerance.value_or(otherwise), options.iteration_budget);
+  return out;
+}
+
+std::optional<engine::inner_optimizer_options> inner_optimizer_of(const fit_options& options, double otherwise) {
+  if (!options.inner_optimizer) return {};
+  engine::inner_optimizer_options out{*options.inner_optimizer, {}};
+  out.limits = limits_taken_from(out.choice, options.inner_tolerance.value_or(otherwise), options.iteration_budget);
+  return out;
+}
+
+double inner_tolerance_of(const fit_options& options, double otherwise) {
+  if (const auto own = inner_optimizer_of(options, otherwise);
+      own && (std::holds_alternative<optimizers::newton_settings>(own->choice) ||
+              std::holds_alternative<optimizers::proximal_newton_settings>(own->choice)))
+    return own->limits.tolerance;
+  return options.inner_tolerance.value_or(otherwise);
+}
+
+void set_inner_search(engine::laplace_marginal_criterion<engine::law_table>& c, const planned_options& planned,
+                      const fit_options& options, double inner_tolerance) {
+  if (options.iteration_budget) c.set_inner_iteration_budget(*options.iteration_budget);
+  if (const auto own = inner_optimizer_of(options, inner_tolerance)) c.set_inner_optimizer(*own);
+  if (planned.inner_curvature != curvature_kind::observed_else_expected)
+    c.set_inner_curvature(engine_curvature(planned.inner_curvature));
 }
 
 void set_criterion_options(engine::laplace_marginal_criterion<engine::law_table>& c, const planned_options& options) {

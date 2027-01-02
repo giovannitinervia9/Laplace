@@ -120,6 +120,7 @@
 
 #include <laplace/core/config.hpp>
 #include <laplace/dense/dense.hpp>
+#include <laplace/engine/chosen_inner_fit.hpp>
 #include <laplace/engine/inner_curvature.hpp>
 #include <laplace/engine/inner_fit.hpp>
 #include <laplace/engine/outer_rows.hpp>
@@ -139,8 +140,10 @@
 #include <numbers>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace laplace::engine {
@@ -281,7 +284,10 @@ struct marginal_criterion_counts {
   double seconds_kink_integration = 0.0;  ///< the Gaussian-lasso integral and the \f$k\f$-dimensional algebra around it (also part of `seconds_algebra`)
   long branch_switches = 0;  ///< evaluations on a recursive model whose kept inner optimum came from one of the four cold starts, lower than the warm start's by more than 1e-6: V is not smooth in u there
   // what the inner fits' optimizers reported, summed over every inner fit
-  long inner_iterations = 0;                  ///< iterations of the inner optimizer
+  long inner_iterations = 0;                  ///< iterations of the inner optimizer (of the Newton fit, where another optimizer runs first)
+  long first_searches = 0;                    ///< searches of the optimizer of set_inner_optimizer() before those Newton fits
+  long first_search_iterations = 0;           ///< iterations of those searches
+  long first_searches_not_converged = 0;      ///< of those searches, the ones that ended without converging: the Newton fit went on from there
   long inner_shifted_iterations = 0;          ///< inner iterations that stepped with a curvature without a factor, shifted by a multiple of its scaled diagonal
   long inner_floored_iterations = 0;          ///< inner iterations of a kinked penalty that stepped with the curvature plus the floor \f$\delta I\f$
   long inner_floor_certified_iterations = 0;  ///< of the shifted iterations of a model without kinks, those whose decrement was read through the curvature plus \f$\delta I\f$
@@ -1007,6 +1013,55 @@ class laplace_marginal_criterion {
   }
   /**
    * \ingroup engine_marginal_laplace
+   * \brief Chooses the optimizer of every inner fit, and drops the cached evaluation.
+   *
+   * Newton (proximal Newton with kinked penalties) takes its settings from `options`. Any other optimizer runs first, and the
+   * Newton fit starts where it ended (fit_inner_with()): the criterion and its derivatives hold at the exact mode only.
+   * Without this call the inner fits are those of Newton alone.
+   *
+   * Throws `std::invalid_argument` when the optimizer does not fit the penalties: with kinks only proximal Newton and the
+   * proximal gradient, without kinks neither of them.
+   * \param options The optimizer, its settings, and the limits where it leaves them unset.
+   */
+  void set_inner_optimizer(const inner_optimizer_options& options) {
+    const std::string name(optimizers::optimizer_name(options.choice));
+    if (optimizers::smooth_choice_of(options.choice).has_value() != kinked_terms_.empty())
+      throw std::invalid_argument("laplace_marginal_criterion: the optimizer " + name +
+                                  (kinked_terms_.empty() ? " is for an objective with a penalty with kinks"
+                                                         : " would leave out the penalty with kinks; proximal_newton and "
+                                                           "proximal_gradient can be used"));
+    first_.reset();
+    if (const auto* newton = std::get_if<optimizers::newton_settings>(&options.choice)) {
+      const auto trace = newton_.trace;
+      newton_ = optimizers::make_optimizer(*newton, options.limits);
+      newton_.trace = trace;
+    } else if (const auto* prox = std::get_if<optimizers::proximal_newton_settings>(&options.choice)) {
+      const auto trace = prox_.trace;
+      prox_ = optimizers::make_optimizer(*prox, options.limits);
+      prox_.trace = trace;
+    } else {
+      first_ = options;
+    }
+    level_ = -1;
+    u_last_.clear();
+  }
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief Sets the curvature of the steps of every inner fit (`row_curvature::observed_else_expected` at first), and drops
+   * the cached evaluation.
+   *
+   * The criterion itself reads the observed curvature at the mode, whatever the steps were.
+   * Throws `std::invalid_argument` for `row_curvature::expected` on a model without an expected information.
+   * \param curvature Curvature of the steps.
+   */
+  void set_inner_curvature(row_curvature curvature) {
+    inner_.set_curvature(curvature);
+    if (composite_) composite_->set_curvature(curvature);
+    level_ = -1;
+    u_last_.clear();
+  }
+  /**
+   * \ingroup engine_marginal_laplace
    * \brief How \f$H^{-1}\f$ is formed for the gradient, the passes and the Hessian (default latent_inverse_route::automatic).
    *
    * Both routes give the same criterion and derivatives up to rounding; they differ in memory and time.
@@ -1317,6 +1372,8 @@ class laplace_marginal_criterion {
   std::vector<kink_functional> kinks_;
   std::optional<row_model_composite_objective<List, optimizers::sparse_curvature_matrix>> composite_;
   optimizers::proximal_newton_optimizer<> prox_{};
+  std::optional<inner_optimizer_options> first_;  // the optimizer that runs before newton_ or prox_ (set_inner_optimizer)
+  const inner_optimizer_options* first_search() const { return first_ ? &*first_ : nullptr; }
   // at the last point: the near set N and the indices at their kink Z (Z within N), the columns z_j = Hi a_j
   // over N, Sigma_NN (k x k, column-major), and for the gradient the tilted mean of delta and
   // Amat = Sigma^-1 (C - Sigma) Sigma^-1
@@ -1639,16 +1696,14 @@ class laplace_marginal_criterion {
 
   void add_inner_counts(const inner_fit_report& r) {
     ++counts_.inner_fits;
-    for (int k = 0; k < 5; ++k) counts_.inner_kernels.calls[k] += r.kernels.calls[k];
-    counts_.inner_kernels.seconds += r.kernels.seconds;
-    counts_.inner_kernels.expected_fallbacks += r.kernels.expected_fallbacks;
-    counts_.inner_kernels.expected_not_finite += r.kernels.expected_not_finite;
-    counts_.inner_kernels.expected_unavailable += r.kernels.expected_unavailable;
-    counts_.inner_kernels.complete_data_fallbacks += r.kernels.complete_data_fallbacks;
-    counts_.inner_kernels.observed_kept += r.kernels.observed_kept;
-    counts_.inner_kernels.reused += r.kernels.reused;
+    counts_.inner_kernels += r.kernels;
     counts_.inner_kernels.accumulator_route_used = detail_scratch::rows_route(*model_);  // the model's, whether or not this fit launched
     counts_.inner_iterations += r.optimizer.iterations;
+    if (r.first_search) {
+      ++counts_.first_searches;
+      counts_.first_search_iterations += r.first_search->iterations;
+      if (!optimizers::optimizer_succeeded(r.first_search->status)) ++counts_.first_searches_not_converged;
+    }
     counts_.inner_shifted_iterations += r.optimizer.shifted_iterations;
     counts_.inner_floored_iterations += r.optimizer.floored_iterations;
     counts_.inner_floor_certified_iterations += r.optimizer.floor_certified_iterations;
@@ -1703,7 +1758,7 @@ class laplace_marginal_criterion {
   // the inner fit from x0, or x0 itself where it is the mode
   template <class Objective, class Newton>
   inner_fit_report first_fit(Objective& objective, const optimizers::optimizer_vector& x0, const Newton& newton) {
-    if (!at_mode_) return fit_inner(objective, x0, newton);
+    if (!at_mode_) return fit_inner_with(objective, x0, newton, first_search());
     inner_fit_report r;
     r.optimizer.point = x0;
     r.optimizer.status = optimizers::optimizer_status::converged;
@@ -1748,7 +1803,7 @@ class laplace_marginal_criterion {
         for (int j = 0; j < n_; ++j) x0(j) = held_[j] ? xhat_[j] : cs[j];
         for (std::size_t k = 0; k < psi_.size(); ++k) x0(psi_[k]) = u_last_[K() + k];
         t0 = clock::now();
-        inner_fit_report rc = fit_inner(inner_, x0, newton_);
+        inner_fit_report rc = fit_inner_with(inner_, x0, newton_, first_search());
         counts_.seconds_inner += std::chrono::duration<double>(clock::now() - t0).count();
         add_inner_counts(rc);
         if (take_stop(rc)) return;
@@ -2078,7 +2133,7 @@ class laplace_marginal_criterion {
         for (int j = 0; j < n_; ++j) x0(j) = held_[j] ? xhat_[j] : cs[j];
         for (std::size_t k = 0; k < psi_.size(); ++k) x0(psi_[k]) = u_last_[K() + k];
         t0 = clock::now();
-        inner_fit_report rc = fit_inner(*composite_, x0, prox_);
+        inner_fit_report rc = fit_inner_with(*composite_, x0, prox_, first_search());
         counts_.seconds_inner += std::chrono::duration<double>(clock::now() - t0).count();
         if (take_stop(rc)) {
           add_inner_counts(r), add_inner_counts(rc);
@@ -5389,6 +5444,99 @@ optimizers::optimizer_report search(const Newton& newton, C& c, const optimizers
   const trial_refusal_scope<C> scope(c);
   return optimizers::minimize(newton, c, u0);
 }
+// The gain that one exact Newton step expects at the point of the report, (1/2) g' H^-1 g, which takes the place of the
+// optimizer's own measure. False where the criterion has no value there, or H no factor: `decrement` is then NaN.
+template <class C>
+bool read_exact_decrement(C& c, optimizers::optimizer_report& r) {
+  const int n = static_cast<int>(r.point.extent(0));
+  optimizers::optimizer_vector g("laplace::engine::exact_end::g", n), d("laplace::engine::exact_end::d", n);
+  optimizers::dense_curvature_matrix H("laplace::engine::exact_end::H", n, n);
+  optimizers::dense_curvature_solver solver(n);
+  r.decrement = std::numeric_limits<double>::quiet_NaN();
+  const double v = c.value_gradient_curvature(r.point, g, H);
+  ++r.value_evaluations, ++r.gradient_evaluations, ++r.curvature_evaluations;
+  if (!std::isfinite(v)) return false;
+  r.value = v, r.gradient = g;
+  r.final_factorization = solver.factorize(H);
+  if (r.final_factorization != optimizers::curvature_factorization::positive_definite || !solver.newton_direction(g, d)) return false;
+  double slope = 0.0;
+  for (int a = 0; a < n; ++a) slope += g(a) * d(a);
+  r.decrement = 0.5 * std::abs(slope);
+  return true;
+}
+// The search of an optimizer chosen at run time. Newton ends by its own rule. The measure of the others is an estimate, or a
+// length: where they end, one exact second derivative of the criterion decides (read_exact_decrement()). Above the tolerance
+// the same optimizer goes on from there with a tenth of its tolerance, at most `exact_end_repeats` times, and the iterations
+// of all these runs count together against the limit. Without a factor of H, or still above the tolerance, the status is
+// `stalled`, as for a Newton search that ends there.
+inline constexpr int exact_end_repeats = 3;
+template <class C>
+optimizers::optimizer_report search(const optimizers::chosen_optimizer& chosen, C& c, const optimizers::optimizer_point& u0) {
+  using namespace optimizers;
+  using enum optimizer_status;
+  const trial_refusal_scope<C> scope(c);
+  if (std::holds_alternative<newton_settings>(chosen.choice)) return chosen.run(c, u0);
+  const bool by_length = std::holds_alternative<nelder_mead_settings>(chosen.choice) ||
+                         std::holds_alternative<compass_settings>(chosen.choice) || std::holds_alternative<brent_settings>(chosen.choice);
+  const auto [own_tolerance, own_limit] = std::visit(
+      [](const auto& s) { return std::pair<std::optional<double>, std::optional<int>>(s.tolerance, s.max_iterations); }, chosen.choice);
+  decrement_stop_rule rule;
+  rule.tolerance = by_length ? chosen.limits.tolerance : own_tolerance.value_or(chosen.limits.tolerance);
+  double next_tolerance = by_length ? own_tolerance.value_or(default_search_size) : rule.tolerance;
+  const std::optional<int> limit = own_limit ? own_limit : chosen.limits.max_iterations;
+  smooth_optimizer_choice choice = chosen.choice;
+  optimizer_report r;
+  for (int repeat = 0;; ++repeat) {
+    const optimizer_report before = r;
+    optimizer_trace trace;
+    if (chosen.trace)
+      trace = [&](const optimizer_trace_point& p) {
+        optimizer_trace_point q = p;
+        q.iteration += before.iterations;
+        return chosen.trace(q);
+      };
+    const optimizer_limits limits{.tolerance = chosen.limits.tolerance,
+                                  .max_iterations = limit ? std::optional<int>(*limit - before.iterations) : std::nullopt};
+    std::visit([](auto& s) { s.max_iterations.reset(); }, choice);
+    r = detail_chosen_inner::search_free_coordinates(choice, c, repeat == 0 ? u0 : optimizer_point(before.point), limits, trace);
+    r.iterations += before.iterations;
+    r.value_evaluations += before.value_evaluations;
+    r.gradient_evaluations += before.gradient_evaluations;
+    r.curvature_evaluations += before.curvature_evaluations;
+    r.elapsed_seconds += before.elapsed_seconds;
+    if (r.status == stopped_by_request || !std::isfinite(r.value)) return r;
+    const bool has_factor = read_exact_decrement(c, r);
+    if (optimizers::detail::stop_requested(c)) {
+      r.status = stopped_by_request;
+      return r;
+    }
+    const stop_verdict verdict = has_factor ? rule.verdict({.value = r.value, .decrement = r.decrement}) : stop_verdict::none;
+    if (verdict != stop_verdict::none) {
+      r.status = optimizers::detail::status_from_verdict(verdict);
+      return r;
+    }
+    if (r.status == iteration_budget || r.status == evaluation_budget || (limit && r.iterations >= *limit)) {
+      if (optimizer_succeeded(r.status)) r.status = iteration_budget;
+      return r;
+    }
+    if (!has_factor || repeat == exact_end_repeats) {
+      r.status = optimizers::detail::converged_at_stall(rule, newton_optimizer<>{}.stall_resolution_multiple, r.value, r.decrement)
+                     ? converged_at_resolution
+                     : stalled;
+      return r;
+    }
+    next_tolerance *= 0.1;
+    std::visit([&](auto& s) { s.tolerance = next_tolerance; }, choice);
+  }
+}
+// the rule, the budget and the trace of an outer optimizer, for the trust region of search_stalled_recursion()
+template <class Newton>
+const Newton& outer_options(const Newton& newton) { return newton; }
+inline optimizers::newton_optimizer<> outer_options(const optimizers::chosen_optimizer& chosen) {
+  optimizers::newton_optimizer<> out = optimizers::make_optimizer(optimizers::newton_settings{}, chosen.limits);
+  out.trace = chosen.trace;
+  return out;
+}
 template <class C>
 void check_outer_start(const C& c, const optimizers::optimizer_point& u0) {
   if constexpr (has_outer_count<C>) {
@@ -5420,8 +5568,15 @@ void check_outer_start(const C& c, const optimizers::optimizer_point& u0) {
  * so does a criterion without outer coordinates, whose value() is all there is to compute. During its searches
  * the criterion refuses the points whose inner fit would start too far (set_trial_refusal()); the refusal is off
  * when the function returns or throws.
+ *
+ * With an `optimizers::chosen_optimizer` in place of Newton, any optimizer of `optimizers::smooth_optimizer_choice` searches.
+ * The measure by which one without second derivatives stops is an estimate, so the exact Hessian is computed once where it
+ * ends, and \f$\tfrac12 g^\top H^{-1} g\f$ is compared with the tolerance of the search (`limits.tolerance` for the three
+ * optimizers whose tolerance is a length). Above it the same optimizer goes on from there with a tenth of its tolerance, at
+ * most three times; the iterations of all its runs count together against its limit. If the decrement is still above the
+ * tolerance, or the Hessian has no Cholesky factor, the status is `stalled`.
  * \tparam Criterion Marginal criterion type (typically laplace_marginal_criterion).
- * \tparam Newton Outer Newton optimizer type (defaults to `optimizers::newton_optimizer<>`).
+ * \tparam Newton Outer Newton optimizer type (defaults to `optimizers::newton_optimizer<>`), or `optimizers::chosen_optimizer`.
  * \param criterion The criterion (its counts accumulate).
  * \param u0 Start of the outer vector.
  * \param newton Options of the outer Newton optimizer.
@@ -5503,12 +5658,13 @@ marginal_fit_report fit_marginal(Criterion& criterion, const optimizers::optimiz
  * \tparam Newton Type of the outer optimizer, whose stopping rule and trace are used.
  * \param r The report of fit_marginal(); the iterations and evaluations of a search taken are added to its own.
  * \param c The criterion.
- * \param newton Options of the outer Newton optimizer.
+ * \param outer Options of the outer Newton optimizer, or an `optimizers::chosen_optimizer`, whose limits and trace are used.
  * \return `true` when the report was replaced.
  * \see fit_marginal(), optimizers::trust_region_optimizer, \ref engine
  */
 template <class Criterion, class Newton>
-bool search_stalled_recursion(marginal_fit_report& r, Criterion& c, const Newton& newton) {
+bool search_stalled_recursion(marginal_fit_report& r, Criterion& c, const Newton& outer) {
+  const auto& newton = detail_marginal_fit::outer_options(outer);
   using enum optimizers::optimizer_status;
   constexpr int most_trials = 50;     // the stalled fits measured that this search repairs needed 5 to 30
   constexpr double agreement = 1e-9;  // of two evaluations of V at one point, relative to 1 + |V|

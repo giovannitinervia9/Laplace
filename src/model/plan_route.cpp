@@ -3,6 +3,7 @@
 #include "curve_names.hpp"
 #include "hyper_equation.hpp"
 #include "name_list.hpp"
+#include "optimizer_settings.hpp"
 #include "ordinal_response.hpp"
 #include "plan_checks.hpp"
 #include "shared_rules.hpp"
@@ -808,6 +809,16 @@ void plan_check::check_numbers() {
                                     std::pair(o.least_distinct_values_per_segment, "least_distinct_values_per_segment")})
     wrong(value && *value < 1, name, "it must be at least 1");
   wrong(o.memory_limit && *o.memory_limit == 0, "memory_limit", "it must be at least 1");
+  const auto check_settings = [&](const auto& choice, const std::string& option) {
+    if (!choice) return;
+    std::visit([&](const auto& settings) {
+      detail_optimizers::each_setting(settings, [&](const char* name, const auto& value, detail_optimizers::setting_range range) {
+        if (const char* what = detail_optimizers::wrong_setting(value, range)) wrong(true, option + "." + name, what);
+      });
+    }, *choice);
+  };
+  check_settings(o.inner_optimizer, "inner_optimizer");
+  check_settings(o.outer_optimizer, "outer_optimizer");
   if (o.break_points) {
     const break_point_fit_settings& b = *o.break_points;
     wrong(b.points < 16, "break_points", "`points` must be at least 16");
@@ -885,6 +896,90 @@ void plan_check::choose_integral() {
                          "Fit by maximum likelihood: give these coefficients the role `on_criterion`");
 }
 
+// The optimizers, and those that the model cannot have: one that reads no penalty with kinks would leave it out.
+void plan_check::choose_optimizers() {
+  const fit_options& o = options_;
+  planned_options& p = plan_.options;
+  const bool marginal = plan_.route == fit_route::marginal_criterion, kinks = !kinks_.empty();
+  const auto said = [&](const char* option, const auto& choice) {
+    return check_place{"option " + quoted(std::string(option) + " = " + std::string(optimizers::optimizer_name(choice)))};
+  };
+  const auto twice = [&](const auto& choice, const char* option, bool tolerance, const char* of_tolerance) {
+    std::visit([&](const auto& settings) {
+      if (tolerance && settings.tolerance)
+        refuse(code::contradictory_statement, said(option, choice),
+               "its `tolerance` and the option " + quoted(of_tolerance) + " are both given", "Leave one of the two out");
+      if (o.iteration_budget && settings.max_iterations)
+        refuse(code::contradictory_statement, said(option, choice),
+               "its `max_iterations` and the option `iteration_budget` are both given", "Leave one of the two out");
+    }, choice);
+  };
+  const auto is = []<class Settings>(const auto& choice, std::type_identity<Settings>) { return std::holds_alternative<Settings>(choice); };
+  using namespace optimizers;
+
+  if (by_subject_) {
+    p.outer_optimizer = o.outer_optimizer ? *o.outer_optimizer : smooth_optimizer_choice(bfgs_settings{});
+    if (o.inner_optimizer)
+      refuse(code::not_applicable, {"option `inner_optimizer`"},
+             "with break-points of each subject the effects are integrated by points, and there is no inner fit", "Leave it out");
+    if (is(*p.outer_optimizer, std::type_identity<newton_settings>{}) || is(*p.outer_optimizer, std::type_identity<trust_region_settings>{}))
+      refuse(code::unsupported_combination, said("outer_optimizer", *p.outer_optimizer),
+             "it needs the second derivatives of the likelihood, which are not computed in the search of a model with break-points "
+             "of each subject",
+             "Use `bfgs`, `lbfgs`, `conjugate_gradient`, `barzilai_borwein`, `gradient_descent`, `adam`, `bundle`, `nelder_mead` or `compass`");
+  } else {
+    p.inner_optimizer = o.inner_optimizer ? *o.inner_optimizer
+                        : kinks           ? any_optimizer_choice(proximal_newton_settings{})
+                                          : any_optimizer_choice(newton_settings{});
+    if (marginal) p.outer_optimizer = o.outer_optimizer ? *o.outer_optimizer : smooth_optimizer_choice(newton_settings{});
+    else if (o.outer_optimizer)
+      refuse(code::not_applicable, {"option `outer_optimizer`"}, "the penalized likelihood has no search over a criterion",
+             "Use `inner_optimizer`, or leave it out");
+  }
+
+  if (o.inner_optimizer && p.inner_optimizer) {
+    const any_optimizer_choice& inner = *p.inner_optimizer;
+    const bool newton = is(inner, std::type_identity<newton_settings>{}) || is(inner, std::type_identity<proximal_newton_settings>{});
+    // the tolerance of another one is where Newton takes over, and both can be said
+    twice(inner, "inner_optimizer", o.inner_tolerance && newton, "inner_tolerance");
+    const bool smooth = smooth_choice_of(inner).has_value();
+    if (smooth && kinks)
+      refuse(code::unsupported_combination, said("inner_optimizer", inner),
+             "the law " + quoted(kinks_.front().law) + " has a kink, and this optimizer would leave its penalty out of the fit",
+             "Use `proximal_newton` or `proximal_gradient`");
+    else if (!smooth && !kinks)
+      refuse(code::not_applicable, said("inner_optimizer", inner), "it is for a penalty with a kink, and the model has none",
+             "Use `newton`, or another of the optimizers for a smooth function");
+    const double n = integrated_coefficients();
+    if (is(inner, std::type_identity<brent_settings>{}) && n != 1.0)
+      refuse(code::not_applicable, said("inner_optimizer", inner),
+             "it searches over one number, and the inner fit has " + number_of(static_cast<std::int64_t>(n), "coefficient"),
+             "Use `newton`, or another of the optimizers for a smooth function");
+    // the matrices of n rows and n columns that each of them keeps
+    const double matrices = is(inner, std::type_identity<trust_region_settings>{})                                                       ? 2.0
+                            : is(inner, std::type_identity<bfgs_settings>{}) || is(inner, std::type_identity<bundle_settings>{})
+                                  || is(inner, std::type_identity<nelder_mead_settings>{}) ? 1.0
+                                                                                           : 0.0;
+    const double bytes = 8.0 * matrices * n * n;
+    const std::uint64_t limit = o.memory_limit.value_or(default_memory);
+    if (bytes > static_cast<double>(limit))
+      refuse(code::capacity_exceeded, said("inner_optimizer", inner),
+             "it keeps dense matrices with a row for each of the " + std::to_string(static_cast<std::int64_t>(n)) +
+                 " coefficients, which take " + bytes_text(bytes) + ", above the limit of " + bytes_text(static_cast<double>(limit)),
+             "Use `newton` or `lbfgs`, or raise `memory_limit`", {.capacity = exceeded_capacity("memory_bytes", bytes, limit)});
+  }
+  if (o.outer_optimizer && p.outer_optimizer) {
+    const smooth_optimizer_choice& outer = *p.outer_optimizer;
+    const bool by_length = is(outer, std::type_identity<nelder_mead_settings>{}) || is(outer, std::type_identity<compass_settings>{}) ||
+                           is(outer, std::type_identity<brent_settings>{});
+    // with break-points of each subject the two budgets count different things
+    if (!by_subject_) twice(outer, "outer_optimizer", o.outer_tolerance && !by_length, "outer_tolerance");
+    if (const std::int64_t n = estimated_ + on_criterion_; is(outer, std::type_identity<brent_settings>{}) && n != 1)
+      refuse(code::not_applicable, said("outer_optimizer", outer),
+             "it searches over one number, and the criterion has " + std::to_string(n), "Use `newton` or `bfgs`");
+  }
+}
+
 void plan_check::choose_options() {
   check_numbers();
   if (plan_.route == fit_route::break_points) refuse_break_point_options();
@@ -910,15 +1005,13 @@ void plan_check::choose_options() {
   }
   if (approximated && o.inner_curvature) {
     p.inner_curvature = *o.inner_curvature;
-    if (marginal && p.inner_curvature != curvature_kind::observed_else_expected)
-      refuse(code::unsupported_combination, {"option `inner_curvature`"},
-             "the marginal criterion fixes it at `observed_else_expected`", "Leave it out");
-    else if (p.inner_curvature == curvature_kind::expected && !part_without_expected().empty())
+    if (p.inner_curvature == curvature_kind::expected && !part_without_expected().empty())
       not_available("inner_curvature = expected", part_without_expected());
   } else if (approximated && !marginal && has_component(component_kind::mixture) && entry_->kind == distrib_value_kind::continuous) {
     p.inner_curvature = curvature_kind::observed;  // the expected information of these mixtures is an integral for each row
   }
 
+  choose_optimizers();
   if (approximated && o.integral) choose_integral();
 
   const bool kinks = !kinks_.empty();

@@ -87,24 +87,6 @@
 
 namespace laplace::optimizers {
 
-/**
- * \ingroup optimizers
- * \brief Concept for an objective that bounds the change of its own coordinates in one step.
- *
- * The objective has a member `double max_component_step(int i) const`: a positive length, infinity for a coordinate
- * without a bound. newton_optimizer scales the whole direction so that no coordinate moves by more than its length, after
- * its own `max_step`; the other optimizers do not read it.
- *
- * An objective without the member costs nothing.
- *
- * \tparam O Objective type.
- * \see \ref optimizers, newton_optimizer
- */
-template <class O>
-concept component_step_objective = requires(const O& objective, int i) {
-  { objective.max_component_step(i) } -> std::same_as<double>;
-};
-
 namespace detail {
 
 // What the second-order methods give a stop rule: everything.

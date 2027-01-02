@@ -27436,3 +27436,69 @@ The value at 0 changes too, since the means of the columns are not exactly zero.
 | MCP (gamma = 3) | 169.2 | 95.6 | 46.6 | 8.3 | 53.1 | 14.7 |
 
 The counts of sweeps, outer iterations and coordinates moved are the same before and after. After the change, the largest part is the value, gradient and curvature of the rows, at 56.5 to 71.2 billion cycles. CUDA was not run.
+
+## The optimizers that the user can choose (2027-01-02)
+
+**What.** `fit_options::outer_optimizer` and `inner_optimizer` choose the optimizer of the search over the hyperparameters and of the search over the coefficients. Without them a fit uses Newton's method, or proximal Newton with kinks. The measures below are on the prototype that decided the rules. Values are of `V`, the criterion as it is minimized. gcc, one thread.
+
+**Search over the hyperparameters.** Each search starts where the library starts, tolerance 1e-6. "Gradients" are evaluations of `V` with its gradient, "Hessians" those with the Hessian too. The last column is the decrement at the end computed with the exact Hessian; "none" means that this Hessian has no Cholesky factor there.
+
+| Model | numbers | optimizer | iterations | values | gradients | Hessians | final V | exact decrement |
+|---|---|---|---|---|---|---|---|---|
+| Gaussian, 60 groups, 1 smooth | 3 | Newton | 5 | 5 | 0 | 6 | 539.90733349 | 1e-9 |
+| | | trust region | 7 | 7 | 0 | 8 | 539.90733349 | 2e-9 |
+| | | BFGS | 18 | 0 | 20 | 0 | 539.90733349 | 3e-13 |
+| | | L-BFGS | 20 | 0 | 22 | 0 | 539.90733349 | 8e-15 |
+| Poisson, 80 groups with 2 effects, 2 smooths | 5 | Newton | 5 | 5 | 0 | 6 | 1440.97429478 | 3e-9 |
+| | | trust region | 5 | 5 | 0 | 6 | 1440.97429477 | 4e-11 |
+| | | BFGS | 21 | 0 | 22 | 0 | 1440.97429478 | 1e-9 |
+| | | L-BFGS | 21 | 0 | 23 | 0 | 1440.97429477 | 2e-10 |
+| Bernoulli, 5 smooths, 2 without effect | 5 | Newton | 13 | 13 | 0 | 14 | 1256.25413284 | 6e-7 |
+| | | trust region | 15 | 15 | 0 | 16 | 1256.25413289 | 7e-7 |
+| | | BFGS | 25 | 0 | 26 | 0 | 1256.25413159 | 3e-8 |
+| | | L-BFGS | 22 | 0 | 25 | 0 | 1256.25413285 | 6e-7 |
+| Gaussian, 80 groups with 3 effects, 3 smooths | 10 | Newton | 7 | 7 | 0 | 8 | 890.27469250 | 3e-10 |
+| | | trust region | 8 | 8 | 0 | 8 | 890.27469250 | 3e-9 |
+| | | BFGS | 58 | 0 | 60 | 0 | 890.27469250 | 3e-9 |
+| | | L-BFGS | 36 | 0 | 41 | 0 | 890.27469256 | 6e-8 |
+| Poisson, 10 smooths, 4 without effect | 10 | Newton | 11 | 11 | 0 | 12 | 2358.12784580 | 3e-7 |
+| | | trust region | 13 | 13 | 0 | 14 | 2358.12783545 | 9e-12 |
+| | | BFGS | 58 | 0 | 60 | 0 | 2358.12783630 | 3e-8 |
+| | | L-BFGS | 39 | 0 | 41 | 0 | 2358.12783708 | 4e-7 |
+| Poisson, 20 smooths, 6 without effect | 20 | Newton | 20, stalled | 37 | 0 | 21 | 3464.10023877 | none |
+| | | trust region | 44, stalled | 43 | 0 | 19 | 3464.10027520 | none |
+| | | BFGS | 69 | 0 | 71 | 0 | 3464.10023358 | none |
+| | | L-BFGS | 39 | 0 | 43 | 0 | 3464.10023377 | none |
+| Gaussian, 100 groups with 5 effects, 4 smooths | 20 | Newton | 10 | 12 | 0 | 11 | 1926.56066258 | 5e-10 |
+| | | trust region | 9 | 9 | 0 | 9 | 1926.56066258 | 8e-10 |
+| | | BFGS | 111 | 0 | 112 | 0 | 1926.56066590 | 3e-6 |
+| | | L-BFGS | 76 | 0 | 85 | 0 | 1926.56066325 | 7e-7 |
+
+Newton and the trust region take 5 to 15 iterations in six models; BFGS and L-BFGS take 18 to 111, more where there are more numbers. In the model with 20 smooths the first two stall, because the criterion is flat along the smooths without effect.
+
+On the first five models, with at most 3000 evaluations, these ended by their own rule: Nelder-Mead 5 of 5 (140 to 2907 evaluations), conjugate gradients 3, Barzilai-Borwein 3, Adam with rate 0.05 3, gradient descent 1, compass 1.
+
+**The end of the search.** The measure of an optimizer without second derivatives is an estimate. In the last model BFGS says 3.7e-7 and the exact decrement is 3.3e-6, above the tolerance. So the exact decrement decides: above the tolerance, the same optimizer goes on with a smaller tolerance, at most three times. In this model 17 more gradients take it to 1.0e-9.
+
+**Search over the coefficients, on the marginal criterion.** Largest error of the gradient of `V`, against a mode found to 1e-15, inner tolerance 1e-6, at the start and at the end of the outer search, among the runs that converged:
+
+| inner optimizer | where it ends | after one Newton step | evaluations of the penalized likelihood |
+|---|---|---|---|
+| Newton | 5.2e-8 | 1.4e-14 | 4 to 14 |
+| BFGS | 9.5e-4 | 2.3e-7 | 35 to 754 |
+| L-BFGS | 2.6e-3 | 1.2e-7 | 42 to 141 |
+| conjugate gradients | 1.1e-3 | 1.2e-8 | 84 to 348 |
+
+An error of 1e-3 is as large as the gradient where the outer BFGS ends (3e-3 in the last model), so the optimizer chosen runs first and Newton ends the inner fit. Where a smooth has no effect the methods without second derivatives do not arrive: with 5 smooths L-BFGS ended at 1000 iterations with `V` off by 25. Newton goes on from there.
+
+**Curvature of the steps.** Student t rows with 3 degrees of freedom, two models, tolerance 1e-6:
+
+| curvature | iterations | error of the gradient of `V` where it ends | after the Newton step of the criterion |
+|---|---|---|---|
+| `observed_else_expected` | 4, 8 | 3.4e-8 | 3e-14 |
+| `observed` | 5, 9 | 5.5e-9 | 6e-14 |
+| `expected` | 21, 47 | 4.3e-4 | 5.2e-9 |
+
+`V` always has the observed Hessian at the mode, so the choice moves the steps and not the estimates. It is now accepted on the marginal route.
+
+**Proximal gradient ends where rounding holds it.** Of 300 starts on five problems, 7 reached the limit of iterations: no step from `x` lowered the function beyond rounding, and the run came back to the same state for ever. It now ends as `stalled` when a check from `x` starts in the state of the one before. The other 293 have the same bits; the 7 end at the same point after 257 to 3319 iterations. With 4 threads, on the two problems with these 7 starts, 120 of 120 converge.

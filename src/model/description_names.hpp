@@ -92,6 +92,19 @@ constexpr auto names_of(selection_kind) {
                     LAPLACE_ENUM_NAME(selection_kind, marginal_criterion)};
 }
 
+constexpr auto names_of(optimizers::conjugate_gradient_beta) {
+  using optimizers::conjugate_gradient_beta;
+  return std::array{LAPLACE_ENUM_NAME(conjugate_gradient_beta, fletcher_reeves),
+                    LAPLACE_ENUM_NAME(conjugate_gradient_beta, polak_ribiere_plus),
+                    LAPLACE_ENUM_NAME(conjugate_gradient_beta, hestenes_stiefel),
+                    LAPLACE_ENUM_NAME(conjugate_gradient_beta, dai_yuan), LAPLACE_ENUM_NAME(conjugate_gradient_beta, hager_zhang)};
+}
+constexpr auto names_of(optimizers::barzilai_borwein_step) {
+  using optimizers::barzilai_borwein_step;
+  return std::array{LAPLACE_ENUM_NAME(barzilai_borwein_step, long_step), LAPLACE_ENUM_NAME(barzilai_borwein_step, short_step),
+                    LAPLACE_ENUM_NAME(barzilai_borwein_step, alternating)};
+}
+
 #undef LAPLACE_ENUM_NAME
 
 }  // namespace laplace::model::detail_description_names

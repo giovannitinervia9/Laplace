@@ -68,13 +68,40 @@ The likelihood of a model with components can have several maxima, and one searc
 
 `starts` replaces any of these numbers in every start. Two components that start equal are refused: the derivatives do not tell them apart, and the search would keep them equal. They start equal when every parameter of the law is the same function of the data in both at the starting values; two means that read one named value through different links are different functions. These shares cannot separate components that differ only in a slope.
 
-The steps of a search take the observed information of the log-likelihood, and the expected one where that is not positive definite. For a mixture of a continuous law the expected information needs an integral for each row, so a likelihood fit of such a mixture takes the observed one alone. A Box-Cox or Yeo-Johnson response has no expected information: where the observed one is not positive definite, it is changed into a matrix that is. `fit_options::inner_curvature` replaces this choice, and `planned_options::inner_curvature` shows it.
+The steps of a search take the observed information of the log-likelihood, and the expected one where that is not positive definite. For a mixture of a continuous law the expected information needs an integral for each row, so a likelihood fit of such a mixture takes the observed one alone. A Box-Cox or Yeo-Johnson response has no expected information: where the observed one is not positive definite, it is changed into a matrix that is. `fit_options::inner_curvature` replaces this choice for the searches over the coefficients, on the penalized likelihood and on the marginal criterion, and `planned_options::inner_curvature` shows it. It moves the steps, not the point where they end.
 
 \code{.cpp}
 m.response("count", lm::named_distrib("poisson").mixture(2));
 m.parameter("mu").per_component() = lm::intercept_term();
 const lm::fitted_model f = lm::fit(m, data, {.restarts = 20});
 \endcode
+
+## The optimizers
+
+A fit searches over the coefficients, and with a marginal criterion also over the hyperparameters and the coefficients on the criterion. Newton's method does both, and proximal Newton the first when a penalty has kinks. `fit_options::inner_optimizer` names another optimizer for the coefficients and `fit_options::outer_optimizer` one for the criterion. Each is an object with its own settings, from `<laplace/optimizers/optimizer_choice.hpp>`:
+
+\code{.cpp}
+namespace lo = laplace::optimizers;
+const lm::fitted_model f = lm::fit(m, data, {.inner_optimizer = lo::lbfgs_settings{.memory = 20},
+                                             .outer_optimizer = lo::bfgs_settings{.max_iterations = 200}});
+\endcode
+
+| Settings | Coefficients | Criterion | With break-points of each subject |
+|---|---|---|---|
+| \ref laplace::optimizers::newton_settings "newton_settings" | yes, the default | yes, the default | no |
+| \ref laplace::optimizers::trust_region_settings "trust_region_settings" | yes | yes | no |
+| \ref laplace::optimizers::bfgs_settings "bfgs_settings" | yes | yes | yes, the default |
+| \ref laplace::optimizers::lbfgs_settings "lbfgs_settings", \ref laplace::optimizers::conjugate_gradient_settings "conjugate_gradient_settings", \ref laplace::optimizers::barzilai_borwein_settings "barzilai_borwein_settings", \ref laplace::optimizers::gradient_descent_settings "gradient_descent_settings", \ref laplace::optimizers::adam_settings "adam_settings", \ref laplace::optimizers::bundle_settings "bundle_settings", \ref laplace::optimizers::nelder_mead_settings "nelder_mead_settings", \ref laplace::optimizers::compass_settings "compass_settings" | yes | yes | yes |
+| \ref laplace::optimizers::brent_settings "brent_settings" | one coefficient | one number | one number |
+| \ref laplace::optimizers::proximal_newton_settings "proximal_newton_settings", \ref laplace::optimizers::proximal_gradient_settings "proximal_gradient_settings" | with a kink only | no | no |
+
+With a penalty that has kinks only the last two search over the coefficients: the others would leave the penalty out, so they are refused. With break-points of each subject the effects are integrated by points, and `outer_optimizer` is the only search. The place of a common break-point has a search of its own, and the optimizers chosen run in the fits at the places that it tries. Dense matrices of trust region, BFGS, bundle and Nelder-Mead are counted against `memory_limit`.
+
+Over the coefficients the optimizer chosen runs first, and Newton always ends the search, from the point where the other one stopped. The criterion and its gradient are those of the exact minimum, and an optimizer without second derivatives stops too far from it. Newton takes no step when the exact decrement is already below `inner_tolerance`. When the optimizer chosen stops before its own rule holds, Newton goes on all the same, and the certificate has the event `inner_optimizer_did_not_converge` with the number of times. `fit_certificate::first_coefficient_search` has the iterations of the optimizer chosen, and `coefficient_search` those of Newton. The tolerance in the settings says where Newton takes over, and `inner_tolerance` where the search ends.
+
+Over the criterion the exact decrement \f$\tfrac12 g^\top H^{-1} g\f$ is computed where the search ends, with \f$g\f$ and \f$H\f$ the exact first and second derivatives, and it decides. When it is above the tolerance, the same optimizer goes on from there with a smaller one, at most three times; then the state is `not_converged`. `max_iterations` counts the iterations of all these runs together. The tolerance and `max_iterations` can be given in the settings or as `outer_tolerance` and `iteration_budget`, not as both. The tolerance of Nelder-Mead, compass and Brent is a length in the numbers searched, so it can stand beside `outer_tolerance`. Where the criterion is flat along a hyperparameter, as with a smooth without effect, BFGS and conjugate gradients can end without converging: the fit then says `not_converged`, its value of the criterion is not to be compared with that of another fit, and Newton's method reaches the end.
+
+The fits that follow the estimate, as those of a profile, of an interval or of a test, use Newton.
 
 ## Candidate values
 

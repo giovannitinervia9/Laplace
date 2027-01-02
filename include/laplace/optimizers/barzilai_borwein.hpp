@@ -16,27 +16,11 @@
 // - Stationarity: B = alpha_{k+1} I, decrement (1/2) max(alpha_{k+1}, gamma_max) g'g.
 
 #include "laplace/optimizers/gradient_descent.hpp"
+#include "laplace/optimizers/optimizer_choice.hpp"
 
 #include <algorithm>
 
 namespace laplace::optimizers {
-
-/**
- * \ingroup optimizers_first_order
- * \brief Step-size formula used by barzilai_borwein_optimizer.
- *
- * Selects how the next trial scale \f$\alpha_{k+1}\f$ is computed from an
- * accepted secant pair \f$(s, y) = (x_{k+1} - x_k,\, g_{k+1} - g_k)\f$
- * satisfying \f$s^\top y > \tau \lVert s\rVert_2 \lVert y\rVert_2\f$
- * (Barzilai and Borwein, 1988):
- * - `long_step`: \f$\alpha_{k+1} = s^\top s / s^\top y\f$.
- * - `short_step`: \f$\alpha_{k+1} = s^\top y / y^\top y\f$.
- * - `alternating`: uses `long_step` at odd iterations and `short_step` at even iterations (default).
- *
- * \see \ref optimizers_first_order, barzilai_borwein_optimizer
- */
-// Which Barzilai-Borwein step: s's / s'y, s'y / y'y, or the two alternating.
-enum class barzilai_borwein_step { long_step, short_step, alternating };
 
 namespace detail {
 

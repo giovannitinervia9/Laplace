@@ -99,10 +99,10 @@ TEST_CASE("plan options: a Box-Cox response has no expected information") {
                 }));
 }
 
-TEST_CASE("plan options: the curvature of the inner fit is fixed on the marginal criterion") {
-  check_refusal(plain(), code::unsupported_combination,
-                "option `inner_curvature`: the marginal criterion fixes it at `observed_else_expected`. Leave it out",
-                with([](auto& o) { o.inner_curvature = lm::curvature_kind::expected; }));
+TEST_CASE("plan options: the curvature of the inner fit is chosen on both routes") {
+  const auto p = plan_of(plain(), small_table(), with([](auto& o) { o.inner_curvature = lm::curvature_kind::expected; }));
+  CHECK(p.options.inner_curvature == lm::curvature_kind::expected);
+  CHECK(plan_of(plain()).options.inner_curvature == lm::curvature_kind::observed_else_expected);
   CHECK(accepted(plain(), small_table(), with([](auto& o) {
                    o.method = lm::fit_method::penalized_likelihood;
                    o.inner_curvature = lm::curvature_kind::expected;

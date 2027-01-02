@@ -104,7 +104,7 @@ Its minimizer is \f$(-b + \sqrt{b^2 - 3 a \phi'(0)})/(3a)\f$ for \f$b \le 0\f$ a
 p - \frac{\phi'(p)\, w^2}{2(\phi(q) - \phi(p) - \phi'(p) w)}, \qquad
 q - w\,\frac{\phi'(q) + \eta_2 - \eta_1}{\phi'(q) - \phi'(p) + 2 \eta_2},
 \f]
-where \f$\eta_1 = \phi'(p) + \phi'(q) - 3(\phi(p) - \phi(q))/(p - q)\f$ and \f$\eta_2 = \operatorname{sign}(w)\sqrt{\eta_1^2 - \phi'(p)\phi'(q)}\f$; the cubic has no minimizer when \f$\eta_1^2 < \phi'(p)\phi'(q)\f$. The same cubic, through \f$s_{\mathrm{lo}}\f$ and \f$s\f$, is the one used by bracketing. Zoom takes \f$p = s_{\mathrm{lo}}\f$ and \f$q = s_{\mathrm{hi}}\f$ and picks the cubic minimizer unless \f$\phi(s_{\mathrm{hi}}) > \phi(s_{\mathrm{lo}})\f$, in which case it picks the cubic if closer to \f$s_{\mathrm{lo}}\f$ than the quadratic and their mean otherwise (quadratic alone if no cubic), or the midpoint if \f$s_{\mathrm{hi}}\f$ was refused or no interpolant exists. Trials stay a tenth of the bracket from each end, and a bracket narrower than \f$4\varepsilon \max(s_{\mathrm{lo}}, s_{\mathrm{hi}})\f$ fails with `step_below_rounding`.
+where \f$\eta_1 = \phi'(p) + \phi'(q) - 3(\phi(p) - \phi(q))/(p - q)\f$ and \f$\eta_2 = \operatorname{sign}(w)\sqrt{\eta_1^2 - \phi'(p)\phi'(q)}\f$; the cubic has no minimizer when \f$\eta_1^2 < \phi'(p)\phi'(q)\f$. The same cubic, through \f$s_{\mathrm{lo}}\f$ and \f$s\f$, is the one used by bracketing. Zoom takes \f$p = s_{\mathrm{lo}}\f$ and \f$q = s_{\mathrm{hi}}\f$ and picks the cubic minimizer unless \f$\phi(s_{\mathrm{hi}}) > \phi(s_{\mathrm{lo}})\f$, in which case it picks the cubic if closer to \f$s_{\mathrm{lo}}\f$ than the quadratic and their mean otherwise (quadratic alone if no cubic), or the midpoint if \f$s_{\mathrm{hi}}\f$ was refused or no interpolant exists. Where the objective bounds the step of a coordinate (\ref laplace::optimizers::component_step_objective "component_step_objective"), no trial is longer than the bound allows, and the longest step is accepted when it has sufficient decrease and \f$\phi\f$ still falls there. Trials stay a tenth of the bracket from each end, and a bracket narrower than \f$4\varepsilon \max(s_{\mathrm{lo}}, s_{\mathrm{hi}})\f$ fails with `step_below_rounding`.
 
 Both searches return a \ref laplace::optimizers::line_search_result "line_search_result" with an \ref laplace::optimizers::line_search_outcome "line_search_outcome": `accepted`, `not_descent_direction`, `below_resolution`, `step_below_rounding`, or `evaluation_budget`. Newton defaults to `armijo_line_search`; BFGS and L-BFGS default to `wolfe_line_search` and accept `armijo_line_search` (adding one gradient at the accepted point). They map `step_below_rounding` (BFGS and L-BFGS also `below_resolution`) to `stalled` and other failures to `line_search_failed`; proximal methods use their own backtracking (\ref optimizers_proximal "Proximal methods"). The tests (`tests/optimizers/test_optimizers.cpp`) check Armijo within 20 evaluations on Rosenbrock, Wood, and a \f$\kappa = 10^8\f$ quadratic, Wolfe within 10 evaluations from \f$10^{-4}\f$, refused points on \f$x - \log x\f$, and `step_below_rounding` for direction \f$-10^{-300}\f$. See `armijo_line_search` and `wolfe_line_search` for examples.
 
@@ -136,6 +136,19 @@ The host class \ref laplace::optimizers::dense_curvature_solver "dense_curvature
 ## Running an optimizer
 
 An optimizer carries its settings as public members and provides `optimizer_report run(Objective& objective, const optimizer_point& x0) const` constrained to its objective concept. \ref laplace::optimizers::optimizer_for "optimizer_for\<Optimizer, Objective\>" holds when that call returns `optimizer_report`, and \ref laplace::optimizers::minimize "minimize(optimizer, objective, x0)" forwards directly to `optimizer.run(objective, x0)` (taking `objective` by non-const reference and `optimizer` by const reference). An objective lacking the required capability or a stopping rule needing unavailable quantities fails to compile. `x0` is unchanged, the result lies in `report.point`, and a maximum of \f$f\f$ is found by minimizing \f$-f\f$. See the table in section "Objectives" above for accepted optimizers, and `minimize()` for an example.
+
+## An optimizer chosen at run time
+
+`<laplace/optimizers/optimizer_choice.hpp>` has one structure of settings for each optimizer, such as \ref laplace::optimizers::bfgs_settings "bfgs_settings", and the variants \ref laplace::optimizers::smooth_optimizer_choice "smooth_optimizer_choice", for a smooth function, and \ref laplace::optimizers::any_optimizer_choice "any_optimizer_choice", with the two proximal methods as well. It includes only standard headers. \ref laplace::optimizers::run_optimizer "run_optimizer()", in `<laplace/optimizers/chosen_optimizer.hpp>` and the CMake target `Laplace::optimizers`, runs the one that a variant holds. The objective stands behind the virtual members of \ref laplace::optimizers::smooth_objective_interface "smooth_objective_interface", so that the optimizers are compiled once and not for each type of objective.
+
+\code{.cpp}
+namespace lo = laplace::optimizers;
+lo::smooth_objective_view view(objective);
+const lo::smooth_optimizer_choice choice = lo::lbfgs_settings{.memory = 20};
+const lo::optimizer_report r = lo::run_optimizer(choice, view, x0);
+\endcode
+
+A run gives the same point, value and counts, to the last digit, as the optimizer built by hand with the same settings; `tests/optimizers/test_run_optimizer.cpp` compares the two for each one.
 
 ## Module functions and types
 
@@ -186,6 +199,9 @@ In namespace `laplace::optimizers`:
 - \ref laplace::optimizers::curvature_solver_for "curvature_solver_for"
 - \ref laplace::optimizers::optimizer_for "optimizer_for"
 - \ref laplace::optimizers::minimize "minimize()"
+- \ref laplace::optimizers::run_optimizer "run_optimizer()"
+- \ref laplace::optimizers::chosen_optimizer "chosen_optimizer"
+- \ref laplace::optimizers::optimizer_limits "optimizer_limits"
 
 ## References
 

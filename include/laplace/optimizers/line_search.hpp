@@ -388,6 +388,21 @@ struct armijo_line_search {
   }
 };
 
+namespace detail {
+
+// The longest step along d that moves no coordinate by more than the objective's own bound; infinity without bounds.
+template <class O>
+double longest_step(const O& objective, const optimizer_point& d) {
+  double longest = std::numeric_limits<double>::infinity();
+  if constexpr (component_step_objective<O>) {
+    for (std::size_t i = 0; i < d.extent(0); ++i)
+      if (d(i) != 0.0) longest = std::min(longest, objective.max_component_step(static_cast<int>(i)) / std::abs(d(i)));
+  }
+  return longest;
+}
+
+}  // namespace detail
+
 /**
  * \ingroup optimizers
  * \brief Bracketing and zoom line search enforcing the strong Wolfe conditions.
@@ -454,6 +469,10 @@ struct armijo_line_search {
  *   and else becomes \f$s_{\mathrm{lo}}\f$ (moving the old
  *   \f$s_{\mathrm{lo}}\f$ to \f$s_{\mathrm{hi}}\f$ when
  *   \f$\phi'(s)(s_{\mathrm{hi}} - s_{\mathrm{lo}}) \ge 0\f$).
+ * - For a component_step_objective no trial is longer than
+ *   \f$\min_i L_i / |d_i|\f$, \f$L_i\f$ the bound of coordinate \f$i\f$. A
+ *   trial of that length is accepted with sufficient decrease alone when
+ *   \f$\phi\f$ still falls there, since strong curvature can hold only beyond it.
  * - A bracket narrower than \f$4\varepsilon \max(s_{\mathrm{lo}}, s_{\mathrm{hi}})\f$
  *   ends the search with `line_search_outcome::step_below_rounding`.
  *
@@ -618,7 +637,8 @@ struct wolfe_line_search {
 
     // bracketing: lo is the last trial with sufficient decrease and phi' < 0
     double lo = 0.0, f_lo = value, d_lo = slope;
-    double s = initial_step, limit = std::numeric_limits<double>::infinity();
+    const double longest = detail::longest_step(objective, d);
+    double s = std::min(initial_step, longest), limit = std::numeric_limits<double>::infinity();
     while (r.value_evaluations < max_evaluations) {
       if (!evaluate(s)) return fail(line_search_outcome::step_below_rounding);
       if (!std::isfinite(fa) || !std::isfinite(da)) {  // refused: shorten towards lo
@@ -629,11 +649,13 @@ struct wolfe_line_search {
       if (!armijo(s, fa) || (lo > 0.0 && fa >= f_lo)) return zoom(lo, f_lo, d_lo, s, fa, da, true);
       if (strong_curvature(da)) return accept();
       if (da >= 0.0) return zoom(s, fa, da, lo, f_lo, d_lo, true);
+      if (s >= longest) return accept();  // f still falls at the longest step allowed
       // phi still decreasing: extrapolate within [s + 1.1 (s - lo), s + 4 (s - lo)]
       const double low = s + 1.1 * (s - lo), high = s + 4.0 * (s - lo);
       double s_new = detail::cubic_minimizer(lo, f_lo, d_lo, s, fa, da);
       s_new = std::isnan(s_new) ? high : std::clamp(s_new, low, high);
       if (s_new >= limit) s_new = 0.5 * (s + limit);
+      s_new = std::min(s_new, longest);
       lo = s, f_lo = fa, d_lo = da;
       s = s_new;
     }

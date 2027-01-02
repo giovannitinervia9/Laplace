@@ -122,11 +122,12 @@ void fields(A& a, common_break_point_search& v) {
 template <class A>
 void fields(A& a, fit_certificate& v) {
   auto& [state, reason, reason_code, stopped_by_request, route, criterion_search, coefficient_search,
-         coefficient_curvature, determinant_curvature, criterion_curvature, boundary, coefficients_at_kink,
+         first_coefficient_search, coefficient_curvature, determinant_curvature, criterion_curvature, boundary, coefficients_at_kink,
          break_points, common_break_points, integral, events, starts_tried, elapsed_seconds] = v;
   a("state", state), a("reason", reason), a("reason_code", reason_code);
   a("stopped_by_request", stopped_by_request), a("route", route);
   a("criterion_search", criterion_search), a("coefficient_search", coefficient_search);
+  a("first_coefficient_search", first_coefficient_search);
   a("coefficient_curvature", coefficient_curvature), a("determinant_curvature", determinant_curvature);
   a("criterion_curvature", criterion_curvature), a("boundary", boundary);
   a("coefficients_at_kink", coefficients_at_kink), a("break_points", break_points);
@@ -200,12 +201,13 @@ void fields(A& a, planned_start& v) {
 template <class A>
 void fields(A& a, planned_options& v) {
   auto& [determinant_information, inner_curvature, kink_correction, kink_integral, kink_orthant_limit, integral_points,
-         least_distinct_values_per_segment, restarts, selection] = v;
+         least_distinct_values_per_segment, restarts, selection, inner_optimizer, outer_optimizer] = v;
   a("determinant_information", determinant_information), a("inner_curvature", inner_curvature);
   a("kink_correction", kink_correction), a("kink_integral", kink_integral);
   a("kink_orthant_limit", kink_orthant_limit), a("integral_points", integral_points);
   a("least_distinct_values_per_segment", least_distinct_values_per_segment);
   a("restarts", restarts), a("selection", selection);
+  a("inner_optimizer", inner_optimizer), a("outer_optimizer", outer_optimizer);
 }
 
 template <class A>

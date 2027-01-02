@@ -114,6 +114,20 @@ struct row_kernel_counts {
   long observed_kept = 0;  ///< observed_else_expected in fit_inner(): times the observed information had no factor and was kept, because the search had left the expected one (inner_expected_information_limit)
   long reused = 0;              ///< calls answered from the last assembly
   row_accumulator_route accumulator_route_used = row_accumulator_route::stack;  ///< where the last launch kept a block's sums
+
+  /// \brief Adds the counts and the seconds of `other`; the route becomes that of `other`.
+  row_kernel_counts& operator+=(const row_kernel_counts& other) {
+    for (int k = 0; k < 5; ++k) calls[k] += other.calls[k];
+    seconds += other.seconds;
+    expected_fallbacks += other.expected_fallbacks;
+    expected_not_finite += other.expected_not_finite;
+    expected_unavailable += other.expected_unavailable;
+    complete_data_fallbacks += other.complete_data_fallbacks;
+    observed_kept += other.observed_kept;
+    reused += other.reused;
+    accumulator_route_used = other.accumulator_route_used;
+    return *this;
+  }
 };
 
 /**
@@ -799,6 +813,25 @@ class row_model_objective {
    * \param h One value per outer hyperparameter.
    */
   void set_hyperparameters(const std::vector<double>& h) { pen_.set_hyperparameters(h); }
+  /**
+   * \ingroup engine_inner_objective
+   * \brief Sets the curvature that value_gradient_curvature() gives from now on.
+   *
+   * Throws `std::invalid_argument` for `row_curvature::expected` on a model without an expected information.
+   * \param curvature Observed, expected, or observed else expected.
+   */
+  void set_curvature(row_curvature curvature) {
+    if (curvature == row_curvature::expected) detail_rows::check_expected_information<List>(*model_, "row_model_objective");
+    curvature_ = curvature;
+    check_current_ = false;
+  }
+  /**
+   * \ingroup engine_inner_objective
+   * \brief Whether coordinate `j` is held at its value.
+   * \param j Coordinate of the model.
+   * \return `true` for a coordinate of the list `held` of the constructor.
+   */
+  bool is_held(int j) const { return held_[static_cast<std::size_t>(j)] != 0; }
 
   /**
    * \ingroup engine_inner_objective
@@ -1166,6 +1199,12 @@ class row_model_composite_objective {
   const penalty_set& kinked() const { return kinked_; }
   /**
    * \ingroup engine_inner_objective
+   * \brief Sets the curvature of the smooth part that value_gradient_curvature() gives from now on.
+   * \param curvature As for row_model_objective::set_curvature().
+   */
+  void set_curvature(row_curvature curvature) { smooth_.set_curvature(curvature); }
+  /**
+   * \ingroup engine_inner_objective
    * \brief Sets the natural values of the outer hyperparameters in both the smooth and kinked parts.
    * \param h One value per outer hyperparameter.
    */
@@ -1316,6 +1355,7 @@ class row_model_composite_objective {
  */
 struct inner_fit_report {
   optimizers::optimizer_report optimizer;
+  std::optional<optimizers::optimizer_report> first_search;  ///< the search of a chosen optimizer that ran before (fit_inner_with())
   row_kernel_counts kernels;
   int starts = 1;      ///< starts run (4 on a recursive model without x0)
   int start_kept = 0;  ///< index of the start whose optimum was kept
@@ -1612,15 +1652,7 @@ inner_fit_report fit_inner_starts(Objective& objective, const Newton& newton) {
       have_success = optimizers::optimizer_succeeded(kept.optimizer.status);
       kept_idx = 0;
     } else {
-      for (int k = 0; k < 5; ++k) total.calls[k] += r.kernels.calls[k];
-      total.seconds += r.kernels.seconds;
-      total.expected_fallbacks += r.kernels.expected_fallbacks;
-      total.expected_not_finite += r.kernels.expected_not_finite;
-      total.expected_unavailable += r.kernels.expected_unavailable;
-      total.complete_data_fallbacks += r.kernels.complete_data_fallbacks;
-      total.observed_kept += r.kernels.observed_kept;
-      total.reused += r.kernels.reused;
-      total.accumulator_route_used = r.kernels.accumulator_route_used;
+      total += r.kernels;
       const bool ok = optimizers::optimizer_succeeded(r.optimizer.status);
       if (ok && (!have_success || r.optimizer.value < kept.optimizer.value)) {
         kept = std::move(r);

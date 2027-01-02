@@ -141,6 +141,10 @@ struct fit_certificate {
   std::optional<search_summary> criterion_search;        ///< the search over the criterion; not set: nothing is on it
   /// The search over the coefficients, at the estimate; empty with a break-point term, where the effects are integrated.
   search_summary coefficient_search;
+  /// The searches over the coefficients of an optimizer chosen with `fit_options::inner_optimizer`, after which Newton went on:
+  /// their iterations, and `converged` only when all of them did. Their evaluations are among those of `coefficient_search`.
+  /// Not set: Newton alone.
+  std::optional<search_summary> first_coefficient_search;
   curvature_summary coefficient_curvature;               ///< the second derivative of what that search minimizes
   std::optional<curvature_summary> determinant_curvature;  ///< the matrix whose determinant the criterion has
   std::optional<curvature_summary> criterion_curvature;  ///< the second derivative of the criterion, without the coordinates of `boundary`

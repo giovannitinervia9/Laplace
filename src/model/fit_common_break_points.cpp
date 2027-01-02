@@ -191,11 +191,18 @@ common_place_problem common_place_problem_of(fit_setup& s, const model_plan& pla
       plan.law.expected_information ? engine::row_quantity::expected_information : engine::row_quantity::observed_information;
   o.inner_curvature = engine_curvature(plan.options.inner_curvature);
   const fit_outcome tolerances;
-  o.inner.stop_rule.tolerance = options.inner_tolerance.value_or(tolerances.inner_tolerance);
-  o.outer.stop_rule.tolerance = options.outer_tolerance.value_or(tolerances.outer_tolerance);
-  if (options.iteration_budget) o.inner.max_iterations = o.outer.max_iterations = o.round_limit = *options.iteration_budget;
-  o.configure = [budget = options.iteration_budget, planned = plan.options](engine::laplace_marginal_criterion<engine::law_table>& c) {
-    if (budget) c.set_inner_iteration_budget(*budget);
+  const double inner_tolerance = inner_tolerance_of(options, tolerances.inner_tolerance);
+  o.inner_optimizer = inner_optimizer_of(options, tolerances.inner_tolerance);
+  if (const auto* newton = o.inner_optimizer ? std::get_if<optimizers::newton_settings>(&o.inner_optimizer->choice) : nullptr)
+    o.inner = optimizers::make_optimizer(*newton, o.inner_optimizer->limits);
+  const optimizers::chosen_optimizer outer = outer_optimizer_of(options, tolerances.outer_tolerance);
+  if (options.outer_optimizer) o.outer_optimizer = outer.choice;
+  o.inner.stop_rule.tolerance = inner_tolerance;
+  o.outer.stop_rule.tolerance = outer.limits.tolerance;
+  if (options.iteration_budget) o.inner.max_iterations = o.round_limit = *options.iteration_budget;
+  if (outer.limits.max_iterations) o.outer.max_iterations = *outer.limits.max_iterations;
+  o.configure = [options, inner_tolerance, planned = plan.options](engine::laplace_marginal_criterion<engine::law_table>& c) {
+    set_inner_search(c, planned, options, inner_tolerance);
     set_criterion_options(c, planned);
   };
   o.trace = std::move(trace);

@@ -117,15 +117,15 @@ TEST_CASE("plan_tables: every member of a filled model_plan") {
                 "needs_third_cumulant", "recursion_step", "candidate_count", "fit_count",
                 "determinant_information", "inner_curvature", "kink_correction", "kink_integral",
                 "kink_orthant_limit", "integral_points", "least_distinct_values_per_segment", "restarts", "selection_kind", "selection_folds", "selection_criterion",
-                "selection_by", "selection_one_standard_error", "selection_observations"});
+                "selection_by", "selection_one_standard_error", "selection_observations", "inner_optimizer", "outer_optimizer"});
     CHECK(summary.text("text") ==
           texts{"penalized_likelihood", "no hyperparameters to estimate", "student_t1", "student_t1(windowed)",
                 "quadrature", "nu, phi", "", "", "", "", "", "", "", "", "", "", "joint_levels", "", "", "expected",
-                "observed", "cubic", "", "", "", "", "", "cross_validation", "", "", "id", "", ""});
+                "observed", "cubic", "", "", "", "", "", "cross_validation", "", "", "id", "", "", "", ""});
     check_numbers(summary.numbers("number"),
                   numbers{missing, missing, missing, missing, missing, missing, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0,
                           2.0, 3.0, 0.0, 1.0, missing, 7.0, 36.0, missing, missing, missing, missing, 5.0, 0.0, 12.0, 10.0,
-                          missing, 4.0, missing, missing, 1.0, missing});
+                          missing, 4.0, missing, missing, 1.0, missing, missing, missing});
   }
 
   {
@@ -198,7 +198,7 @@ TEST_CASE("plan_tables: default model_plan") {
         texts{"summary", "links", "terms", "hyperparameters", "counts", "starts", "remarks", "rows"});
 
   CHECK(column_names(tables[0].table) == texts{"name", "text", "number"});
-  CHECK(tables[0].table.row_count() == 27);
+  CHECK(tables[0].table.row_count() == 29);
 
   CHECK(column_names(tables[1].table) == texts{"parameter", "link", "numbers", "by_default", "constant"});
   CHECK(tables[1].table.row_count() == 0);

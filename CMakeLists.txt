@@ -250,13 +250,19 @@ else()
 endif()
 target_compile_definitions(laplace_model PRIVATE BOOST_ALL_NO_LIB)
 
+# Every optimizer compiled once, on an objective behind virtual members (include/laplace/optimizers/chosen_optimizer.hpp).
+laplace_kokkos_sources(src/optimizers/run_optimizer.cpp)
+add_library(laplace_optimizers STATIC src/optimizers/run_optimizer.cpp)
+add_library(Laplace::optimizers ALIAS laplace_optimizers)
+target_link_libraries(laplace_optimizers PUBLIC laplace laplace_dense laplace_sparse)
+
 # The marginal criterion and the inner fits on the table of operations per law (include/laplace/engine/law_operations.hpp),
 # and the functions that build a row_model from its specification, compiled once for every law. The units instantiate Kokkos
 # kernels of the engine, so a CUDA build compiles them with nvcc. They call the dense and the sparse linear algebra.
 laplace_kokkos_sources(src/engine/law_criterion.cpp src/engine/build_row_model.cpp)
 add_library(laplace_engine STATIC src/engine/law_criterion.cpp src/engine/build_row_model.cpp)
 add_library(Laplace::engine ALIAS laplace_engine)
-target_link_libraries(laplace_engine PUBLIC laplace laplace_dense laplace_sparse)
+target_link_libraries(laplace_engine PUBLIC laplace laplace_dense laplace_sparse laplace_optimizers)
 
 # The laws of include/laplace/distrib/, entered in the catalogue of laplace::model when the program starts. An object
 # library: its units are referenced by no name, so the linker would leave them out of a static library. A target must link

@@ -10,6 +10,7 @@
 #include <laplace/optimizers/block_coordinate.hpp>
 #include <laplace/optimizers/brent.hpp>
 #include <laplace/optimizers/bundle.hpp>
+#include <laplace/optimizers/chosen_optimizer.hpp>
 #include <laplace/optimizers/compass.hpp>
 #include <laplace/optimizers/conjugate_gradient.hpp>
 #include <laplace/optimizers/dense_curvature_solver.hpp>
@@ -21,6 +22,7 @@
 #include <laplace/optimizers/nelder_mead.hpp>
 #include <laplace/optimizers/newton.hpp>
 #include <laplace/optimizers/objective.hpp>
+#include <laplace/optimizers/optimizer_choice.hpp>
 #include <laplace/optimizers/penalized_objective.hpp>
 #include <laplace/optimizers/primal_dual.hpp>
 #include <laplace/optimizers/proximal_gradient.hpp>

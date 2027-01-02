@@ -65,6 +65,8 @@ std::vector<certificate_event> events_of(const fit_outcome& o) {
        "Searches over the coefficients whose decrement was read from a proximal gradient step."},
       {fallback, "last_step_not_taken", c.polishing_steps_across_kink,
        "Searches that ended without the last Newton step, because it carries a coefficient across its kink."},
+      {fallback, "inner_optimizer_did_not_converge", c.first_searches_not_converged,
+       "Searches over the coefficients that the optimizer chosen did not end, and Newton went on from there."},
       {fallback, "dense_inverse", c.dense_trace_fallbacks,
        "Second derivatives of the criterion computed with a dense inverse instead of a sparse one."},
       {fallback, "expected_information", k.expected_fallbacks,
@@ -365,6 +367,7 @@ fit_certificate make_certificate(const fit_setup& s, fit_outcome& o, const crite
   const bool marginal = o.criterion_search.has_value();
   c.route = marginal ? fit_route::marginal_criterion : fit_route::penalized_likelihood;
   c.coefficient_search = o.coefficient_search;
+  c.first_coefficient_search = o.first_coefficient_search;
   c.coefficient_curvature = summary_of(o.coefficient_pivots);
   if (o.determinant_pivots) c.determinant_curvature = summary_of(*o.determinant_pivots);
   if (marginal) {

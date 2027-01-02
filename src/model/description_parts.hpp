@@ -21,6 +21,7 @@ T part_from_text(std::string_view text);  // throws as description_from_text()
 engine::interval_request interval_request_from(const detail_json::json_node& at, engine::interval_request otherwise = {});
 
 #define LAPLACE_DESCRIPTION_PARTS(DO) \
-  DO(model_term) DO(map_description) DO(distrib_description) DO(structure_description) DO(hyper_setting) DO(smooth_penalty)
+  DO(model_term) DO(map_description) DO(distrib_description) DO(structure_description) DO(hyper_setting) DO(smooth_penalty) \
+  DO(optimizers::any_optimizer_choice) DO(optimizers::smooth_optimizer_choice)
 
 }  // namespace laplace::model::detail_parts

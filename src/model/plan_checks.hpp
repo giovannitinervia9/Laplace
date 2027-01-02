@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <map>
 #include <optional>
 #include <set>
@@ -39,6 +40,15 @@ inline constexpr int break_point_start_limit = 100;   // starts of a break-point
 inline constexpr int joint_coefficient_limit = 16;    // several levels: coefficients of the step, and columns inside it
 inline constexpr int joint_state_limit = 8;           // several levels: the sum of their largest lags
 inline constexpr std::uint64_t default_memory = std::uint64_t{4} << 30;
+
+inline std::string bytes_text(double bytes) {
+  const char* const units[] = {"bytes", "kB", "MB", "GB", "TB"};
+  int unit = 0;
+  while (bytes >= 1000.0 && unit < 4) bytes /= 1000.0, ++unit;
+  char buffer[32];
+  std::snprintf(buffer, sizeof buffer, "%.3g %s", bytes, units[unit]);
+  return buffer;
+}
 
 using detail_validate::check_place;
 using detail_validate::for_each_inner_sum;
@@ -160,6 +170,8 @@ class plan_check : public detail_validate::model_check {
   void refuse_break_point_options();
   void check_numbers();
   void choose_options();
+  void choose_optimizers();
+  double integrated_coefficients();  // those of the inner fit, with the effects of every level
   void choose_starts();
   std::string part_without_expected() const;
   void choose_integral();

@@ -109,6 +109,22 @@ TEST_CASE("limits: weibull reaches the boundary where the search over the mean s
   }
 }
 
+// The search with the mean held far out goes beyond the limit of the search before it: not where the user has set the limit.
+TEST_CASE("limits: the iterations allowed to the search are the same where the options or the optimizer set them") {
+  const constant_effect_data d(2);
+  lm::fit_options by_option, by_optimizer;
+  by_option.iteration_budget = 8;
+  by_optimizer.outer_optimizer = laplace::optimizers::newton_settings{.max_iterations = 8};
+  const lm::fitted_model a = lm::fit(bare("weibull", false, false), d.table, by_option);
+  const lm::fitted_model b = lm::fit(bare("weibull", false, false), d.table, by_optimizer);
+  for (const lm::fitted_model* f : {&a, &b}) {
+    CHECK(f->certificate().state == lm::certificate_state::not_converged);
+    REQUIRE(f->certificate().criterion_search);
+    CHECK(f->certificate().criterion_search->iterations == 8);
+  }
+  CHECK(std::fabs(a.criterion().value - b.criterion().value) <= 1e-9);
+}
+
 TEST_CASE("limits: gamma1 with held mean has no mean_without_estimate event") {
   const constant_effect_data d;
   lm::model_description m = with_response(false);

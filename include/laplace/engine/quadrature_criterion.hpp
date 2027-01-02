@@ -147,6 +147,26 @@ class quadrature_criterion : public laplace_marginal_criterion<List> {
 
   /**
    * \ingroup engine_marginal_laplace
+   * \brief Chooses the optimizer of every inner fit and drops the cached evaluation.
+   * \param options As for laplace_marginal_criterion::set_inner_optimizer().
+   */
+  void set_inner_optimizer(const inner_optimizer_options& options) {
+    base_type::set_inner_optimizer(options);
+    level_ = -1, u_last_.clear();
+  }
+
+  /**
+   * \ingroup engine_marginal_laplace
+   * \brief Sets the curvature of the steps of every inner fit and drops the cached evaluation.
+   * \param curvature As for laplace_marginal_criterion::set_inner_curvature().
+   */
+  void set_inner_curvature(row_curvature curvature) {
+    base_type::set_inner_curvature(curvature);
+    level_ = -1, u_last_.clear();
+  }
+
+  /**
+   * \ingroup engine_marginal_laplace
    * \brief Whether a finite evaluation is held and the mode finder also holds a point.
    * \return `true` when the last value was finite.
    */

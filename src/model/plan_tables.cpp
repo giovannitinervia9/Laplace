@@ -4,6 +4,7 @@
 
 #include "description_names.hpp"
 #include "name_list.hpp"
+#include "optimizer_settings.hpp"
 
 #include <array>
 #include <cstddef>
@@ -140,9 +141,25 @@ void add_rule(summary_builder& out, const std::string& prefix, const selection_r
   out.add_number(prefix + "observations", observations.value_or(nan));
 }
 
+// The name of an optimizer, and its settings that are not at their default.
+template <class Choice>
+void add_optimizer(summary_builder& out, const std::string& option, const std::optional<Choice>& choice) {
+  out.add_text(option, choice ? std::string(optimizers::optimizer_name(*choice)) : std::string{});
+  if (!choice) return;
+  std::visit([&](const auto& settings) {
+    detail_optimizers::each_changed_setting(settings, [&](const char* name, const auto& value) {
+      const std::string row = option + "." + name;
+      using type = std::remove_cvref_t<decltype(value)>;
+      if constexpr (std::is_enum_v<type>) out.add_text(row, enum_name(value));
+      else if constexpr (std::is_arithmetic_v<type>) out.add_number(row, static_cast<double>(value));
+      else out.add_number(row, static_cast<double>(*value));  // one that is set
+    });
+  }, *choice);
+}
+
 void add_options(summary_builder& out, const planned_options& options) {
   const auto& [determinant_information, inner_curvature, kink_correction, kink_integral, kink_orthant_limit, integral_points,
-               least_distinct_values_per_segment, restarts, selection] = options;
+               least_distinct_values_per_segment, restarts, selection, inner_optimizer, outer_optimizer] = options;
   out.add_text("determinant_information", enum_name(determinant_information));
   out.add_text("inner_curvature", enum_name(inner_curvature));
   out.add_text("kink_correction", optional_enum_name(kink_correction));
@@ -152,6 +169,8 @@ void add_options(summary_builder& out, const planned_options& options) {
   out.add_number("least_distinct_values_per_segment", static_cast<double>(least_distinct_values_per_segment));
   out.add_number("restarts", static_cast<double>(restarts));
   if (selection) add_rule(out, "selection_", *selection);
+  add_optimizer(out, "inner_optimizer", inner_optimizer);
+  add_optimizer(out, "outer_optimizer", outer_optimizer);
 }
 
 result_table plan_summary_table(fit_route route, const std::string& route_reason, const planned_law& law,
@@ -279,7 +298,8 @@ result_table plan_rows_table(const std::vector<std::int64_t>& rows) {
 }
 
 result_table certificate_searches_table(const std::optional<search_summary>& criterion_search,
-                                        const search_summary& coefficient_search) {
+                                        const search_summary& coefficient_search,
+                                        const std::optional<search_summary>& first_coefficient_search) {
   texts searches, statuses;
   numbers values, decrements, tolerances, iteration_counts, value_evals, gradient_evals, curvature_evals;
   const auto append = [&](std::string label, const search_summary& summary) {
@@ -296,6 +316,7 @@ result_table certificate_searches_table(const std::optional<search_summary>& cri
     curvature_evals.push_back(static_cast<double>(curvature_evaluations));
   };
   if (criterion_search) append("criterion", *criterion_search);
+  if (first_coefficient_search) append("coefficients_first", *first_coefficient_search);
   if (!coefficient_search.status.empty()) append("coefficients", coefficient_search);  // empty with a break-point term
   return result_table({{"search", std::move(searches)}, {"status", std::move(statuses)}, {"value", std::move(values)},
                        {"decrement", std::move(decrements)}, {"tolerance", std::move(tolerances)},
@@ -370,7 +391,7 @@ std::vector<named_result_table> plan_tables(const model_plan& plan) {
 
 std::vector<named_result_table> certificate_tables(const fit_certificate& certificate) {
   const auto& [state, reason, reason_code, stopped_by_request, route, criterion_search, coefficient_search,
-               coefficient_curvature, determinant_curvature, criterion_curvature, boundary, coefficients_at_kink,
+               first_coefficient_search, coefficient_curvature, determinant_curvature, criterion_curvature, boundary, coefficients_at_kink,
                break_points, common_break_points, integral, events, starts_tried, elapsed_seconds] = certificate;
 
   summary_builder summary;
@@ -384,7 +405,7 @@ std::vector<named_result_table> certificate_tables(const fit_certificate& certif
 
   std::vector<named_result_table> out;
   out.push_back({"summary", summary.finish()});
-  out.push_back({"searches", certificate_searches_table(criterion_search, coefficient_search)});
+  out.push_back({"searches", certificate_searches_table(criterion_search, coefficient_search, first_coefficient_search)});
   out.push_back(
       {"curvatures", certificate_curvatures_table(coefficient_curvature, determinant_curvature, criterion_curvature)});
   out.push_back({"boundary", certificate_boundary_table(boundary)});

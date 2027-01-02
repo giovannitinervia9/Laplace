@@ -16,6 +16,7 @@
 #include <laplace/engine/interval_request.hpp>
 #include <laplace/model/distrib_description.hpp>
 #include <laplace/model/terms.hpp>
+#include <laplace/optimizers/optimizer_choice.hpp>
 
 namespace laplace::model {
 
@@ -808,6 +809,11 @@ struct fit_options {
   std::optional<kink_integral_kind> kink_integral;          ///< the integral of a penalty with kinks
   std::optional<int> kink_orthant_limit;                    ///< the most kinks for which the sum over orthants is used
   std::optional<adaptive_quadrature> integral;              ///< the integral of the effects by points; not set: by the Laplace approximation
+  /// The optimizer of the inner fit, with its settings; not set: Newton, or proximal Newton when a penalty has kinks. Any other
+  /// runs first, and Newton goes on from where it ended, down to `inner_tolerance`.
+  std::optional<optimizers::any_optimizer_choice> inner_optimizer;
+  /// The optimizer of the search over the criterion, with its settings; not set: Newton, and BFGS with break-points of each subject.
+  std::optional<optimizers::smooth_optimizer_choice> outer_optimizer;
   std::optional<double> inner_tolerance;                    ///< the tolerance of the inner fit
   std::optional<double> outer_tolerance;                    ///< the tolerance of the search over the criterion
   std::optional<int> iteration_budget;                      ///< the most iterations

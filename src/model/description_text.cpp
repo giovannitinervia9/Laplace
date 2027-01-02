@@ -5,6 +5,7 @@
 
 #include "description_names.hpp"
 #include "description_parts.hpp"
+#include "optimizer_settings.hpp"
 
 #include <charconv>
 #include <cmath>
@@ -677,6 +678,18 @@ void write(json_writer& w, const selection_rule& v) {
   optional_member(w, "observations", v.observations);
   w.end('}');
 }
+template <class... Settings>
+void write(json_writer& w, const std::variant<Settings...>& choice) {
+  w.begin('{');
+  member(w, "kind", std::string(optimizers::optimizer_name(choice)));
+  std::visit([&](const auto& settings) {
+    detail_optimizers::each_changed_setting(settings, [&](const char* name, const auto& value) {
+      if constexpr (requires { value.has_value(); }) optional_member(w, name, value);
+      else member(w, name, value);
+    });
+  }, choice);
+  w.end('}');
+}
 void write(json_writer& w, const start_value& v) {
   w.begin('{');
   member(w, "parameter", v.parameter);
@@ -705,6 +718,8 @@ std::string fit_options_text(const fit_options& v) {
   optional_member(w, "kink_integral", v.kink_integral);
   optional_member(w, "kink_orthant_limit", v.kink_orthant_limit);
   optional_member(w, "integral", v.integral);
+  if (v.inner_optimizer) w.key("inner_optimizer"), write(w, *v.inner_optimizer);
+  if (v.outer_optimizer) w.key("outer_optimizer"), write(w, *v.outer_optimizer);
   optional_member(w, "inner_tolerance", v.inner_tolerance);
   optional_member(w, "outer_tolerance", v.outer_tolerance);
   optional_member(w, "iteration_budget", v.iteration_budget);

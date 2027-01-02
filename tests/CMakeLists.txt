@@ -425,6 +425,7 @@ set(LAPLACE_TEST_SOURCES
   optimizers/test_nonconvex_fits.cpp
   optimizers/test_first_order.cpp
   optimizers/test_stop_request.cpp
+  optimizers/test_run_optimizer.cpp
   engine/test_row_kernels.cpp
   engine/test_row_space.cpp
   engine/test_discrete.cpp
@@ -658,6 +659,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_vector_rows.cpp
   engine/test_vector_outer.cpp
   engine/test_marginal_criterion.cpp
+  engine/test_first_inner_search.cpp
   engine/test_kinked_criterion.cpp
   engine/test_kinked_ep.cpp
   engine/test_kinked_collinear.cpp
@@ -989,7 +991,7 @@ if(NOT DEFINED LAPLACE_TEST_CUDA_STACK)
 endif()
 foreach(t IN ITEMS laplace_tests laplace_tests_engine laplace_tests_recursion)
   add_executable(${t} main.cpp ${${t}_sources})
-  target_link_libraries(${t} PRIVATE Laplace::laplace Laplace::dense Laplace::sparse laplace_doctest)
+  target_link_libraries(${t} PRIVATE Laplace::laplace Laplace::dense Laplace::sparse Laplace::optimizers laplace_doctest)
   # reference values (tests/data/reference) and the shared measurement helpers (benchmarks/)
   target_compile_definitions(${t} PRIVATE LAPLACE_REFERENCE_DIR="${PROJECT_SOURCE_DIR}/tests/data/reference"
     LAPLACE_TEST_CUDA_STACK=${LAPLACE_TEST_CUDA_STACK})
@@ -1028,6 +1030,7 @@ endforeach()
 # laplace_tests_model: the interface by names (laplace::model). Its sources launch no kernel; Kokkos is linked for the
 # main.cpp that the test executables share and for the units that read the headers of the laws and of the bijectors.
 laplace_kokkos_sources(model/test_plan_law.cpp model/test_law_unit_source.cpp model/test_units_to_compile.cpp model/test_plan_tables.cpp
+  model/test_plan_optimizers.cpp
   model/test_flat_block.cpp model/test_matrix_names.cpp
   model/test_shared_parts.cpp model/test_shares_reference.cpp model/test_shares_common_value.cpp
   model/test_ordinal_description.cpp model/test_ordinal_lowering.cpp
@@ -1232,6 +1235,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     model/test_term_tests.cpp
     model/test_save_tables.cpp model/test_save_structures.cpp model/test_save_damaged.cpp model/test_save_files.cpp
     model/test_save_effect_laws.cpp
+    model/test_fit_optimizers_plateau.cpp
     model/test_fit_plateau.cpp model/test_fit_vanishing_mode.cpp model/test_fit_units.cpp model/test_fit_shared_coefficients.cpp
     model/test_fit_student_effects.cpp model/test_fit_quadrature.cpp model/test_fit_quadrature_two.cpp model/test_fit_quadrature_modes.cpp model/test_fit_coupled_effects.cpp model/test_fit_student_coupling.cpp model/test_fit_coupled_kinds.cpp model/test_after_fit_coupled_effects.cpp
     model/test_gamma_effects_fit.cpp model/test_gamma_effects_equation.cpp model/test_gamma_effects_draws.cpp
@@ -1255,6 +1259,10 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   if(NOT "multinomial-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)  # not in the default set: the test compiles its own
     set_source_files_properties(model/test_fit_shares.cpp PROPERTIES COMPILE_DEFINITIONS LAPLACE_TEST_ENTER_MULTINOMIAL)
   endif()
+  laplace_tests_with_units(laplace_tests_fit_sources "gaussian1-plain;poisson-plain" model/test_fit_optimizers_outer.cpp
+      model/test_fit_optimizers_routes.cpp)
+  laplace_tests_with_units(laplace_tests_fit_sources "poisson-recursion;poisson-regime2" model/test_fit_optimizers_series.cpp)
+  laplace_tests_with_units(laplace_tests_fit_sources "gaussian1-breakpoint" model/test_fit_optimizers_break_points.cpp)
   laplace_tests_with_units(laplace_tests_fit_sources "poisson-plain" model/test_selection_closed_form.cpp model/test_selection_marginal.cpp
       model/test_selection_parts.cpp model/test_selection_grid.cpp model/test_selection_refusals.cpp model/test_selection_after.cpp
       model/test_selection_information.cpp model/test_selection_left_out.cpp model/test_selection_units.cpp
@@ -1379,7 +1387,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     list(APPEND laplace_tests_fit_sources model/test_fit_copula_censored.cpp)
   endif()
   laplace_kokkos_sources(${laplace_tests_fit_sources})
-  add_executable(laplace_tests_fit main.cpp model/test_plan_tables.cpp ${laplace_tests_fit_sources})
+  add_executable(laplace_tests_fit main.cpp model/test_plan_tables.cpp model/test_plan_optimizers.cpp ${laplace_tests_fit_sources})
   target_link_libraries(laplace_tests_fit PRIVATE Laplace::fit Laplace::model Laplace::catalogue Laplace::compiled_laws
     laplace_doctest)
   target_compile_definitions(laplace_tests_fit PRIVATE LAPLACE_TEST_NO_EXTERN_INSTANCES

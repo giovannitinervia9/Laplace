@@ -30,30 +30,12 @@
 //   model: max_skipped_updates = 1.
 
 #include "laplace/optimizers/bfgs.hpp"
+#include "laplace/optimizers/optimizer_choice.hpp"
 
 #include <cmath>
 #include <vector>
 
 namespace laplace::optimizers {
-
-/**
- * \ingroup optimizers_first_order
- * \brief The formula for \f$\beta_k\f$ in conjugate_gradient_optimizer.
- *
- * Selects which update rule combines the current gradient and gradient
- * difference with the previous search direction in nonlinear conjugate
- * gradient optimization.
- *
- * \see \ref optimizers_first_order, conjugate_gradient_optimizer
- */
-// Which beta combines the new gradient with the previous direction.
-enum class conjugate_gradient_beta {
-  fletcher_reeves,     ///< \f$\beta = g_k^\top g_k / g_{k-1}^\top g_{k-1}\f$.
-  polak_ribiere_plus,  ///< \f$\beta = \max(0,\, g_k^\top y / g_{k-1}^\top g_{k-1})\f$.
-  hestenes_stiefel,    ///< \f$\beta = g_k^\top y / p_{k-1}^\top y\f$.
-  dai_yuan,            ///< \f$\beta = g_k^\top g_k / p_{k-1}^\top y\f$.
-  hager_zhang          ///< CG_DESCENT's \f$\beta\f$ with the lower bound \f$\eta_k\f$ (default).
-};
 
 namespace detail {
 
