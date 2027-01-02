@@ -57,6 +57,7 @@
 #include <laplace/distrib/generic_cdf.hpp>
 #include <laplace/distrib/generic_expectation.hpp>
 #include <laplace/distrib/generic_quantile.hpp>
+#include <laplace/distrib/generic_rng.hpp>
 #include <laplace/distrib/generic_start.hpp>
 #include <laplace/math/elementary.hpp>
 
@@ -641,6 +642,32 @@ struct truncated_distrib : detail_atom_mixture::observation_regularity<D, D::kin
       }
     }
     return y;
+  }
+
+  /**
+   * \brief Random variate from a generator of uniform numbers.
+   *
+   * Where the window holds every positive count and not 0, and the parent has a generator for its law given that it is
+   * positive (`positive_rng()`), that generator is used; any other window inverts quantile() at one number of \p gen
+   * (rng_by_inversion()).
+   * \tparam Gen Generator type providing `std::uint64_t urand64()`.
+   * \param gen Generator instance.
+   * \return A random draw from the truncated law.
+   */
+  template <class Gen>
+  LAPLACE_HD double rng(Gen& gen) const requires detail_generic::draws_positive<D, Gen> {
+    return lower_end() == 1.0 && upper_end() >= parent.support_upper() ? parent.positive_rng(gen) : rng_by_inversion(*this, gen);
+  }
+  /**
+   * \brief Random variate of observation \p index under \p seed.
+   * \param seed Global random seed.
+   * \param index Observation index, which defines its own stream (counter_uniform_source).
+   * \return A random draw, the same on every thread and backend.
+   * \see rng(Gen&) const
+   */
+  LAPLACE_HD double rng(std::uint64_t seed, std::uint64_t index) const requires detail_generic::draws_positive<D, counter_uniform_source> {
+    counter_uniform_source src{seed, index};
+    return rng(src);
   }
 
   /**

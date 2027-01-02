@@ -14,10 +14,10 @@
 TEST_CASE("check law: student_t1") { check_right<ld::student_t1_distrib>("the quantiles; the first derivatives of the quantiles; the draws"); }
 TEST_CASE("check law: student_t2") { check_right<ld::student_t2_distrib>("the quantiles; the first derivatives of the quantiles; the draws"); }
 TEST_CASE("check law: powerexp") { check_right<ld::powerexp_distrib>("the derivatives of the expected information; the draws"); }
-TEST_CASE("check law: pseudohuber") { check_right<ld::pseudohuber_distrib>("the expected information; the derivatives of the expected information; the cumulative function; the derivatives of the cumulative function; the quantiles; the first derivatives of the cumulative function; the first derivatives of the quantiles; the draws"); }
+TEST_CASE("check law: pseudohuber") { check_right<ld::pseudohuber_distrib>("the expected information; the derivatives of the expected information; the cumulative function; the derivatives of the cumulative function; the quantiles; the first derivatives of the cumulative function; the first derivatives of the quantiles"); }
 TEST_CASE("check law: skewnormal") { check_right<ld::skewnormal_distrib>("the expected information; the derivatives of the expected information; the quantiles; the first derivatives of the quantiles; the draws"); }
 TEST_CASE("check law: skewt") { check_right<ld::skewt_distrib>("the expected information; the derivatives of the expected information; the cumulative function; the derivatives of the cumulative function; the quantiles; the first derivatives of the cumulative function; the first derivatives of the quantiles"); }
-TEST_CASE("check law: vonmises") { check_right<ld::vonmises_distrib>("the derivatives of the cumulative function; the quantiles; the mean and the variance; the first derivatives of the quantiles; the first derivatives of the mean and the variance; the draws"); }
+TEST_CASE("check law: vonmises") { check_right<ld::vonmises_distrib>("the derivatives of the cumulative function; the quantiles; the mean and the variance; the first derivatives of the quantiles; the first derivatives of the mean and the variance"); }
 
 TEST_CASE("check law: a point of mass at zero") {
   using law_type = ld::atom_mixture_distrib<ld::gamma1_distrib, ld::atom_mode::adjusted>;

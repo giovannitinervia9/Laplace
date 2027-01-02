@@ -564,7 +564,7 @@ inline constexpr double poisson_normal_mean = 1e15;
 template <class Gen>
 LAPLACE_HD double unit_mean_inverse_gaussian(double lambda, Gen& gen) {
   const double n = standard_normal_by_inversion(gen), h = 0.5 * n * n / lambda;
-  const double large = 1.0 + h + Kokkos::sqrt(h * (2.0 + h)), small = 1.0 / large;
+  const double large = 1.0 + h + Kokkos::sqrt(h) * Kokkos::sqrt(2.0 + h), small = 1.0 / large;
   return open_unit_uniform(gen) * (1.0 + small) <= 1.0 ? small : large;
 }
 
@@ -987,6 +987,33 @@ struct pig_distrib {
   LAPLACE_HD double rng(std::uint64_t seed, std::uint64_t index) const {
     counter_uniform_source src{seed, index};
     return rng(src);
+  }
+
+  /**
+   * \ingroup distrib_pig
+   * \brief Random variate given that it is positive, from a generator of uniform numbers.
+   *
+   * Given \f$Z\f$, \f$Y\f$ counts the events of a Poisson process of rate \f$Z\f$ on \f$(0, \mu)\f$. The time
+   * \f$t\f$ of the first event, given that there is one, comes from the inverse of
+   * \f$1 - e^{-\psi(t)}\f$, \f$\psi(t) = \lambda(\sqrt{1 + 2t/\lambda} - 1)\f$, \f$\lambda = s - \mu\f$; then
+   * \f$Z\f$ given \f$t\f$ is the reciprocal of an inverse Gaussian variate, and
+   * \f$Y = 1 + \mathrm{Poisson}((\mu - t) Z)\f$. Each draw takes four numbers of \p gen and has no rejection
+   * step, however small the probability that \f$Y > 0\f$.
+   * \tparam Gen Generator type providing `std::uint64_t urand64()`.
+   * \param gen Generator instance.
+   * \return A draw of \f$Y\f$ given \f$Y \ge 1\f$.
+   * \see rng(Gen&) const, distrib_pig
+   */
+  template <class Gen>
+  LAPLACE_HD double positive_rng(Gen& gen) const {
+    const double sm = radius() + mu, lambda = alpha * (alpha / sm);
+    const double psi_mu = 2.0 * mu * (alpha / (alpha + sm));  // psi(mu), as 1 + 2 mu / lambda = (sm / alpha)^2
+    const double psi = -Kokkos::log1p(open_unit_uniform(gen) * Kokkos::expm1(-psi_mu));
+    const double v = (psi / alpha) * (sm / alpha);  // psi / lambda, where lambda may underflow
+    const double t = Kokkos::fmin(psi * (1.0 + 0.5 * v), mu);
+    // given t, 1 / Z is inverse Gaussian with mean 1 + v and shape lambda (1 + v)^2
+    const double z = 1.0 / ((1.0 + v) * detail_pig::unit_mean_inverse_gaussian(lambda + psi, gen));
+    return 1.0 + detail_pig::poisson_count((mu - t) * z, gen);
   }
 
   /// \ingroup distrib_pig

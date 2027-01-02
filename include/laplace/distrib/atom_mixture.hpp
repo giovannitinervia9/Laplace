@@ -1083,7 +1083,7 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
    * Draws a variate: the cell with one uniform number, then, in the cell of the parent, a variate of the
    * parent's own generator (distrib_rng()). With adjusted atoms on a discrete parent, the parent's variate
    * is given that it is at none of them: one inversion of the parent, without rejection, whatever the mass
-   * of the points.
+   * of the points, or the parent's `positive_rng()` where it has one and the only point is 0.
    * \tparam Gen Generator type providing `std::uint64_t urand64()`.
    * \param gen Generator instance.
    * \return A random draw from this distribution.
@@ -1101,6 +1101,9 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
       if (u < pi[i]) return point[i];
       u -= pi[i];
     }
+    if constexpr (has_removed_points && n_atom_points == 1 && detail_generic::draws_positive<D, Gen>) {
+      if (point[0] == 0.0) return parent.positive_rng(gen);
+    }
     if constexpr (has_removed_points) return draw_off_removed_points(gen);
     else return distrib_rng(parent, gen);
   }
@@ -1111,7 +1114,7 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
    * Draws a variate: the cell with one uniform number, then, in the cell of the parent, a variate of the
    * parent's own generator (distrib_rng()). With adjusted atoms on a discrete parent, the parent's variate
    * is given that it is at none of them: one inversion of the parent, without rejection, whatever the mass
-   * of the points.
+   * of the points, or the parent's `positive_rng()` where it has one and the only point is 0.
    * \param seed Global random seed.
    * \param index Observation index.
    * \return A random draw from this distribution.

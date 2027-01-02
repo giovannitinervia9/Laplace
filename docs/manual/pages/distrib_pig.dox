@@ -95,6 +95,16 @@ and \f$1 / r\f$ is chosen with probability \f$r / (1 + r)\f$. Because the smalle
 
 On one `gcc` thread, `rng()` takes \f$0.3\f$ to \f$1.3\f$ microseconds per draw for \f$\mu\f$ from \f$1\f$ to \f$3000\f$ and \f$\alpha / \mu\f$ from \f$0.1\f$ to \f$10\f$. Inversion of the cumulative function via \ref laplace::distrib::rng_by_inversion "rng_by_inversion()" takes \f$18\f$ to \f$167\f$ microseconds at \f$\mu = 1\f$ and \f$2.5\f$ to \f$7.0\f$ milliseconds at \f$\mu = 3000\f$. In `tests/distrib/test_count_draws.cpp`, \f$20000\f$ draws are compared with the mass by Pearson's chi-squared statistic at six parameter pairs, and the sample mean and variance agree with the closed moments within \f$5\f$ standard errors up to \f$\mu = 10^6\f$.
 
+### Draws of a positive count
+
+`positive_rng()` draws \f$Y\f$ given \f$Y \ge 1\f$, for a law truncated at \f$0\f$ (\ref distrib_truncated "truncated_distrib") or with an adjusted mass at \f$0\f$ (\ref distrib_atom_mixture "atom_mixture_distrib"). Given \f$Z\f$, \f$Y\f$ counts the events of a Poisson process of rate \f$Z\f$ on \f$(0, \mu)\f$. The draw first takes the time \f$t\f$ of the first event, given that there is one, and then the other events:
+
+1. The first event comes before \f$t\f$ with probability \f$1 - e^{-\psi(t)}\f$, where \f$\psi(t) = \lambda\bigl(\sqrt{1 + 2t/\lambda} - 1\bigr)\f$. With a uniform number \f$u\f$, \f$\psi = -\log\bigl(1 - u(1 - e^{-\psi(\mu)})\bigr)\f$ and \f$t = \psi\,(1 + \psi / (2\lambda))\f$.
+2. Given \f$t\f$, \f$1/Z\f$ is inverse Gaussian: it is \f$1 + \psi/\lambda\f$ times an inverse Gaussian variate with mean \f$1\f$ and variance \f$1 / (\lambda + \psi)\f$, drawn by the transformation above.
+3. \f$Y = 1 + N\f$, with \f$N\f$ Poisson with mean \f$(\mu - t) Z\f$.
+
+Each draw takes four uniform numbers and has no rejection step, so that its cost does not grow when \f$\mathbb{P}(Y \ge 1)\f$ is small: \f$0.3\f$ to \f$1.3\f$ microseconds on one `gcc` thread for \f$\mu\f$ from \f$0.01\f$ to \f$3000\f$ (on a machine in use). `tests/distrib/test_generator_draws.cpp` compares \f$20000\f$ draws with the mass at seven parameter pairs, through both wrappers.
+
 ## Accuracy and limits
 
 Against the \f$1532\f$ reference rows that `tools/reference/distrib_pig.py` computes with mpmath (The mpmath development team, 2023) from forms it first checks with SymPy (Meurer and others, 2017) -- the log-mass and its derivatives of orders \f$1\f$ to \f$6\f$ over \f$\mu \in [10^{-3}, 10^4]\f$, \f$\alpha \in [10^{-3}, 10^3]\f$ and counts up to \f$3000\f$, evaluated inside Kokkos kernels on the `gcc` and `CUDA` builds -- the errors stay within the test bounds below, and the two builds agree to three digits on every worst case. They are measured in ulps of the largest component of the same order at the same point, since every tensor of a given order has genuine zeros in \f$y\f$ and in the parameters (see \ref accuracy "How accuracy is measured").
@@ -127,7 +137,7 @@ void eval_pig(Kokkos::View<const double*> y, Kokkos::View<double*> out, double m
 
 ## Members
 
-Struct \ref laplace::distrib::pig_distrib "pig_distrib" implements \ref distrib_core "distrib_core" for `n_params = 2`: `mu`, `alpha`, `radius()`, `excess()`, `support_lower()`, `support_upper()`, `center()`, `scale()`, `param_kinks()`, `logpmf()`, `logpmf_d1()`..`logpmf_d6()`, `logpmf_dk()`, `expected_info()`, `expected_info_d1()`..`expected_info_d4()`, `expected_info_dk()`, `cdf()`, `ccdf()`, `log_cdf()`, `log_ccdf()`, `log_cdf_d1()`..`log_cdf_d6()`, `log_ccdf_d1()`..`log_ccdf_d6()`, `poisson_mixing_law`, `poisson_mixing_walk_cut`, `poisson_mixing_shape_dk()`, `rng()`, and `start_value()`.
+Struct \ref laplace::distrib::pig_distrib "pig_distrib" implements \ref distrib_core "distrib_core" for `n_params = 2`: `mu`, `alpha`, `radius()`, `excess()`, `support_lower()`, `support_upper()`, `center()`, `scale()`, `param_kinks()`, `logpmf()`, `logpmf_d1()`..`logpmf_d6()`, `logpmf_dk()`, `expected_info()`, `expected_info_d1()`..`expected_info_d4()`, `expected_info_dk()`, `cdf()`, `ccdf()`, `log_cdf()`, `log_ccdf()`, `log_cdf_d1()`..`log_cdf_d6()`, `log_ccdf_d1()`..`log_ccdf_d6()`, `poisson_mixing_law`, `poisson_mixing_walk_cut`, `poisson_mixing_shape_dk()`, `rng()`, `positive_rng()`, and `start_value()`.
 
 ## References
 

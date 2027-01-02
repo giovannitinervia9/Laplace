@@ -50,7 +50,19 @@ cancelling the pole of \f$\log K_1\f$ and the \f$\frac{1}{2}\log\nu\f$ term iden
 
 To differentiate \f$\Lambda\f$ in \f$(z, \nu)\f$, write \f$\rho(\nu) = \sqrt{R(\nu)}\f$ and \f$q(\nu) = \nu / R(\nu)\f$, so \f$\Lambda(z, \nu) = -\rho(\nu)\,G(q(\nu), z)\f$ with \f$G(q, z) = \sqrt{q + z^2}\f$. With \f$H_p(z) = (q + z^2)^p\f$, the \f$q\f$-derivatives are \f$\partial^i G/\partial q^i = (1/2)_i H_{1/2 - i}\f$ and the \f$z\f$-derivatives satisfy \f$(q + z^2) H_p^{(m+1)} = 2(p - m) z H_p^{(m)} + m(2p - m + 1) H_p^{(m-1)}\f$. Because that recurrence cancels at large \f$|z|\f$ when \f$p = 1/2\f$, pure \f$z\f$-derivatives of \f$G\f$ of order \f$m \ge 2\f$ use the exact identity \f$H_{1/2}^{(m)} = q\, H_{-3/2}^{(m-2)}\f$ instead. Composition through \f$q(\nu)\f$ via \ref laplace::math::bell_partial "bell_partial()" (\ref faa_di_bruno "faa_di_bruno") and Leibniz's rule against \f$\rho(\nu)\f$ yield the mixed \f$(z, \nu)\f$ table, which is mapped to `sym_tensor<3, K>` in \f$(\mu, \sigma, \nu)\f$ before adding \f$h^{(K)}(\nu)\f$ and \f$(-1)^K (K - 1)! \sigma^{-K}\f$ to the pure \f$\nu\f$ and \f$\sigma\f$ entries. Mixed observation-parameter derivatives `logpdf_dy_dk<J, K>(y)` (\f$J + K \le 6\f$) return \f$(-1)^J\f$ times the component of `logpdf_dk<J + K>(y)` with \f$J\f$ more \f$\mu\f$-indices.
 
-The cumulative functions, expected Fisher information, quantiles, and random draws are supplied by \ref distrib_generic "the generic routes". Member `start_value()` sets \f$\mu\f$ to the sample mean, \f$\sigma\f$ to the sample standard deviation, and \f$\nu = 1\f$, moved strictly inside the domain (\ref distrib_start "Starting values").
+The cumulative functions, expected Fisher information, and quantiles are supplied by \ref distrib_generic "the generic routes". Member `start_value()` sets \f$\mu\f$ to the sample mean, \f$\sigma\f$ to the sample standard deviation, and \f$\nu = 1\f$, moved strictly inside the domain (\ref distrib_start "Starting values").
+
+## Random draws
+
+Let \f$w = \sqrt{R(\nu)}\,z\f$, whose density is proportional to \f$e^{-\sqrt{\nu + w^2}}\f$. This density is a mixture of normal densities over their variance, and the same mixture of normal laws in the plane has a density proportional to \f$K_0(\sqrt{\nu + r^2})\f$ at distance \f$r\f$ from the origin, where \f$K_j\f$ is the modified Bessel function of the second kind. A point of that law has \f$w\f$ as its first coordinate. Since \f$\frac{\mathrm{d}}{\mathrm{d}t}[t K_1(t)] = -t K_0(t)\f$, its distance from the origin has
+\f[
+\mathbb{P}(\text{distance} > r) = \frac{t K_1(t)}{\sqrt{\nu}\,K_1(\sqrt{\nu})}, \qquad t = \sqrt{\nu + r^2}.
+\f]
+Both overloads of `rng()` take two uniform numbers \f$u\f$ and \f$v\f$. Newton's method on \f$\log[t K_1(t)]\f$, which is concave, solves \f$t K_1(t) = u \sqrt{\nu} K_1(\sqrt{\nu})\f$, and the draw is
+\f[
+Y = \mu + \frac{\sigma}{\sqrt{R(\nu)}}\,\sqrt{t^2 - \nu}\,\cos(2\pi v).
+\f]
+There is no rejection step, and the draw of an observation does not depend on the thread. On one `gcc` thread a draw takes \f$0.2\f$ to \f$3.6\f$ microseconds for \f$\nu\f$ from \f$10^{-12}\f$ to \f$10^8\f$ (on a machine in use), where \ref laplace::distrib::rng_by_inversion "rng_by_inversion()" takes \f$1.3\f$ to \f$31\f$ milliseconds for \f$\nu\f$ from \f$0.1\f$ to \f$10\f$. `tests/distrib/test_generator_draws.cpp` compares \f$20000\f$ draws with the cumulative function by Pearson's chi-squared statistic at six values of \f$\nu\f$, and with the Laplace and the Gaussian limit at \f$\nu\f$ down to \f$10^{-300}\f$ and up to \f$10^{300}\f$.
 
 ## Accuracy and limits
 
@@ -106,7 +118,7 @@ void eval_pseudohuber(Kokkos::View<const double*> y, Kokkos::View<double*> out,
 
 ## Members
 
-Struct \ref laplace::distrib::pseudohuber_distrib "pseudohuber_distrib" implements \ref distrib_core "distrib_core" for `n_params = 3`: `mu`, `sigma`, `nu`, `kind`, `n_params`, `y_regularity`, `params`, `bessel_ratio()`, `logpdf()`, `logpdf_d1()`..`logpdf_d6()`, `logpdf_dk()`, `logpdf_dy_dk()`, `support_lower()`, `support_upper()`, `center()`, `scale()`, `param_kinks()`, `y_kinks()`, and `start_value()`.
+Struct \ref laplace::distrib::pseudohuber_distrib "pseudohuber_distrib" implements \ref distrib_core "distrib_core" for `n_params = 3`: `mu`, `sigma`, `nu`, `kind`, `n_params`, `y_regularity`, `params`, `bessel_ratio()`, `logpdf()`, `logpdf_d1()`..`logpdf_d6()`, `logpdf_dk()`, `logpdf_dy_dk()`, `support_lower()`, `support_upper()`, `center()`, `scale()`, `param_kinks()`, `y_kinks()`, `rng()`, and `start_value()`.
 
 ## References
 

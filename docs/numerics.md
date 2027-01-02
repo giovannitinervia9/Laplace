@@ -27298,3 +27298,25 @@ Elsewhere nothing changes.
 **Checks.** `tests/math/test_inverse_large.cpp`: 588 rows, shapes from 1e10 to 1e307 and as small as 0.01 beside them, six probabilities from 2^-54 to 0.999, x and 1 - x. Largest relative error in units of 2^-53: 6.3 where both shapes are at least 3, 12.9 beside a shape of 0.5 and 181 beside one of 0.01, where one ulp of p already moves x by 100 ulp; the same from log p with both shapes at least 3. `tests/distrib/test_quantile_large_counts.cpp`: `poisson` at means from 1e14 to 1e300 and `binomial` at 1e16 to 1e22 trials, within one count or two spacings of the doubles of the normal limit with its skewness.
 
 **What is left.** Between the old route and the two expansions the old errors remain: 163 units at a = 1e14, b = 1e8 and p = 2^-54. The forward function at a shape of 50 or less beside one above 1e25 loses digits (4e-14 at 1e25, 7e-9 at 1e30, all of them at 1e40), and at two shapes of 1e300 it gives no finite value; it was not touched.
+
+## Draws of pseudohuber, of vonmises and of pig without zeros by their own generators (2027-01-01)
+
+**Why.** These laws drew by inversion of a quantile that integrates the density or sums the mass: 1.3 to 31 ms a draw for `pseudohuber`, 134 microseconds for `vonmises` at s = 0.1 and 21 at s = 1, 2.5 to 3.2 ms for `pig` at mean 3000 truncated at 0. Each generator takes a fixed count of numbers from the stream of its observation and has no rejection step.
+
+**pseudohuber**, two numbers. w = sqrt(R) z has a density proportional to exp(-sqrt(nu + w^2)). It is the first coordinate of a planar law whose distance r from 0 has P(distance > r) = t K_1(t) / (x K_1(x)), t = sqrt(nu + r^2), x = sqrt(nu). The first number gives t by Newton's method on the concave log(t K_1(t)), the second one the angle.
+
+**vonmises**, one number. The law centred at 0 is inverted on [0, pi], where its tail is convex. For kappa below 50 the tail is its Fourier series, with the Bessel ratios computed once; from 50 it is the normal law in x = 2 sqrt(kappa) sin(z/2) times twelve terms of a binomial series; above 1e16 it is the normal law.
+
+**pig given that it is positive**, four numbers (`positive_rng()`). Y counts the events of a Poisson process on (0, mu) whose rate Z is inverse Gaussian. The time t of the first event comes from a closed inverse; given t, 1 / Z is inverse Gaussian, and the other events are Poisson with mean (mu - t) Z. `truncated_distrib` uses it when the window is every positive count, `atom_mixture_distrib` when its only adjusted point is 0; other windows still invert the quantile.
+
+**Times**, microseconds a draw, gcc, one thread, 200000 draws, on a machine in use (one run):
+
+| law | before | after |
+|---|---|---|
+| pseudohuber, nu = 0.1 / 1 / 10 | 1346 / 31445 / 17346 | 0.84 / 3.6 / 2.4 |
+| vonmises, s = 0.1 / 1 | 134 / 21 | 0.40 / 1.4 |
+| pig without zeros, mean 3000, alpha = 0.1, 1 and 10 times the mean | 2500 to 3200 | 1.0 to 1.1 |
+
+**Checks.** `tests/distrib/test_generator_draws.cpp`, 20000 draws for each law: Pearson's statistic against the distribution function or the mass, which take no part in the generators, below 5 standard deviations of its chi-squared law in every case. The limits of `pseudohuber` at nu = 1e-300, 1e-12 (Laplace), 1e12 and 1e300 (normal); `vonmises` at s from 1e-6 to 40 with mu across the cut; the two forms of its tail at kappa = 50; the draws equal to those of a loop on the host. In a separate run of 200000 draws the statistic was between -2.4 and 0.6.
+
+The draws of these laws for a given seed are not those of the inversion, which they replace.

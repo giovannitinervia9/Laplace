@@ -58,11 +58,12 @@
 // eps; where either falls below cdf_series_floor, and for kappa above the cap, the tail is
 // integrated instead (panels over the arc that does not hold mu, with the density normalized by
 // its larger end value so that nothing overflows) and the other probability is its complement on
-// the log scale. The quantile is the generic safeguarded root finder and the draw is the generic
-// inversion. The derivatives of log F and log(1 - F) in the parameters are not written: the
-// dispatchers take the generic route by quadrature of the density (log_cdf_dk_by_integral), which
-// divides the integrand by the density at y and may overflow when the cut separates two parts of
-// a very concentrated law (mu within a few s of +-pi).
+// the log scale. The quantile is the generic safeguarded root finder; the draw inverts the law
+// centred at 0, where the cut plays no part (centred_upper_quantile). The derivatives of log F
+// and log(1 - F) in the parameters are not written: the dispatchers take the generic route by
+// quadrature of the density (log_cdf_dk_by_integral), which divides the integrand by the density
+// at y and may overflow when the cut separates two parts of a very concentrated law (mu within a
+// few s of +-pi).
 //
 // The arc mass in closed form. The panels of the tail integral are laid out by the decay length of the
 // integrand, 1/(kappa |sin((c - mu)/2)|) at an end c, and never by s. Where the quadrature reports that
@@ -88,6 +89,7 @@
 
 #include <laplace/core/config.hpp>
 #include <laplace/distrib/core.hpp>
+#include <laplace/distrib/generic_rng.hpp>
 #include <laplace/distrib/vonmises_scale.hpp>
 #include <laplace/math/bessel_i.hpp>
 #include <laplace/math/elementary.hpp>
@@ -97,6 +99,7 @@
 #include <Kokkos_Core.hpp>
 
 #include <cmath>
+#include <cstdint>
 #include <vector>
 
 namespace laplace::distrib {
@@ -286,6 +289,73 @@ LAPLACE_HD double log_arc_mass(double kappa, double scale, double mu_w, double a
 struct cdf_values {
   double F, G, log_F, log_G;  // F, 1 - F and their logarithms
 };
+
+// z in [0, pi] with P(Z > z) = q, 0 < q <= 1/2, Z of the law centred at 0. The density decreases on [0, pi], so that
+// P(Z > z) is convex there and Newton's steps reach the root from the left without crossing it.
+//
+// kappa < 50: P(Z > z) = 1/2 - z/(2 pi) - (1/pi) sum_(j >= 1) R_j sin(j z)/j, the ratios R_j computed once (at most 71).
+//
+// kappa >= 50: x = 2 sqrt(kappa) sin(z/2) has the density proportional to phi(x) (1 - x^2/(4 kappa))^(-1/2), and the
+// binomial series of the second factor, sum_n c_n x^(2n) with c_n = C(2n, n)/(16 kappa)^n, integrates term by term:
+//   J_n(x) = int_x^inf t^(2n) phi(t) dt = x^(2n-1) phi(x) + (2n - 1) J_(n-1)(x),   J_0 = Phi(-x).
+// Twelve terms leave 1e-16 at kappa = 50; the part of the normal law beyond x = 2 sqrt(kappa) is below e^(-2 kappa).
+LAPLACE_HD double centred_upper_quantile(double kappa, double s, double q) {
+  const double x0 = -math::Phi_inv(q);
+  if (!(kappa < 50.0)) {
+    if (kappa > 1e16) return s * x0;  // the normal law of standard deviation s
+    constexpr int n_terms = 12;
+    double c[n_terms], total = 1.0, odd = 1.0;  // odd = (2n - 1)!!
+    c[0] = 1.0;
+    for (int n = 1; n < n_terms; ++n) {
+      c[n] = c[n - 1] * (2.0 * n - 1.0) / (8.0 * n * kappa);
+      odd *= 2.0 * n - 1.0;
+      total += c[n] * odd;
+    }
+    const double target = q * total;
+    double x = x0;
+    for (int it = 0; it < 20; ++it) {
+      const double x2 = x * x, f = 0.39894228040143267794 * laplace::math::exp(-0.5 * x2);
+      double J = math::Phi(-x), tail = J, dens = 1.0, pw = x, x2n = 1.0;  // pw = x^(2n-1)
+      for (int n = 1; n < n_terms; ++n) {
+        J = pw * f + (2.0 * n - 1.0) * J;
+        tail += c[n] * J;
+        x2n *= x2;
+        dens += c[n] * x2n;
+        pw *= x2;
+      }
+      const double step = (tail - target) / (f * dens);
+      x += step;
+      if (!(Kokkos::fabs(step) > 1e-8 * x)) break;  // the error left is of the order of the square
+    }
+    return 2.0 * Kokkos::asin(0.5 * x / Kokkos::sqrt(kappa));
+  }
+  constexpr int max_terms = 72;
+  double R[max_terms];
+  int m = int(Kokkos::ceil(8.6 * Kokkos::sqrt(kappa))) + 10;
+  if (m < 12) m = 12;
+  if (m > max_terms) m = max_terms;
+  laplace::math::bessel_i_ratios(kappa, m, R);
+  const double lc = -math::log_bessel_i0_scaled(kappa) - log_2pi, uniform = pi_value * (1.0 - 2.0 * q);
+  double z = Kokkos::fmin(s * x0, uniform);
+  for (int it = 0; it < 50; ++it) {
+    const double sz = Kokkos::sin(z), cz = Kokkos::cos(z), h = Kokkos::sin(0.5 * z);
+    double sj = sz, cj = cz, acc = 0.0;
+    for (int j = 1; j <= m; ++j) {
+      acc += R[j - 1] * sj / double(j);
+      const double next = sj * cz + cj * sz;
+      cj = cj * cz - sj * sz;
+      sj = next;
+    }
+    const double miss = (0.5 - z * inv_two_pi - acc / pi_value) - q;
+    if (Kokkos::fabs(miss) <= 2e-16) break;  // the rounding of the sum
+    const double step = miss / laplace::math::exp(lc - 2.0 * kappa * h * h);
+    const double next = Kokkos::fmin(Kokkos::fmax(z + step, 0.0), pi_value);
+    const double moved = Kokkos::fabs(next - z);
+    z = next;
+    if (!(moved > 1e-8 * z)) break;
+  }
+  return z;
+}
 
 }  // namespace detail_vonmises_distrib
 
@@ -550,6 +620,39 @@ struct vonmises_distrib {
   /// \brief Lower end of the representative interval (\f$-\pi\f$, exact constant).
   /// \return \f$-\pi\f$.
   LAPLACE_HD double support_lower() const { return -detail_vonmises_distrib::pi_value; }
+
+  /**
+   * \ingroup distrib_vonmises
+   * \brief Random variate from a generator of uniform numbers.
+   *
+   * Inverts the distribution function of the angle \f$Y - \mu\f$ on \f$(-\pi, \pi]\f$ at one number of \p gen, and
+   * returns \f$Y\f$ on the same interval. There is no rejection step.
+   * \tparam Gen Generator type providing `std::uint64_t urand64()`.
+   * \param gen Generator instance.
+   * \return A random draw in \f$[-\pi, \pi]\f$ (quiet NaN for parameters outside their domain).
+   * \see distrib_vonmises
+   */
+  template <class Gen>
+  LAPLACE_HD double rng(Gen& gen) const {
+    namespace dv = detail_vonmises_distrib;
+    const double u = open_unit_uniform(gen), q = Kokkos::fmin(u, 1.0 - u);
+    const double z = dv::centred_upper_quantile(vonmises_kappa_from_s(s), s, q);
+    return dv::wrap_angle(dv::wrap_angle(mu) + (u < 0.5 ? -z : z));
+  }
+
+  /**
+   * \ingroup distrib_vonmises
+   * \brief Random variate of observation \p index under \p seed.
+   *
+   * \param seed Global random seed.
+   * \param index Observation index, which defines its own stream (counter_uniform_source).
+   * \return A random draw, the same on every thread and backend.
+   * \see rng(Gen&) const
+   */
+  LAPLACE_HD double rng(std::uint64_t seed, std::uint64_t index) const {
+    counter_uniform_source src{seed, index};
+    return rng(src);
+  }
   /// \ingroup distrib_vonmises
   /// \brief Upper end of the representative interval (\f$\pi\f$, exact constant).
   /// \return \f$\pi\f$.

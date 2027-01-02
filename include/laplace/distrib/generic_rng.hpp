@@ -127,6 +127,9 @@ LAPLACE_HD double rng_by_inversion(const D& d, std::uint64_t seed, std::uint64_t
 namespace detail_generic {
 template <class D, class Gen>
 concept draws_from_generator = requires(const D d, Gen& gen) { d.rng(gen); };
+// a count with a generator of its own for its law given that it is positive
+template <class D, class Gen>
+concept draws_positive = requires(const D d, Gen& gen) { d.positive_rng(gen); };
 }
 
 /**

@@ -55,19 +55,28 @@
 // to detail_location_scale::mixed_shape_dk, which carries it to (mu, sigma, nu). The derivation is
 // checked against SymPy in tools/reference/distrib_pseudohuber.py.
 //
-// The expected information, the cdf, the quantile and the draw have no closed form here: the
-// generic routes apply (generic_info.hpp, generic_cdf.hpp, generic_quantile.hpp, generic_rng.hpp).
+// The expected information, the cdf and the quantile have no closed form here: the generic routes
+// apply (generic_info.hpp, generic_cdf.hpp, generic_quantile.hpp).
+//
+// The draw. w = sqrt(R) z has the density proportional to exp(-sqrt(nu + w^2)), a normal law mixed over its
+// variance. The same mixture of normal laws in the plane has a density proportional to K_0(sqrt(nu + r^2)) at the
+// distance r from 0, and w is its first coordinate. As d/dt (t K_1(t)) = -t K_0(t), the distance has
+//   P(distance > r) = t K_1(t) / (x K_1(x)),   t = sqrt(nu + r^2),
+// so that one uniform number u gives t from t K_1(t) = u x K_1(x), and a second one the angle.
 #pragma once
 
 #include <laplace/core/config.hpp>
 #include <laplace/distrib/core.hpp>
 #include <laplace/distrib/detail/location_scale.hpp>
+#include <laplace/distrib/generic_rng.hpp>
 #include <laplace/distrib/generic_start.hpp>
 #include <laplace/math/bessel_k.hpp>
 #include <laplace/math/elementary.hpp>
 #include <laplace/math/faa_di_bruno.hpp>
 
 #include <Kokkos_Core.hpp>
+
+#include <cstdint>
 
 namespace laplace::distrib {
 
@@ -427,6 +436,34 @@ LAPLACE_HD void lambda_table(double z, double nu, const double* Rn, double* D) {
     }
 }
 
+// log(t K_1(t)) + t, t > 0, and K_0(t) / K_1(t) in ratio
+LAPLACE_HD double log_t_k1_scaled(double t, double& ratio) {
+  double k0, k1;
+  if (t <= 2.0) {
+    math::own::detail_bessel_k::temme(0.0, t, k0, k1);
+    ratio = k0 / k1;
+    return math::log(t * k1) + t;
+  }
+  math::own::detail_bessel_k::steed(0.0, t, k0, k1, true);  // log K_0(t) + t and K_1(t) / K_0(t)
+  ratio = 1.0 / k1;
+  return math::log(t * k1) + k0;
+}
+
+// d = t - x > 0 with t K_1(t) = e^-excess x K_1(x), excess > 0. log(t K_1(t)) is concave with the slope -K_0/K_1 in
+// (-1, 0), so that d = excess is at most the root, the first Newton step goes beyond it and the others come back to it
+// without crossing it.
+LAPLACE_HD double radius_shift(double x, double excess) {
+  double ratio, d = excess;
+  const double at_x = log_t_k1_scaled(x, ratio);
+  for (int it = 0; it < 64; ++it) {
+    const double f = (log_t_k1_scaled(x + d, ratio) - at_x) - d + excess;
+    const double step = f / ratio;
+    d += step;
+    if (!(Kokkos::fabs(step) > 1e-8 * d)) break;  // the error left is of the order of the square
+  }
+  return d;
+}
+
 }  // namespace detail_pseudohuber
 
 /**
@@ -440,8 +477,8 @@ LAPLACE_HD void lambda_table(double z, double nu, const double* Rn, double* D) {
  * \f$R(\nu) = x K_2(x)/K_1(x)\f$, with variance \f$\sigma^2\f$ for every \f$\nu > 0\f$, the Laplace
  * distribution as \f$\nu \to 0\f$, and the Gaussian distribution as \f$\nu \to \infty\f$.
  * Evaluates the log-density, parameter derivatives to order 6, mixed observation-parameter
- * derivatives, and the Bessel ratio; cumulative functions, expected Fisher information, quantiles,
- * and random draws come from \ref distrib_generic.
+ * derivatives, the Bessel ratio, and random draws; cumulative functions, expected Fisher information,
+ * and quantiles come from \ref distrib_generic.
  * \see distrib_pseudohuber, distrib_core
  */
 struct pseudohuber_distrib {
@@ -649,6 +686,41 @@ struct pseudohuber_distrib {
   /// \brief Non-smooth points in \f$y\f$ (none).
   /// \return Empty \c distrib_kinks.
   LAPLACE_HD distrib_kinks y_kinks() const { return distrib_kinks{}; }
+
+  /**
+   * \ingroup distrib_pseudohuber
+   * \brief Random variate from a generator of uniform numbers.
+   *
+   * Draws a point of the plane whose first coordinate has the law of \f$\sqrt{R(\nu)}\,(Y - \mu)/\sigma\f$:
+   * its distance \f$\sqrt{t^2 - \nu}\f$ from the origin, with \f$t\f$ the root of
+   * \f$t K_1(t) = u \sqrt{\nu} K_1(\sqrt{\nu})\f$, and its angle. Each draw takes two numbers of \p gen and
+   * has no rejection step.
+   * \tparam Gen Generator type providing `std::uint64_t urand64()`.
+   * \param gen Generator instance.
+   * \return A random draw (quiet NaN for parameters outside their domain).
+   * \see distrib_pseudohuber, bessel_ratio()
+   */
+  template <class Gen>
+  LAPLACE_HD double rng(Gen& gen) const {
+    const double x = Kokkos::sqrt(nu);
+    const double d = detail_pseudohuber::radius_shift(x, -math::log(open_unit_uniform(gen)));
+    const double r = Kokkos::sqrt(d) * Kokkos::sqrt(d + 2.0 * x);  // sqrt(t^2 - nu), t = x + d
+    return mu + sigma * (r * Kokkos::cos(6.28318530717958647692 * open_unit_uniform(gen)) / Kokkos::sqrt(bessel_ratio()));
+  }
+
+  /**
+   * \ingroup distrib_pseudohuber
+   * \brief Random variate of observation \p index under \p seed.
+   *
+   * \param seed Global random seed.
+   * \param index Observation index, which defines its own stream (counter_uniform_source).
+   * \return A random draw, the same on every thread and backend.
+   * \see rng(Gen&) const
+   */
+  LAPLACE_HD double rng(std::uint64_t seed, std::uint64_t index) const {
+    counter_uniform_source src{seed, index};
+    return rng(src);
+  }
   /**
    * \ingroup distrib_pseudohuber
    * \brief Starting value from a sample summary: sample mean \f$\mu = \bar{y}\f$, sample

@@ -73,7 +73,16 @@ M \approx g(w^*)\sqrt{\frac{2\pi}{\kappa}}\,\bigl[\Phi(-w_0\sqrt{\kappa}) - \Phi
 \f]
 evaluated on the log scale via \ref laplace::math::own::log_Phi "log_Phi()" (\ref normal "normal"), where \f$w_0 \le w_1\f$ are the ordered endpoint magnitudes \f$|2\sin((a - \mu_w)/2)|\f$ and \f$|2\sin((b - \mu_w)/2)|\f$ and \f$w^*\f$ is \f$w_0\f$ moved inwards by one decay length (\f$1/(\kappa w_0)\f$ if \f$w_0\sqrt{\kappa} > 1\f$, else \f$1/\sqrt{\kappa}\f$, below \f$2\f$). The route is chosen by what the quadrature reports about itself rather than a threshold in \f$\kappa\f$, and the closed form's error falls like \f$1/\kappa\f$ where the quadrature degrades.
 
-Quantiles, draws, and parameter derivatives of \f$\log F\f$ and \f$\log(1 - F)\f$ use \ref distrib_generic "the generic routes"; the generic log-cumulative derivative quadrature divides the integrand by \f$f(y)\f$ and may overflow when the cut separates two parts of a very concentrated law (\f$\mu\f$ within a few \f$s\f$ of \f$\pm\pi\f$). On the host, `start_value()` computes the circular moment estimate from the sample means \f$(c, \bar{s})\f$ of \f$(\cos y_i, \sin y_i)\f$, clamping \f$\hat s = \sqrt{-\log(c^2 + \bar{s}^2)}\f$ to \f$[10^{-4}, \sqrt{-\log 10^{-8}}]\f$ (\ref distrib_start "Starting values").
+Quantiles and parameter derivatives of \f$\log F\f$ and \f$\log(1 - F)\f$ use \ref distrib_generic "the generic routes"; the generic log-cumulative derivative quadrature divides the integrand by \f$f(y)\f$ and may overflow when the cut separates two parts of a very concentrated law (\f$\mu\f$ within a few \f$s\f$ of \f$\pm\pi\f$). On the host, `start_value()` computes the circular moment estimate from the sample means \f$(c, \bar{s})\f$ of \f$(\cos y_i, \sin y_i)\f$, clamping \f$\hat s = \sqrt{-\log(c^2 + \bar{s}^2)}\f$ to \f$[10^{-4}, \sqrt{-\log 10^{-8}}]\f$ (\ref distrib_start "Starting values").
+
+## Random draws
+
+Both overloads of `rng()` take one uniform number \f$u\f$ and invert the law of the angle \f$Z = Y - \mu\f$ on \f$(-\pi, \pi]\f$, which is symmetric about \f$0\f$ and does not depend on \f$\mu\f$. With \f$q = \min(u, 1 - u)\f$, Newton's method solves \f$\mathbb{P}(Z > z) = q\f$ on \f$[0, \pi]\f$, where this probability is convex; the draw is \f$\mu \pm z\f$, wrapped to \f$(-\pi, \pi]\f$. The probability takes one of two forms:
+
+- For \f$\kappa < 50\f$, the Fourier series \f$\frac{1}{2} - \frac{z}{2\pi} - \frac{1}{\pi}\sum_{j \ge 1} R_j \frac{\sin(jz)}{j}\f$ with \f$R_j = I_j(\kappa) / I_0(\kappa)\f$. The ratios do not depend on \f$z\f$ and are computed once, at most \f$71\f$ of them.
+- For \f$\kappa \ge 50\f$, the variable \f$x = 2\sqrt{\kappa}\sin(z/2)\f$ has a density proportional to \f$\varphi(x)\,(1 - x^2 / (4\kappa))^{-1/2}\f$, with \f$\varphi\f$ the standard normal density. Twelve terms of the binomial series of the second factor are integrated one by one by a recurrence on the moments of the normal tail.
+
+Above \f$\kappa = 10^{16}\f$ the angle is normal with standard deviation \f$s\f$. On one `gcc` thread a draw takes \f$0.14\f$ to \f$1.8\f$ microseconds for \f$s\f$ from \f$10^{-6}\f$ to \f$40\f$ (on a machine in use). `tests/distrib/test_generator_draws.cpp` compares \f$20000\f$ draws with the cumulative function by Pearson's chi-squared statistic at eight values of \f$s\f$ and three of \f$\mu\f$, and the two forms with each other at \f$\kappa = 50\f$.
 
 ## Accuracy and speed
 
@@ -106,7 +115,7 @@ void eval_vonmises(Kokkos::View<const double*> y, Kokkos::View<double*> out, dou
 
 ## Members
 
-Struct \ref laplace::distrib::vonmises_distrib "vonmises_distrib" implements \ref distrib_core "distrib_core" for `n_params = 2`: `mu`, `s`, `kind`, `n_params`, `y_regularity`, `params`, `logpdf()`, `logpdf_d1()`..`logpdf_d6()`, `logpdf_dk()`, `logpdf_dy_dk()`, `expected_info()`, `expected_info_d1()`..`expected_info_d4()`, `expected_info_dk()`, `cdf()`, `ccdf()`, `log_cdf()`, `log_ccdf()`, `support_lower()`, `support_upper()`, `center()`, `scale()`, `param_kinks()`, `y_kinks()`, and `start_value()`. The map functions in `laplace::distrib` are \ref laplace::distrib::vonmises_kappa_from_s "vonmises_kappa_from_s()", \ref laplace::distrib::vonmises_kappa_from_s_dk "vonmises_kappa_from_s_dk()", and \ref laplace::distrib::vonmises_kappa_from_s_upto "vonmises_kappa_from_s_upto()".
+Struct \ref laplace::distrib::vonmises_distrib "vonmises_distrib" implements \ref distrib_core "distrib_core" for `n_params = 2`: `mu`, `s`, `kind`, `n_params`, `y_regularity`, `params`, `logpdf()`, `logpdf_d1()`..`logpdf_d6()`, `logpdf_dk()`, `logpdf_dy_dk()`, `expected_info()`, `expected_info_d1()`..`expected_info_d4()`, `expected_info_dk()`, `cdf()`, `ccdf()`, `log_cdf()`, `log_ccdf()`, `support_lower()`, `support_upper()`, `center()`, `scale()`, `param_kinks()`, `y_kinks()`, `rng()`, and `start_value()`. The map functions in `laplace::distrib` are \ref laplace::distrib::vonmises_kappa_from_s "vonmises_kappa_from_s()", \ref laplace::distrib::vonmises_kappa_from_s_dk "vonmises_kappa_from_s_dk()", and \ref laplace::distrib::vonmises_kappa_from_s_upto "vonmises_kappa_from_s_upto()".
 
 ## References
 
