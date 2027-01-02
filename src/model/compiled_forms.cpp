@@ -285,13 +285,8 @@ compiled_form_choice find_compiled_form(const distrib_description& law, const co
     for (const auto& [name, setting] : law.margins[k].parameters)
       if (setting.state == hyper_state::hold)
         choice.held_by_offset.push_back("margin " + std::to_string(k + 1) + ": " + name);
-  if (!choice.held_by_offset.empty()) {
-    if ((entry.vector && !entry.takes_margins) || law.components || law.transformation || found->form.truncated || special(needed))
-      not_verified(quoted(entry.name) + ": the parameter " + quoted(choice.held_by_offset.front()) + " held in the form " +
-                       quoted(form_text(found->form)) + " for " + asked_text(needed),
-                   "Give the parameter an equation, or hold it in a model of plain rows");
+  if (!choice.held_by_offset.empty())
     choice.cost += (choice.cost.empty() ? "" : "; ") + std::string("one linear predictor for each held parameter");
-  }
   return choice;
 }
 

@@ -72,7 +72,7 @@ TEST_CASE("fit: bivariate power exponential in scale and precision forms matches
   check_close("mvpowerexp2 vs mvpowerexp beta", free_value(f2, "beta"), free_value(f1, "beta"), estimate_bound);
 }
 
-TEST_CASE("plan: the vector power exponential has one remark on its shape, and a held shape is refused") {
+TEST_CASE("plan: the vector power exponential has one remark on its shape, held or not") {
   const vector_data v = sample(40, {1.0, 0.0, 0.6, 0.9}, 2, 107);
   const auto shape_remarks = [&](const lm::distrib_description& law) {
     lm::model_description m;
@@ -87,16 +87,14 @@ TEST_CASE("plan: the vector power exponential has one remark on its shape, and a
                                     "` is not smooth at a row whose response equals the location in every coordinate: there "
                                     "its gradient in the location is not finite with `beta` at 1/2 or less, and its Hessian "
                                     "with `beta` below 1.");
-    // when a held shape is fitted, the remark is to say only what holds at that value, and nothing at 1 or more
-    lm::distrib_description held = law;
-    held.hold("beta", 1.0);
-    std::string text;
-    try {
-      (void)shape_remarks(held);
-    } catch (const lm::model_validation_error& e) {
-      text = e.what();
-    }
-    CHECK(text.find("`" + law.name + "`: the parameter `beta` held in the form") != std::string::npos);
+    // with the shape held the remark says only what holds at that value
+    const auto at = [&](double beta) { return shape_remarks(lm::distrib_description(law).hold("beta", beta)); };
+    const std::string start = "The log-density of `" + law.name +
+                              "` is not smooth at a row whose response equals the location in every coordinate: there its ";
+    CHECK(at(1.0).empty());
+    CHECK(at(2.5).empty());
+    CHECK(at(0.75) == start + "Hessian in the location is not finite with `beta` held at 0.75.");
+    CHECK(at(0.5) == start + "gradient and its Hessian in the location are not finite with `beta` held at 0.5.");
   }
   CHECK(shape_remarks(lm::mvgaussian_distrib()).empty());
 }

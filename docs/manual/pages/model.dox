@@ -37,7 +37,7 @@ A law is given by name, with \ref laplace::model::named_distrib "named_distrib()
 
 | Property | Meaning |
 |---|---|
-| `hold(parameter, value)` | a parameter held at a value |
+| `hold(parameter, value)` | a parameter held at a value on its natural scale, in every component; a share cannot be held |
 | `truncated({.above, .from, .below, .to})` | constant bounds; `above` and `below` exclude the bound, `from` and `to` include it |
 | `inflated_at(point)`, `adjusted_at(point)` | a point with mass added to that of the law, or with a mass of its own |
 | `transformed(map)` | the law of a transformed variable |

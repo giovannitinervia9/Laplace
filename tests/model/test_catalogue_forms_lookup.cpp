@@ -155,13 +155,12 @@ TEST_CASE("compiled forms: what no test has compared is refused") {
                 "this version",
                 [&] { lm::find_compiled_form(law("lookup_law")); });
 #if defined(LAPLACE_TEST_DEFAULT_LAW_UNITS) || defined(LAPLACE_TEST_LAW_UNITS_OF_TESTS)
-  const std::string remedy =
-      ": not verified in this version. Give the parameter an equation, or hold it in a model of plain rows";
-  check_refused(code::unsupported_combination, "",
-                "`poisson`: the parameter `mu` held in the form `2 components` for plain rows" + remedy,
-                [&] { lm::find_compiled_form(law("poisson").hold("mu", 2.0).mixture(2)); });
-  check_refused(code::unsupported_combination, "",
-                "`gaussian1`: the parameter `sigma` held in the form `plain` for a smooth of a value" + remedy,
-                [&] { lm::find_compiled_form(law("gaussian1").hold("sigma", 2.0), {.capabilities = {.rows = true, .smooth_of_value = true}}); });
+  // a held parameter changes no form, whatever the properties of the law and what the model needs
+  const auto held = lm::find_compiled_form(law("poisson").hold("mu", 2.0).mixture(2));
+  CHECK(lm::form_text(held.form.form) == "2 components");
+  CHECK(held.held_by_offset == std::vector<std::string>{"mu"});
+  CHECK(held.cost == "one linear predictor for each held parameter");
+  CHECK(lm::find_compiled_form(law("gaussian1").hold("sigma", 2.0), {.capabilities = {.rows = true, .smooth_of_value = true}})
+            .held_by_offset == std::vector<std::string>{"sigma"});
 #endif
 }

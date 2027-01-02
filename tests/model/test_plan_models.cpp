@@ -72,8 +72,7 @@ TEST_CASE("plan: the models that this version does not fit, each with its reason
                                 "`sigma`, 1 for the states. Share a parameter between the components, or use fewer of them"});
   check_model("latent_classes", {});
   for (const char* name : {"score_driven_scale", "joint_recursion"})
-    check_model(name, {"108: response: `student_t1`: the parameter `nu` held in the form `plain` for a score-driven recursion: "
-                       "not verified in this version. Give the parameter an equation, or hold it in a model of plain rows"});
+    check_model(name, {});  // `nu` is held beside the recursion
   // the rest of the text names the laws of the build that have a unit
   const std::vector<std::string> no_unit = refusals(model_of("break_points"), model_tables::table_of("break_points"));
   REQUIRE(no_unit.size() == 1);

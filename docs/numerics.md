@@ -27320,3 +27320,25 @@ Elsewhere nothing changes.
 **Checks.** `tests/distrib/test_generator_draws.cpp`, 20000 draws for each law: Pearson's statistic against the distribution function or the mass, which take no part in the generators, below 5 standard deviations of its chi-squared law in every case. The limits of `pseudohuber` at nu = 1e-300, 1e-12 (Laplace), 1e12 and 1e300 (normal); `vonmises` at s from 1e-6 to 40 with mu across the cut; the two forms of its tail at kappa = 50; the draws equal to those of a loop on the host. In a separate run of 200000 draws the statistic was between -2.4 and 0.6.
 
 The draws of these laws for a given seed are not those of the inversion, which they replace.
+
+## Parameters of the response held at a value, in every form of a law (2027-01-02)
+
+**Why.** A parameter that `hold()` keeps at a value is a linear predictor made of an offset alone. This was refused as not verified for a vector law other than a copula, a law with components, a law with compiled bounds or a transformation, and a model with a recursion, a smooth of a value or a response through a node, although the same model with the offset written as an equation was fitted.
+
+**How.** Each model is fitted twice, with the parameter held and with an offset equal to the value through the link of the parameter, by `tests/model/test_fit_held_vector.cpp`, `test_fit_held_components.cpp` and `test_fit_held_forms.cpp`. The table has the largest relative difference of the log-likelihood, the coefficients, the hyperparameters, their standard errors and the values by row, and of the criterion where there is one; gcc, at 1 and 4 threads.
+
+| model | held | largest difference |
+|---|---|---|
+| `mvstudent`, 2 responses | `nu` = 5 | 0 |
+| `mvgaussian`, 2 responses | `sd[a]` = 1.2, and `correlation` = 0.4 | 0 |
+| `mvgaussian2`, 2 responses | `b.mu` = -1.1 | 0 |
+| `mvpowerexp`, 2 responses | `beta` = 1 | 0 |
+| `gamma1`, mixture, latent classes or hidden states, 2 components | `phi` = 0.25 | 0 |
+| `gaussian1` truncated at 0, or transformed by `exp` | `sigma` = 0.5 | 0 |
+| `gaussian1` with a score-driven recursion | `sigma` = 0.5 | 0 |
+| `gaussian1` with a Box-Cox response | `sigma` = 0.5 | 0 |
+| `gaussian1` with a smooth of a value | `sigma` = 0.3 | 1.8e-15 |
+
+The bound of the tests is 1e-10. Three log-likelihoods are also compared with one that does not pass through the offset: the density of the bivariate Student t written out (3.3e-16), that of a mixture of two gamma laws written out (1.3e-16 or less), and the fit of `mvgaussian` for `mvpowerexp` at `beta` = 1 (0). The residuals, the predictions and the draws agree exactly where they were compared: `mvstudent` (no residuals), the mixture, the latent classes, the truncated and the transformed law; for the hidden states and the recursion only the residuals were compared.
+
+**What was chosen.** No form refuses a held parameter any more. A share, whose link is the log-ratio `alr`, is still refused, because the law reads the shares together and the value of one is not a number on the scale of its predictor.

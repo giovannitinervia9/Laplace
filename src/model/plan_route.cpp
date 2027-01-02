@@ -13,6 +13,7 @@
 namespace laplace::model::detail_plan {
 
 using detail_names::listed_names;
+using detail_names::number_text;
 using detail_names::quoted;
 using code = model_error_code;
 
@@ -890,6 +891,12 @@ void plan_check::choose_options() {
   };
   candidates(*m_.distrib);
   for (const distrib_description& margin : m_.distrib->margins) candidates(margin);
+  for (const law_row& row : rows_)
+    if (row.held && row.parameter && row.parameter->default_link.name == "alr")
+      refuse(code::unsupported_combination, {"response"},
+             quoted(row.parameter->name) + " of " + quoted(m_.distrib->name) +
+                 " is a share, which the law reads together with the others, and it cannot be held at a value",
+             "Leave it free");
   const bool radial = entry_->name.starts_with("mvpowerexp");  // one point for all the coordinates: one remark
   bool remarked = false;
   for (const law_row& row : rows_) {
@@ -900,11 +907,18 @@ void plan_check::choose_options() {
                  ", which a model with a break-point term needs",
              "Use a law that has them, or leave the term out");
     else if (radial) {
-      if (!remarked)
+      const auto shape = m_.distrib->parameters.find("beta");
+      const bool held = shape != m_.distrib->parameters.end() && shape->second.state == hyper_state::hold;
+      const double beta = held ? shape->second.values.at(0) : 0.0;
+      const std::string at = " not finite with `beta` held at " + number_text(beta) + ".";
+      if (!remarked && beta < 1.0)
         remark("density_not_smooth",
                "The log-density of " + quoted(entry_->name) + " is not smooth at a row whose response equals " +
-                   "the location in every coordinate: there its gradient in the location is not finite with " +
-                   "`beta` at 1/2 or less, and its Hessian with `beta` below 1.");
+                   "the location in every coordinate: there its " +
+                   (!held        ? "gradient in the location is not finite with `beta` at 1/2 or less, and its Hessian with "
+                                   "`beta` below 1."
+                    : beta > 0.5 ? "Hessian in the location is" + at
+                                 : "gradient and its Hessian in the location are" + at));
       remarked = true;
     } else
       remark("density_not_smooth",

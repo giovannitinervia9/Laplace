@@ -244,3 +244,16 @@ TEST_CASE("plan law: a missing value of a vector with a structure other than the
                 {}, t);
   CHECK(accepted(with_law({"y", "hole"}, lm::mvgaussian_distrib(lm::unstructured_structure())), t) == "");
 }
+
+TEST_CASE("plan law: a share is not held at a value") {
+  const auto law = lm::named_distrib("poisson").inflated_at(0).inflated_at(1);
+  const auto refused = [](const lm::distrib_description& of) {
+    std::string all;
+    for (const std::string& r : refusals(with_law("count", of), small_table())) all += r;
+    return all;
+  };
+  const std::string sentence = "`mass_at_0` of `poisson` is a share, which the law reads together with the others, and it "
+                               "cannot be held at a value. Leave it free";
+  CHECK(refused(lm::distrib_description(law).hold("mass_at_0", 0.2)).find(sentence) != std::string::npos);
+  CHECK(refused(law).find("is a share") == std::string::npos);
+}

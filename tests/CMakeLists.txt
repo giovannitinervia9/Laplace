@@ -1338,6 +1338,9 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   list(APPEND laplace_tests_fit_sources model/test_predictive_quantile.cpp)
   laplace_tests_with_units(laplace_tests_fit_sources "poisson-plain" model/test_predictive_quantile_fit.cpp model/test_fit_free_direction.cpp model/test_fit_direction_left_out.cpp)
   list(APPEND laplace_tests_fit_sources model/test_fit_transformed.cpp)
+  list(APPEND laplace_tests_fit_sources model/test_fit_held_components.cpp)
+  laplace_tests_with_units(laplace_tests_fit_sources "gaussian1-smooth;gaussian1-response;gaussian1-recursion" model/test_fit_held_forms.cpp)
+  laplace_tests_with_units(laplace_tests_fit_sources "mvgaussian-scaled;mvgaussian2-scaled;mvstudent-scaled;mvpowerexp-scaled" model/test_fit_held_vector.cpp)
   laplace_tests_with_units(laplace_tests_fit_sources "gaussian1-response" model/test_fit_box_cox.cpp model/test_yeo_johnson_after_fit.cpp)
   list(APPEND laplace_tests_fit_sources model/test_fit_points_of_mass.cpp model/test_inference_shares.cpp)
   list(APPEND laplace_tests_fit_sources model/test_graph_response_density.cpp model/test_fit_graph_response.cpp
@@ -1345,6 +1348,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   laplace_tests_with_units(laplace_tests_fit_sources "poisson-inflated;gamma1-adjusted" model/test_fit_mass_links.cpp)
   foreach(unit IN ITEMS poisson-inflated2 poisson-adjusted2 beta-adjusted2 gamma1-adjusted6
       poisson-mixture2 poisson-mixture3
+      gamma1-mixture2 gamma1-latent2 gamma1-regime2 gaussian1-truncated
       mvgaussian2-scaledinversegraph mvstudent2-scaledinversegraph mvpowerexp2-scaledinversegraph
       gaussian_copula-graph-gaussian1-gamma1 gaussian_copula-inversegraph-gaussian1-gamma1
       student_copula-graph-gaussian1-gamma1 student_copula-inversegraph-gaussian1-gamma1
