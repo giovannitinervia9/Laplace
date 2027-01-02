@@ -57,7 +57,8 @@ so the model with \eqn{k + 1} break-points is not fitted.
 For a slope change in \code{\link{seg}}, the candidate positions \eqn{c} are \code{50} evenly spaced values across the
 explanatory variable; for a jump in \code{\link{jump}} or \code{\link{jseg}}, they are the midpoints between adjacent
 distinct values of the explanatory variable, at most \code{200}.
-Only candidate positions that have at least three distinct values of the explanatory variable on each side are used.
+Only candidate positions that have at least three distinct values of the explanatory variable on each side are used, or
+\code{break_point_min_values} of them if the model was fitted with that argument of \code{\link{laplace_control}}.
 
 Under the null hypothesis of \eqn{k} break-points, the position of the added break-point exists only under the
 alternative hypothesis, and \eqn{T} is the largest of the statistics across candidate positions.

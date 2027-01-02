@@ -90,15 +90,17 @@ simulated_effects <- function() {
 #' ends of the censored interval. When the model is correctly specified, the residuals are close to independent standard
 #' Gaussian draws.
 #'
-#' For several responses with a multivariate Gaussian or Student t distribution, there is one residual for each response, in
-#' which \eqn{F} is the distribution function of that response alone, and one for the whole row, in the column `joint`. For
-#' a row with \eqn{D} responses \eqn{y}, estimated location \eqn{\mu} and estimated covariance matrix \eqn{S} (scale matrix
+#' For several responses with a multivariate Gaussian, Student t or power exponential distribution, or joined by a copula,
+#' there is one residual for each response, in which \eqn{F} is the distribution function of that response alone, and one for
+#' the whole row, in the column `joint`. For a row with \eqn{D} responses \eqn{y}, estimated location \eqn{\mu} and estimated covariance matrix \eqn{S} (scale matrix
 #' for the Student t), let \eqn{d^2 = (y - \mu)^\top S^{-1} (y - \mu)}. The residual of the row is
 #' \eqn{\Phi^{-1}\bigl(G(d^2)\bigr)}, where \eqn{G} is the distribution function of a chi-squared variable with \eqn{D}
 #' degrees of freedom for the Gaussian. For the Student t with \eqn{\nu} degrees of freedom, \eqn{G} is that of \eqn{D}
-#' times an F variable with \eqn{D} and \eqn{\nu} degrees of freedom. A large residual of the row shows responses that are
-#' far from their means or do not go together as in the other rows. When the estimated \eqn{\nu} is at most 2, these
-#' residuals are refused.
+#' times an F variable with \eqn{D} and \eqn{\nu} degrees of freedom. For the power exponential with shape \eqn{\beta},
+#' \eqn{(d^2)^\beta / 2} has a gamma distribution with shape \eqn{D / (2 \beta)} and scale 1. For a copula, the normal or
+#' Student t scores of the responses take the place of \eqn{y}, and their correlation matrix that of \eqn{S}. A large residual of the row shows responses that are
+#' far from their means or do not go together as in the other rows. In a row where a response is a count or is censored,
+#' `joint` is `NA`.
 #'
 #' For \code{\link{multinomial_distrib}} and \code{\link{dirichlet_distrib}}, there is one residual for each category, the
 #' reference included, and the column `joint`. A category alone has a binomial distribution in the first case and a beta
@@ -132,7 +134,7 @@ quantile_residuals <- function(seed = NULL) {
 #'
 #' For an observation \eqn{y}, the response residual is \eqn{y - \mathrm{E}(Y)}, where \eqn{\mathrm{E}(Y)} is the
 #' estimated mean of the response from \code{\link{moment_values}}. A censored observation has no response residual and
-#' receives `NaN`.
+#' receives `NA`.
 #'
 #' @return A `laplace_residual_type` specification.
 #' @seealso \code{\link{residuals.laplace_fit}}, \code{\link{quantile_residuals}}, \code{\link{pearson_residuals}}
@@ -151,7 +153,7 @@ response_residuals <- function() {
 #'
 #' For an observation \eqn{y}, the Pearson residual is \eqn{\bigl(y - \mathrm{E}(Y)\bigr) / \mathrm{sd}(Y)}, where
 #' \eqn{\mathrm{E}(Y)} and \eqn{\mathrm{sd}(Y)} are the estimated mean and standard deviation of the response from
-#' \code{\link{moment_values}}. A censored observation has no Pearson residual and receives `NaN`.
+#' \code{\link{moment_values}}. A censored observation has no Pearson residual and receives `NA`.
 #'
 #' @return A `laplace_residual_type` specification.
 #' @seealso \code{\link{residuals.laplace_fit}}, \code{\link{quantile_residuals}}, \code{\link{response_residuals}}
@@ -168,9 +170,7 @@ pearson_residuals <- function() {
 #' Computes the residuals of the observations to which a model was fitted by \code{\link{laplace}}.
 #'
 #' Random effects are evaluated at their estimates. In a model with a score-driven recursion or hidden states, the
-#' distribution of each observation conditions on the earlier observations of its series. Several responses have
-#' quantile residuals with the multivariate Gaussian and Student t distribs, \code{\link{multinomial_distrib}} and
-#' \code{\link{dirichlet_distrib}}, and not with the others. A model with a copula has no residuals.
+#' distribution of each observation conditions on the earlier observations of its series.
 #'
 #' In a model with \code{\link{mixture_distrib}} and `by`, the component is the same for all the rows of a level. The
 #' distribution of each observation then conditions on the earlier rows of its level, in the order of the data: the
@@ -212,28 +212,25 @@ S7::method(residuals, fit_class) <- function(object, ..., type = quantile_residu
   refuse_dots("residuals()", ...)
   check_object(type, residual_class, "type", where, "quantile_residuals()")
   kind <- sub("_residuals$", "", type@name)
-  if (S7::S7_inherits(object@data$model@distrib, copula_class)) {
-    stop_laplace(
-      "not_available", "a model with a copula has no residuals in this version.", where = where,
-      "`plot()` with `what = simulation_plot()` compares the responses with simulated ones."
-    )
-  }
   if (kind == "quantile") {
     law <- base_law(object@data$model@distrib)@name
     if (law == "ordinal") return(ordinal_residuals(object, type@values$seed))
-    if (law %in% c("mvgaussian1", "mvgaussian2", "mvstudent_t1", "mvstudent_t2") && all(names(response_roles(object@data$model@response)) == "y")) {
-      return(vector_residuals(object, startsWith(law, "mvstudent"), where))
-    }
     if (law %in% c("multinomial", "dirichlet")) return(category_residuals(object, law == "multinomial", type@values$seed))
   }
   ask <- function(seed = NULL) ask_fit(object, "residuals", kind = kind, seed = seed, where = where)$residuals
-  steps <- kind == "quantile" && isTRUE(univariate_laws[[base_law(object@data$model@distrib)@name]]$discrete)
+  steps <- kind == "quantile" && any_discrete(object@data$model@distrib)
   table <- ask(type@values$seed %||% if (steps) new_seed())
   # only a step of the distribution function reads the seed, and only then the generator of R is used
   if (kind == "quantile" && !steps && is.null(type@values$seed) && !identical(table$probability_below, table$probability_at_most)) {
     table <- ask(new_seed())
   }
-  as.data.frame(table[startsWith(names(table), "residual")], optional = TRUE)
+  as.data.frame(table[startsWith(names(table), "residual") | names(table) == "joint"], optional = TRUE)
+}
+
+# Whether a response of this distrib, or one of those that a copula joins, is a count.
+any_discrete <- function(distrib) {
+  each <- if (S7::S7_inherits(distrib, copula_class)) distrib@values$margins else list(distrib)
+  any(vapply(each, function(d) isTRUE(univariate_laws[[base_law(d)@name]]$discrete), TRUE))
 }
 
 # The quantile residuals of ordered categories, as those of a count: a response residual is 1 - p in the observed category and -p in
@@ -320,39 +317,6 @@ category_residuals <- function(object, counts, seed) {
     out$joint <- residual_of_step(below / (draws + 1), (draws - below - equal) / (draws + 1), (equal + 1) / (draws + 1))
     out
   })
-}
-
-# The quantile residuals of several Gaussian or Student t responses: one column for each response, from its own distribution, and
-# `joint` from the distance of the whole row from its mean, whose squared value is chi-squared, or F times the number of responses.
-vector_residuals <- function(object, student, where) {
-  r <- as.matrix(residuals(object, type = pearson_residuals()))
-  nu <- if (student) fitted(object, what = parameter_values(names = "nu"))[[1L]] else Inf
-  if (any(nu <= 2)) {
-    stop_laplace(
-      "not_available", "the estimated `nu` is at most 2 in some rows, and the quantile residuals of several responses need `nu` above 2 in this version.",
-      where = where
-    )
-  }
-  # from the standard deviation to the scale
-  if (student) r <- r * sqrt(nu / (nu - 2))
-  size <- ncol(r)
-  correlations <- as.matrix(fitted(object, what = correlation_values()))
-  # one factorization for all the rows with the same correlations
-  squared <- numeric(nrow(r))
-  for (rows in split(seq_len(nrow(r)), match(data.frame(t(correlations)), data.frame(t(unique(correlations)))))) {
-    m <- diag(size)
-    # they come as (1, 2), (1, 3), (2, 3), (1, 4), ...
-    m[upper.tri(m)] <- correlations[rows[1L], ]
-    m <- m + t(m) - diag(size)
-    squared[rows] <- colSums(backsolve(chol(m), t(r[rows, , drop = FALSE]), transpose = TRUE)^2)
-  }
-  tails <- function(p) residual_of_tails(p(TRUE), p(FALSE))
-  out <- as.data.frame(r, optional = TRUE)
-  if (student) out[] <- lapply(out, function(v) tails(function(lower) stats::pt(v, nu, lower.tail = lower, log.p = TRUE)))
-  out$joint <- tails(function(lower) {
-    if (student) stats::pf(squared / size, size, nu, lower.tail = lower, log.p = TRUE) else stats::pchisq(squared, size, lower.tail = lower, log.p = TRUE)
-  })
-  out
 }
 
 #' Simulate responses from a model fit
@@ -450,8 +414,10 @@ named_draws <- function(out, labels, nsim) {
 #' each parameter of the response distrib is evaluated from its equation at those coefficients and random effects. The
 #' response of each row is then drawn from that distrib. A censored response is drawn from the distrib before censoring.
 #' With \code{\link{gas}} or \code{\link{hidden_markov_distrib}}, the rows of each series are drawn one after the other, each
-#' given the responses already drawn. A model with break-points (\code{\link{seg}}, \code{\link{jump}}, or
-#' \code{\link{jseg}}), \code{\link{box_cox_response}} or \code{\link{yeo_johnson_response}} is refused.
+#' given the responses already drawn. With \code{\link{box_cox_response}} or \code{\link{yeo_johnson_response}}, the draws
+#' are on the scale of the response. A draw outside the values that the transformation can give is then the end of the
+#' response, `0`, `-Inf` or `Inf`. A model with break-points (\code{\link{seg}}, \code{\link{jump}}, or
+#' \code{\link{jseg}}) is refused.
 #'
 #' @section Usage:
 #' ```r
@@ -593,12 +559,17 @@ new_seed <- function() sample.int(n = .Machine$integer.max, size = 1L)
 # The columns of the moments and of the quantiles asked for in `what`, from the answer of the library.
 columns_of_response <- function(table, w) {
   table <- as.list(table)
-  own <- function(kind) table[grep(paste0("^", kind, "(\\([^)]*\\))?$"), names(table))]
+  # `mean`, `mean(y1)`, `quantile(0.9)` and `quantile(0.9)(y1)`
+  own <- function(kind) table[grep(paste0("^", kind, "(\\(.*\\))?$"), names(table))]
   if (w@name == "quantile_values") {
     out <- own("quantile")
-    at <- as.numeric(sub("^quantile\\((.*)\\)$", "\\1", names(out)))
-    in_table <- names(out)[vapply(w@values$probabilities, function(p) which.min(abs(at - p)), 1L)]
-    return(with_errors(sprintf("quantile(%s)", format_each(w@values$probabilities)), table[in_table], table[error_name(in_table)]))
+    at <- as.numeric(sub("^quantile\\(([^)]*)\\).*$", "\\1", names(out)))
+    response <- sub("^quantile\\([^)]*\\)", "", names(out))
+    return(do.call(c, lapply(unique(response), function(y) {
+      here <- which(response == y)
+      in_table <- names(out)[here[vapply(w@values$probabilities, function(p) which.min(abs(at[here] - p)), 1L)]]
+      with_errors(paste0(sprintf("quantile(%s)", format_each(w@values$probabilities)), y), table[in_table], table[error_name(in_table)])
+    })))
   }
   do.call(c, lapply(w@values$names, function(nm) {
     out <- own(if (nm == "standard_deviation") "variance" else nm)
@@ -621,7 +592,10 @@ with_errors <- function(names, values, errors) {
 # The scale of the interval of a moment or of a quantile, so that its ends are values that the quantity can have.
 link_of_response_quantity <- function(name, m) {
   if (grepl("^(variance|standard_deviation)", name)) return(log_link())
-  ends <- possible_values(m@distrib)
+  d <- m@distrib
+  # the response of `mean(y2)` has its own distrib in a copula
+  if (S7::S7_inherits(d, copula_class)) d <- d@values$margins[[match(sub("^.*\\((.*)\\)$", "\\1", name), response_columns(m@response))]]
+  ends <- possible_values(d)
   if (ends[1L] >= 0 && ends[2L] <= 1) logit_link() else if (ends[1L] >= 0) log_link() else NULL
 }
 
@@ -665,7 +639,8 @@ averaged_columns <- function(f, made, w, where, draws = 4000L) {
       colnames(out) <- if (is.null(probabilities)) {
         c(paste0(c("variance", "standard_deviation"), part), paste0(c("variance", "standard_deviation"), part, ".simulation_error"))
       } else {
-        c(sprintf("quantile(%s)", format_each(probabilities)), sprintf("quantile(%s).simulation_error", format_each(probabilities)))
+        name <- paste0(sprintf("quantile(%s)", format_each(probabilities)), part)
+        c(name, paste0(name, ".simulation_error"))
       }
       out
     }))

@@ -19,7 +19,9 @@ laplace_model(
 built by \code{\link{exact_response}}, \code{\link{right_censored_response}}, \code{\link{left_censored_response}},
 \code{\link{interval_censored_response}}, \code{\link{box_cox_response}}, or
 \code{\link{yeo_johnson_response}}. \code{cbind()} and other expressions are
-refused, and so is a response object inside \code{c()}.}
+refused. With \code{\link{gaussian_copula}}, \code{c()} can also contain censored responses, as in
+\code{c(cost, right_censored_response(time = time, event = died))}. Such a response has the name of its first column,
+so that its parameters are \code{mu[time]} and \code{sigma[time]}, and it cannot have \code{entry} or \code{exit}.}
 
 \item{distrib}{A distrib (listed by \code{\link{available_distribs}} or built by \code{\link{fixed_distrib}},
 \code{\link{transformed_distrib}}, \code{\link{truncated_distrib}}, \code{\link{inflated_distrib}},

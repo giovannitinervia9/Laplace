@@ -919,6 +919,8 @@ describe_penalized_term <- function(tm, name, book) {
     groups = array_of(match(v$groups, unique(v$groups))),
     weights = array_of(v$penalty_weights),
     difference_order = if (v$diff > 0) v$diff,
+    # the library subtracts the means of the columns where their origin changes the result
+    centered = if (isTRUE(v$standardize)) TRUE,
     joined = v$block
   )
 }
@@ -1061,20 +1063,27 @@ describe_start <- function(v, name, root, book) {
 
 # ---------------------------------------------------------------- the response and its law
 
-describe_response <- function(m) {
-  r <- m@response
+# The member `response` of the description, without the distrib.
+describe_columns <- function(r) {
+  if (r@name == "columns") {
+    if (all(names(response_roles(r)) == "y")) return(list(columns = array_of(response_columns(r))))
+    return(list(kind = "joint", responses = lapply(responses_inside(r), describe_columns)))
+  }
   columns <- lapply(r@values[setdiff(names(r@values), "exponent")], column_text)
-  place <- switch(
+  switch(
     r@name,
     column = list(columns = array_of(columns$y)),
     exact_response = c(list(columns = array_of(columns$y)), columns[names(columns) != "y"]),
-    columns = list(columns = array_of(response_columns(r))),
     right_censored_response = c(list(kind = "right_censored"), columns),
     left_censored_response = c(list(kind = "left_censored"), columns),
     interval_censored_response = c(list(kind = "interval"), columns),
     box_cox_response = list(kind = "box_cox", column = columns$y),
     yeo_johnson_response = list(kind = "yeo_johnson", column = columns$y)
   )
+}
+
+describe_response <- function(m) {
+  place <- describe_columns(m@response)
   size <- if (S7::S7_inherits(m@distrib, copula_class)) {
     for (d in m@distrib@values$margins) {
       if (!is.null(base_law(d)@size)) {

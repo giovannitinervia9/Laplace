@@ -15,7 +15,10 @@ default) to estimate \code{sigma} in \code{\link{laplace}}.}
 penalty by the sample standard deviation \eqn{s_j} of column \eqn{j} (computed by \code{stats::sd()}, and multiplied by
 \eqn{w_j} when \code{penalty_weights} is given), while estimates are returned in the original units of the data; columns
 with \eqn{s_j = 0} are refused. If \code{FALSE}, the penalty uses \eqn{w_j \beta_j} directly. When \code{diff} is above \code{0},
-\code{standardize} is always \code{FALSE}.}
+\code{standardize} is always \code{FALSE}.
+When the fit would depend on the origin of the columns, as with \code{\link{reml}}, the mean of each column is also
+subtracted inside the fit, if the equation has an intercept. The intercept is still that of the data as given, and
+\code{\link{confint.laplace_fit}} gives it only a Wald interval.}
 
 \item{penalty_weights}{Positive finite weights \eqn{w_j}, one per column of \code{x}, that multiply each coefficient before
 the penalty is applied (so the squared term is multiplied by \eqn{w_j^2}), or \code{NULL} (the default, where every

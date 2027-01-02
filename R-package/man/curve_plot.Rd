@@ -4,7 +4,12 @@
 \alias{curve_plot}
 \title{Select curve plots for a fitted model}
 \usage{
-curve_plot(term = NULL, separate_panels = FALSE, partial_residuals = FALSE)
+curve_plot(
+  term = NULL,
+  separate_panels = FALSE,
+  partial_residuals = FALSE,
+  band = standard_error_band()
+)
 }
 \arguments{
 \item{term}{Character vector of curve term names, such as \code{"mu:s(age)"}, or \code{NULL}, which draws every curve of the
@@ -17,6 +22,9 @@ default), draws them together. A surface of two variables always has one panel f
 when \code{keep_data = TRUE}. With \code{\link{gas}}, \code{\link{hidden_markov_distrib}}, \code{\link{mixture_distrib}} and
 \code{by}, or break-points that differ between levels, only the curves of \code{mu} with \code{\link{identity_link}} have them.
 Curves without them are drawn without points. The plot is refused when no curve has them.}
+
+\item{band}{The confidence band of the curves, from \code{\link{standard_error_band}} (the default) or
+\code{\link{position_band}}. The second is for curves with break-points, and takes longer.}
 }
 \value{
 A plot specification of class \code{laplace_plot}.

@@ -53,7 +53,9 @@
 #'   built by \code{\link{exact_response}}, \code{\link{right_censored_response}}, \code{\link{left_censored_response}},
 #'   \code{\link{interval_censored_response}}, \code{\link{box_cox_response}}, or
 #'   \code{\link{yeo_johnson_response}}. `cbind()` and other expressions are
-#'   refused, and so is a response object inside `c()`.
+#'   refused. With \code{\link{gaussian_copula}}, `c()` can also contain censored responses, as in
+#'   `c(cost, right_censored_response(time = time, event = died))`. Such a response has the name of its first column,
+#'   so that its parameters are `mu[time]` and `sigma[time]`, and it cannot have `entry` or `exit`.
 #' @param distrib A distrib (listed by \code{\link{available_distribs}} or built by \code{\link{fixed_distrib}},
 #'   \code{\link{transformed_distrib}}, \code{\link{truncated_distrib}}, \code{\link{inflated_distrib}},
 #'   \code{\link{adjusted_distrib}}, \code{\link{mixture_distrib}}, \code{\link{hidden_markov_distrib}}, or
@@ -296,6 +298,12 @@ check_distrib_of_response <- function(distrib, response, where) {
       refuse(paste0("`", distrib@name, "` needs several responses."), "Write `response = c(y1, y2)`.")
     }
     check_vector_columns(distrib, columns)
+    if (any(names(response_roles(response)) != "y") && distrib@name != "gaussian_copula") {
+      refuse(
+        paste0("`", distrib@name, "` cannot have a censored response inside `c()`."),
+        "Use `gaussian_copula(margins = list(...))`, with `gaussian1_distrib()` in `margins` for Gaussian responses."
+      )
+    }
   } else if (!is.null(columns)) {
     refuse(
       paste0("`", base_law(distrib)@name, "` has one response, and `response` has ", length(columns), " columns."),

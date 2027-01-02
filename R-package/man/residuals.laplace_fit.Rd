@@ -21,9 +21,7 @@ Computes the residuals of the observations to which a model was fitted by \code{
 }
 \details{
 Random effects are evaluated at their estimates. In a model with a score-driven recursion or hidden states, the
-distribution of each observation conditions on the earlier observations of its series. Several responses have
-quantile residuals with the multivariate Gaussian and Student t distribs, \code{\link{multinomial_distrib}} and
-\code{\link{dirichlet_distrib}}, and not with the others. A model with a copula has no residuals.
+distribution of each observation conditions on the earlier observations of its series.
 
 In a model with \code{\link{mixture_distrib}} and \code{by}, the component is the same for all the rows of a level. The
 distribution of each observation then conditions on the earlier rows of its level, in the order of the data: the

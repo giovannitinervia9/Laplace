@@ -16,7 +16,7 @@ Requests the difference between the observed response and its estimated mean in 
 \details{
 For an observation \eqn{y}, the response residual is \eqn{y - \mathrm{E}(Y)}, where \eqn{\mathrm{E}(Y)} is the
 estimated mean of the response from \code{\link{moment_values}}. A censored observation has no response residual and
-receives \code{NaN}.
+receives \code{NA}.
 }
 \examples{
 response_residuals()

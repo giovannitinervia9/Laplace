@@ -61,8 +61,8 @@ With \code{entry} or \code{exit}, the simulated response of each observation lie
 response is refused in a model with random effects when \code{\link{plot.laplace_fit}} draws the plot.
 
 A point or a curve outside the simulated ones shows where the model fails to describe the response.
-\code{\link{multinomial_distrib}}, \code{\link{dirichlet_distrib}}, \code{\link{box_cox_response}} and
-\code{\link{yeo_johnson_response}} are refused when \code{\link{plot.laplace_fit}} draws the plot.
+\code{\link{multinomial_distrib}}, \code{\link{dirichlet_distrib}} and copulas with a censored response are refused when
+\code{\link{plot.laplace_fit}} draws the plot.
 }
 \examples{
 simulation_plot(nsim = 50)

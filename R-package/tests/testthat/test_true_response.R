@@ -716,9 +716,14 @@ test_that("a response of any sign takes the Yeo-Johnson transform, with its expo
   expect_equal(unname(coef(f)[1:2]), unname(coef(r)), tolerance = 1e-6)
   as_it_is <- laplace(model = of(yeo_johnson_response(y = y, exponent = 1), gaussian1_distrib(), mu ~ 1 + x), data = d)
   expect_equal(unname(coef(as_it_is)[1:2]), unname(coef(lm(y ~ x, d))), tolerance = 1e-6)
-  expect_error(simulate(f), "`yeo_johnson_response()` is not simulated", fixed = TRUE)
+  v <- fitted(f)
+  back <- function(z) ifelse(z >= 0, (z * p + 1)^(1 / p) - 1, 1 - (1 - (2 - p) * z)^(1 / (2 - p)))
+  q <- fitted(f, what = quantile_values(probabilities = 0.9))[[1L]]
+  expect_equal(q, back(stats::qnorm(0.9, v$mu, v$sigma)), tolerance = 1e-8)
+  drawn <- simulate(f, nsim = 200, seed = 1)
+  expect_lt(abs(mean(as.matrix(drawn) < q) - 0.9), 0.01)
   expect_error(predict(f, interval = prediction_interval()), "`yeo_johnson_response()` has no `prediction_interval()`", fixed = TRUE)
-  expect_error(plot(f, what = simulation_plot()), "one response, without a transform")
+  expect_s3_class(plot(f, what = simulation_plot()), "ggplot")
 })
 
 test_that("the start of `gas()` can change with the explanatory variables of a series", {

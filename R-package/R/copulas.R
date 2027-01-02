@@ -1,6 +1,6 @@
 #' Gaussian copula
 #'
-#' Builds a Gaussian copula, which joins continuous marginal distribs of one variable each into a joint law.
+#' Builds a Gaussian copula, which joins marginal distribs of one variable each, continuous or discrete, into a joint law.
 #' In \code{\link{laplace_model}}, it joins the distribs of several responses `c(y1, y2)`, and in
 #' \code{\link{joint_random}}, it joins the laws of random effects in a block.
 #'
@@ -13,6 +13,14 @@
 #' \deqn{\ell(y; \theta_1, \dots, \theta_d, R) = \log \mathcal{N}_d(z; 0, R) +
 #'   \sum_{k = 1}^d \biggl[\log f_k(y_k; \theta_k) + \frac{z_k^2}{2} + \frac{\log(2\pi)}{2}\biggr],}
 #' where \eqn{\mathcal{N}_d(z; 0, R)} is the zero-mean multivariate normal density with covariance \eqn{R}.
+#'
+#' A count \eqn{y_k} gives an interval of scores in place of one score, from
+#' \eqn{\Phi^{-1}\bigl(F_k(y_k - 1; \theta_k)\bigr)} to \eqn{\Phi^{-1}\bigl(F_k(y_k; \theta_k)\bigr)}. The probability of the
+#' row is then the integral of the normal density over the intervals of its counts, given the scores of its continuous
+#' responses. The entries of \eqn{R} are correlations of the scores. The correlation between a count and another response is
+#' smaller than that of their scores. A censored response, such as \code{\link{right_censored_response}} inside `c()`, gives
+#' an interval of scores too. At most three counts or censored responses can be in one model.
+#'
 #' The correlation parameters are named `cor[a, b]` for two responses `a` and `b`, `cor`, or `cor[lag k]`, as determined
 #' by `correlation`.
 #'
@@ -24,12 +32,14 @@
 #' The correlation parameters of the copula cannot appear in `formula` and receive their equations in `subformulas`.
 #' In \code{\link{joint_random}}, `margins` is omitted because the laws of the `random()` terms are the margins.
 #'
-#' @param margins List of continuous univariate distribs, in the order of the responses, or `NULL`. Use `NULL` inside
+#' @param margins List of univariate distribs, in the order of the responses, or `NULL`. Use `NULL` inside
 #'   \code{\link{joint_random}}, where the margins are the laws of the terms; in \code{\link{laplace_model}}, there must
 #'   be one margin for each response, in the same order. A margin cannot be a copula, a distrib for several responses or
 #'   categories, or one built by \code{\link{inflated_distrib}}, \code{\link{adjusted_distrib}},
-#'   \code{\link{mixture_distrib}}, or \code{\link{hidden_markov_distrib}}, and discrete margins or distribs with `size`
-#'   are not supported when fitting.
+#'   \code{\link{mixture_distrib}}, or \code{\link{hidden_markov_distrib}}. The discrete margins of several responses can be
+#'   \code{\link{bernoulli_distrib}}, \code{\link{poisson_distrib}}, \code{\link{geometric_distrib}},
+#'   \code{\link{negbin1_distrib}}, \code{\link{negbin2_distrib}}, and \code{\link{pig_distrib}}, and the others are refused
+#'   by the fit. Random effects need continuous margins.
 #' @param correlation Correlation structure built by \code{\link{unstructured_matrix}}, \code{\link{ar1_matrix}},
 #'   \code{\link{compound_symmetry_matrix}}, \code{\link{toeplitz_matrix}}, or \code{\link{graph_matrix}}. For random
 #'   effects, `graph_matrix(zeros_in_inverse = TRUE)` is refused when fitting unless all the effects have
@@ -54,6 +64,7 @@
 #'   margins = list(gaussian1_distrib(), gamma1_distrib()),
 #'   subformulas = list(cor ~ 1 + x)
 #' )
+#' gaussian_copula(margins = list(gaussian1_distrib(), poisson_distrib()))
 #' @export
 gaussian_copula <- function(margins = NULL, correlation = unstructured_matrix(), subformulas = NULL) {
   exact_arguments("gaussian_copula")

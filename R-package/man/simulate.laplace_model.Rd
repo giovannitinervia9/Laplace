@@ -41,8 +41,10 @@ For each simulated response, new group random effects are drawn from their distr
 each parameter of the response distrib is evaluated from its equation at those coefficients and random effects. The
 response of each row is then drawn from that distrib. A censored response is drawn from the distrib before censoring.
 With \code{\link{gas}} or \code{\link{hidden_markov_distrib}}, the rows of each series are drawn one after the other, each
-given the responses already drawn. A model with break-points (\code{\link{seg}}, \code{\link{jump}}, or
-\code{\link{jseg}}), \code{\link{box_cox_response}} or \code{\link{yeo_johnson_response}} is refused.
+given the responses already drawn. With \code{\link{box_cox_response}} or \code{\link{yeo_johnson_response}}, the draws
+are on the scale of the response. A draw outside the values that the transformation can give is then the end of the
+response, \code{0}, \code{-Inf} or \code{Inf}. A model with break-points (\code{\link{seg}}, \code{\link{jump}}, or
+\code{\link{jseg}}) is refused.
 }
 \section{Usage}{
 

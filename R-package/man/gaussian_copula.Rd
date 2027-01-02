@@ -11,12 +11,14 @@ gaussian_copula(
 )
 }
 \arguments{
-\item{margins}{List of continuous univariate distribs, in the order of the responses, or \code{NULL}. Use \code{NULL} inside
+\item{margins}{List of univariate distribs, in the order of the responses, or \code{NULL}. Use \code{NULL} inside
 \code{\link{joint_random}}, where the margins are the laws of the terms; in \code{\link{laplace_model}}, there must
 be one margin for each response, in the same order. A margin cannot be a copula, a distrib for several responses or
 categories, or one built by \code{\link{inflated_distrib}}, \code{\link{adjusted_distrib}},
-\code{\link{mixture_distrib}}, or \code{\link{hidden_markov_distrib}}, and discrete margins or distribs with \code{size}
-are not supported when fitting.}
+\code{\link{mixture_distrib}}, or \code{\link{hidden_markov_distrib}}. The discrete margins of several responses can be
+\code{\link{bernoulli_distrib}}, \code{\link{poisson_distrib}}, \code{\link{geometric_distrib}},
+\code{\link{negbin1_distrib}}, \code{\link{negbin2_distrib}}, and \code{\link{pig_distrib}}, and the others are refused
+by the fit. Random effects need continuous margins.}
 
 \item{correlation}{Correlation structure built by \code{\link{unstructured_matrix}}, \code{\link{ar1_matrix}},
 \code{\link{compound_symmetry_matrix}}, \code{\link{toeplitz_matrix}}, or \code{\link{graph_matrix}}. For random
@@ -32,7 +34,7 @@ outside a list, or a left side that is not a correlation parameter of the copula
 A Gaussian copula for \code{\link{laplace_model}} or \code{\link{joint_random}}.
 }
 \description{
-Builds a Gaussian copula, which joins continuous marginal distribs of one variable each into a joint law.
+Builds a Gaussian copula, which joins marginal distribs of one variable each, continuous or discrete, into a joint law.
 In \code{\link{laplace_model}}, it joins the distribs of several responses \code{c(y1, y2)}, and in
 \code{\link{joint_random}}, it joins the laws of random effects in a block.
 }
@@ -46,6 +48,14 @@ margins into a joint law (Sklar, 1959; Song, 2000) with log-density
 \deqn{\ell(y; \theta_1, \dots, \theta_d, R) = \log \mathcal{N}_d(z; 0, R) +
   \sum_{k = 1}^d \biggl[\log f_k(y_k; \theta_k) + \frac{z_k^2}{2} + \frac{\log(2\pi)}{2}\biggr],}
 where \eqn{\mathcal{N}_d(z; 0, R)} is the zero-mean multivariate normal density with covariance \eqn{R}.
+
+A count \eqn{y_k} gives an interval of scores in place of one score, from
+\eqn{\Phi^{-1}\bigl(F_k(y_k - 1; \theta_k)\bigr)} to \eqn{\Phi^{-1}\bigl(F_k(y_k; \theta_k)\bigr)}. The probability of the
+row is then the integral of the normal density over the intervals of its counts, given the scores of its continuous
+responses. The entries of \eqn{R} are correlations of the scores. The correlation between a count and another response is
+smaller than that of their scores. A censored response, such as \code{\link{right_censored_response}} inside \code{c()}, gives
+an interval of scores too. At most three counts or censored responses can be in one model.
+
 The correlation parameters are named \code{cor[a, b]} for two responses \code{a} and \code{b}, \code{cor}, or \verb{cor[lag k]}, as determined
 by \code{correlation}.
 
@@ -63,6 +73,7 @@ gaussian_copula(
   margins = list(gaussian1_distrib(), gamma1_distrib()),
   subformulas = list(cor ~ 1 + x)
 )
+gaussian_copula(margins = list(gaussian1_distrib(), poisson_distrib()))
 }
 \references{
 Sklar, A. (1959). Fonctions de répartition à n dimensions et leurs marges. \emph{Publications de l'Institut de Statistique

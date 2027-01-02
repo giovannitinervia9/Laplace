@@ -16,7 +16,7 @@ Requests the standardized difference between the observed response and its estim
 \details{
 For an observation \eqn{y}, the Pearson residual is \eqn{\bigl(y - \mathrm{E}(Y)\bigr) / \mathrm{sd}(Y)}, where
 \eqn{\mathrm{E}(Y)} and \eqn{\mathrm{sd}(Y)} are the estimated mean and standard deviation of the response from
-\code{\link{moment_values}}. A censored observation has no Pearson residual and receives \code{NaN}.
+\code{\link{moment_values}}. A censored observation has no Pearson residual and receives \code{NA}.
 }
 \examples{
 pearson_residuals()

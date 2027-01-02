@@ -45,6 +45,8 @@
 #'   when `keep_data = TRUE`. With \code{\link{gas}}, \code{\link{hidden_markov_distrib}}, \code{\link{mixture_distrib}} and
 #'   `by`, or break-points that differ between levels, only the curves of `mu` with \code{\link{identity_link}} have them.
 #'   Curves without them are drawn without points. The plot is refused when no curve has them.
+#' @param band The confidence band of the curves, from \code{\link{standard_error_band}} (the default) or
+#'   \code{\link{position_band}}. The second is for curves with break-points, and takes longer.
 #'
 #' @return A plot specification of class `laplace_plot`.
 #' @seealso \code{\link{plot.laplace_fit}}, \code{\link{term_curve}}, \code{\link{random_effects_plot}},
@@ -54,15 +56,71 @@
 #' curve_plot(term = "mu:s(age)")
 #' curve_plot(separate_panels = TRUE)
 #' @export
-curve_plot <- function(term = NULL, separate_panels = FALSE, partial_residuals = FALSE) {
+curve_plot <- function(term = NULL, separate_panels = FALSE, partial_residuals = FALSE, band = standard_error_band()) {
   exact_arguments("curve_plot")
+  check_object(band, band_class, "band", "`curve_plot()`", "position_band()")
   plot_class(
     name = "curve_plot",
     values = list(
       term = term, separate_panels = check_flag(separate_panels, "separate_panels", "`curve_plot()`"),
-      partial_residuals = check_flag(partial_residuals, "partial_residuals", "`curve_plot()`")
+      partial_residuals = check_flag(partial_residuals, "partial_residuals", "`curve_plot()`"), band = band@name
     )
   )
+}
+
+#' Draw the band of a curve from its standard errors
+#'
+#' Builds the default of `band` in \code{\link{curve_plot}}: the band is made of the confidence intervals of the curve at
+#' each value of the variable.
+#'
+#' Let \eqn{\hat{f}(x)} be the curve at the value \eqn{x}, \eqn{\mathrm{se}(x)} its standard error, and
+#' \eqn{z_q = \Phi^{-1}(q)} the \eqn{q}-quantile of the standard normal distribution. With the probability `level` of
+#' \code{\link{plot.laplace_fit}}, the band at \eqn{x} is
+#' \eqn{\hat{f}(x) \pm z_{(1 + \mathrm{level})/2}\,\mathrm{se}(x)}.
+#'
+#' Near a break-point this band is too narrow, because the curve has a corner or a gap whose position is uncertain. In
+#' simulations with 200 rows and `level = 0.95`, the band near the position contained the true curve of
+#' \code{\link{seg}} in 70 to 94 per cent of the samples, and that of \code{\link{jump}} and \code{\link{jseg}} in 20 to
+#' 77 per cent. \code{\link{position_band}} is closer to the level.
+#'
+#' @return A band specification of class `laplace_band`.
+#' @seealso \code{\link{position_band}}, \code{\link{curve_plot}}, \code{\link{plot.laplace_fit}}
+#' @examples
+#' curve_plot(band = standard_error_band())
+#' @export
+standard_error_band <- function() {
+  exact_arguments("standard_error_band")
+  band_class(name = "standard_errors", values = list())
+}
+
+#' Draw the band of a curve with break-points that includes the uncertainty of their position
+#'
+#' Builds a band for `band` in \code{\link{curve_plot}} that stays close to its confidence level near the break-points of
+#' \code{\link{seg}}, \code{\link{jump}} and \code{\link{jseg}}.
+#'
+#' For `seg()`, the model is fitted again with the break-point held at many positions. At each value of the variable, the band
+#' contains the values of the curve that the likelihood ratio test does not reject.
+#'
+#' For `jump()` and `jseg()`, take a value of the variable inside the confidence interval of a position. The break-point can
+#' be on either side of this value, so the band contains both the interval of the curve before the jump and that of the curve
+#' after it. Outside the interval of the position, the band is that of \code{\link{standard_error_band}}.
+#'
+#' In simulations with 200 rows and `level = 0.95`, the band near the position contained the true curve in 86 to 95 per cent
+#' of the samples with `seg()`, and in 92 to 95 per cent with `jump()` and `jseg()`.
+#'
+#' The fit needs `keep_data = TRUE`, and the positions must be the same for all the rows. The other curves of the plot keep
+#' the band of \code{\link{standard_error_band}}. The plot is refused when no curve has such positions.
+#'
+#' @return A band specification of class `laplace_band`.
+#' @seealso \code{\link{standard_error_band}}, \code{\link{curve_plot}}, \code{\link{seg}}, \code{\link{jump}},
+#'   \code{\link{jseg}}
+#' @examples
+#' curve_plot(band = position_band())
+#' curve_plot(term = "mu:seg(age)", band = position_band())
+#' @export
+position_band <- function() {
+  exact_arguments("position_band")
+  band_class(name = "position", values = list())
 }
 
 #' Select random-effects plots for a fitted model
@@ -359,6 +417,16 @@ S7::method(plot, fit_class) <- function(x, y, ..., what = diagnostic_plot(), lev
         "Write `curve_plot()` for the curves alone.", "`plot()`"
       )
     }
+    common <- vapply(names, function(name) has_common_positions(x, name, curves[[name]]), TRUE)
+    if (what@values$band == "position" && !any(common)) {
+      stop_laplace(
+        "not_applicable", if (is.null(data)) {
+          "`position_band()` needs the data, and the fit was made with `keep_data = FALSE`."
+        } else {
+          "no curve of the plot has break-points at positions that are the same for all the rows."
+        }, "Write `curve_plot()` for the band from the standard errors.", "`position_band()`", "band"
+      )
+    }
     drawn <- lapply(names, function(name) {
       curve <- curves[[name]]
       columns <- data
@@ -369,7 +437,13 @@ S7::method(plot, fit_class) <- function(x, y, ..., what = diagnostic_plot(), lev
       } else {
         term_curve(x, term = name, newdata = stats::setNames(list(around(breaks$estimate, data[[curve$variables]])), curve$variables), level = level)
       }
-      draw_curves(numbers, name, curve, columns, scale_of_curve(x, name), what@values$separate_panels, breaks, residual[[name]])
+      points <- residual[[name]]
+      if (common[[name]]) {
+        own <- centered_band(x, name, curve, numbers, level, what@values$band == "position")
+        if (!is.null(points)) points$value <- points$value + own$estimate[1L] - numbers$estimate[1L]
+        numbers[c("estimate", "lower", "upper")] <- own[c("estimate", "lower", "upper")]
+      }
+      draw_curves(numbers, name, curve, columns, scale_of_curve(x, name), what@values$separate_panels, breaks, points)
     })
     show_plot(join_plots(drawn))
   } else if (what@name == "series_plot") {
@@ -408,7 +482,7 @@ predictions_along <- function(f, values, level) {
       near <- did_you_mean(nm, names(known))
       stop_laplace(
         "unknown_name", paste0("the model has no variable `", nm, "`."),
-        if (is.null(near)) paste0("Its variables are ", quoted(names(known)), ".") else paste0("Did you mean `", near, "`?"),
+        if (length(known) == 0L) "Its formulas have no variable." else if (is.null(near)) paste0("Its variables are ", quoted(names(known)), ".") else paste0("Did you mean `", near, "`?"),
         where, "what"
       )
     }
@@ -552,6 +626,40 @@ around <- function(positions, values) {
   near <- 1e-9 * diff(ends)
   at <- c(seq(ends[1L], ends[2L], length.out = 200L), positions - near, positions + near)
   sort(at[at >= ends[1L] & at <= ends[2L]])
+}
+
+# Whether the library gives the centered curve of a term with break-points: one variable, and positions common to all the rows.
+has_common_positions <- function(f, name, curve) {
+  !isTRUE(f@data$without_rows) && !is.null(f@names$bends[[name]]) && length(curve$variables) == 1L && is.null(curve$parameter) &&
+    length(curve$groupings) == 0L && length(curve$others) == 0L
+}
+
+# The curve of a term with break-points minus its mean over the rows of the fit, and its band, at the values of `numbers`.
+centered_band <- function(f, name, curve, numbers, level, position) {
+  key <- strsplit(names(f@names$terms)[match(name, f@names$terms)], "\r", fixed = TRUE)[[1L]]
+  grid <- as.list(numbers[c(curve$variables, curve$by)])
+  rows <- coefficient_rows(f)
+  slope <- if (!is.null(curve$slope)) rows$term[match(curve$slope, rows$name)]
+  # the term of the slope has the other columns of the equation too: at their means they add nothing to a centered curve
+  if (!is.null(slope)) {
+    n <- nrow(numbers)
+    for (column in setdiff(names(Filter(is.numeric, f@data$columns)), names(grid))) {
+      x <- f@data$columns[[column]]
+      grid[[column]] <- if (is.matrix(x)) matrix(colMeans(x), n, ncol(x), byrow = TRUE) else rep(mean(x), n)
+    }
+  }
+  kind <- if (!position) "standard_errors" else if (break_point_term(f@data$model, name)$fn == "seg") "likelihood_ratio" else "both_sides"
+  out <- ask_fit(
+    f, "term_band", equation = key[1L], terms = as.list(c(slope, key[2L])), grid = grid, kind = kind, level = level, data = f@data,
+    where = "`plot()`"
+  )$term_band
+  why <- unique(out$note[nzchar(out$note)])
+  if (length(why) > 0L) {
+    warning(warningCondition(
+      paste0("`plot()`: `", name, "` has no band at some values: ", plain_words(why[1L])), class = c("laplace_warning_interval", "laplace_warning"), call = NULL
+    ))
+  }
+  out
 }
 
 # For each row, the curve plus the residual on its scale; `NULL` where there is none.

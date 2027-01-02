@@ -222,6 +222,8 @@ effects_class <- S7::new_class("laplace_effects", parent = option_class, package
 interval_class <- S7::new_class("laplace_interval", parent = option_class, package = NULL)
 series_class <- S7::new_class("laplace_series", parent = option_class, package = NULL)
 plot_class <- S7::new_class("laplace_plot", parent = option_class, package = NULL)
+band_class <- S7::new_class("laplace_band", parent = option_class, package = NULL)
+optimizer_class <- S7::new_class("laplace_optimizer", parent = option_class, package = NULL)
 control_class <- S7::new_class("laplace_control", parent = option_class, package = NULL)
 
 # What profile() gives.

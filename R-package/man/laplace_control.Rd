@@ -5,6 +5,8 @@
 \title{Control options for fitting}
 \usage{
 laplace_control(
+  inner_optimizer = NULL,
+  outer_optimizer = NULL,
   inner_information = NULL,
   cubic_correction = NULL,
   orthant_limit = NULL,
@@ -14,11 +16,19 @@ laplace_control(
   restarts = NULL,
   memory_limit = NULL,
   break_point_intervals = TRUE,
+  break_point_min_values = NULL,
   keep_data = TRUE,
   progress = NULL
 )
 }
 \arguments{
+\item{inner_optimizer}{The optimizer of the search over the coefficients, such as \code{lbfgs_optimizer()}, or \code{NULL} for the default.
+A model with sparse penalties takes only \code{\link{proximal_newton_optimizer}} and
+\code{\link{proximal_gradient_optimizer}}, and every other model takes the others.}
+
+\item{outer_optimizer}{The optimizer of the search over the hyperparameters, such as \code{bfgs_optimizer()}, or \code{NULL} for the
+default. The two proximal optimizers are refused.}
+
 \item{inner_information}{Either \code{\link{observed_info}}, \code{\link{expected_info}}, \code{\link{auto_info}}, or
 \code{NULL}, the matrix used by the Newton steps of the search over the coefficients. If \code{NULL},
 \code{\link{auto_info}} is used, except in models with sparse penalties and in mixtures of continuous distribs
@@ -57,6 +67,10 @@ average position of each break-point, which takes several more fits. If \code{FA
 and ends sooner, and \code{\link{confint.laplace_fit}} computes them when it is called. This option matters only for
 a model whose break-points have random effects (\code{\link{seg}}).}
 
+\item{break_point_min_values}{An integer of at least \code{1}, or \code{NULL} for \code{3}. A break-point that is the same for all the rows
+must leave at least this number of different values of its variable on each side, and between two break-points. Take a
+larger number when a fit ends with a break-point near the end of the data and a standard deviation close to \code{0}.}
+
 \item{keep_data}{If \code{TRUE}, the fitted model keeps the columns that it read. If \code{FALSE}, it keeps only their ranges
 and factor levels, so methods that need the rows again ask for \code{newdata}.}
 
@@ -73,6 +87,24 @@ Builds a control object with computation options that are passed to \code{contro
 }
 \details{
 An option equal to \code{NULL} takes its default.
+
+A fit has one or two searches. The inner search is over the coefficients. The outer search is over the hyperparameters, such
+as the standard deviation of a random effect, and runs the inner search at each of its steps. A model without hyperparameters
+to estimate has no outer search.
+
+Both searches use \code{\link{newton_optimizer}}, or \code{\link{proximal_newton_optimizer}} for the coefficients of a model
+with sparse penalties. Another optimizer leads to the same estimates when it converges. In the inner search, Newton's method
+starts again from the point where the other optimizer stopped and ends the search, so the tolerance of that optimizer
+only says when Newton's method takes over. In the outer search, \code{\link{convergence}} reads the exact second
+derivatives at the end, and the fit is not converged when the gain expected from another step is above \code{outer_tolerance}.
+
+When the data say little about a hyperparameter, \code{\link{bfgs_optimizer}} and
+\code{\link{conjugate_gradient_optimizer}} can end before the maximum. The fit is then not converged, and its marginal
+log-likelihood cannot be compared with that of another fit. Newton's method usually reaches the maximum in such a model.
+
+In a model whose break-points have random effects, only the outer search exists. Its default is
+\code{\link{bfgs_optimizer}}, and \code{\link{newton_optimizer}} and \code{\link{trust_region_optimizer}} are refused.
+
 For \code{inner_information}, \code{\link{observed_info}} uses the observed second derivatives (Efron and Hinkley, 1978)
 and \code{\link{expected_info}} uses the expected Fisher information (Green, 1984).
 
@@ -83,6 +115,7 @@ of this integral by expectation propagation (Minka, 2001; Seeger, 2008). \code{c
 integral.
 }
 \examples{
+laplace_control(outer_optimizer = bfgs_optimizer(max_iterations = 500))
 laplace_control(max_iterations = 200, outer_tolerance = 1e-8)
 }
 \references{
@@ -101,5 +134,9 @@ resistant alternatives. \emph{Journal of the Royal Statistical Society Series B:
 }
 \seealso{
 \code{\link{laplace}}, \code{\link{check_model}}, \code{\link{observed_info}}, \code{\link{expected_info}},
-\code{\link{auto_info}}
+\code{\link{auto_info}}, \code{\link{newton_optimizer}}, \code{\link{trust_region_optimizer}},
+\code{\link{bfgs_optimizer}}, \code{\link{lbfgs_optimizer}}, \code{\link{conjugate_gradient_optimizer}},
+\code{\link{barzilai_borwein_optimizer}}, \code{\link{gradient_descent_optimizer}}, \code{\link{adam_optimizer}},
+\code{\link{bundle_optimizer}}, \code{\link{nelder_mead_optimizer}}, \code{\link{compass_optimizer}},
+\code{\link{brent_optimizer}}, \code{\link{proximal_newton_optimizer}}, \code{\link{proximal_gradient_optimizer}}
 }

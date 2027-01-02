@@ -27,15 +27,17 @@ is replaced by a value drawn from the uniform distribution between the cumulativ
 ends of the censored interval. When the model is correctly specified, the residuals are close to independent standard
 Gaussian draws.
 
-For several responses with a multivariate Gaussian or Student t distribution, there is one residual for each response, in
-which \eqn{F} is the distribution function of that response alone, and one for the whole row, in the column \code{joint}. For
-a row with \eqn{D} responses \eqn{y}, estimated location \eqn{\mu} and estimated covariance matrix \eqn{S} (scale matrix
+For several responses with a multivariate Gaussian, Student t or power exponential distribution, or joined by a copula,
+there is one residual for each response, in which \eqn{F} is the distribution function of that response alone, and one for
+the whole row, in the column \code{joint}. For a row with \eqn{D} responses \eqn{y}, estimated location \eqn{\mu} and estimated covariance matrix \eqn{S} (scale matrix
 for the Student t), let \eqn{d^2 = (y - \mu)^\top S^{-1} (y - \mu)}. The residual of the row is
 \eqn{\Phi^{-1}\bigl(G(d^2)\bigr)}, where \eqn{G} is the distribution function of a chi-squared variable with \eqn{D}
 degrees of freedom for the Gaussian. For the Student t with \eqn{\nu} degrees of freedom, \eqn{G} is that of \eqn{D}
-times an F variable with \eqn{D} and \eqn{\nu} degrees of freedom. A large residual of the row shows responses that are
-far from their means or do not go together as in the other rows. When the estimated \eqn{\nu} is at most 2, these
-residuals are refused.
+times an F variable with \eqn{D} and \eqn{\nu} degrees of freedom. For the power exponential with shape \eqn{\beta},
+\eqn{(d^2)^\beta / 2} has a gamma distribution with shape \eqn{D / (2 \beta)} and scale 1. For a copula, the normal or
+Student t scores of the responses take the place of \eqn{y}, and their correlation matrix that of \eqn{S}. A large residual of the row shows responses that are
+far from their means or do not go together as in the other rows. In a row where a response is a count or is censored,
+\code{joint} is \code{NA}.
 
 For \code{\link{multinomial_distrib}} and \code{\link{dirichlet_distrib}}, there is one residual for each category, the
 reference included, and the column \code{joint}. A category alone has a binomial distribution in the first case and a beta

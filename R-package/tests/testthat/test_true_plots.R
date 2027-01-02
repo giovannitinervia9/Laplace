@@ -32,15 +32,18 @@ test_that("curve_plot() marks the break-points and leaves a gap at a jump", {
   line <- layer(p, match("GeomLine", kinds(p)))
   at <- coef(f)[["mu:jump(t):psi[1]:(Intercept)"]]
   expect_length(unique(line$group), 2L)
-  expect_equal(unique(line$y[line$x < at]), 0)
-  expect_equal(unique(line$y[line$x > at]), coef(f)[["mu:jump(t):delta[1]:(Intercept)"]])
+  # the curve is centered over the rows
+  delta <- coef(f)[["mu:jump(t):delta[1]:(Intercept)"]]
+  expect_equal(mean(line$y[line$x < at]), -delta * mean(d$t > at))
+  expect_equal(mean(line$y[line$x > at]), delta * mean(d$t <= at))
 })
 
 test_that("curve_plot(partial_residuals = TRUE) adds the residuals to the curve", {
   f <- fit(step, mu ~ 1 + jump(t))
   p <- plot(f, what = curve_plot(partial_residuals = TRUE))
   points <- layer(p, match("GeomPoint", kinds(p)))
-  expect_equal(points$y, d$step - coef(f)[["mu:(Intercept)"]])
+  after <- d$t > coef(f)[["mu:jump(t):psi[1]:(Intercept)"]]
+  expect_equal(points$y, d$step - coef(f)[["mu:(Intercept)"]] - coef(f)[["mu:jump(t):delta[1]:(Intercept)"]] * mean(after))
   p <- plot(groups, what = curve_plot(term = "mu:s(age, by = group)", partial_residuals = TRUE))
   points <- layer(p, match("GeomPoint", kinds(p)))
   curve <- term_curve(groups, term = "mu:s(age, by = group)", newdata = d[c("age", "group")])$estimate
@@ -185,16 +188,26 @@ test_that("the responses of a copula are compared with simulated ones, each in t
     ),
     data = d
   )
-  p <- plot(f)
-  expect_match(p$patches$annotation$caption, "residual_plot()", fixed = TRUE)
+  # as for a vector distrib, one plot with a line for each response and one for the row
+  expect_identical(sort(unique(plot(f)$data$line)), c("joint", "y1", "y2"))
   # near 0 the density of the positive response, close to 1, is not halved by what the kernel puts below 0
   positive <- plot(f, what = simulation_plot(nsim = 3))[[2L]]
   expect_true(all(positive$data$density[positive$data$x == min(positive$data$x)] > 0.6))
   expect_equal(positive$labels$x, "y2")
   expect_s3_class(plot(f, what = simulation_plot(nsim = 3, difference = TRUE)), "ggplot")
-  for (type in list(quantile_residuals(), pearson_residuals(), response_residuals())) {
-    expect_error(residuals(f, type = type), "a model with a copula has no residuals in this version", fixed = TRUE)
-  }
+  v <- fitted(f)
+  r <- residuals(f)
+  expect_identical(names(r), c("residual(y1)", "residual(y2)", "joint"))
+  expect_equal(r[["residual(y1)"]], (d$y1 - v[["mu[y1]"]]) / v[["sigma[y1]"]], tolerance = 1e-6)
+  z <- as.matrix(r[1:2])
+  rho <- fitted(f, what = correlation_values())[[1L]][1L]
+  expect_equal(r$joint, unname(stats::qnorm(stats::pchisq(stats::mahalanobis(z, 0, matrix(c(1, rho, rho, 1), 2)), 2))), tolerance = 1e-5)
+  moments <- fitted(f, what = moment_values())
+  expect_equal(moments[["mean(y2)"]], v[["mu[y2]"]], tolerance = 1e-10)
+  expect_equal(residuals(f, type = response_residuals())[["residual(y2)"]], d$y2 - v[["mu[y2]"]], tolerance = 1e-10)
+  q <- fitted(f, what = quantile_values(probabilities = c(0.1, 0.9)))
+  expect_identical(names(q), c("quantile(0.1)(y1)", "quantile(0.9)(y1)", "quantile(0.1)(y2)", "quantile(0.9)(y2)"))
+  expect_equal(q[["quantile(0.9)(y1)"]], stats::qnorm(0.9, v[["mu[y1]"]], v[["sigma[y1]"]]), tolerance = 1e-8)
 })
 
 test_that("the panels of plot() share the residuals of a model of counts", {

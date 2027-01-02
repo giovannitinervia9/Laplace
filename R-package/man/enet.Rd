@@ -16,7 +16,10 @@ default) to search along \code{n_alpha} values.}
 \item{standardize}{If \code{TRUE} (the default), each coefficient \eqn{\beta_j} is multiplied inside the penalty by the
 sample standard deviation \eqn{s_j} of column \eqn{j} (computed by \code{stats::sd()}, and multiplied by \eqn{w_j} when
 \code{penalty_weights} is given), while estimates are returned in the original units of the data; columns with
-\eqn{s_j = 0} are refused. If \code{FALSE}, the penalty uses \eqn{w_j \beta_j} directly.}
+\eqn{s_j = 0} are refused. If \code{FALSE}, the penalty uses \eqn{w_j \beta_j} directly.
+When the fit would depend on the origin of the columns, as with \code{\link{reml}}, the mean of each column is also
+subtracted inside the fit, if the equation has an intercept. The intercept is still that of the data as given, and
+\code{\link{confint.laplace_fit}} gives it only a Wald interval.}
 
 \item{penalty_weights}{Positive finite weights \eqn{w_j}, one per column of \code{x}, that multiply each coefficient before
 the penalty is applied (multiplying \eqn{|\beta_j|} by \eqn{w_j} and \eqn{\beta_j^2} by \eqn{w_j^2}), or \code{NULL} (the

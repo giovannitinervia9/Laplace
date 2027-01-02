@@ -219,3 +219,18 @@ test_that("the event of the values that the choice of a penalty left out says wh
   expect_match(events$text, "^19 of the 25 values tried for the penalty are left out of the choice: ")
   expect_true("points_left_out" %in% laplace:::useful_events)
 })
+
+test_that("the limits of a copula of responses are said in plain words", {
+  expect_identical(
+    plain_words("the margin of `b`, `bernoulli`, is discrete, and a Student t copula joins continuous laws only"),
+    "the response `b` has the discrete distrib `bernoulli_distrib()`, and `student_t_copula()` joins only continuous distribs"
+  )
+  expect_identical(
+    plain_words("`copula` is a law of several numbers, and has no predictive quantiles in this version"),
+    "a model with a copula has no predictive quantiles in this version"
+  )
+  expect_identical(
+    plain_words("4 responses are discrete or censored, `k` and `b`, at row 1, and `copula` takes at most 3 in a row"),
+    "4 responses are discrete or censored, `k` and `b`, at row 1, and `gaussian_copula()` takes at most 3 in a row"
+  )
+})

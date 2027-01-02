@@ -325,16 +325,18 @@ add_column <- function(book, name, value, recipe = NULL) {
 response_roles <- function(response) {
   values <- response@values[setdiff(names(response@values), "exponent")]
   if (response@name == "columns") {
-    values <- stats::setNames(response@values, rep("y", length(response@values)))
+    return(do.call(c, lapply(responses_inside(response), response_roles)))
   }
   lapply(values, column_text)
 }
 
 read_response_data <- function(m, roles, book) {
   copula <- S7::S7_inherits(m@distrib, copula_class)
+  # the margin of each column
+  if (copula) margins <- rep(m@distrib@values$margins, lengths(lapply(responses_inside(m@response), response_roles)))
   for (i in seq_along(roles)) {
     name <- roles[[i]]
-    law <- base_law(if (copula) m@distrib@values$margins[[i]] else m@distrib)
+    law <- base_law(if (copula) margins[[i]] else m@distrib)
     x <- book$read[[name]]
     if (is.matrix(x)) {
       stop_laplace("invalid_value", paste0("the response `", name, "` is a matrix: name its columns one by one."),

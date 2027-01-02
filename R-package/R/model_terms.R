@@ -453,6 +453,9 @@ NULL
 #'   \eqn{w_j} when `penalty_weights` is given), while estimates are returned in the original units of the data; columns
 #'   with \eqn{s_j = 0} are refused. If `FALSE`, the penalty uses \eqn{w_j \beta_j} directly. When `diff` is above `0`,
 #'   `standardize` is always `FALSE`.
+#'   When the fit would depend on the origin of the columns, as with \code{\link{reml}}, the mean of each column is also
+#'   subtracted inside the fit, if the equation has an intercept. The intercept is still that of the data as given, and
+#'   \code{\link{confint.laplace_fit}} gives it only a Wald interval.
 #' @param penalty_weights Positive finite weights \eqn{w_j}, one per column of `x`, that multiply each coefficient before
 #'   the penalty is applied (so the squared term is multiplied by \eqn{w_j^2}), or `NULL` (the default, where every
 #'   \eqn{w_j = 1}). Weights that are not positive or are given with `diff` above `0` are refused.
@@ -522,6 +525,9 @@ NULL
 #'   \eqn{w_j} when `penalty_weights` is given), while estimates are returned in the original units of the data; columns
 #'   with \eqn{s_j = 0} are refused. If `FALSE`, the penalty uses \eqn{w_j \beta_j} directly. When `diff` is above `0`,
 #'   `standardize` is always `FALSE`.
+#'   When the fit would depend on the origin of the columns, as with \code{\link{reml}}, the mean of each column is also
+#'   subtracted inside the fit, if the equation has an intercept. The intercept is still that of the data as given, and
+#'   \code{\link{confint.laplace_fit}} gives it only a Wald interval.
 #' @param penalty_weights Positive finite weights \eqn{w_j}, one per column of `x`, that multiply each coefficient before
 #'   the penalty is applied (so the penalty acts on \eqn{w_j |\beta_j|}), or `NULL` (the default, where every
 #'   \eqn{w_j = 1}). Weights that are not positive or are given with `diff` above `0` are refused.
@@ -603,6 +609,9 @@ NULL
 #'   sample standard deviation \eqn{s_j} of column \eqn{j} (computed by `stats::sd()`, and multiplied by \eqn{w_j} when
 #'   `penalty_weights` is given), while estimates are returned in the original units of the data; columns with
 #'   \eqn{s_j = 0} are refused. If `FALSE`, the penalty uses \eqn{w_j \beta_j} directly.
+#'   When the fit would depend on the origin of the columns, as with \code{\link{reml}}, the mean of each column is also
+#'   subtracted inside the fit, if the equation has an intercept. The intercept is still that of the data as given, and
+#'   \code{\link{confint.laplace_fit}} gives it only a Wald interval.
 #' @param penalty_weights Positive finite weights \eqn{w_j}, one per column of `x`, that multiply each coefficient before
 #'   the penalty is applied (multiplying \eqn{|\beta_j|} by \eqn{w_j} and \eqn{\beta_j^2} by \eqn{w_j^2}), or `NULL` (the
 #'   default, where every \eqn{w_j = 1}). Non-positive weights are refused.
@@ -676,6 +685,9 @@ NULL
 #'   sample standard deviation \eqn{s_j} of column \eqn{j} (computed by `stats::sd()`, and multiplied by \eqn{w_j} when
 #'   `penalty_weights` is given), while estimates are returned in the original units of the data; columns with
 #'   \eqn{s_j = 0} are refused. If `FALSE`, the penalty uses \eqn{w_j \beta_j} directly.
+#'   When the fit would depend on the origin of the columns, as with \code{\link{reml}}, the mean of each column is also
+#'   subtracted inside the fit, if the equation has an intercept. The intercept is still that of the data as given, and
+#'   \code{\link{confint.laplace_fit}} gives it only a Wald interval.
 #' @param penalty_weights Positive finite weights \eqn{w_j}, one per column of `x`, that multiply each coefficient before
 #'   the penalty is applied (so the penalty evaluates \eqn{q(w_j |\beta_j|; \lambda, a)}), or `NULL` (the default, where
 #'   every \eqn{w_j = 1}). Non-positive weights are refused.
@@ -749,6 +761,9 @@ NULL
 #'   sample standard deviation \eqn{s_j} of column \eqn{j} (computed by `stats::sd()`, and multiplied by \eqn{w_j} when
 #'   `penalty_weights` is given), while estimates are returned in the original units of the data; columns with
 #'   \eqn{s_j = 0} are refused. If `FALSE`, the penalty uses \eqn{w_j \beta_j} directly.
+#'   When the fit would depend on the origin of the columns, as with \code{\link{reml}}, the mean of each column is also
+#'   subtracted inside the fit, if the equation has an intercept. The intercept is still that of the data as given, and
+#'   \code{\link{confint.laplace_fit}} gives it only a Wald interval.
 #' @param penalty_weights Positive finite weights \eqn{w_j}, one per column of `x`, that multiply each coefficient before
 #'   the penalty is applied (so the penalty evaluates \eqn{q(w_j |\beta_j|; \lambda, \gamma)}), or `NULL` (the default,
 #'   where every \eqn{w_j = 1}). Non-positive weights are refused.

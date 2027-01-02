@@ -44,6 +44,7 @@ not_available <- function(e) {
   } else {
     paste0("`compile_distrib()` can make what is missing on this computer, from the same `model`. ", listed)
   }
+  unit <- sub("^censored_", "", unit)
   if (startsWith(unit, "gaussian_copula-") || startsWith(unit, "student_copula-")) {
     parts <- strsplit(unit, "-", fixed = TRUE)[[1L]]
     matrix <- c(graph = " with `graph_matrix()`", inversegraph = " with `graph_matrix(zeros_in_inverse = TRUE)`")
@@ -195,6 +196,14 @@ fewer_parameters <- function(e) {
 
 # Whole sentences and their parts. A name is a regular expression, and the first ones come first.
 library_sentences <- c(
+  "The search ended at the last place that it may reach\\.?" = "the estimated break-point is at the end of the values that it can take",
+  "the margin of (`[^`]*`), `([^`]*)`, is discrete, and a Student t copula joins continuous laws only" =
+    "the response \\1 has the discrete distrib `\\2_distrib()`, and `student_t_copula()` joins only continuous distribs",
+  "a Student t copula joins only values observed exactly in this version" = "`student_t_copula()` takes no censored response in this version",
+  "Take the Gaussian copula" = "Use `gaussian_copula()`",
+  "(have a value|are discrete or censored)(.*), and `copula` takes at most 3 in a row" = "\\1\\2, and `gaussian_copula()` takes at most 3 in a row",
+  "`copula` is a law of several numbers, and has no predictive quantiles in this version" =
+    "a model with a copula has no predictive quantiles in this version",
   # what a search reached
   "The (criterion|restricted likelihood|likelihood) no longer changes along: " = "Boundary estimates: ",
   "The criterion has a minimum at the estimate" = "The marginal likelihood has its maximum at the estimates",
@@ -313,6 +322,19 @@ library_sentences <- c(
     "Write `effects = estimated_effects(new_levels = TRUE)` to take its effects at 0",
   "[Uu]se `method = penalized_likelihood`, with every hyperparameter held" = "use `outer_criterion = NULL`, with every hyperparameter held",
   "`method = penalized_likelihood`" = "`outer_criterion = NULL`", "`marginal_laplace`" = "`ml()` or `reml()`",
+  # the optimizers and the options of laplace_control()
+  "`((?:inner|outer)_optimizer) = (newton|trust_region|bfgs|lbfgs|conjugate_gradient|barzilai_borwein|gradient_descent|adam|bundle|nelder_mead|compass|brent|proximal_newton|proximal_gradient)`" = "`\\1 = \\2_optimizer()`",
+  "(Use |, |or )`(newton|trust_region|bfgs|lbfgs|conjugate_gradient|barzilai_borwein|gradient_descent|adam|bundle|nelder_mead|compass|brent|proximal_newton|proximal_gradient)`" = "\\1`\\2_optimizer()`",
+  "`iteration_budget`" = "`max_iterations`", "`inner_curvature" = "`inner_information", "`kink_orthant_limit`" = "`orthant_limit`",
+  "`least_distinct_values_per_segment`" = "`break_point_min_values`",
+  "the law (.*) has a kink, and this optimizer would leave its penalty out of the fit" =
+    "the model has a sparse penalty, which this optimizer cannot read",
+  "it is for a penalty with a kink, and the model has none" = "it is for models with sparse penalties, and this model has none",
+  "another of the optimizers for a smooth function" = "another optimizer that is not proximal",
+  "the penalized likelihood has no search over a criterion" = "the model has no hyperparameters to estimate",
+  "there is no inner fit" = "there is no search over the coefficients alone",
+  "and the inner fit has" = "and the model has", "and the criterion has ([0-9]+)" = "and the outer search has \\1",
+  "give the recursion a stationary start" = "use `stationary_init()` in `gas()`",
   "Leave `method` out" = "Use `outer_criterion = ml()`", "option `method`" = "`outer_criterion`",
   "`effects = at_zero`" = "`effects = zero_effects()`",
   "Ask for the probabilities of the states" = "Use `state_probabilities()`",

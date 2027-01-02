@@ -267,10 +267,9 @@ captured_response <- function(name, given, required, env) {
   response_class(name = name, values = stats::setNames(values, names(given)))
 }
 
-response_functions <- c(
-  "exact_response", "right_censored_response", "left_censored_response", "interval_censored_response",
-  transformed_responses
-)
+censored_responses <- c("right_censored_response", "left_censored_response", "interval_censored_response")
+
+response_functions <- c("exact_response", censored_responses, transformed_responses)
 
 # `expr` is the argument `response` of laplace_model(), as it was written.
 read_response <- function(expr, env, where) {
@@ -303,14 +302,23 @@ read_response <- function(expr, env, where) {
 
 read_response_columns <- function(elements, env, refuse) {
   for (el in elements) {
-    if (is.call(el) && sub("^.*::", "", expr_text(el[[1L]])) %in% response_functions) {
-      refuse("not_available", paste0("`", expr_text(el[[1L]]), "()` cannot be used inside `c()` in this version."))
+    fn <- if (is.call(el)) sub("^.*::", "", expr_text(el[[1L]])) else ""
+    if (fn %in% setdiff(response_functions, censored_responses)) {
+      refuse("not_available", paste0("`", fn, "()` cannot be used inside `c()` in this version."))
     }
-    if (!is.symbol(el)) {
+    if (!is.symbol(el) && !(fn %in% censored_responses)) {
       refuse("invalid_value", paste0("each element of `response` must be the name of a column, not `", expr_text(el), "`."))
     }
   }
-  columns <- vapply(elements, as.character, character(1))
+  values <- lapply(unname(elements), function(el) {
+    if (is.symbol(el)) return(list(expression = el, environment = env))
+    one <- read_response(el, env, "`laplace_model()`")
+    if (any(c("entry", "exit") %in% names(one@values))) {
+      refuse("not_available", "a response inside `c()` cannot have `entry` or `exit` in this version.")
+    }
+    one
+  })
+  columns <- response_columns(response_class(name = "columns", values = values))
   if (length(columns) < 2L) {
     refuse(
       "invalid_value",
@@ -321,20 +329,25 @@ read_response_columns <- function(elements, env, refuse) {
   if (anyDuplicated(columns)) {
     refuse("conflict", paste0("`", columns[anyDuplicated(columns)], "` is given twice in `response`."))
   }
-  response_class(name = "columns", values = lapply(unname(elements), function(e) list(expression = e, environment = env)))
+  response_class(name = "columns", values = values)
 }
 
+# The responses inside `c()`, each as if it were alone.
+responses_inside <- function(response) {
+  lapply(response@values, function(v) if (S7::S7_inherits(v, response_class)) v else response_class(name = "column", values = list(y = v)))
+}
+
+# The names of several responses: a censored one has that of its first column. NULL for one response.
 response_columns <- function(response) {
-  if (response@name == "columns") {
-    vapply(response@values, function(v) as.character(v$expression), character(1))
-  }
+  if (response@name == "columns") vapply(responses_inside(response), function(r) column_text(r@values[[1L]]), "")
 }
 
 response_text <- function(response) {
-  if (response@name %in% c("column", "columns")) {
-    columns <- quoted(vapply(response@values, function(v) as.character(v$expression), character(1)))
-    return(if (length(response@values) > 1L) paste0("(", columns, ")") else columns)
+  if (response@name == "columns") {
+    each <- vapply(responses_inside(response), function(r) sub(", ", " ", response_text(r), fixed = TRUE), "")
+    return(paste0("(", paste(each, collapse = ", "), ")"))
   }
+  if (response@name == "column") return(quoted(column_text(response@values$y)))
   kind <- c(
     exact_response = "", right_censored_response = ", right censored", left_censored_response = ", left censored",
     interval_censored_response = ", interval censored"

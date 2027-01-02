@@ -264,8 +264,8 @@ autocorrelation_plot <- function(partial = FALSE, squared = FALSE) {
 #' response is refused in a model with random effects when \code{\link{plot.laplace_fit}} draws the plot.
 #'
 #' A point or a curve outside the simulated ones shows where the model fails to describe the response.
-#' \code{\link{multinomial_distrib}}, \code{\link{dirichlet_distrib}}, \code{\link{box_cox_response}} and
-#' \code{\link{yeo_johnson_response}} are refused when \code{\link{plot.laplace_fit}} draws the plot.
+#' \code{\link{multinomial_distrib}}, \code{\link{dirichlet_distrib}} and copulas with a censored response are refused when
+#' \code{\link{plot.laplace_fit}} draws the plot.
 #'
 #' @param nsim A whole number of at least `1` for the number of simulated responses, or `NULL`. If `NULL` (the default), a
 #'   continuous response has `20`, and the proportions of the values in `at` have `100`. The other responses have `1000`
@@ -427,7 +427,7 @@ draw_response <- function(f, swap_axes, level = 0.95) {
   y <- roles$y
   law <- base_law(f@data$model@distrib)@name
   if (law == "multinomial") return(draw_choices(f, swap_axes, level))
-  if (sum(names(roles) == "y") > 1L || any(c("entry", "exit") %in% names(roles))) {
+  if (has_several_responses(f@data$model@distrib) || any(c("entry", "exit") %in% names(roles))) {
     stop_laplace("not_available", "`response_plot()` draws one response, without `entry` or `exit`.", where = "`plot()`")
   }
   if (is.null(y)) return(draw_censored_response(f, roles, swap_axes))
@@ -669,6 +669,8 @@ draw_residuals <- function(f, against, difference, level, r = residuals(f)$resid
 # probability `level`. The lines that leave it have a colour and a name.
 draw_joint_residuals <- function(table, difference, level) {
   names(table) <- sub("^residual\\((.*)\\)$", "\\1", names(table))
+  # rows with a count have no joint residual: its line is drawn when at least half of the rows have one
+  if (!is.null(table$joint) && mean(!is.na(table$joint)) < 0.5) table$joint <- NULL
   n <- min(colSums(!is.na(table)))
   at <- ranks_of(n)
   tail <- tail_of_band(at, n, level^(1 / ncol(table)))
@@ -687,7 +689,7 @@ draw_joint_residuals <- function(table, difference, level) {
   beyond <- vapply(split(beyond, factor(lines$line, names(table))), max, 1)
   out <- names(sort(beyond[beyond > 0 & names(beyond) != "joint"], decreasing = TRUE))
   named <- utils::head(out, 3L)
-  colours <- c(joint = "black", stats::setNames(c(draw_blue, "#d9730d", "#2a8c6a")[seq_along(named)], named))
+  colours <- c(if (!is.null(table$joint)) c(joint = "black"), stats::setNames(c(draw_blue, "#d9730d", "#2a8c6a")[seq_along(named)], named))
   # the ends of the band are far wider than the lines
   view <- 1.1 * max(abs(lines$residual), abs(band$lower[ceiling(length(at) / 2)]))
   if (!difference) {
@@ -702,7 +704,7 @@ draw_joint_residuals <- function(table, difference, level) {
     ggplot2::geom_abline(slope = if (difference) 0 else 1, intercept = 0, linetype = "dotted") +
     (if (nrow(grey) > 0L) ggplot2::geom_line(ggplot2::aes(group = .data$line), data = grey, colour = "grey55", linewidth = 0.4)) +
     ggplot2::geom_line(ggplot2::aes(colour = .data$line), data = lines[lines$line %in% names(colours), ], linewidth = 0.9) +
-    ggplot2::scale_colour_manual(values = colours, breaks = names(colours), name = NULL) +
+    (if (length(colours) > 0L) ggplot2::scale_colour_manual(values = colours, breaks = names(colours), name = NULL)) +
     (if (difference) ggplot2::coord_cartesian(ylim = c(-view, view))) +
     ggplot2::labs(
       x = "Gaussian quantile", y = if (difference) "deviation" else "quantile residual",
@@ -805,16 +807,20 @@ series_of_rows <- function(f) {
 
 draw_simulations <- function(f, nsim, difference) {
   roles <- response_roles(f@data$model@response)
-  if (f@data$model@response@name %in% transformed_responses) {
-    stop_laplace("not_available", "`simulation_plot()` draws one response, without a transform.", where = "`plot()`")
-  }
-  if (has_several_responses(f@data$model@distrib)) return(draw_simulated_columns(f, roles, nsim %||% 20, difference))
+  if (has_several_responses(f@data$model@distrib)) return(draw_simulated_columns(f, roles, nsim, difference))
   if (is.null(roles$y)) return(draw_censored(f, roles, nsim %||% 20, difference))
   y <- roles$y
   observed <- as.numeric(columns_of_rows(f)[[y]])
   law <- base_law(f@data$model@distrib)@name
   if (law == "bernoulli") return(draw_simulated_shares(f, nsim, difference, observed, y))
   if (law == "ordinal" || univariate_laws[[law]]$discrete) return(draw_simulated_counts(f, nsim, difference, observed, y))
+  if (f@data$model@response@name %in% transformed_responses) {
+    drawn <- draws_of(f)(nsim %||% 20)
+    # a draw at an end of the response can be infinite
+    drawn[!is.finite(drawn)] <- NA
+    lower <- if (f@data$model@response@name == "box_cox_response") 0 else -Inf
+    return(draw_densities(observed, drawn, c(lower, Inf), FALSE, difference, y))
+  }
   possible <- possible_values(f@data$model@distrib)
   circular <- f@data$model@distrib@name == "vonmises"
   points <- points_of_mass(f@data$model@distrib)
@@ -851,18 +857,29 @@ points_of_mass <- function(d) {
 # Several continuous responses: the densities of each, side by side.
 draw_simulated_columns <- function(f, roles, nsim, difference) {
   distrib <- f@data$model@distrib
-  # each response of a copula has a distrib of its own
+  # each response of a copula has a distrib of its own, and a count is drawn as one
   margins <- if (S7::S7_inherits(distrib, copula_class)) distrib@values$margins
   if ((is.null(margins) && !is_vector_distrib(distrib)) || !all(names(roles) == "y")) {
-    stop_laplace("not_available", "`simulation_plot()` does not draw several responses with this distrib.", where = "`plot()`")
+    stop_laplace(
+      "not_available", paste0("`simulation_plot()` does not draw several responses ", if (is.null(margins)) "with this distrib." else "when one is censored."),
+      where = "`plot()`"
+    )
   }
   names <- unlist(roles[names(roles) == "y"], use.names = FALSE)
+  counts <- vapply(margins %||% list(), any_discrete, TRUE)
+  nsim <- nsim %||% if (any(counts)) 100 else 20
   drawn <- as.matrix(simulate(f, nsim = nsim))
   join_plots(lapply(seq_along(names), function(j) {
     own <- drawn[, seq(j, ncol(drawn), by = length(names)), drop = FALSE]
     own_distrib <- margins[[j]] %||% distrib
+    observed <- as.numeric(columns_of_rows(f)[[names[j]]])
+    if (any(counts) && counts[j]) {
+      return(draw_simulated_counts(f, nsim, difference, observed, names[j], function(k) own[, seq_len(k), drop = FALSE]))
+    }
     possible <- if (is.null(margins)) c(-Inf, Inf) else possible_values(own_distrib)
-    draw_densities(as.numeric(columns_of_rows(f)[[names[j]]]), own, possible, own_distrib@name == "vonmises", difference, names[j])
+    # 20 lines are enough beside the shades of a count
+    if (any(counts)) own <- own[, seq_len(min(nsim, 20)), drop = FALSE]
+    draw_densities(observed, own, possible, own_distrib@name == "vonmises", difference, names[j])
   })) + patchwork::plot_layout(guides = "collect") & ggplot2::theme(legend.position = "bottom")
 }
 
@@ -1002,9 +1019,8 @@ simulated_label <- function(name, difference, short = name) if (difference) past
 number_of_draws <- function(nsim, rows) nsim %||% min(1000, max(20, floor(2e6 / rows)))
 
 # How many observations have each value of the response, in the data and in the simulated responses.
-draw_simulated_counts <- function(f, nsim, difference, observed, y) {
+draw_simulated_counts <- function(f, nsim, difference, observed, y, drawn = draws_of(f)) {
   nsim <- number_of_draws(nsim, length(observed))
-  drawn <- draws_of(f)
   part <- drawn(min(nsim, 100))
   ends <- range(observed, stats::quantile(part, c(0.005, 0.995), na.rm = TRUE, type = 1L))
   # more than 30 values are joined in groups of equal width on the scale sqrt(y + 1/2), which are narrow where the values are small
