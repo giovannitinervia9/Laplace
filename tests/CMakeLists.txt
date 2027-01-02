@@ -1341,7 +1341,8 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   list(APPEND laplace_tests_fit_sources model/test_fit_held_components.cpp)
   laplace_tests_with_units(laplace_tests_fit_sources "gaussian1-smooth;gaussian1-response;gaussian1-recursion" model/test_fit_held_forms.cpp)
   laplace_tests_with_units(laplace_tests_fit_sources "mvgaussian-scaled;mvgaussian2-scaled;mvstudent-scaled;mvpowerexp-scaled" model/test_fit_held_vector.cpp)
-  laplace_tests_with_units(laplace_tests_fit_sources "gaussian1-response" model/test_fit_box_cox.cpp model/test_yeo_johnson_after_fit.cpp)
+  laplace_tests_with_units(laplace_tests_fit_sources "gaussian1-response" model/test_fit_box_cox.cpp model/test_yeo_johnson_after_fit.cpp
+    model/test_response_transform_after_fit.cpp)
   list(APPEND laplace_tests_fit_sources model/test_fit_points_of_mass.cpp model/test_inference_shares.cpp)
   list(APPEND laplace_tests_fit_sources model/test_graph_response_density.cpp model/test_fit_graph_response.cpp
     model/test_fit_graph_copula.cpp model/test_fit_graph_effects.cpp)

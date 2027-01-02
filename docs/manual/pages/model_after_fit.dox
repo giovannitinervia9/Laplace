@@ -171,7 +171,7 @@ These four quantities belong to the law with its bounds, points of mass and comp
 - They do not include the limits of a row (`entry` and `exit`), and when the law has bounds, components or points of mass, the mean is not the parameter `mu`.
 - An infinite moment is infinite, and a moment that does not exist is NaN.
 - For new rows of a multinomial law, the mean needs the number of trials in the column of its field `size`; a response that is a factor has one trial.
-- Each column of a copula has the four quantities, those of the law of its margin; another vector response has no quantiles and no probability of a bound, and a response with a Box-Cox or Yeo-Johnson transform has none of the four. An angle and a transformed law may lack the mean and the variance. If the margin of one column of a copula lacks them, the whole call is refused, and the other columns are not given either. Each refusal has the code `not_applicable`.
+- Each column of a copula has the four quantities, those of the law of its margin; another vector response has no quantiles and no probability of a bound, and a response with a Box-Cox or Yeo-Johnson transform has the quantiles alone of the four (\ref model_after_fit_transformed_response "Quantiles of a transformed response"). An angle and a transformed law may lack the mean and the variance. If the margin of one column of a copula lacks them, the whole call is refused, and the other columns are not given either. Each refusal has the code `not_applicable`.
 
 With separate coefficients, the thresholds of a cumulative ordinal law are in order in the rows of the fit, and can cross in new rows. The \f$K\f$ probabilities of such a row do not exist and are NaN, while `mu[k]` and `link(mu[k])` are given as computed; the other rows are not touched. The plan has a remark when a model can do this. A fit that ends without converging where two thresholds almost meet, with a difference below \f$10^{-6}\f$, has the event `thresholds_meet` in its certificate, with the row and the category; the state of the certificate does not depend on it.
 
@@ -194,6 +194,34 @@ A law with components has a column for each of them, `mu[1]` and `mu[2]`, also w
 The last component has no column: its probability is what is left. Nothing here uses the response of the row itself, so these are not the probabilities that classify a row. Those are in \ref model_after_fit_components "The components of a row".
 
 A link value is computed from the terms of its equation, so it keeps its digits when the parameter is at an end of its domain to the last bit. If the equation has a formula, a curve or a smooth of a value, or if the model has a recursion, it is the link of the parameter, and it is infinite there.
+
+\anchor model_after_fit_transformed_response
+### Quantiles of a transformed response
+
+With `box_cox_response()` and `yeo_johnson_response()` the parameters of a row are those of the law of \f$u = T(y; e)\f$, with \f$y\f$ the response, \f$T\f$ the transform and \f$e\f$ the exponent of the row. `predicted_quantile(p)` is on the scale of the response: with \f$F\f$ the distribution function of the law of the row and \f$h(u; e)\f$ the inverse of \f$T\f$ in \f$y\f$, it is
+
+\f[
+y_p = h(u_p; e) , \qquad u_p = F^{-1}(p) .
+\f]
+
+Its derivative in the coefficients, which gives the standard error, has one part for the parameters of the law and one for the exponent:
+
+\f[
+\frac{\partial y_p}{\partial x} = \frac{\partial h}{\partial u} \frac{\partial u_p}{\partial x} + \frac{\partial h}{\partial e} \frac{\partial e}{\partial x} .
+\f]
+
+For some exponents the transform does not reach every number, while the law has probability on both sides of the end of its range:
+
+| Response | Exponent | Values of the transform | Response beyond them |
+|---|---|---|---|
+| Box-Cox | \f$e > 0\f$ | above \f$-1/e\f$ | \f$0\f$ |
+| Box-Cox | \f$e < 0\f$ | below \f$-1/e\f$ | \f$+\infty\f$ |
+| Yeo-Johnson | \f$e < 0\f$ | below \f$-1/e\f$ | \f$+\infty\f$ |
+| Yeo-Johnson | \f$e > 2\f$ | above \f$-1/(e - 2)\f$ | \f$-\infty\f$ |
+
+The log-likelihood of a row is \f$\log f(T(y; e)) + \log \partial T / \partial y\f$, with \f$f\f$ the density of the law. It is not divided by the probability of the values that the transform reaches, so the probability beyond them belongs to no value of the response. A quantile there is the end of the response that the last column gives, and it has no standard error. The quantile residuals use the same probabilities, without a division. Where this probability is not small, the transform with this exponent and this law do not suit the response.
+
+`fitted_value_table()` reads the exponent of each row from the column `exponent` of `row_table()`. A file saved by a version of the library without that column gives no quantiles there; `predict()` on the data of the fit does.
 
 \anchor model_after_fit_components
 ## The components of a row
@@ -359,7 +387,7 @@ The member `covariance` of the request says what is taken as known, as for the t
 
 With `effects = at_zero` or `averaged_over_law` the effects of the levels are numbers and not estimates, so the standard error is that of the centre of their law; the same holds for a new level under `new_levels = at_zero`. That centre is known when it is zero or held; when it is the estimated mean of a `gamma1` effect, its uncertainty is part of `with_criterion_uncertainty` and not of `conditional`. For a level of the fit the uncertainty of its effects is included.
 
-A quantity has no standard error, and `no_error_because` says why, if the fit has not converged, if a coefficient that it reads has none, or if it reads the break-points of a subject whose deviations have a covariance matrix without an inverse. A quantile also has no standard error when it belongs to a law of counts (which jumps when a parameter moves), lies at a point of mass such as the zero of `adjusted_at(0)`, or sits at an infinite end of the range at probability 0 or 1. A mean or a variance has none when it is infinite or does not exist, or when its integral has not converged. The probability of a bound has a standard error for counts and points of mass too. `fitted_value_table()` has no standard errors, because the fit does not keep the explanatory variables: `predict()` on the data of the fit gives them. A model that refuses new rows has none.
+A quantity has no standard error, and `no_error_because` says why, if the fit has not converged, if a coefficient that it reads has none, or if it reads the break-points of a subject whose deviations have a covariance matrix without an inverse. A quantile also has no standard error when it belongs to a law of counts (which jumps when a parameter moves), lies at a point of mass such as the zero of `adjusted_at(0)`, sits at an infinite end of the range at probability 0 or 1, or is an end of a transformed response. A mean or a variance has none when it is infinite or does not exist, or when its integral has not converged. The probability of a bound has a standard error for counts and points of mass too. `fitted_value_table()` has no standard errors, because the fit does not keep the explanatory variables: `predict()` on the data of the fit gives them. A model that refuses new rows has none.
 
 With `link_covariances = true`, the table also has a column `link_covariance(mu, sigma)` for each pair of parameters: the covariance of `link(mu)` and `link(sigma)` in that row, on the scale of their links. Their variances are the squares of `link(mu).standard_error` and `link(sigma).standard_error`, which are included when `predicted_link_values()` is asked for. With them a program can form \f$g^\top C g\f$ for a function of the parameters that is not in the list. Setting `link_covariances = true` asks for the standard errors by itself, and with `effects = averaged_over_law` it is refused. A covariance is NaN where one of the two standard errors is.
 
@@ -383,7 +411,7 @@ The columns are `predictive_quantile(0.025)` and `predictive_quantile(0.975)`. F
 
 The mean is an integral over the directions in which the values of the equations vary. The first direction is the one in which \f$F\f$ changes fastest: it has a trapezoid rule, and the others have a sparse rule of Gauss-Hermite points. Each row goes to finer rules until two of them agree within \f$10^{-4}\f$ of the smaller of \f$p\f$ and \f$1 - p\f$. A row is NaN, and `no_error_because` says why, when it has no covariance matrix, when the finest rule does not agree with the one before, or when the uncertainty reaches parameters outside their domain, such as a negative standard deviation in an equation with the identity link.
 
-A law of several numbers, a response with a Box-Cox transform, `effects = averaged_over_law` and `fitted_value_table()` refuse this quantity.
+A law of several numbers, a response with a Box-Cox or Yeo-Johnson transform, `effects = averaged_over_law` and `fitted_value_table()` refuse this quantity.
 
 \anchor model_after_fit_simulation
 ## Simulation
@@ -397,13 +425,14 @@ const lm::result_table s = f.simulate(data, 100, 1);  // 100 columns draw[1], dr
 - By default (`simulated_effects::drawn`), each draw has new effects of the levels from their law at the estimates of its parameters; rows of the same level share them. The law of an effect can be Gaussian, alone or joint with a covariance matrix, or one of `gaussian1`, `gaussian2`, `gaussian3`, `student_t1`, `student_t2`, `logistic`, `cauchy`, `gumbel`, `skewnormal`, `pseudohuber` and `gamma1` transformed by `log`. It may differ for each effect of a level, and its location need not be zero. Each effect is drawn from a normal score \f$z\f$ as \f$b = F^{-1}(\Phi(z))\f$, where \f$F\f$ is the distribution function of that effect's law and \f$\Phi\f$ is the standard normal distribution function. The scores of a level whose laws are joined by a Gaussian coupling have the correlation of the coupling. `simulated_effects::fitted` keeps the effects of the fit. In both, the other coefficients, including smooths and penalized terms without a grouping, stay at their estimates, so the draws do not contain the uncertainty of the estimates.
 - With latent classes, each level has one class in a draw.
 - In a model with a recursion or hidden states, the rows of each series are drawn one after the other. Each response comes from the law of its row given the responses drawn before it, by the filter of the fit. Each series begins at its first row in `data` with the start of the model; data that begin in the middle of a series start there again. With hidden states, the law of a row is the mixture with the predicted probabilities of the states, so the draws have the joint law of the model; the states are not in the result. A row has no draw, and is missing in the result, where the response column is in `data` and missing there and the model goes on without it (hidden states or `zero_score_if_missing`). After a state that does not exist, the rows of the series are missing. The order of the rows follows the rules of a fit (`repeated_position`, `missing_value`).
+- A response with a Box-Cox or Yeo-Johnson transform is drawn on its own scale: a draw \f$u\f$ of the law becomes \f$h(u; e)\f$, with the exponent of the row. A draw beyond the range of the transform is the end of the response there, \f$0\f$ or an infinity, as for \ref model_after_fit_transformed_response "the quantiles". The expected share of such draws in a row is the probability that its law has beyond the range: \f$F(c)\f$ for values of the transform above \f$c\f$ and \f$1 - F(c)\f$ for values below \f$c\f$, with \f$F\f$ the distribution function of the law and \f$c\f$ the end in the table of that section. A sample with such a draw cannot be fitted with the same response: the fit refuses it and names the row.
 - The response is that before censoring. It stays within the limits of a row when `data` has the columns of `entry` and `exit`.
 - A draw depends on `seed` and on its number only: the first draws are the same when more are asked, and with any number of threads.
 - With new effects, `data` can have levels that the fit does not have, at most as many levels as the fit.
 
 When a hyperparameter of the law has an equation, drawn effects take the law of each level, so the new data need the columns of the equation. Within one level of the grouping each column must have one value, or the call is refused with the code `not_constant_in_level`.
 
-Refusals include new effects with a law that has kinks such as `laplace1` or with a joint Student t or power exponential law. A response law without draws and a Box-Cox or Yeo-Johnson response are refused as well, together with what `predict()` refuses, except new rows of a model with a recursion or hidden states. With a recursion or hidden states, a response that is censored or limited by row is refused because the state of a row depends on what was observed before it; `predict()` refuses their new rows.
+Refusals include new effects with a law that has kinks such as `laplace1` or with a joint Student t or power exponential law. A response law without draws is refused as well, together with what `predict()` refuses, except new rows of a model with a recursion or hidden states. With a recursion or hidden states, a response that is censored or limited by row is refused because the state of a row depends on what was observed before it; `predict()` refuses their new rows.
 
 ### Without a fit
 

@@ -250,5 +250,6 @@ TEST_CASE("quantities: what is refused, and new data without rows") {
   lm::model_description m = line_model(lm::named_distrib("gaussian1"));
   m.response(lm::box_cox_response("y"), lm::named_distrib("gaussian1"));
   const lm::fitted_model g = lm::fit(m, d.table);
-  for (const lm::predicted_quantity& q : all_quantities) CHECK(refusal(g, q) == code::not_applicable);
+  for (const lm::predicted_quantity& q : all_quantities)
+    if (q.kind != lm::predicted_quantity_kind::quantile) CHECK(refusal(g, q) == code::not_applicable);
 }

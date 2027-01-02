@@ -125,10 +125,13 @@ data_table detail_fit::with_made_up_response(const model_content& m, const data_
     const law_values law(m);
     const numbers from = r.entry_column.empty() ? numbers(n, -infinity) : numbers_of(r.entry_column);
     const numbers to = r.exit_column.empty() ? numbers(n, infinity) : numbers_of(r.exit_column);
-    for (std::size_t k = 0; k < made.size() && k < law.intervals().size(); ++k)
+    for (std::size_t k = 0; k < made.size() && k < law.intervals().size(); ++k) {
+      value_interval inside = law.intervals()[k];
+      if (r.kind == response_kind::box_cox) inside.lower = std::max(inside.lower, 0.0);  // the transform takes numbers above 0
       for (std::size_t i = 0; i < n; ++i)
-        made[k][i] = value_inside(law.intervals()[k], std::isnan(from[i]) ? -infinity : from[i],
+        made[k][i] = value_inside(inside, std::isnan(from[i]) ? -infinity : from[i],
                                   std::isnan(to[i]) ? infinity : to[i]);
+    }
     if (made.size() == 1 && data.has_column(r.columns.front()) && data.kind(r.columns.front()) == column_kind::numeric) {
       const numbers given = numbers_of(r.columns.front());
       if (std::ranges::any_of(given, [](double v) { return std::isnan(v); }) && model_series(m).passes_without_response())
@@ -191,11 +194,8 @@ result_table simulate(const model_description& model, const data_table& data, co
   model_content& m = observed.content();
   if (!m.response || !m.distrib) validate(model);  // refuses it
   response_description& r = *m.response;
-  if (const char* const name = detail_shared::transform_name(r.kind))
-    throw model_error(code::not_applicable, {},
-                      std::string("a response with a ") + name + " transform is not simulated in this version");
   refuse_unobserved_series(m);
-  if (r.kind != response_kind::columns && !r.columns.empty()) r.kind = response_kind::columns, r.columns.resize(1);
+  if (!detail_shared::transform_name(r.kind) && r.kind != response_kind::columns && !r.columns.empty()) r.kind = response_kind::columns, r.columns.resize(1);
   for (std::string* limit : {&r.entry_column, &r.exit_column})
     if (!limit->empty() && !data.has_column(*limit)) limit->clear();
   m.weights.clear();

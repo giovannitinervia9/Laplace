@@ -1,6 +1,7 @@
 // Draws of the response from a fitted model, with new effects of the groupings or with those of the fit.
 #include "effect_spread.hpp"
 #include "equation_values.hpp"
+#include "response_transform.hpp"
 #include "row_laws.hpp"
 
 #include "../break_point_values.hpp"
@@ -146,9 +147,6 @@ result_table fitted_model::simulate(const data_table& data, int draws, std::uint
   const fitted_model_data& f = *data_;
   const response_description& response = *f.description.content().response;
   if (draws < 1) throw model_error(code::invalid_number, {}, "a simulation needs at least one draw, and this asks for " + std::to_string(draws));
-  if (const char* const name = detail_shared::transform_name(response.kind))
-    throw model_error(code::not_applicable, {},
-                      std::string("a response with a ") + name + " transform is not simulated in this version");
   const bool series = f.lowered.recursion.has_value() ||
                       (f.lowered.law.components && f.lowered.law.components->kind == component_kind::hidden_states);
   if (series) refuse_unobserved_series(f.description.content());
@@ -269,6 +267,8 @@ result_table fitted_model::simulate(const data_table& data, int draws, std::uint
     const std::size_t n = rows.size(), d = engine.size();
     std::vector<numbers> read;
     std::optional<engine::row_model> model;
+    std::optional<transform_exponent_rows> exponents;  // of a transformed response
+    numbers exponent;
     numbers x = f.x;
     for (int s = 0; s < draws; ++s) {
       if (!effects.empty()) draw_effects(effects, seed, static_cast<std::uint64_t>(s), x);
@@ -284,7 +284,9 @@ result_table fitted_model::simulate(const data_table& data, int draws, std::uint
                               "Compile the form `recursion` of the law");
           model = engine::build_row_model(now.spec, law.parameters);
           engine::attach_law(*model, *law.form.form.operations);
+          if (now.spec.response_value >= 0) exponents.emplace(now);
         }
+        if (exponents) exponent = exponents->at(x);
         if (!series) {
           const numbers v = engine::row_model_unit_law_values<engine::law_table>(*model, x).parameters;
           const std::size_t count = v.size() / n;
@@ -303,6 +305,7 @@ result_table fitted_model::simulate(const data_table& data, int draws, std::uint
           throw model_error(code::not_applicable, {}, quoted(f.lowered.law.name) + " has no draws in this version");
         y = laws.operations->unit_draws(laws.law, laws.units, seed, static_cast<std::uint64_t>(s) * n);
       }
+      for (std::size_t i = 0; i < exponent.size(); ++i) y[i] = response_of_transform(response.kind, y[i], exponent[i]);
       for (std::size_t k = 0; k < d; ++k) {
         const auto at = static_cast<std::size_t>(std::ranges::find(engine, shown[k]) - engine.begin());
         numbers& out = std::get<numbers>(columns[static_cast<std::size_t>(s) * d + k].values);

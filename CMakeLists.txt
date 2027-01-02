@@ -344,7 +344,8 @@ set(laplace_fit_sources src/model/fit.cpp src/model/fit_break_point.cpp src/mode
   src/model/fit_certificate.cpp src/model/fitted_tables.cpp src/model/fit_errors.cpp src/model/selection.cpp
   src/model/plan_tables.cpp
   src/model/category_probabilities.cpp
-  src/model/after_fit/row_laws.cpp src/model/after_fit/row_gradients.cpp src/model/after_fit/covariance.cpp src/model/after_fit/prediction.cpp
+  src/model/after_fit/row_laws.cpp src/model/after_fit/row_gradients.cpp src/model/after_fit/response_transform.cpp
+  src/model/after_fit/covariance.cpp src/model/after_fit/prediction.cpp
   src/model/after_fit/residuals.cpp src/model/after_fit/simulation.cpp
   src/model/after_fit/term_curve.cpp src/model/after_fit/effects.cpp src/model/after_fit/correlations.cpp
   src/model/after_fit/degrees_of_freedom.cpp src/model/after_fit/profile.cpp src/model/after_fit/fit_comparison.cpp

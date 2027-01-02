@@ -33,6 +33,7 @@ void check_derivatives(const std::string& name, const le::row_model& m, const le
   const le::unit_value_derivatives d = le::row_model_value_derivatives(m, x);
   REQUIRE(d.n_units == static_cast<int>(s.design[0].value.size() / s.design[0].width));
   REQUIRE(d.n_params == m.view.P);
+  CHECK(d.parameter == le::row_model_unit_law_values<List>(m, x).parameters);
   const auto moved = [&](std::size_t j, double h) {
     std::vector<double> at = x;
     at[j] += h;

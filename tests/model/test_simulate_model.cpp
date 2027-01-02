@@ -369,11 +369,6 @@ TEST_CASE("simulate without a fit: refusals") {
       {"mu", "linear(x)", "x", 0.5},
       {"sigma", "intercept", "intercept", 0.0}};
 
-  {
-    lm::model_description m;
-    m.response(lm::box_cox_response("y"), lm::named_distrib("gaussian1"));
-    CHECK(error_of([&] { (void)lm::simulate(m, t, {}, 2, 1); }).code() == code::not_applicable);
-  }
   CHECK(error_of([&] { (void)lm::simulate(plain, t, values, 0, 1); }).code() == code::invalid_number);
   {
     lm::model_description m;

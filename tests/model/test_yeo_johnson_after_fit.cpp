@@ -1,9 +1,7 @@
 // After-fit checks for a Yeo-Johnson response: quantile residuals on negative and positive rows,
-// refusals of untransformed-scale quantities and simulation, and save/load round trip.
+// refusals of the moments and the probabilities of the response, and save/load round trip.
 #include "fit_common.hpp"
 #include "save_common.hpp"
-
-#include <laplace/model/simulation.hpp>
 
 #include <cmath>
 #include <cstddef>
@@ -74,10 +72,7 @@ TEST_CASE("after fit: a Yeo-Johnson response on a column of both signs") {
   check_refused_yeo_johnson("pearson residual", [&] { (void)f.residual_table(lm::residual_kind::pearson); });
   check_refused_yeo_johnson("mean", [&] { (void)f.fitted_value_table({lm::predicted_mean()}); });
   check_refused_yeo_johnson("variance", [&] { (void)f.fitted_value_table({lm::predicted_variance()}); });
-  check_refused_yeo_johnson("quantile", [&] { (void)f.fitted_value_table({lm::predicted_quantile(0.9)}); });
   check_refused_yeo_johnson("probability", [&] { (void)f.fitted_value_table({lm::predicted_probability_at_most(0.5)}); });
-  check_refused_yeo_johnson("fit simulate", [&] { (void)f.simulate(table, 2, 1); });
-  check_refused_yeo_johnson("model simulate", [&] { (void)lm::simulate(m, table, lm::start_from(f), 2, 1); });
 
   const lm::fitted_model loaded = lm::fitted_model_from_bytes(lm::fitted_model_to_bytes(f));
   CHECK(save_test::same_table(f.coefficient_table(), loaded.coefficient_table()));

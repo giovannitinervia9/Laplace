@@ -41,6 +41,8 @@ struct unit_value_derivatives {
   int n_smooths = 0;     ///< \f$S\f$, the smooths of a value
   int row_width = 0;     ///< \f$w\f$, the largest number of basis functions of a smooth that differ from zero at a point
 
+  /// \f$n \times P\f$: the parameters \f$\theta_{ij}\f$ themselves.
+  std::vector<double> parameter;
   /// \f$n \times P \times R\f$: \f$\partial \theta_{ij} / \partial \eta_{ir}\f$, the smooths of a value followed through.
   std::vector<double> in_predictor;
   /// \f$n \times P \times S\f$: the derivative in the value of each smooth.
@@ -59,8 +61,8 @@ LAPLACE_HD const smooth_of_value_block& smooth_block(const row_model_view& M, in
 }
 LAPLACE_HD int smooth_node_index(const row_model_view& M, int s) { return M.smooths ? M.smooths->node[s] : M.smooth_node; }
 
-inline void evaluate_value_derivatives(const row_model& m, const xview& x, int width, const table& D, const table& first,
-                                       const table& basis) {
+inline void evaluate_value_derivatives(const row_model& m, const xview& x, int width, const table& theta, const table& D,
+                                       const table& first, const table& basis) {
   const row_model_view M = m.view;
   const int E = M.R + M.n_smooths, P = M.P;
   const int ws_doubles = detail_runtime::rt_forward_ws_doubles(E, M.n_nodes, 1, P + 1);
@@ -73,6 +75,7 @@ inline void evaluate_value_derivatives(const row_model& m, const xview& x, int w
         double* const ws = th + P + 1;
         for (int i = M.block_begin(b); i < M.block_end(b); ++i) {
           detail_runtime::rt_forward(M, i, xl, 1, P, ws, th);
+          for (int p = 0; p < P; ++p) theta(i, p) = th[p];
           double* const d = &D(i, 0);  // P x E
           for (int p = 0; p < P; ++p)
             for (int e = 0; e < E; ++e) d[p * E + e] = ws[M.param_value[p] * S + 1 + e];
@@ -130,9 +133,10 @@ inline unit_value_derivatives row_model_value_derivatives(const row_model& m, co
     out.row_width = std::max(out.row_width, smooth_of_value_node_type::row_width(sb));
   }
   const int E = M.R + M.n_smooths;
-  const detail_unit_values::table D("unit_value_derivatives", M.n, M.P * E), first("unit_smooth_first", M.n, M.n_smooths),
+  const detail_unit_values::table theta("unit_values", M.n, M.P), D("unit_value_derivatives", M.n, M.P * E), first("unit_smooth_first", M.n, M.n_smooths),
       basis("unit_smooth_basis", M.n, M.n_smooths * out.row_width);
-  detail_unit_values::evaluate_value_derivatives(m, xd, out.row_width, D, first, basis);
+  detail_unit_values::evaluate_value_derivatives(m, xd, out.row_width, theta, D, first, basis);
+  out.parameter = detail_unit_values::in_data_order(m, theta);
   const std::vector<double> d = detail_unit_values::in_data_order(m, D);
   for (std::size_t q = 0; q < d.size(); ++q)
     (static_cast<int>(q % static_cast<std::size_t>(E)) < M.R ? out.in_predictor : out.in_smooth).push_back(d[q]);

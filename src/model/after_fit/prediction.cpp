@@ -3,6 +3,7 @@
 #include "coefficient_curvature.hpp"
 #include "effect_spread.hpp"
 #include "predictive_quantile.hpp"
+#include "response_transform.hpp"
 #include "row_gradients.hpp"
 #include "row_laws.hpp"
 #include "../category_probabilities.hpp"
@@ -59,12 +60,13 @@ bool asks_predictive_quantile(const std::vector<predicted_quantity>& quantities)
       quantities, [](const predicted_quantity& q) { return q.kind == predicted_quantity_kind::predictive_quantile; });
 }
 
+bool predicts_quantile_of_law(const std::vector<predicted_quantity>& quantities) {
+  return std::ranges::any_of(quantities, [](const predicted_quantity& q) { return q.kind == predicted_quantity_kind::quantile; });
+}
+
 // The refusals of a quantile or a predictive one.
 void check_quantile(const fitted_model_data& f, const predicted_quantity& q, const engine::unit_law_abilities& can,
                     const std::string& law = {}) {
-  if (const char* const name = detail_shared::transform_name(f.description.content().response->kind))
-    refuse_quantity(std::string("a response with a ") + name + " transform has no quantiles and no probabilities in this version",
-                    "Ask for the parameters, which are those of the transformed response");
   if (!(q.argument >= 0.0 && q.argument <= 1.0))
     throw model_error(model_error_code::invalid_number, {},
                       "a quantile needs a probability from 0 to 1, and this is " + detail_names::number_text(q.argument));
@@ -149,8 +151,8 @@ void add_quantity_of_law(const fitted_model_data& f, const predicted_quantity& q
     return;
   }
   if (const char* const name = detail_shared::transform_name(f.description.content().response->kind))
-    refuse_quantity(std::string("a response with a ") + name + " transform has no quantiles and no probabilities in this version",
-                    "Ask for the parameters, which are those of the transformed response");
+    refuse_quantity(std::string("a response with a ") + name + " transform has no probability of a bound in this version",
+                    "Ask for a quantile, or for the parameters, which are those of the transformed response");
   if (std::isnan(q.argument))
     throw model_error(model_error_code::invalid_number, {}, "the bound of a probability is NaN");
   if (!can.log_probabilities) refuse_quantity(law + " is a law of several numbers, and has no probability of one bound");
@@ -162,13 +164,39 @@ void add_quantity_of_law(const fitted_model_data& f, const predicted_quantity& q
   add("probability(<=" + value + ")" + suffix, one, slope);
 }
 
+// The exponent of the transform of a response: its value in each row, and its derivatives in the coefficients when asked.
+struct exponent_of_rows {
+  numbers value;
+  weights_of_rows gradient;
+};
+
+// Quantiles `v` of the law and their derivatives in its parameters, `slope` (empty: not asked), become those of a transformed
+// response; gives the derivatives of the quantiles in the exponent.
+numbers to_scale_of_response(response_kind kind, const numbers& exponent, numbers& v, numbers& slope) {
+  const std::size_t n = v.size(), P = n > 0 ? slope.size() / n : 0;
+  numbers in_exponent(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    const detail_fit::response_slopes d = detail_fit::slopes_of_response(kind, v[i], exponent[i]);
+    for (std::size_t j = 0; j < P; ++j) slope[i * P + j] *= d.in_transform;
+    in_exponent[i] = d.in_exponent;
+    v[i] = detail_fit::response_of_transform(kind, v[i], exponent[i]);
+  }
+  return in_exponent;
+}
+
 // `read` and `link` by parameter of `f.lowered`. `data`: as laws_of_rows() takes it; not set: the trials of a multinomial are
-// not known.
+// not known. `exponent`: of a transformed response; not set: a file without it.
 quantity_columns quantities_of(const fitted_model_data& f, std::vector<predicted_quantity> quantities,
                                const std::vector<numbers>& read, const std::vector<numbers>& link,
                                const std::optional<std::vector<numbers>>& data,
-                               const std::optional<detail_fit::row_gradients>& of = {}, bool link_covariances = false) {
+                               const std::optional<detail_fit::row_gradients>& of = {}, bool link_covariances = false,
+                               const std::optional<exponent_of_rows>& exponent = {}) {
   if (quantities.empty()) quantities = {predicted_parameters()};
+  const response_kind kind = f.description.content().response->kind;
+  const char* const transform = detail_shared::transform_name(kind);
+  if (transform && predicts_quantile_of_law(quantities) && !exponent)
+    refuse_quantity("the fit was saved by a version of the library that did not keep the exponent of each row",
+                    "Ask for the quantile in a prediction on the data of the fit, or fit the model again");
   const lowered_model& fitted = f.lowered;
   const std::vector<lowered_parameter> parameters = detail_fit::row_parameters(fitted);
   quantity_columns out;
@@ -199,7 +227,9 @@ quantity_columns quantities_of(const fitted_model_data& f, std::vector<predicted
         std::fill_n(reads.begin() + static_cast<std::ptrdiff_t>(first), own, 1);
         add_quantity_of_law(
             f, q, source, margin,
-            [&](std::string name, const numbers& v, const numbers& slope) {
+            [&](std::string name, numbers v, numbers slope) {
+              numbers in_exponent;  // of a quantile, which is all that a transformed response has here
+              if (transform) in_exponent = to_scale_of_response(kind, exponent->value, v, slope);
               add(std::move(name), v, reads, q.kind == predicted_quantity_kind::probability_at_most);
               if (!of) return;
               const std::size_t P = read.size();
@@ -209,6 +239,8 @@ quantity_columns quantities_of(const fitted_model_data& f, std::vector<predicted
                 return row;
               });
               weights_of_rows& col = out.gradient.back();
+              for (std::size_t i = 0; i < in_exponent.size(); ++i)
+                for (const auto& [j, w] : exponent->gradient[i]) col[i][j] += in_exponent[i] * w;
               const char* reason =
                   q.kind == predicted_quantity_kind::quantile
                       ? "the quantile does not change smoothly with the parameters: a law of counts, a point of mass "
@@ -241,6 +273,9 @@ quantity_columns quantities_of(const fitted_model_data& f, std::vector<predicted
                           "Add its column to the new data, or ask for the probabilities of the categories");
       if (!laws) laws = detail_fit::laws_of_rows(f, read, *data);
       if (q.kind == predicted_quantity_kind::predictive_quantile) {  // computed with the covariances, in quantity_table()
+        if (transform)
+          refuse_quantity(std::string("a response with a ") + transform + " transform has no predictive quantiles in this version",
+                          "Ask for the quantile at the estimates");
         check_quantile(f, q, laws->operations->abilities());
         const auto n = static_cast<std::size_t>(laws->units.n_units);
         out.predictive.emplace_back(out.name.size(), q.argument);
@@ -601,8 +636,13 @@ result_table fitted_model::fitted_value_table(const std::vector<predicted_quanti
     refuse_quantity("a predictive quantile needs the covariances of the parameters of each row, and the fit does not keep the "
                     "explanatory variables",
                     "Ask for it in a prediction on the data of the fit");
-  return quantity_table(f, quantities_of(f, quantities, detail_fit::parameters_of_fit(f), f.link_values, f.observed.data),
-                        f.data_rows, f.plan.rows);
+  std::optional<exponent_of_rows> exponent;
+  if (detail_shared::transform_name(f.description.content().response->kind) &&
+      std::ranges::find(f.rows.columns(), f.lowered.parameters.back().name, &result_column::name) != f.rows.columns().end())
+    exponent = exponent_of_rows{f.rows.numbers(f.lowered.parameters.back().name), {}};
+  return quantity_table(
+      f, quantities_of(f, quantities, detail_fit::parameters_of_fit(f), f.link_values, f.observed.data, {}, false, exponent),
+      f.data_rows, f.plan.rows);
 }
 
 result_table fitted_model::predict(const data_table& data, const prediction_request& request) const {
@@ -641,8 +681,8 @@ result_table fitted_model::predict(const data_table& data, const prediction_requ
   std::optional<std::vector<numbers>> of_law = detail_fit::trials_of(f, data, rows);
   if (rows.empty()) {
     if (of_law) of_law->resize(f.observed.data.size());
-    return quantity_table(f, quantities_of(f, request.quantities, read, link, of_law, {}, request.link_covariances), data.rows(),
-                          rows, kind);
+    return quantity_table(f, quantities_of(f, request.quantities, read, link, of_law, {}, request.link_covariances, exponent_of_rows{}),
+                          data.rows(), rows, kind);
   }
 
   const bool no_effects = request.effects != effect_reading::conditional;
@@ -676,7 +716,13 @@ result_table fitted_model::predict(const data_table& data, const prediction_requ
       link = detail_fit::link_values_of_rows(low, x, v.parameters);
       std::optional<detail_fit::row_gradients> of;
       if (gradients) of = detail_fit::gradients_of_rows(low, model, x, v.parameters, link, subjects, no_effects, means.weight);
-      return quantities_of(f, request.quantities, read, link, of_law, of, request.link_covariances);
+      std::optional<exponent_of_rows> exponent;
+      if (low.spec.response_value >= 0 && predicts_quantile_of_law(request.quantities)) {
+        const detail_fit::transform_exponent_rows rows_of(low);
+        exponent = exponent_of_rows{rows_of.at(x), {}};
+        if (gradients) exponent->gradient = rows_of.weights(x, subjects, no_effects, means.weight);
+      }
+      return quantities_of(f, request.quantities, read, link, of_law, of, request.link_covariances, exponent);
     };
     if (!averages) {
       columns = at(kind.has_value());

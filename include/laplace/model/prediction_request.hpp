@@ -69,6 +69,9 @@ inline predicted_quantity predicted_variance() { return {predicted_quantity_kind
 /// \ingroup model_after_fit
 /// \brief A quantile of the response: a column `quantile(<probability>)`, or `quantile(<probability>)(<column>)` for each
 /// column of a copula, of the law of predicted_mean().
+///
+/// With a Box-Cox or Yeo-Johnson response it is on the scale of the response, and an end of the response where the law has
+/// the quantile beyond the range of the transform.
 /// \param probability From 0 to 1, where the quantiles are the ends of the support.
 inline predicted_quantity predicted_quantile(double probability) { return {predicted_quantity_kind::quantile, probability}; }
 

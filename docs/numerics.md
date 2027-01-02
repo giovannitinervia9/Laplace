@@ -27342,3 +27342,18 @@ The draws of these laws for a given seed are not those of the inversion, which t
 The bound of the tests is 1e-10. Three log-likelihoods are also compared with one that does not pass through the offset: the density of the bivariate Student t written out (3.3e-16), that of a mixture of two gamma laws written out (1.3e-16 or less), and the fit of `mvgaussian` for `mvpowerexp` at `beta` = 1 (0). The residuals, the predictions and the draws agree exactly where they were compared: `mvstudent` (no residuals), the mixture, the latent classes, the truncated and the transformed law; for the hidden states and the recursion only the residuals were compared.
 
 **What was chosen.** No form refuses a held parameter any more. A share, whose link is the log-ratio `alr`, is still refused, because the law reads the shares together and the value of one is not a number on the scale of its predictor.
+## Quantiles and draws of a Box-Cox or Yeo-Johnson response after the fit (2027-01-02)
+
+**Formulas.** The law is that of u = T(y; e), with the exponent e of the row. The quantile of the response is y_p = h(u_p; e), with h the inverse of T in y and u_p the quantile of the law; a draw is h(u; e). For the standard error, dy_p/dx = (dh/du) du_p/dx + (dh/de) de/dx for every coefficient x, with dh/du = 1 / T_y and dh/de = -T_e / T_y at y_p.
+
+**Beyond the range of the transform.** The log-likelihood of a row is log f(T(y)) + log T_y(y), not divided by the probability of the values that the transform reaches. The quantiles and the draws follow it: where the law has u beyond the range, the response is its end there. This is 0 for Box-Cox with e > 0, +infinity for Box-Cox and Yeo-Johnson with e < 0, and -infinity for Yeo-Johnson with e > 2. Such a quantile has no standard error, and a sample with such a draw is refused by a fit with the same response.
+
+**Measured errors**, largest relative one at 1 and 4 threads, gcc, `gaussian1` with 120 rows and ten random effects, both transforms, the exponent constant, by row, with a log link, held and (Box-Cox) from a formula:
+
+| quantity | reference | error | bound |
+|---|---|---|---|
+| quantiles at 0.5 and 0.9 | the inverse written in the test, at mu and mu + 1.2815515655446004 sigma | 8.9e-16 | 1e-14 |
+| draws | the same inverse of the draws of the law alone, same seed | 6.7e-16 | 1e-14 |
+| standard errors, conditional and joint | the covariance with differences of the predictions | 1.0e-11 | 1e-10 |
+
+With mu = 0 and sigma = 1 on the scale of the transform, the share of 4000 draws at the end of the response is within four standard deviations of the normal probability beyond the range, at e = 2 and -1 (Box-Cox) and e = -1 and 4 (Yeo-Johnson). The test is `tests/model/test_response_transform_after_fit.cpp`.

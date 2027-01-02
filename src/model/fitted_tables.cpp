@@ -1,6 +1,7 @@
 // The tables of a fit, and the functions of fitted_model.
 #include "fit_setup.hpp"
 
+#include "after_fit/response_transform.hpp"
 #include "after_fit/row_laws.hpp"
 #include "lower_latent.hpp"
 #include "name_list.hpp"
@@ -510,6 +511,8 @@ void write_tables(const fit_setup& s, const fit_outcome& o, const criterion_cova
     for (std::size_t i = 0; i < one.size(); ++i) one[i] = v.parameters[i * count + p];
     columns.push_back({component_name(s.lowered.parameters[p]), std::move(one)});
   }
+  if (s.lowered.spec.response_value >= 0)  // the exponent of the transform of the response, which the law does not read
+    columns.push_back({s.lowered.parameters.back().name, transform_exponent_rows(s.lowered).at(o.x)});
   columns.push_back({"log_density", v.log_density});
   for (result_column& c : recursion_coefficients_of_rows(s.lowered, o.x)) columns.push_back(std::move(c));
   d.probabilities = probability_tables(s.lowered, s.lowered.spec, columns[0], v);

@@ -75,7 +75,7 @@ The probabilities are those of the model at the coordinates \f$x\f$. When \f$x\f
 
 ### Derivatives of the parameters
 
-\ref laplace::engine::row_model_value_derivatives "row_model_value_derivatives()" gives the first derivatives of the parameters \f$\theta_{ij}\f$ of every unit, through all the nodes of the model. `in_predictor` holds \f$\partial \theta_{ij} / \partial \eta_{ir}\f$, in the linear predictor \f$r\f$. For a smooth of a value, \f$\zeta_{is} = b(u_{is})^\top c_s\f$ with argument \f$u_{is}\f$, basis \f$b\f$ and coefficients \f$c_s\f$, `in_smooth` holds \f$\partial \theta_{ij} / \partial \zeta_{is}\f$ with the argument fixed, so that
+\ref laplace::engine::row_model_value_derivatives "row_model_value_derivatives()" gives the first derivatives of the parameters \f$\theta_{ij}\f$ of every unit, through all the nodes of the model. `parameter` holds the \f$\theta_{ij}\f$ themselves. `in_predictor` holds \f$\partial \theta_{ij} / \partial \eta_{ir}\f$, in the linear predictor \f$r\f$. For a smooth of a value, \f$\zeta_{is} = b(u_{is})^\top c_s\f$ with argument \f$u_{is}\f$, basis \f$b\f$ and coefficients \f$c_s\f$, `in_smooth` holds \f$\partial \theta_{ij} / \partial \zeta_{is}\f$ with the argument fixed, so that
 
 \f[
 \frac{\partial \theta_{ij}}{\partial c_{sk}} = \frac{\partial \theta_{ij}}{\partial \zeta_{is}}\, b_k(u_{is}) ,

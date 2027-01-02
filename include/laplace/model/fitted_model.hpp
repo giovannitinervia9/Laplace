@@ -337,6 +337,7 @@ class fitted_model {
   /// the row. The parameters are those that the law reads: on their natural scale, except the entries of a matrix and
   /// the shares, which are on their free scale. In a recursion they are the filtered ones, given the past. With components
   /// there is a column for each parameter of each component, such as `mu[2]`, and none for the weights or the moves.
+  /// With a Box-Cox or Yeo-Johnson response the column `exponent` before `log_density` has the exponent of each row.
   /// At a row without a response, `log_density` is NaN. The coefficients of a recursion that have an equation follow,
   /// on their natural scale and with the names of their equations, such as `mu.xi[1]`: with them the coefficients of
   /// the past states that share their scale.
@@ -507,6 +508,9 @@ class fitted_model {
   /// \f$b = F^{-1}(\Phi(z))\f$, where \f$F\f$ is its distribution function and \f$\Phi\f$ is the standard normal distribution
   /// function. The other coefficients, those of the smooths and of the penalized terms without a grouping included, stay at
   /// their estimates. With latent classes each level has one class in a draw.
+  ///
+  /// With a Box-Cox or Yeo-Johnson response the draws are on the scale of the response; one beyond the range of the
+  /// transform is the end of the response there, 0 or an infinity.
   ///
   /// The response is that before censoring, within the window of the row where `data` has the columns of its limits. A draw
   /// does not depend on the number of draws, nor on the number of threads.
