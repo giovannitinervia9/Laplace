@@ -973,6 +973,149 @@ void find_starts(fit_setup& s, const model_description& model, const data_table&
   }
 }
 
+// A curve of a value starts flat, and a flat curve says nothing of the coefficients inside its argument: their gradient and their
+// information are zero and a search has nowhere to go. Where that is so, these coefficients are held, zero or the user's number
+// first and then a few values each, one coefficient after the other; everything else is fitted at each of them, with the
+// hyperparameters at their start, and the fit with the lowest penalized minus log-likelihood is the start. The numbers that the
+// user gives stay. Coefficients of the argument that have a law stay where they are, and so do those
+// of the levels of a factor, which can be many. `trace` may be empty; a stop request ends the comparison, and the start is the best one so far.
+void start_arguments_of_curves(fit_setup& s, const model_plan& plan, const std::vector<start_value>& user,
+                               const optimizers::optimizer_trace& trace) {
+  const lowered_model& low = s.lowered;
+  if (low.spec.smooths.empty() || !low.break_points.empty()) return;
+  const std::size_t n = low.coordinates.size();
+  std::vector<double> reach(n, 0.0);  // by coordinate: the interval of the curve over the largest size of the column; 0: in no argument
+  std::vector<char> constant(n, 0);   // the column is the same number in every row: it moves the curve along its argument
+  std::size_t k = 0;
+  for (const engine::pointwise_node& node : low.spec.nodes) {
+    if (node.kind != engine::pointwise_node_kind::smooth_of_value) continue;
+    const lowered_smooth& smooth =
+        *std::ranges::find(low.smooths, low.spec.smooths[k++].coefficient_first, &lowered_smooth::first);
+    if (node.input[0] >= low.spec.n_predictors) continue;
+    numbers size(n, 0.0);
+    std::map<int, std::pair<std::size_t, std::set<double>>> column;  // the rows of a coefficient, and at most two of its values
+    std::size_t rows = 0;
+    for (const engine::design_entries& d : low.spec.design) {
+      if (d.predictor != node.input[0]) continue;
+      rows = d.coefficient.size() / static_cast<std::size_t>(d.width);
+      for (std::size_t e = 0; e < d.coefficient.size(); ++e) {
+        if (d.coefficient[e] < 0) continue;
+        double& largest = size[static_cast<std::size_t>(d.coefficient[e])];
+        largest = std::max(largest, std::abs(d.value[e]));
+        auto& [count, values] = column[d.coefficient[e]];
+        ++count;
+        if (values.size() < 2) values.insert(d.value[e]);
+      }
+    }
+    const double length = smooth.margins.front().upper - smooth.margins.front().lower;
+    for (const auto& [c, seen] : column) {
+      const auto j = static_cast<std::size_t>(c);
+      if (reach[j] > 0.0 || size[j] == 0.0) continue;
+      reach[j] = length / size[j];
+      constant[j] = seen.first == rows && seen.second.size() == 1;
+    }
+  }
+  if (std::ranges::none_of(reach, [](double r) { return r > 0.0; })) return;
+
+  std::set<coordinate_key> levels;
+  for (const lowered_factor& f : low.factors)
+    for (const std::string& level : f.levels) levels.emplace(f.equation, f.term, f.column + "[" + level + "]");
+  const auto is_level = [&](std::size_t j) {
+    const lowered_coordinate& c = low.coordinates[j];
+    return levels.contains({c.equation, c.term, c.label});
+  };
+  std::vector<char> with_law(n, 0);
+  for (const penalized_block& b : s.penalties.blocks)
+    for (const std::vector<int>& copy : b.replicates)
+      for (const int c : copy) with_law[static_cast<std::size_t>(c)] = 1;
+  std::set<int> held(s.fixed.begin(), s.fixed.end());
+  const std::set<int> fixed = held;
+  const named_numbers given = read_named_numbers(s, user, "start");
+  for (const auto& [c, value] : given.coefficient) held.insert(c);
+
+  const std::vector<engine::penalty_hyperparameter> hyper = lowered_outer_hyperparameters(s.penalties);
+  numbers natural(hyper.size());
+  for (std::size_t a = 0; a < hyper.size(); ++a) natural[a] = hyper[a].map.inverse(s.hyper_start[a]);
+  const std::vector<engine::penalty_term> terms = make_lowered_penalty_terms(s.penalties, 0);
+  const bool kinked = std::ranges::any_of(terms, [](const engine::penalty_term& t) {
+    return t.penalty->kinks() != penalty::penalty_kink_geometry::none;
+  });
+  const bool expected = plan.law.expected_information && !low.law.components && plan.step == recursion_step_choice::none;
+
+  bool stopped = false, thrown = false;  // `thrown`: by the user's function, which the errors of the engine must not hide
+  optimizers::optimizer_trace watch;
+  if (trace)
+    watch = [&](const optimizers::optimizer_trace_point& p) {
+      thrown = true;
+      const optimizers::optimizer_request answer = trace(p);
+      thrown = false;
+      if (answer == optimizers::optimizer_request::stop) stopped = true;
+      return answer;
+    };
+  for (numbers& x : s.starts) {
+    if (stopped) return;
+    const numbers information = information_diagonal(s.model, expected, x);
+    std::vector<int> searched, all_held(held.begin(), held.end());
+    bool silent = false;  // a coefficient without a law of which the rows say nothing
+    for (std::size_t j = 0; j < n; ++j) {
+      const int c = static_cast<int>(j);
+      const double step = 0.125 * reach[j];
+      if (!(step > 0.0) || fixed.contains(c)) continue;
+      if (information[j] * step * step > 1e-6) continue;  // so much of the log-likelihood, in the rows together, for one step
+      all_held.push_back(c);
+      if (with_law[j]) continue;
+      silent = true;
+      if (!held.contains(c) && !constant[j] && !is_level(j)) searched.push_back(c);
+    }
+    if (!silent) continue;
+    std::ranges::sort(all_held);
+    all_held.erase(std::ranges::unique(all_held).begin(), all_held.end());
+
+    const auto search = [&](auto& objective, auto newton) {
+      newton.max_iterations = 50;
+      newton.trace = watch;
+      numbers best = x;
+      double lowest = std::numeric_limits<double>::infinity();
+      const auto try_from = [&](const numbers& from) {
+        optimizers::optimizer_vector at("laplace::model::start_arguments_of_curves", n);
+        std::ranges::copy(from, at.data());
+        const engine::inner_fit_report r = engine::fit_inner(objective, optimizers::optimizer_point(at), newton);
+        const double v = r.optimizer.value;
+        if (!optimizers::optimizer_succeeded(r.optimizer.status) || !std::isfinite(v)) return;
+        // a difference within rounding keeps the earlier one, whatever the number of threads
+        if (std::isfinite(lowest) && !(v < lowest - 1e-9 * (1.0 + std::abs(lowest)))) return;
+        lowest = v;
+        best.assign(r.optimizer.point.data(), r.optimizer.point.data() + n);
+      };
+      try_from(x);
+      for (const int c : searched) {
+        const auto j = static_cast<std::size_t>(c);
+        for (const double step : {0.125, -0.125, 0.25, -0.25}) {
+          if (stopped) break;
+          numbers from = best;
+          from[j] = x[j] + step * reach[j];
+          try_from(from);
+        }
+      }
+      x = std::move(best);  // as it was, if no fit has ended well
+    };
+    try {
+      if (kinked) {
+        engine::law_composite_objective<optimizers::sparse_curvature_matrix> objective(
+            s.model, terms, natural, engine::row_curvature::observed_else_expected, all_held);
+        search(objective, optimizers::proximal_newton_optimizer<>{});
+      } else {
+        engine::law_objective<optimizers::sparse_curvature_matrix> objective(
+            s.model, terms, natural, engine::row_curvature::observed_else_expected, all_held);
+        search(objective, optimizers::newton_optimizer<>{});
+      }
+    } catch (const std::invalid_argument&) {
+      if (thrown) throw;
+      // the start stays as it was, and the search of the fit says what is wrong
+    }
+  }
+}
+
 }  // namespace
 
 std::string owner_text(const std::string& equation, const std::string& term) {
@@ -1100,7 +1243,7 @@ static std::vector<char> logs_of_effects(const model_description& model, const l
 }
 
 fit_setup prepare_fit(const model_description& model, const data_table& data, const model_plan& plan,
-                      const fit_options& options) {
+                      const fit_options& options, const optimizers::optimizer_trace& trace) {
   if (options.restarts && (!model.content().distrib || !model.content().distrib->components))
     throw model_error(code::unsupported_combination, {},
                       "the option `restarts` is available only for laws with components in this version", "Leave it out");
@@ -1178,6 +1321,7 @@ fit_setup prepare_fit(const model_description& model, const data_table& data, co
   for (const lowered_smooth& m : s.lowered.smooths) s.smooth_products.push_back(products_of_columns(s.lowered, m, data, plan.rows));
   if (plan.route == fit_route::marginal_criterion) s.free_part_constant = constant_of_free_parts(s, data, plan.rows);
   find_starts(s, model, data, plan, coefficients, build);
+  start_arguments_of_curves(s, plan, coefficients.starts, trace);
   return s;
 }
 

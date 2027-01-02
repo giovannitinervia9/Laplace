@@ -87,9 +87,10 @@ struct fit_setup {
   std::optional<kink_integral_kind> kink_integral;    // the integral of the first candidate of a path, which the others take too
 };
 
-// From a model that check() accepts to the arguments of the engine.
+// From a model that check() accepts to the arguments of the engine. `trace` is called at the steps of the fits that compare starts
+// of the coefficients inside a curve; empty: nothing is called. A stop request ends them, with the best start so far.
 fit_setup prepare_fit(const model_description& model, const data_table& data, const model_plan& plan,
-                      const fit_options& options);
+                      const fit_options& options, const optimizers::optimizer_trace& trace = {});
 
 // The diagonal of the information of the log-likelihood at x; `expected`: the expected one, which not every law has.
 numbers information_diagonal(const engine::row_model& m, bool expected, const numbers& x);

@@ -1530,7 +1530,7 @@ fitted_model fit(const model_description& model, const data_table& data, const f
   }
   std::optional<fit_setup> s;
   try {
-    s = prepare_fit(model, data, d->plan, options);
+    s = prepare_fit(model, data, d->plan, options, progress.trace(fit_phase::coefficient_search));
     if (has_common_break_points(s->lowered)) place_common_break_points(*s, d->plan, options, progress.trace_of_places());
     d->criterion.options = d->plan.options;
     const bool marginal = d->plan.route == fit_route::marginal_criterion;

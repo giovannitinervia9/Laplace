@@ -27577,3 +27577,31 @@ None of these fits needs more iterations, loses a boundary or ends with a worse 
 A whole selection of the lasso by `marginal_criterion_rule()`, 200 columns of normal draws, 5 with an effect, 4 rates, two runs each: 52.0 and 49.3 s with 100 rows, 50.5 and 45.7 s with 400. Every fit converged, all by Expectation Propagation.
 
 **What is not done.** The cubic correction at such a point; which coefficients the data do not determine is not reported. CUDA was not run.
+## The start of the coefficients inside a smooth of a value (2027-01-02)
+
+**Need.** A fit of mu = f(x + b w), f a smooth of a value, x an offset, ended with `start_not_admissible` after 0 steps. The law starts f at a constant. In the data below the slope of f is then zero up to rounding, and so are the gradient in b and its information: the search either fails at its first step or takes b to about 1e7, and the criterion has no value.
+
+**What.** Before the search, where the information of such a coefficient is at most 1e-6 for a step of an eighth of the interval of the curve, the coefficient is held at 0, and then at the steps h, -h, 2h, -2h, with everything else fitted at each value. The best penalized likelihood gives the start. With p coefficients these are 1 + 4p inner fits. Only coefficients of columns of numbers are tried: the levels of a factor stay at zero while the curve is fitted.
+
+**Why several values.** 120 rows, y = sin(4 (x + 0.5 w)) + 0.3 noise, sigma held at 0.3, smoothing parameter 1. From the curve fitted with b held at 15 values between -1.5 and 2, the search converges every time, at one of two maxima:
+
+| b held at | end of b | log-likelihood |
+|---|---|---|
+| 0 to 2 | 0.4975 | -52.03 |
+| -1.5 to -0.25 | -0.6451 | -301.23 |
+
+With two coefficients (200 rows) and the smoothing parameter at 0.01, 1, 15, 100 and 1000, the best of 10 pairs of held values led to the higher maximum each time.
+
+**Why not the levels of a factor.** 2000 rows, the argument x + b w + a factor, smoothing parameter estimated, one thread, rough times in seconds with other programs running. "Start" is everything before the search of the fit:
+
+| levels | start, levels tried | whole fit, levels tried | start, levels at zero | whole fit, levels at zero |
+|---|---|---|---|---|
+| none | 0.06 | 0.32 | 0.06 | 0.31 |
+| 20 | 0.58 | 0.89 | 0.05 | 0.35 |
+| 100 | 4.5 | 4.8 | 0.08 | 0.56 |
+
+With 20 levels both ways end at the same maximum. With 100 levels, 20 rows each, there are several maxima close to one another: with the levels at zero the criterion ended at 851.0, and 873.8 from the true values of the coefficients; with the smoothing parameter held at 1, at 1032.8 and 1032.4.
+
+**Checks.** Against a grid in b with a golden section around its best point, where every fit has b held: b agrees within 1.2e-8, the penalized likelihood within 1.2e-15, the coefficients of the curve within 1.7e-8, with sigma held and estimated (`tests/model/test_fit_curve_start.cpp`).
+
+**Open.** Measured with gaussian1 only. A few values do not prove that the maximum is the highest. CUDA was not run.

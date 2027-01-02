@@ -1276,7 +1276,8 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   laplace_tests_with_units(laplace_tests_fit_sources "poisson-plain;poisson-recursion;poisson-regime2"
     model/test_simulation_recursion.cpp model/test_simulation_hidden_states.cpp model/test_simulation_series_refits.cpp)
   laplace_tests_with_units(laplace_tests_fit_sources "poisson-plain;bernoulli-plain" model/test_prediction_averaged.cpp model/test_prediction_averaged_laws.cpp)
-  laplace_tests_with_units(laplace_tests_fit_sources "gaussian1-smooth" model/test_fit_value_smooth.cpp model/test_fit_outer_step.cpp)
+  laplace_tests_with_units(laplace_tests_fit_sources "gaussian1-smooth" model/test_fit_value_smooth.cpp model/test_fit_outer_step.cpp
+      model/test_fit_curve_start.cpp)
   if(TARGET laplace_formula)
     laplace_tests_with_units(laplace_tests_fit_sources "gaussian1-smooth" model/test_prediction_errors_nodes.cpp model/test_fit_curves.cpp
       model/test_fit_predicted_start.cpp model/test_fit_value_smooth_by.cpp)
