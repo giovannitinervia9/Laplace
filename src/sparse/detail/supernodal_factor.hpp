@@ -29,6 +29,7 @@ class supernodal_factor {
   bool solve(double* b) const;
   double min_pivot() const { return min_pivot_; }
   double max_pivot() const { return max_pivot_; }
+  double min_pivot_ratio() const { return min_pivot_ratio_; }
   double log_abs_determinant() const { return log_abs_det_; }
   long factor_nonzeros() const;
   bool compute_selected_inverse();
@@ -70,7 +71,7 @@ class supernodal_factor {
   // the B columns of L (strictly lower, rows sorted, B rows first then T rows), D of B
   std::vector<long> Lp_;
   std::vector<int> Li_, t_start_;  // t_start_[j]: the first position of a T row in column j
-  std::vector<double> Lx_, D_;
+  std::vector<double> Lx_, D_, diagonal_;
   // the rows of L restricted to the B columns: for row k, the columns i < k with L_ki != 0 (ascending)
   // and the position of L_ki
   std::vector<long> row_ptr_, row_pos_;
@@ -93,7 +94,7 @@ class supernodal_factor {
   bool parallel_ = false;
   // the root block's dense operations (on the host or the device), created at the first factorization
   std::unique_ptr<dense_root_block> block_;  // whether the loops run in OpenMP regions (a large enough factor)
-  double min_pivot_ = 0.0, max_pivot_ = 0.0, log_abs_det_ = 0.0;
+  double min_pivot_ = 0.0, max_pivot_ = 0.0, min_pivot_ratio_ = 1.0, log_abs_det_ = 0.0;
 };
 
 }  // namespace laplace::sparse::detail

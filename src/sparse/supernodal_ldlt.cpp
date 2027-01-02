@@ -140,6 +140,7 @@ void supernodal_factor::analyze(int n, const int* col_ptr, const int* row_idx) {
   if (nB_ > 0) group_ptr_.push_back(nB_);
   Lx_.assign(Li_.size(), 0.0);
   D_.assign(nB_, 0.0);
+  diagonal_.assign(n, 0.0);
   scatter_.assign(nnz, 0.0);
   dscatter_.assign(nnz, 0.0);
   // ponytail: one fixed size below which the loops run serially (the cost of an OpenMP region and its
@@ -156,7 +157,7 @@ sparse_ldlt_outcome supernodal_factor::factorize(const double* values, double sh
   have_derivative_ = false;
   have_second_derivative_ = false;
   // not available after a factorization that fails, on either route (sparse_ldlt.hpp)
-  min_pivot_ = max_pivot_ = log_abs_det_ = std::numeric_limits<double>::quiet_NaN();
+  min_pivot_ = max_pivot_ = min_pivot_ratio_ = log_abs_det_ = std::numeric_limits<double>::quiet_NaN();
   const int n = n_, nB = nB_, m = m_;
   for (std::size_t q = 0; q < a_slot_.size(); ++q) scatter_[a_slot_[q]] = values[q] + (a_diag_[q] ? shift : 0.0);
   S_.assign(static_cast<std::size_t>(m) * m, 0.0);
@@ -174,6 +175,7 @@ sparse_ldlt_outcome supernodal_factor::factorize(const double* values, double sh
       else if (i >= nB) s_at(k, i) += scatter_[s];
       else x[i] += scatter_[s];
     }
+    diagonal_[k] = d;
     for (long t = row_ptr_[k]; t < row_ptr_[k + 1]; ++t) {
       const int i = row_col_[t];
       const long p = row_pos_[t];
@@ -213,15 +215,21 @@ sparse_ldlt_outcome supernodal_factor::factorize(const double* values, double sh
   if (block_->factorize(m, S) != 0) return sparse_ldlt_outcome::not_positive_definite;
   min_pivot_ = n > 0 ? std::numeric_limits<double>::infinity() : 0.0;
   max_pivot_ = n > 0 ? -std::numeric_limits<double>::infinity() : 0.0;
+  min_pivot_ratio_ = n > 0 ? std::numeric_limits<double>::infinity() : 1.0;
   log_abs_det_ = 0.0;
   for (int j = 0; j < nB; ++j) {
     min_pivot_ = std::min(min_pivot_, D_[j]), max_pivot_ = std::max(max_pivot_, D_[j]);
+    min_pivot_ratio_ = std::min(min_pivot_ratio_, D_[j] / diagonal_[j]);
     log_abs_det_ += std::log(D_[j]);
   }
   for (int k = 0; k < m; ++k) {
     const double r = S[static_cast<std::size_t>(k) * m + k];
-    if (!std::isfinite(r)) return sparse_ldlt_outcome::non_finite;
+    if (!std::isfinite(r)) {
+      min_pivot_ = max_pivot_ = min_pivot_ratio_ = log_abs_det_ = std::numeric_limits<double>::quiet_NaN();
+      return sparse_ldlt_outcome::non_finite;
+    }
     min_pivot_ = std::min(min_pivot_, r * r), max_pivot_ = std::max(max_pivot_, r * r);
+    min_pivot_ratio_ = std::min(min_pivot_ratio_, (r * r) / diagonal_[nB + k]);
     log_abs_det_ += 2.0 * std::log(r);
   }
   factorized_ = true;

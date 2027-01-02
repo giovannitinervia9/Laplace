@@ -55,6 +55,7 @@ set(LAPLACE_TEST_SOURCES
   math/test_gaussian_laplace_cumulants.cpp
   math/test_gaussian_laplace_basin.cpp
   math/test_gaussian_laplace_ep.cpp
+  math/test_gaussian_laplace_ep_shift.cpp
   math/test_gaussian_laplace_ep_response.cpp
   math/test_psi_remainder.cpp
   distrib/test_pilot.cpp
@@ -942,6 +943,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_law_capabilities_smooth.cpp engine/test_positive_effects.cpp
   sparse/test_selected_inverse.cpp
   sparse/test_supernodal_ldlt.cpp
+  sparse/test_pivot_ratio.cpp
   formula/test_primitives.cpp
 )
 if(TARGET laplace_formula)

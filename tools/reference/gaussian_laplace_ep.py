@@ -35,6 +35,12 @@ Cases (153 total):
 - k3_lamzero: equi 0.5, k = 3, lam = (0, 1, 3), m = (0.5, 0, -1).
 - k2_far: equi 0.5, k = 2, ls = 100 on both, m = (0, 5).
 
+Cases with a shift eps (the optional argument of the C++ function) go to gaussian_laplace_ep_shift.csv:
+the target is int N(s; m, Sigma) prod_j exp(eps_j s_j^2 / 2 - lam_j |s_j|) ds, the same sweeps run on the
+precision Sigma^-1 - diag(eps) from tau = eps. Sigma is the inverse of X'X + diag(eps) rounded to double,
+with X of fewer rows than columns or with equal columns, so X'X is singular; m = Sigma X'y. In k2_neg the
+precision has an eigenvalue below zero. Their rows have eps[k] after lam[k].
+
 Columns (variable width per row):
 name, k, m[k], S[k(k+1)/2] (packed lower by rows), lam[k], hi, lo, mu[k], V[k(k+1)/2] (packed
 upper by rows), sweeps. All floating-point numbers are hexadecimal (float.hex); k and sweeps are
@@ -74,7 +80,7 @@ def tilted_quad(mc, vc, lam):
     return Z, M1, M2
 
 
-def ep_fixed_point(m, S, lam, dps, parallel=False, damping=1, max_sweeps=400):
+def ep_fixed_point(m, S, lam, dps, parallel=False, damping=1, max_sweeps=400, eps=None):
     """Find the EP site parameters (tau, nu) by sequential (or damped parallel) sweeps."""
     k = len(m)
     with mp.workdps(dps):
@@ -83,7 +89,8 @@ def ep_fixed_point(m, S, lam, dps, parallel=False, damping=1, max_sweeps=400):
         lam_mp = [mp.mpf(x) for x in lam]
         S_inv = mp.inverse(S_mat)
         S_inv_m = S_inv * m_vec
-        tau = [mp.mpf(0)] * k
+        tau = [mp.mpf(e) for e in eps] if eps else [mp.mpf(0)] * k
+        S_inv -= mp.diag(tau)
         nu = [mp.mpf(0)] * k
         damp = mp.mpf(damping)
         tol = mp.mpf(10) ** -(dps - 10)
@@ -153,7 +160,7 @@ def ep_fixed_point(m, S, lam, dps, parallel=False, damping=1, max_sweeps=400):
         return None
 
 
-def eval_ep(m, S, lam, tau, nu, dps):
+def eval_ep(m, S, lam, tau, nu, dps, eps=None):
     """Evaluate log Z_EP, mu, and upper-packed V at a fixed point (tau, nu)."""
     k = len(m)
     with mp.workdps(dps):
@@ -162,9 +169,10 @@ def eval_ep(m, S, lam, tau, nu, dps):
         lam_mp = [mp.mpf(x) for x in lam]
         S_inv = mp.inverse(S_mat)
         S_inv_m = S_inv * m_vec
+        net = [tau[i] - mp.mpf(eps[i]) for i in range(k)] if eps else tau
         A = S_inv.copy()
         for i in range(k):
-            A[i, i] += tau[i]
+            A[i, i] += net[i]
         V = mp.inverse(A)
         h = S_inv_m + mp.matrix(nu)
         mu = V * h
@@ -186,7 +194,7 @@ def eval_ep(m, S, lam, tau, nu, dps):
             )
             sum_log_c += mp.log(Z_j) - log_g
 
-        I_ST = mp.eye(k) + S_mat * mp.diag(tau)
+        I_ST = mp.eye(k) + S_mat * mp.diag(net)
         det_val = mp.det(I_ST)
         if det_val <= 0:
             return None
@@ -280,28 +288,55 @@ def cases():
     return out
 
 
+def shift_cases():
+    """Return the list of (name, m, S, lam, eps) cases whose unshifted precision is singular or indefinite."""
+    def design(n, k):
+        return [[math.sin(1.0 + 3.0 * i + 1.7 * j * j + i * j) for j in range(k)] for i in range(n)]
+
+    def make(name, Q, h, lam, eps):
+        k = len(lam)
+        with mp.workdps(60):
+            S = mp.inverse(mp.matrix(Q) + mp.diag([mp.mpf(e) for e in eps]))
+            m = S * mp.matrix(h)
+            return name, [float(m[i]) for i in range(k)], [[float(S[i, j]) for j in range(k)] for i in range(k)], lam, eps
+
+    out = []
+    designs = [("1x2", design(1, 2)), ("2x3", design(2, 3)), ("4x6", design(4, 6)), ("equal", [[x, x] for x in (0.4, -1.1, 0.9)])]
+    for (label, X), (c_label, c) in itertools.product(designs, (("0.01", 0.01), ("1", 1.0), ("100", 100.0))):
+        n, k = len(X), len(X[0])
+        lam = [1.5 + 0.25 * j for j in range(k)]
+        y = [1.0 + 0.5 * i for i in range(n)]
+        Q = [[mp.fsum(mp.mpf(X[i][a]) * X[i][b] for i in range(n)) for b in range(k)] for a in range(k)]
+        h = [mp.fsum(mp.mpf(X[i][a]) * y[i] for i in range(n)) for a in range(k)]
+        out.append(make(f"{label}_c{c_label}", Q, h, lam, [0.5 * c * l * l for l in lam]))
+    out.append(make("k2_neg", [[1.0, 1.0], [1.0, 0.99]], [0.5, 0.25], [2.0, 2.0], [2.0, 2.0]))
+    out.append(make("k3_lamzero", [[1.0, 1.0, 0.2], [1.0, 1.0, 0.2], [0.2, 0.2, 2.0]], [0.5, 0.5, 1.0], [2.0, 2.0, 0.0], [2.0, 2.0, 0.0]))
+    return out
+
+
 def run_case(case):
     """Compute one case at dps = 40 and dps = 60, plus the parallel check for k <= 4."""
-    name, m, S, lam = case
+    name, m, S, lam = case[:4]
+    eps = case[4] if len(case) > 4 else None
     k = len(m)
 
-    res40 = ep_fixed_point(m, S, lam, 40)
+    res40 = ep_fixed_point(m, S, lam, 40, eps=eps)
     if res40 is None:
         print(f"drop {name}: sequential dps=40 did not converge", file=sys.stderr)
         return name, None, None, None
     tau40, nu40, _ = res40
-    ev40 = eval_ep(m, S, lam, tau40, nu40, 40)
+    ev40 = eval_ep(m, S, lam, tau40, nu40, 40, eps)
     if ev40 is None:
         print(f"drop {name}: sequential dps=40 evaluation failed", file=sys.stderr)
         return name, None, None, None
     log_z_40, mu_40, V_40 = ev40
 
-    res60 = ep_fixed_point(m, S, lam, 60)
+    res60 = ep_fixed_point(m, S, lam, 60, eps=eps)
     if res60 is None:
         print(f"drop {name}: sequential dps=60 did not converge", file=sys.stderr)
         return name, None, None, None
     tau60, nu60, sweeps60 = res60
-    ev60 = eval_ep(m, S, lam, tau60, nu60, 60)
+    ev60 = eval_ep(m, S, lam, tau60, nu60, 60, eps)
     if ev60 is None:
         print(f"drop {name}: sequential dps=60 evaluation failed", file=sys.stderr)
         return name, None, None, None
@@ -325,12 +360,12 @@ def run_case(case):
 
     par_diff = None
     if k <= 4:
-        res_par = ep_fixed_point(m, S, lam, 40, parallel=True, damping=0.5, max_sweeps=2000)
+        res_par = ep_fixed_point(m, S, lam, 40, parallel=True, damping=0.5, max_sweeps=2000, eps=eps)
         if res_par is None:
             print(f"drop {name}: parallel dps=40 did not converge", file=sys.stderr)
             return name, None, None, None
         tau_p, nu_p, _ = res_par
-        ev_par = eval_ep(m, S, lam, tau_p, nu_p, 40)
+        ev_par = eval_ep(m, S, lam, tau_p, nu_p, 40, eps)
         if ev_par is None:
             print(f"drop {name}: parallel dps=40 evaluation failed", file=sys.stderr)
             return name, None, None, None
@@ -360,6 +395,7 @@ def run_case(case):
         + [float.hex(float(x)) for x in m]
         + [float.hex(float(x)) for x in S_lower]
         + [float.hex(float(x)) for x in lam]
+        + [float.hex(float(x)) for x in eps or []]
         + [float.hex(hi), float.hex(lo)]
         + [float.hex(x) for x in mu_f]
         + [float.hex(x) for x in V_f]
@@ -368,9 +404,8 @@ def run_case(case):
     return name, ",".join(fields), sweeps60, par_diff
 
 
-def main():
+def write(all_cases, file, columns):
     t0 = time.perf_counter()
-    all_cases = cases()
     with multiprocessing.Pool(8) as pool:
         results = pool.map(run_case, all_cases, chunksize=1)
 
@@ -390,9 +425,9 @@ def main():
 
     header = (
         "# generated by tools/reference/gaussian_laplace_ep.py; "
-        "columns: name,k,m[k],S_lower[k(k+1)/2],lam[k],hi,lo,mu[k],V_upper[k(k+1)/2],sweeps\n"
+        f"columns: name,k,m[k],S_lower[k(k+1)/2],{columns},hi,lo,mu[k],V_upper[k(k+1)/2],sweeps\n"
     )
-    with open(f"{OUT}/gaussian_laplace_ep.csv", "w") as fh:
+    with open(f"{OUT}/{file}", "w") as fh:
         fh.write(header)
         if kept:
             fh.write("\n".join(kept) + "\n")
@@ -412,4 +447,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    write(cases(), "gaussian_laplace_ep.csv", "lam[k]")
+    write(shift_cases(), "gaussian_laplace_ep_shift.csv", "lam[k],eps[k]")

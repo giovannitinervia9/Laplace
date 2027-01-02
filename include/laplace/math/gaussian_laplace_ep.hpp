@@ -33,6 +33,12 @@
 // d log Z_EP / dSigma = Sigma^-1 [(mu - m)(mu - m)' + V - Sigma] Sigma^-1 / 2: the identities of the
 // exact integral with q's mean and covariance in place of the tilted law's.
 //
+// An optional non-negative shift eps_j multiplies the integrand by prod_j exp(eps_j s_j^2 / 2), for a
+// caller that added eps to the Gaussian precision so the product does not depend on it. Each site starts
+// at tau_j = eps_j, and the rebuild uses the net site precision t_j = tau_j - eps_j (which may be
+// negative) through the Cholesky factor L of Sigma: B = I + L' diag(t) L = L_B L_B', W = L_B^-1 L',
+// V = W' W, mu = m + V (nu - diag(t) m), and (I + Sigma diag(t))^-1 m = m - V diag(t) m.
+//
 // All functions are LAPLACE_HD, allocate nothing, and take their workspace from the caller.
 //
 // The derivative of q's moments along the natural parameters of the Gaussian factor follows EP's fixed point
@@ -95,14 +101,14 @@ LAPLACE_HD tilted_moments tilted(double mc, double vc, double lam) {
   return t;
 }
 
-// one damping level from all sites at zero; returns the sweeps at convergence, or -1. S full k x k
+// one damping level from all sites at zero (or at eps when given); returns the sweeps at convergence, or -1. S full k x k
 // (row-major), V, mu, tau, nu, col of size k x k, k, k, k, k (col: scratch). trace, when given, receives each sweep's change
 // (ep_max_sweeps entries).
 LAPLACE_HD int level(int k, const double* m, const double* S, const double* lam, double delta, double tol,
                      int max_sweeps, int stall, double* V, double* mu, double* tau, double* nu, double* col,
-                     double* trace = nullptr) {
+                     double* trace = nullptr, const double* eps = nullptr) {
   for (int i = 0; i < k * k; ++i) V[i] = S[i];
-  for (int j = 0; j < k; ++j) mu[j] = m[j], tau[j] = 0.0, nu[j] = 0.0;
+  for (int j = 0; j < k; ++j) mu[j] = m[j], tau[j] = eps ? eps[j] : 0.0, nu[j] = 0.0;
   double ref = 0.0;
   int ref_sweep = 0;
   for (int sw = 1; sw <= max_sweeps; ++sw) {
@@ -348,6 +354,10 @@ LAPLACE_HD int gaussian_laplace_ep_scratch(int k) { return 4 * k * k + 8 * k; }
  * \param w Workspace of at least `gaussian_laplace_ep_scratch(k)` (\f$4k^2 + 8k\f$) doubles.
  * \param st Optional pointer to a gaussian_laplace_ep_status struct receiving the sweep count,
  *        damping level, and convergence flag (may be `nullptr`).
+ * \param eps Optional non-negative precision shifts \f$\varepsilon_j \ge 0\f$ (\f$k\f$ elements,
+ *        zero where \f$\lambda_j = 0\f$) taken back from the Gaussian precision through
+ *        \f$\prod_j \exp(\varepsilon_j \beta_j^2 / 2)\f$ when the caller added them to make the
+ *        precision positive definite (may be `nullptr`).
  * \return \f$\log Z_{\mathrm{EP}}\f$ (equal to `0.0` when every \f$\lambda_j = 0\f$); quiet NaN
  *         on invalid arguments or non-convergence.
  *
@@ -355,7 +365,8 @@ LAPLACE_HD int gaussian_laplace_ep_scratch(int k) { return 4 * k * k + 8 * k; }
  *      log_mvn_rect()
  */
 LAPLACE_HD double gaussian_laplace_ep_cumulants(int k, const double* m, const double* S, const double* lam,
-                                                double* kap, double* w, gaussian_laplace_ep_status* st = nullptr) {
+                                                double* kap, double* w, gaussian_laplace_ep_status* st = nullptr,
+                                                const double* eps = nullptr) {
   using namespace detail_gaussian_laplace_ep;
   using detail_mvnormal::chol;
   using detail_mvnormal::nan;
@@ -371,6 +382,9 @@ LAPLACE_HD double gaussian_laplace_ep_cumulants(int k, const double* m, const do
     if (m[i] != m[i] || m[i] == detail_mvnormal::inf() || m[i] == -detail_mvnormal::inf() || !(lam[i] >= 0.0) ||
         lam[i] == detail_mvnormal::inf())
       return refuse();
+  if (eps)
+    for (int i = 0; i < k; ++i)
+      if (!(eps[i] >= 0.0) || eps[i] == detail_mvnormal::inf() || (lam[i] == 0.0 && eps[i] != 0.0)) return refuse();
   double* Sf = w;
   double* V = w + k * k;
   double* B = w + 2 * k * k;
@@ -392,53 +406,90 @@ LAPLACE_HD double gaussian_laplace_ep_cumulants(int k, const double* m, const do
   const double damping[3] = {1.0, 0.5, 0.2};
   int sweeps = -1, used = 0;
   for (; used < 3 && sweeps < 0; ++used)
-    sweeps = level(k, m, Sf, lam, damping[used], ep_tol, ep_max_sweeps, ep_stall_sweeps, V, mu, tau, nu, y);
+    sweeps = level(k, m, Sf, lam, damping[used], ep_tol, ep_max_sweeps, ep_stall_sweeps, V, mu, tau, nu, y, nullptr, eps);
   if (st) st->damping = damping[used - 1], st->sweeps = sweeps;
   if (sweeps < 0) {
     if (st) st->sweeps = ep_max_sweeps;
     return refuse();
   }
   if (st) st->converged = true;
-  // the rebuild: B = I + T^1/2 Sigma T^1/2 = L L', W = L^-1 T^1/2 Sigma, V = Sigma - W'W
-  for (int j = 0; j < k; ++j) sq[j] = Kokkos::sqrt(tau[j]);
-  for (int i = 0; i < k; ++i)
-    for (int l = 0; l < k; ++l) B[i * k + l] = (i == l ? 1.0 : 0.0) + sq[i] * Sf[i * k + l] * sq[l];
   double log_det_b = 0.0;
-  if (!chol(k, B, log_det_b)) return refuse();
-  for (int c = 0; c < k; ++c)  // column c of W: L x = (T^1/2 Sigma) e_c
+  if (!eps) {
+    // the rebuild: B = I + T^1/2 Sigma T^1/2 = L L', W = L^-1 T^1/2 Sigma, V = Sigma - W'W
+    for (int j = 0; j < k; ++j) sq[j] = Kokkos::sqrt(tau[j]);
+    for (int i = 0; i < k; ++i)
+      for (int l = 0; l < k; ++l) B[i * k + l] = (i == l ? 1.0 : 0.0) + sq[i] * Sf[i * k + l] * sq[l];
+    if (!chol(k, B, log_det_b)) return refuse();
+    for (int c = 0; c < k; ++c)  // column c of W: L x = (T^1/2 Sigma) e_c
+      for (int i = 0; i < k; ++i) {
+        double s = sq[i] * Sf[i * k + c];
+        for (int p = 0; p < i; ++p) s -= B[i * k + p] * W[p * k + c];
+        W[i * k + c] = s / B[i * k + i];
+      }
+    for (int i = 0; i < k; ++i)
+      for (int l = 0; l < k; ++l) {
+        double s = Sf[i * k + l];
+        for (int p = 0; p < k; ++p) s -= W[p * k + i] * W[p * k + l];
+        V[i * k + l] = s;
+      }
+    // mu = m + V (nu - T m); y = nu - T m
+    for (int j = 0; j < k; ++j) y[j] = nu[j] - tau[j] * m[j];
     for (int i = 0; i < k; ++i) {
-      double s = sq[i] * Sf[i * k + c];
-      for (int p = 0; p < i; ++p) s -= B[i * k + p] * W[p * k + c];
-      W[i * k + c] = s / B[i * k + i];
+      double s = m[i];
+      for (int l = 0; l < k; ++l) s += V[i * k + l] * y[l];
+      mu[i] = s;
     }
-  for (int i = 0; i < k; ++i)
-    for (int l = 0; l < k; ++l) {
-      double s = Sf[i * k + l];
-      for (int p = 0; p < k; ++p) s -= W[p * k + i] * W[p * k + l];
-      V[i * k + l] = s;
+    // r = (I + Sigma T)^-1 m = m - Sigma T^1/2 B^-1 T^1/2 m
+    for (int i = 0; i < k; ++i) {  // z = L^-1 T^1/2 m
+      double s = sq[i] * m[i];
+      for (int p = 0; p < i; ++p) s -= B[i * k + p] * z[p];
+      z[i] = s / B[i * k + i];
     }
-  // mu = m + V (nu - T m); y = nu - T m
-  for (int j = 0; j < k; ++j) y[j] = nu[j] - tau[j] * m[j];
-  for (int i = 0; i < k; ++i) {
-    double s = m[i];
-    for (int l = 0; l < k; ++l) s += V[i * k + l] * y[l];
-    mu[i] = s;
-  }
-  // r = (I + Sigma T)^-1 m = m - Sigma T^1/2 B^-1 T^1/2 m
-  for (int i = 0; i < k; ++i) {  // z = L^-1 T^1/2 m
-    double s = sq[i] * m[i];
-    for (int p = 0; p < i; ++p) s -= B[i * k + p] * z[p];
-    z[i] = s / B[i * k + i];
-  }
-  for (int i = k - 1; i >= 0; --i) {  // z = L'^-1 z
-    double s = z[i];
-    for (int p = i + 1; p < k; ++p) s -= B[p * k + i] * z[p];
-    z[i] = s / B[i * k + i];
-  }
-  for (int i = 0; i < k; ++i) {
-    double s = m[i];
-    for (int l = 0; l < k; ++l) s -= Sf[i * k + l] * sq[l] * z[l];
-    r[i] = s;
+    for (int i = k - 1; i >= 0; --i) {  // z = L'^-1 z
+      double s = z[i];
+      for (int p = i + 1; p < k; ++p) s -= B[p * k + i] * z[p];
+      z[i] = s / B[i * k + i];
+    }
+    for (int i = 0; i < k; ++i) {
+      double s = m[i];
+      for (int l = 0; l < k; ++l) s -= Sf[i * k + l] * sq[l] * z[l];
+      r[i] = s;
+    }
+  } else {
+    // shifted rebuild with net precision t = tau - eps (may be negative): Sigma = L L', B = I + L' diag(t) L = L_B L_B'
+    double ld = 0.0;
+    if (!chol(k, Sf, ld)) return refuse();
+    for (int j = 0; j < k; ++j) sq[j] = tau[j] - eps[j];
+    for (int i = 0; i < k; ++i)
+      for (int l = 0; l < k; ++l) {
+        double s = i == l ? 1.0 : 0.0;
+        for (int p = i > l ? i : l; p < k; ++p) s += Sf[p * k + i] * sq[p] * Sf[p * k + l];
+        B[i * k + l] = s;
+      }
+    if (!chol(k, B, log_det_b)) return refuse();
+    for (int c = 0; c < k; ++c)  // column c of W = L_B^-1 L': L_B x = (L')_{.c}
+      for (int i = 0; i < k; ++i) {
+        double s = i <= c ? Sf[c * k + i] : 0.0;
+        for (int p = 0; p < i; ++p) s -= B[i * k + p] * W[p * k + c];
+        W[i * k + c] = s / B[i * k + i];
+      }
+    for (int i = 0; i < k; ++i)
+      for (int l = 0; l < k; ++l) {
+        double s = 0.0;
+        for (int p = 0; p < k; ++p) s += W[p * k + i] * W[p * k + l];
+        V[i * k + l] = s;
+      }
+    for (int j = 0; j < k; ++j) y[j] = nu[j] - sq[j] * m[j];
+    for (int i = 0; i < k; ++i) {
+      double s = m[i];
+      for (int l = 0; l < k; ++l) s += V[i * k + l] * y[l];
+      mu[i] = s;
+    }
+    for (int i = 0; i < k; ++i) {
+      double s = m[i];
+      for (int l = 0; l < k; ++l) s -= V[i * k + l] * sq[l] * m[l];
+      r[i] = s;
+    }
   }
   double log_z = -0.5 * log_det_b;
   double quad = 0.0;

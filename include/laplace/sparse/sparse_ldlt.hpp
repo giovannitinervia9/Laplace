@@ -144,6 +144,12 @@ class sparse_ldlt {
   double max_pivot() const;
   /**
    * \ingroup sparse
+   * \brief Returns the smallest ratio \f$D_j / A_{jj}\f$ of the last successful factorization, with \f$A_{jj}\f$ the shifted diagonal entry of the same coordinate.
+   * \return Minimum pivot ratio (\f$1.0\f$ if \f$n = 0\f$ or no factorization is stored).
+   */
+  double min_pivot_ratio() const;
+  /**
+   * \ingroup sparse
    * \brief Returns \f$\log|\det(A + \lambda I)|\f$, the sum of \f$\log|D_{ii}|\f$, from the last successful factorization.
    * \return The logarithm of the absolute determinant (\f$0.0\f$ if \f$n = 0\f$ or no factorization is stored).
    */

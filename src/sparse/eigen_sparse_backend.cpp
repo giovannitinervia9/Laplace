@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 
@@ -42,7 +43,7 @@ struct sparse_ldlt::impl {
   // L_jk != 0 and the position of L_jk)
   bool structure_ready = false;
   std::vector<int> a_position, row_ptr, row_col, row_pos;
-  double min_pivot = 0.0, max_pivot = 0.0, log_abs_det = 0.0;
+  double min_pivot = 0.0, max_pivot = 0.0, min_pivot_ratio = 1.0, log_abs_det = 0.0;
   // the route: requested by set_route(), in use since the last analysis; the supernodal factor
   sparse_ldlt_route requested = sparse_ldlt_route::automatic, in_use = sparse_ldlt_route::automatic;
   std::unique_ptr<detail::supernodal_factor> supernodal;
@@ -97,6 +98,7 @@ sparse_ldlt_outcome sparse_ldlt::factorize(int n, const int* col_ptr, const int*
     const auto out = m.supernodal->factorize(values, shift);
     m.min_pivot = m.supernodal->min_pivot();
     m.max_pivot = m.supernodal->max_pivot();
+    m.min_pivot_ratio = m.supernodal->min_pivot_ratio();
     m.log_abs_det = m.supernodal->log_abs_determinant();
     m.factorized = out == sparse_ldlt_outcome::positive_definite;
     return out;
@@ -115,6 +117,18 @@ sparse_ldlt_outcome sparse_ldlt::factorize(int n, const int* col_ptr, const int*
   if (!D.allFinite()) return sparse_ldlt_outcome::non_finite;
   m.min_pivot = n > 0 ? D.minCoeff() : 0.0;
   m.max_pivot = n > 0 ? D.maxCoeff() : 0.0;
+  double ratio = 1.0;
+  if (n > 0) {
+    const auto& perm = m.ldlt.permutationP();
+    const bool has_perm = perm.indices().size() > 0;
+    ratio = std::numeric_limits<double>::infinity();
+    for (int i = 0; i < n; ++i) {
+      const double aii = m.A.valuePtr()[col_ptr[i]];
+      const double di = D(has_perm ? perm.indices()(i) : i);
+      ratio = std::min(ratio, di / aii);
+    }
+  }
+  m.min_pivot_ratio = ratio;
   m.log_abs_det = n > 0 ? D.array().abs().log().sum() : 0.0;
   m.factorized = true;
   return m.min_pivot > 0.0 ? sparse_ldlt_outcome::positive_definite : sparse_ldlt_outcome::not_positive_definite;
@@ -137,6 +151,7 @@ bool sparse_ldlt::solve(double* b) const {
 
 double sparse_ldlt::min_pivot() const { return impl_->min_pivot; }
 double sparse_ldlt::max_pivot() const { return impl_->max_pivot; }
+double sparse_ldlt::min_pivot_ratio() const { return impl_->min_pivot_ratio; }
 double sparse_ldlt::log_abs_determinant() const { return impl_->log_abs_det; }
 long sparse_ldlt::factor_nonzeros() const {
   if (impl_->analyzed && impl_->supernodal_route()) return impl_->supernodal->factor_nonzeros();
