@@ -23,7 +23,11 @@ namespace le = laplace::engine;
 namespace break_point_positions_test {
 
 // The largest errors measured on gcc are written beside each bound.
-constexpr double bound_value = 2e-10;     // 5.1e-11, with variances of 1e-6; 6.8e-14 elsewhere
+#if defined(KOKKOS_ENABLE_CUDA)
+constexpr double bound_value = 5e-9;  // 2.1e-9 on a card, with variances of 1e-6
+#else
+constexpr double bound_value = 2e-10;  // 5.1e-11, with variances of 1e-6; 6.8e-14 elsewhere
+#endif
 constexpr double bound_gradient = 2e-10;  // 5.9e-11 in the same case; 8.9e-13 elsewhere
 constexpr double bound_integral = 1e-11;  // 1.8e-12
 constexpr double bound_order = 2e-9;      // 6.6e-10

@@ -213,7 +213,8 @@ TEST_CASE("latent class slots: 45 local slots against mpmath") { check_copies(4)
 TEST_CASE("latent class slots: 89 local slots and 91 design entries against mpmath") { check_copies(8, true); }
 
 TEST_CASE("latent class slots: the scratch route gives the numbers of the stack") {
-  const auto m = le::build_row_model(wide_spec("g3"), g3_mixture::n_params);
+  auto m = le::build_row_model(wide_spec("g3"), g3_mixture::n_params);
+  m.view.device_stack_memory_share = 0.9;  // at 0.25 a card whose threads need 4.8 GB for this frame takes the scratch route
   const outer_reference r = read_outer_reference("g3", "ordinary");
   const int N = m.n_coordinates();
   std::vector<double> Hi(static_cast<std::size_t>(N) * N, 0.0);
@@ -225,7 +226,13 @@ TEST_CASE("latent class slots: the scratch route gives the numbers of the stack"
   const auto g_stack = run<g3_mixture>(m, r.x, le::row_quantity::gradient);
   const auto h_stack = run<g3_mixture>(m, r.x, le::row_quantity::observed_information);
   const auto o_stack = outer4_test::run_outer_order4<latent_list<g3_mixture>>(m, r.x, Hi, dirs);
-  CHECK(m.view.outer_route_taken == le::row_accumulator_route::stack);
+#if !defined(KOKKOS_ENABLE_CUDA)
+  REQUIRE(m.view.outer_route_taken == le::row_accumulator_route::stack);
+#endif
+  if (m.view.outer_route_taken != le::row_accumulator_route::stack) {
+    MESSAGE("the frame of the outer pass does not fit in the stack of this card: nothing to compare");
+    return;
+  }
 
   le::row_assembly g_scratch, h_scratch;
   std::vector<double> o_scratch;

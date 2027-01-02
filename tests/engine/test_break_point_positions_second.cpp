@@ -20,6 +20,11 @@ namespace break_point_positions_second_test {
 using namespace break_point_positions_test;
 
 // Largest errors measured on gcc, relative to the largest second derivative.
+#if defined(KOKKOS_ENABLE_CUDA)
+constexpr double bound_value = 5e-9;  // 2.1e-9 on a card, with variances of 1e-6
+#else
+constexpr double bound_value = 2e-10;
+#endif
 constexpr double bound = 1e-10;  // 1.4e-11 with variances of the rows of 1e-6, 1e-13 elsewhere
 
 struct answer {
@@ -111,7 +116,7 @@ TEST_CASE("break_point_positions: second derivatives along directions against mp
     CAPTURE(name);
     const fields& g = second[i].second;
     const answer a = evaluate(subject_of(name, f), g);
-    CHECK(std::abs(a.value - f.at("value")[0]) < 2e-10);
+    CHECK(std::abs(a.value - f.at("value")[0]) < bound_value);
     CHECK(a.difference == 0.0);
     const double error = worst(a.second, g.at("second"));
     MESSAGE("MEASURE " << name << " second " << error << " of " << *std::max_element(g.at("second").begin(), g.at("second").end()));

@@ -7,6 +7,7 @@
 #include <laplace/distrib/generic_cdf.hpp>
 
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace {
@@ -19,6 +20,8 @@ static_assert(!has_cdf_derivative<binomials<2>>);
 static_assert(has_cdf_derivative<ld::finite_mixture_distrib<ld::poisson_distrib, 2>>);
 
 constexpr double fd_step = 1e-4;
+// with MSVC long double is double, and the differences of the references have its rounding over the step
+constexpr bool long_double_is_double = std::numeric_limits<long double>::digits == std::numeric_limits<double>::digits;
 
 long double binom_pmf(int n, int i, long double mu) {
   long double c = 1.0L;
@@ -99,7 +102,7 @@ void check_cdf(const std::vector<double>& p) {
   MESSAGE("binomial mixture, K = " << K << ": value " << e0 << ", orders 1 to 3 " << e[1] << ", " << e[2] << ", " << e[3]);
   // gcc, K = 2 and 3: value 2.2e-16, orders 2.4e-13, 2.1e-11, 2.8e-10, the rounding of the differences
   CHECK(e0 <= 1e-15);
-  CHECK(e[1] <= 1e-12);
+  CHECK(e[1] <= (long_double_is_double ? 2e-11 : 1e-12));  // 6.1e-12 with MSVC
   CHECK(e[2] <= 1e-10);
   CHECK(e[3] <= 1e-9);
 }
@@ -150,5 +153,5 @@ TEST_CASE("latent class: a latent class of binomials per group") {
     eg = std::max(eg, std::abs(g_got[j] - g_ref) / std::max(1.0, std::abs(g_ref)));
   }
   MESSAGE("latent class binomial: gradient " << eg);
-  CHECK(eg <= 5e-12);  // gcc: 1.1e-12, the rounding of the differences
+  CHECK(eg <= (long_double_is_double ? 1e-10 : 5e-12));  // gcc: 1.1e-12, MSVC: 3.7e-11, the rounding of the differences
 }

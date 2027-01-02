@@ -122,7 +122,7 @@ TEST_CASE("yeo_johnson node: derivatives against mpmath") {
   for (int i = 0; i < r.n; ++i) {
     const double lam = r.lam[i], y = r.y[i];
     for (int k = 0; k < 6; ++k) {
-      CHECK(h(i, 6 + k) == h(i, k));
+      CHECK(std::abs(h(i, 6 + k) - h(i, k)) <= bound_node * std::abs(h(i, k)));  // equal on the host; a card contracts the two routes apart
       const double ref = r.ref[6 * i + k];
       if (ref == 0.0) {
         CHECK(h(i, k) == 0.0);

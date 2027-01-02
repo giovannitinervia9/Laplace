@@ -29,18 +29,28 @@ struct sample {
   std::vector<double> x;
 };
 
+// Draws that are the same with every standard library: std::normal_distribution and std::chi_squared_distribution are not.
+struct portable_draws {
+  std::mt19937_64 gen;
+  double uniform() { return (static_cast<double>(gen() >> 11) + 0.5) * 0x1p-53; }
+  double normal() {
+    const double r = std::sqrt(-2.0 * std::log(uniform()));
+    return r * std::cos(6.283185307179586 * uniform());
+  }
+  double chi2_6() { return -2.0 * (std::log(uniform()) + std::log(uniform()) + std::log(uniform())); }
+};
+
 inline sample make_sample(int d, double ratio, bool small_first, bool heavy, int n = 200) {
-  std::mt19937_64 gen(20261226);
-  std::normal_distribution<double> normal;
-  std::chi_squared_distribution<double> chi2(6.0);
+  portable_draws draws{std::mt19937_64(20261226)};
   sample out;
   out.x.reserve(static_cast<std::size_t>(n));
   out.y.reserve(static_cast<std::size_t>(n) * static_cast<std::size_t>(d));
   for (int i = 0; i < n; ++i) {
-    out.x.push_back(normal(gen));
-    const double w = heavy ? std::sqrt(6.0 / chi2(gen)) : 1.0, common = normal(gen);
+    out.x.push_back(draws.normal());
+    const double w = heavy ? std::sqrt(6.0 / draws.chi2_6()) : 1.0;
+    const double common = draws.normal();
     for (int a = 0; a < d; ++a) {
-      const double e = (0.7 * common + 0.7 * normal(gen)) * w;
+      const double e = (0.7 * common + 0.7 * draws.normal()) * w;
       const double unit = std::pow(ratio, static_cast<double>(small_first ? a : d - 1 - a) / (d - 1));
       out.y.push_back(unit * (0.4 + (0.5 - 0.3 * a) * out.x.back() + e));
     }
@@ -74,7 +84,7 @@ inline le::row_model make_model(const Law& law, const std::vector<double>& y, co
 }
 
 template <class Law, bool Heavy, class Make>
-void check_scales(const char* name, Make make, int most_iterations, const std::vector<int>& dims = {2, 3}) {
+void check_scales(const char* name, Make make, int most_iterations, const std::vector<int>& dims = {2, 3}, double bound_value = 1e-12) {
   using list = le::distrib_list<Law>;
   constexpr int n = 200;
   int max_it = 0;
@@ -96,6 +106,7 @@ void check_scales(const char* name, Make make, int most_iterations, const std::v
         CHECK(lo::optimizer_succeeded(r.status));
         CHECK(r.iterations <= most_iterations);
         max_it = std::max(max_it, r.iterations);
+        if (print_errors()) std::printf("%s d %d ratio %g %s: iterations %d, value %.17g\n", name, d, ratio, small_first ? "small first" : "large first", r.iterations, r.value);
         double log_scale = 0.0;
         for (int a = 0; a < d; ++a) {
           const double unit = std::pow(ratio, static_cast<double>(small_first ? a : d - 1 - a) / (d - 1));
@@ -105,7 +116,7 @@ void check_scales(const char* name, Make make, int most_iterations, const std::v
         if (ratio == 1.0) base_value = shifted;
         else {
           const double e = std::fabs(shifted - base_value) / std::fabs(base_value);
-          CHECK(e <= 1e-12);
+          CHECK(e <= bound_value);
           worst = std::fmax(worst, e);
         }
       }
