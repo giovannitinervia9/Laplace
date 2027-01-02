@@ -84,6 +84,9 @@ std::vector<certificate_event> events_of(const fit_outcome& o) {
        "Points of the criterion where the search over the coefficients did not converge."},
       {failed_evaluation, "curvature_not_positive_definite", c.not_positive_definite,
        "Points of the criterion where the curvature in the coefficients was not positive definite."},
+      {failed_evaluation, "no_curvature_factor_at_kinks", c.kink_indefinite_refused,
+       "Points of the criterion where the curvature in the coefficients had no factor, because it is singular or indefinite, and a "
+       "coefficient was at its kink."},
       {failed_evaluation, "expected_information_not_positive_definite", c.expected_not_positive_definite,
        "Points of the criterion where the expected information was not positive definite."},
       {failed_evaluation, "too_many_kinks", c.kink_limit_exceeded,

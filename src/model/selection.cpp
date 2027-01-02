@@ -279,6 +279,7 @@ class candidate_search {
       if (row.left_out != least) {  // its criterion is that of a smaller model
         row.usable = false;
         row.smaller_model = true;
+        row.reason = "Its criterion is that of a smaller model: the fit leaves more directions of the coefficients out of the integral than another candidate.";
         continue;
       }
       used.emplace_back(name_of(row), row.used);
@@ -379,6 +380,12 @@ class candidate_search {
     out_.fit = search(out_.used, s_, true);
   }
 
+  // why the rule cannot use a candidate; empty where it can
+  static std::string reason_of(const candidate_fit& row) {
+    if (row.usable && std::isfinite(row.score)) return "";
+    return row.usable ? "The value of the rule is not finite." : row.reason;
+  }
+
   void write_tables() {
     std::vector<result_column> columns;
     for (std::size_t a = 0; a < axes_.size(); ++a) {
@@ -395,11 +402,12 @@ class candidate_search {
 
     const bool marginal = plan_.route == fit_route::marginal_criterion;
     numbers chosen, log_likelihood, nonzero, criterion, score, error, candidate, estimate;
-    std::vector<std::string> state, integral, correction, equation, term, label;
+    std::vector<std::string> state, reason, integral, correction, equation, term, label;
     for (std::size_t r = 0; r < rows_.size(); ++r) {
       const candidate_fit& row = rows_[r];
       chosen.push_back(static_cast<int>(r) == out_.summary.chosen_row ? 1.0 : 0.0);
       state.push_back(state_name(row.state));
+      reason.push_back(reason_of(row));
       log_likelihood.push_back(row.log_likelihood);
       criterion.push_back(marginal ? row.value : nan);
       integral.push_back(marginal ? integral_name(row.used) : "");
@@ -419,7 +427,8 @@ class candidate_search {
     for (result_column& c : std::vector<result_column>{{"chosen", chosen}, {"state", state}, {"log_likelihood", log_likelihood},
                                                        {"nonzero", nonzero}, {"marginal_criterion", criterion},
                                                        {"kink_integral", integral}, {"kink_correction", correction},
-                                                       {"rule_value", score}, {"rule_standard_error", error}})
+                                                       {"rule_value", score}, {"rule_standard_error", error},
+                                                       {"reason", reason}})
       columns.push_back(std::move(c));
     out_.candidates = result_table(std::move(columns));
     out_.coefficients = result_table(

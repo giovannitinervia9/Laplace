@@ -121,7 +121,7 @@ The candidates are visited from the strongest penalty to the weakest, and each f
 | `cross_validation()` | \f$\sum_{k=1}^{K} s_k\f$, where \f$K\f$ is the number of parts of the data and \f$s_k\f$ is minus twice the log-density of the rows of part \f$k\f$, each multiplied by its weight, at the fit without them |
 | `information_criterion()` | `conditional_aic` or `conditional_bic` of `information_criterion_table()`, at the fit with that value |
 
-`information_criterion("conditional_bic", 30)` puts 30 in place of the number of observations \f$m\f$, as `information_criterion_table(30)` does; `conditional_aic` does not read \f$m\f$. `selection()` keeps the number given, and `rule_value` in `selection_table()` is the criterion of each candidate.
+`information_criterion("conditional_bic", 30)` puts 30 in place of the number of observations \f$m\f$, as `information_criterion_table(30)` does; `conditional_aic` does not read \f$m\f$. `selection()` keeps the number given, and `rule_value` in `selection_table()` is the criterion of each candidate. The column `reason` says why a candidate has no `rule_value`: its fit, or the fit without one part of the data, did not converge, or it cannot be compared with the others.
 
 `marginal_criterion_rule()` also judges a model where no hyperparameter is estimated and no coefficient is on the criterion, such as a Poisson lasso with candidate values of `lambda`. The criterion then has a value at each candidate, nothing is searched over it, and `criterion_covariance()` is refused.
 

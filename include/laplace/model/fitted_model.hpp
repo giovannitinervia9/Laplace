@@ -372,7 +372,8 @@ class fitted_model {
   /// `chosen`, 1 in one row; `state`, that of the certificate of the fit to all the rows; `log_likelihood`, the
   /// conditional one; `nonzero`, how many of the coefficients that read a candidate are not zero; `marginal_criterion`, its
   /// value, or NaN when the fit has none; `kink_integral` and `kink_correction`, what the criterion used for a penalty with kinks;
-  /// `rule_value`, what the rule minimizes, NaN in a row that it cannot use; `rule_standard_error`, in a cross-validation.
+  /// `rule_value`, what the rule minimizes, NaN in a row that it cannot use; `rule_standard_error`, in a cross-validation;
+  /// `reason`, why the rule cannot use the row, empty where it can.
   const result_table& selection_table() const;
   /// \brief The coefficients that read a candidate value, at each candidate.
   ///

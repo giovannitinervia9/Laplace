@@ -185,5 +185,7 @@ TEST_CASE("fit: a candidate whose criterion leaves a direction out is not compar
   CHECK(rule[small] == criterion[small]);
   CHECK(criterion[large] < criterion[small]);
   CHECK(std::isnan(rule[large]));
+  CHECK(s.text("reason")[small].empty());
+  CHECK(s.text("reason")[large].starts_with("Its criterion is that of a smaller model"));
   CHECK_FALSE(left_out(f));
 }
