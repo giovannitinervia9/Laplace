@@ -36,6 +36,8 @@ TEST_CASE("fit, optimizers: a smooth without effect ends at the same boundary") 
       const bool can_stall = name == "bfgs" || name == "conjugate_gradient";
       if (can_stall && f.certificate().state == lm::certificate_state::not_converged) {
         CHECK(newton.certificate().state == lm::certificate_state::boundary);  // never where the minimum is inside
+        // far out the criterion is rounding and can be lower than its minimum: the fit has the value of a nearer point
+        CHECK(f.criterion().value >= newton.criterion().value - 2e-5);
         continue;
       }
       CHECK(f.certificate().state == newton.certificate().state);

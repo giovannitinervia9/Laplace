@@ -249,7 +249,8 @@ bool rises_on_both_sides(engine::law_criterion& c, const numbers& u, double valu
 // points where it can end. With several flat coordinates one can go too far while another is on its way, so this is done up
 // to five times. Where the derivatives are rounding already before the tolerance is reached every one of these searches
 // stalls, and a sixth one has ten times the tolerance. The search ends by its own rule or the stall stays. Returns the
-// tolerance with which it ended; empty: `r` is as it was.
+// tolerance with which it ended; empty: `r` is a stall, the first one, or where the rounding of its value is above the
+// tolerance, the lowest of the others whose value is exact within it.
 template <class Criterion>
 std::optional<double> move_back_from_plateau(Criterion& c, optimizers::chosen_optimizer outer, const numbers& start,
                                              const numbers& hyper_unit, engine::marginal_fit_report& r) {
@@ -260,7 +261,13 @@ std::optional<double> move_back_from_plateau(Criterion& c, optimizers::chosen_op
   const double stalled_value = r.optimizer.value;
   double rounding = 0.0;  // where the first search stalled
   engine::marginal_fit_report last = r;
-  for (int round = 0; round < 6; ++round) {
+  const auto stays_stalled = [&](const engine::marginal_fit_report& other, double its_rounding) {
+    if (rounding > tolerance && its_rounding <= tolerance && (r.optimizer.value == stalled_value || other.optimizer.value < r.optimizer.value)) {
+      r = other;
+      r.criterion_at_optimum = false;
+    }
+  };
+  for (int round = 0;; ++round) {
     if ((last.optimizer.status != stalled && last.optimizer.status != line_search_failed) || !last.outer_hessian_available) return {};
     // along V = a + b exp(-u) a decrement d leaves V 2 d above its limit
     const double left = round == 5 ? 2.0 * (outer.limits.tolerance = 10.0 * tolerance) : 0.0;
@@ -280,6 +287,8 @@ std::optional<double> move_back_from_plateau(Criterion& c, optimizers::chosen_op
     };
     const double here = criterion_rounding(c, u, last.optimizer.value, away, units_of(away));
     if (round == 0) rounding = here;
+    else stays_stalled(last, here);
+    if (round == 6) return {};  // the end of the sixth search is read, and no other starts
     const double flat_curvature = std::max(flat_curvature_multiple * tolerance, 10.0 * here);  // the curvature has the rounding of V
     const auto is_flat = [&](std::size_t a) {
       const double curvature = last.outer_hessian[a * (u.size() + 1)];
@@ -315,7 +324,6 @@ std::optional<double> move_back_from_plateau(Criterion& c, optimizers::chosen_op
       return outer.limits.tolerance;
     }
   }
-  return {};
 }
 
 // The lowest eigenvalue of S^-1 H and its eigenvector at the coefficients x, H the curvature and S that of the penalties, by
