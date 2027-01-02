@@ -27375,3 +27375,25 @@ With mu = 0 and sigma = 1 on the scale of the transform, the share of 4000 draws
 With m from 5 to 8 the likelihood still has no bound: the search starts far from there and stops at the maximum inside. Without the lasso, or without the smooth, the search converges with every m from 3 to 20 at one place.
 
 **Chosen.** The default stays 3.
+## Residuals of a response of several components; the tail of a component of mvpowerexp (2027-01-01)
+
+**What.** `fitted_model::residual_table()` gives a quantile residual for each component of a Gaussian, Student t or power exponential vector and of a copula, and one for the row (`joint`), from the quadratic form delta = z' R^-1 z of the observed components. The laws of delta are closed: chi-squared with D degrees of freedom, D F(D, nu), and delta^beta / 2 ~ Gamma(D / (2 beta), 1). The marginal laws are closed too, but for the power exponential one.
+
+**F(D, nu).** P(delta <= q) = I_x(D/2, nu/2) with x = q / (nu + q). For q > nu the complement nu / (nu + q) is formed instead and the two parameters are exchanged, so that a far tail is not read from 1 - x.
+
+**The component of mvpowerexp.** With a = d / (2 beta) and w0 = t^(2 beta) / 2,
+
+P(T > t) = 1/2 int_{w0}^inf g(w) I_{1 - (w0/w)^(1/beta)}((d - 1)/2, 1/2) dw, g the density of Gamma(a, 1).
+
+With m = max(w0, a) and w = m e^s the integrand is m g(m) exp(a s - m (e^s - 1)) times the beta factor, whose argument is -expm1(-(s + L) / beta), L = log(m / w0). The factor m g(m) is added in logarithms. Tanh-sinh on [low, 0] and [0, high] in s, cut where the exponent is below -(50 + 5 d).
+
+**References.** `tools/reference/mvpowerexp_marginal.py`: 180 values, d = 2, 3, 4, 7, 16, beta = 0.2, 0.5, 0.9, 1, 1.7, 8, six values of t. From the joint density in polar coordinates, where the angular integral is elementary, at 90 and 105 digits with other panels; the two agree within 1e-18. At 45 digits they did not (4e-13 at d = 16, beta = 8), since the recursion of the angular integral cancels at small angles.
+
+| error over max(1, abs(log P)), gcc | |
+|---|---|
+| P within 1 per cent of 1/2 (t = 1e-6 of the scale) | 7.9e-12 |
+| the others, to log P = -380 | 3.0e-15 |
+
+The first line comes from the stop rule of the quadrature (1e-9 between two levels); there the residual is near 0 and its error is of the same size, 1e-11. Bounds of the test: 2e-11 and 1e-14. One value takes 60 to 160 microseconds on one thread, so 10000 rows of 3 components take about 3 seconds; the other laws have no quadrature.
+
+**Not done.** `joint` with an observed discrete component of a copula: the scores of the row must be drawn together from the Gaussian law within the rectangle of the row, and residuals drawn one by one do not have the correlations R.

@@ -145,6 +145,19 @@ Here \f$\bar{y}\f$ is the sample mean and \f$\hat{\Sigma}\f$ is the sample covar
 
 Measured on \f$n = 4 \times 10^4\f$ draws, the relative error of the starting \f$\beta\f$ is \f$0.0022\f$ to \f$0.0062\f$ for \f$d = 3\f$ with `unstructured_pdmat<log_cholesky_bijector>` on both forms at \f$\beta \in \{0.4, 1, 2.5\}\f$. It is \f$0.0032\f$ to \f$0.0055\f$ for \f$d = 2\f$ with `ar1_pdmat`. For `unstructured_pdmat<log_cholesky_bijector>`, the covariance of the start equals \f$\hat{\Sigma}\f$ to \f$4.9 \times 10^{-16}\f$ relative; `ar1_pdmat` cannot represent every \f$\hat{\Sigma}\f$, so there it does not. The test bound on the relative error of \f$\beta\f$ is \f$0.0095\f$.
 
+\anchor mvpowerexp1_marginal
+## Law of one component
+
+The standardized component \f$T = (Y_j - \mu_j)/\sqrt{\Sigma_{jj}}\f$ has a law that depends on \f$d\f$ and \f$\beta\f$ only, and is symmetric about 0. It is not a univariate power exponential law unless \f$\beta = 1\f$ or \f$d = 1\f$. \ref laplace::distrib::mvpowerexp_marginal_log_ccdf "mvpowerexp_marginal_log_ccdf(t, d, beta)" gives \f$\log P(T > t)\f$. Write \f$T = \delta^{1/2} u\f$, where \f$W = \delta^\beta/2\f$ has a standard gamma law of shape \f$a = d/(2\beta)\f$ and \f$u\f$ is one coordinate of an independent uniform direction, so that \f$u^2\f$ has a beta law with parameters \f$1/2\f$ and \f$(d-1)/2\f$. For \f$t > 0\f$ and \f$w_0 = t^{2\beta}/2\f$,
+
+\f[
+  P(T > t) = \frac12 \int_{w_0}^\infty \frac{w^{a-1} e^{-w}}{\Gamma(a)}\, I_{1 - (w_0/w)^{1/\beta}}\!\Bigl(\frac{d-1}{2}, \frac12\Bigr)\, dw,
+\f]
+
+where \f$I\f$ is the regularized incomplete beta function. The integral is computed by \ref laplace::math::quad::tanh_sinh_quad() "tanh_sinh_quad()" in \f$\log w\f$, on the two sides of the maximum of \f$w^a e^{-w}\f$ over \f$w \ge w_0\f$. The value at the maximum is taken out, so that a far tail does not underflow. At \f$\beta = 1\f$ the value is that of the Gaussian law, and at \f$d = 1\f$ it is a tail of the gamma law.
+
+The references are 180 values computed with mpmath from the joint density at 90 and 105 digits, for \f$d\f$ from 2 to 16, \f$\beta\f$ from 0.2 to 8, and \f$t\f$ from \f$10^{-6}\f$ times the scale of the law to a tail of about \f$e^{-380}\f$. The error, relative to \f$\max(1, |\log P|)\f$, is at most \f$3.0 \times 10^{-15}\f$, and \f$7.9 \times 10^{-12}\f$ where \f$P\f$ is within 1 per cent of \f$1/2\f$ (gcc). One value takes 60 to 160 microseconds on one thread.
+
 \anchor mvpowerexp1_accuracy
 ## Accuracy
 

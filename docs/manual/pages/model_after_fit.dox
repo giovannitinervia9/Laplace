@@ -287,7 +287,27 @@ const lm::result_table pearson = f.residual_table(lm::residual_kind::pearson);
   It gives the columns `residual`, `probability_below` and `probability_at_most`. For a continuous law the two probabilities are equal and \f$v\f$ has no part. A row censored to the interval \f$[a, b]\f$ takes \f$F(a^-)\f$ and \f$F(b)\f$ in their place. If the model is right the residuals are independent standard Gaussian numbers, apart from the estimation of the coefficients. The quantile is computed from the logarithms of the two tails, so that a row far in a tail keeps a finite residual. The number \f$v\f$ depends on `seed` and on the place of the row in the data only.
 - The kind `response` is \f$y\f$ minus the mean, and `pearson` is the same divided by the standard deviation, both within the limits of the row. They give `residual`, or `residual(y1)`, ... for a vector response, and NaN for a censored row.
 
-Quantile residuals of a vector response are refused, and all three kinds of residuals of a model with a copula are refused. The kinds `response` and `pearson` are refused after a Box-Cox or Yeo-Johnson transform, where the quantile residuals are available.
+With a copula, the kinds `response` and `pearson` use the mean and the variance of the margin of each component, and they are refused when a margin has none, such as `vonmises`. The kinds `response` and `pearson` are refused after a Box-Cox or Yeo-Johnson transform, where the quantile residuals are available.
+
+### Quantile residuals of a vector response
+
+A Gaussian, Student t or power exponential vector, by its scale matrix or its precision, and a copula have one quantile residual for each component and one for the row. The other laws of several numbers (`multinomial`, `dirichlet`, `ordinal`) have none, and the request is refused. The columns are:
+
+- `residual(y1)`, `residual(y2)`, ...: \f$\Phi^{-1}\bigl(F_j(y_j)\bigr)\f$, where \f$F_j\f$ is the marginal distribution function of component \f$j\f$. It is standard Gaussian under the model. A discrete component of a copula takes the randomized form above, with a uniform number of its own for each component. A missing component has NaN.
+- `joint`: one standard Gaussian number for the row, large when the observed components together are far from their centre. It finds a row whose components are each ordinary and whose combination is not.
+- `no_joint_because`: text, empty where there is a `joint`. Otherwise it says why there is none: the row is not in the fit, it has no response, its matrix has no inverse, or it has an observed component of a copula that is discrete. Randomized residuals of discrete components, drawn one by one, do not have the correlations of the model, so no number for the row can be built from them.
+
+Let \f$D\f$ be the number of observed components of the row, and let \f$z\f$ be the vector of their standardized values \f$(y_j - \mu_j)/\sqrt{S_{jj}}\f$, where \f$\mu_j\f$ is the location and \f$S\f$ the scale matrix. For a copula \f$z_j\f$ is the score of the component, \f$\Phi^{-1}(F_j(y_j))\f$ with a Gaussian coupling and \f$T_\nu^{-1}(F_j(y_j))\f$ with a Student t one, where \f$T_\nu\f$ is the distribution function of a Student t with \f$\nu\f$ degrees of freedom. Let \f$R\f$ be the correlation matrix of the observed components at the parameters of the row, and \f$\delta = z^\top R^{-1} z\f$. Then `joint` is \f$\Phi^{-1}(G(\delta))\f$, where \f$G\f$ is the distribution function of \f$\delta\f$ under the model:
+
+| law | law of \f$\delta\f$ |
+|---|---|
+| Gaussian vector, Gaussian coupling | \f$\delta \sim \chi^2_D\f$ |
+| Student t vector, Student t coupling, any \f$\nu > 0\f$ | \f$\delta / D \sim F(D, \nu)\f$ |
+| power exponential vector of shape \f$\beta\f$ | \f$\delta^\beta / 2 \sim \mathrm{Gamma}\bigl(D/(2\beta), 1\bigr)\f$ |
+
+All the quantiles are computed from the logarithm of the smaller tail. The residuals of the components of one row are correlated, as the components are.
+
+### Latent classes
 
 With latent classes, the rows of a level share a class that is not observed, so each row is read given the earlier rows of its level, in the order of the data. For the rows \f$j\f$ of a level in that order, let \f$y_j\f$ be the response of row \f$j\f$, and let \f$\pi_k\f$ be the probability of class \f$k\f$ for the level. Let \f$f_k\f$ and \f$F_k\f$ be the density and the distribution function of class \f$k\f$ at the parameters of row \f$j\f$. With class weights \f$w_{jk}\f$ starting at \f$w_{1k} = \pi_k\f$ and updating as \f$w_{j+1,k} \propto w_{jk} f_k(y_j)\f$, the law of row \f$j\f$ is the mixture with distribution function \f$\sum_k w_{jk} F_k\f$, and the three kinds of residuals are those of this mixture. A row without a response has no residual and leaves the weights as they are. If the model is right the quantile residuals are independent, also within a level, apart from the estimation. With more than one row in a level they depend on the order of the rows. With one row in each level they are those of a mixture.
 

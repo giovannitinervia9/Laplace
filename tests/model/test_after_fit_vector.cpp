@@ -187,9 +187,6 @@ TEST_CASE("vector response: what a copula answers") {
     CHECK(e.code() == code::not_applicable);
     CHECK(std::string(e.what()).find(word) != std::string::npos);
   };
-  check_refusal([&] { (void)f.residual_table(lm::residual_kind::response); }, "no residuals in this version");
-  check_refusal([&] { (void)f.residual_table(lm::residual_kind::pearson); }, "no residuals in this version");
-  check_refusal([&] { (void)f.residual_table(lm::residual_kind::quantile); }, "no residuals in this version");
   check_refusal([&] { (void)f.predict(t, {.quantities = {lm::predicted_predictive_quantile(0.5)}}); },
                 "predictive quantiles");
 
@@ -197,6 +194,14 @@ TEST_CASE("vector response: what a copula answers") {
   const double mu1 = p.numbers("y1.mu")[0], s1 = p.numbers("y1.sigma")[0];
   const double mu2 = p.numbers("y2.mu")[0], s2 = p.numbers("y2.sigma")[0];
   const double rho = p.numbers("correlation(y1, y2)")[0];
+  const lm::result_table residuals = f.residual_table();
+  for (std::size_t i = 0; i < n; ++i) {
+    const double z1 = (y1[i] - mu1) / s1, z2 = (y2[i] - mu2) / s2;
+    check_close("residual(y1)", residuals.numbers("residual(y1)")[i], z1, 1e-12);
+    check_close("residual(y2)", residuals.numbers("residual(y2)")[i], z2, 1e-12);
+    const double q = 0.5 * (z1 * z1 - 2.0 * rho * z1 * z2 + z2 * z2) / (1.0 - rho * rho);  // exp(-q): chi-squared with 2 df
+    check_close("joint", 0.5 * std::erfc(residuals.numbers("joint")[i] / std::numbers::sqrt2), std::exp(-q), 1e-12);
+  }
 
   const lm::result_table q = f.fitted_value_table(
       {lm::predicted_mean(), lm::predicted_variance(), lm::predicted_quantile(0.9), lm::predicted_probability_at_most(0.0)});

@@ -175,7 +175,8 @@ TEST_CASE("residuals: a transformed response, a vector, a fit that was stopped")
   lm::model_description m;
   m.response(lm::column_response({"y", "y2"}), lm::mvgaussian_distrib());
   const lm::fitted_model g = lm::fit(m, d.table);
-  CHECK(refusal(g, quantile) == code::not_applicable);
+  check_close("vector, quantile", g.residual_table().numbers("residual(y2)")[4], g.residual_table(pearson).numbers("residual(y2)")[4],
+              1e-12);
   check_close("vector", g.residual_table(pearson).numbers("residual(y2)")[4],
               (y2[4] - g.row_table().numbers("y2.mu")[4]) / g.fitted_value_table().numbers("sd[y2]")[4], 1e-12);
 

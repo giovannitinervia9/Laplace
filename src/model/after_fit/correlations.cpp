@@ -27,14 +27,9 @@ namespace {
 
 using detail_fit::nan;
 using detail_fit::numbers;
+using detail_fit::parameter_index;
 using code = model_error_code;
 using texts = std::vector<std::string>;
-
-std::size_t parameter_index(const lowered_model& model, const std::string& name) {
-  for (std::size_t p = 0; p < model.parameters.size(); ++p)
-    if (model.parameters[p].name == name) return p;
-  throw std::logic_error("correlations: parameter " + name + " is not in the lowered model");
-}
 
 // The numbers of the matrix that each value reads, and the state of the value.
 // A value reads a number when its derivative in it is above rounding at a point inside the domain; at the end itself it can
@@ -362,6 +357,19 @@ std::vector<int> correlations_of_effect(const block_law_table& table, int effect
   return out;
 }
 
+std::size_t parameter_index(const lowered_model& model, const std::string& name) {
+  for (std::size_t p = 0; p < model.parameters.size(); ++p)
+    if (model.parameters[p].name == name) return p;
+  throw std::logic_error("correlations: parameter " + name + " is not in the lowered model");
+}
+
+std::vector<std::size_t> matrix_parameters(const lowered_model& model, const block_law_table& matrix) {
+  std::vector<std::size_t> place;
+  place.reserve(matrix.hyperparameters.size());
+  for (const block_hyperparameter& h : matrix.hyperparameters) place.push_back(parameter_index(model, h.name));
+  return place;
+}
+
 bool has_correlations(const block_law_table& table) {
   if (table.coordinates.size() < 2 || table.laws.size() != 1 || table.laws.front().form != block_law_form::elliptical)
     return false;
@@ -369,7 +377,7 @@ bool has_correlations(const block_law_table& table) {
   return name != "diagonal" && name != "scaled_identity";
 }
 
-std::optional<block_law_table> response_matrix(const distrib_description& law, const std::vector<std::string>& columns) {
+std::optional<block_law_table> response_scale_matrix(const distrib_description& law, const std::vector<std::string>& columns) {
   const auto& entry = distrib_catalogue().entry(law.name);
   if (!entry.vector || law.components) return std::nullopt;
   structure_description structure;
@@ -393,7 +401,12 @@ std::optional<block_law_table> response_matrix(const distrib_description& law, c
     static_cast<described_parameter&>(h) = p;
     table.hyperparameters.push_back(std::move(h));
   }
-  if (!has_correlations(table)) return std::nullopt;
+  return table;
+}
+
+std::optional<block_law_table> response_matrix(const distrib_description& law, const std::vector<std::string>& columns) {
+  std::optional<block_law_table> table = response_scale_matrix(law, columns);
+  if (table && !has_correlations(*table)) table.reset();
   return table;
 }
 
@@ -407,9 +420,7 @@ std::vector<std::pair<std::string, std::string>> correlation_pairs(const block_l
 
 std::vector<numbers> correlations_of_rows(const lowered_model& model, const block_law_table& matrix,
                                           const std::vector<numbers>& read) {
-  std::vector<std::size_t> place;
-  place.reserve(matrix.hyperparameters.size());
-  for (const block_hyperparameter& h : matrix.hyperparameters) place.push_back(parameter_index(model, h.name));
+  const std::vector<std::size_t> place = matrix_parameters(model, matrix);
   const std::size_t d = matrix.coordinates.size();
   const std::size_t n_pairs = d * (d - 1) / 2;
   const std::size_t n_rows = read.empty() ? 0 : read.front().size();

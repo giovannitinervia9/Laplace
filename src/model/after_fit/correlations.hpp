@@ -21,8 +21,14 @@ bool has_correlations(const block_law_table& table);
 // effects the degrees of freedom of a Student t copula are among them.
 std::vector<int> correlations_of_effect(const block_law_table& table, int effect);
 // The matrix of the law of a response as the law of a block, whose hyperparameters are the parameters of the matrix, in their
-// order and by the names that the law gives them; none if the law has no matrix with correlations.
+// order and by the names that the law gives them; none if the law has no matrix. Of a copula, the correlation of the scores.
+std::optional<block_law_table> response_scale_matrix(const distrib_description& law, const std::vector<std::string>& columns);
+// The same, and none if the matrix has no correlations.
 std::optional<block_law_table> response_matrix(const distrib_description& law, const std::vector<std::string>& columns);
+// The place of a parameter of the model by its name; it must have it.
+std::size_t parameter_index(const lowered_model& model, const std::string& name);
+// The places of the parameters of a matrix of response_scale_matrix(), in the order of its hyperparameters.
+std::vector<std::size_t> matrix_parameters(const lowered_model& model, const block_law_table& matrix);
 // The names of the pairs, by rows of the lower triangle: `first` is the one with the smaller index.
 std::vector<std::pair<std::string, std::string>> correlation_pairs(const block_law_table& table);
 // The correlations of the response, by pair and then by row, from the parameters as the law reads them, by parameter and then by row.

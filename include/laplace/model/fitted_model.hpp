@@ -491,9 +491,14 @@ class fitted_model {
   /// standard Gaussian, apart from the estimation. The other kinds give `residual`, or `residual(<column>)` for each column of a
   /// vector response, from the mean and the variance within the row's window. They are not multiplied by the weights.
   ///
+  /// For a Gaussian, Student t or power exponential vector and for a copula, `quantile` gives `residual(<column>)` for each
+  /// component, from its marginal law; `joint`, one standard Gaussian number for the row, from the quadratic form of its
+  /// observed components; and the text `no_joint_because`, which is not empty where `joint` is NaN. A row with an observed
+  /// discrete component has no `joint`.
+  ///
   /// A row that the fit did not use is NaN; a censored row is NaN in the other two kinds.
   /// \param kind What to compute.
-  /// \param seed Of the uniform numbers, one for each row of the data; read only by `quantile`, and only where the two
+  /// \param seed Of the uniform numbers, one for each row of the data, or for each component of a copula; read only by `quantile`, and only where the two
   ///   probabilities differ.
   /// \throw laplace::model::model_error If the law does not have what the residual reads, or for latent classes in a fit saved
   ///   by a version that did not keep these probabilities (code `not_applicable`).

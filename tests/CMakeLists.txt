@@ -365,6 +365,7 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_student_copula_law.cpp
   distrib/test_distrib_with_params.cpp
   distrib/test_mvpowerexp.cpp
+  distrib/test_mvpowerexp_marginal.cpp
   distrib/test_mvpowerexp_s0.cpp
   distrib/test_mvpowerexp_s1.cpp
   distrib/test_mvpowerexp_s2.cpp
@@ -1306,6 +1307,8 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   laplace_tests_with_units(laplace_tests_fit_sources "gaussian1-recursion" model/test_fit_recursion_equations_levels.cpp)
   laplace_tests_with_units(laplace_tests_fit_sources "poisson-recursion;poisson-regime2" model/test_fit_missing_in_series.cpp)
   laplace_tests_with_units(laplace_tests_fit_sources "poisson-mixture3;poisson-regime3;gaussian1-mixture2" model/test_fit_three_components.cpp model/test_fit_component_ends.cpp)
+  laplace_tests_with_units(laplace_tests_fit_sources "mvgaussian-scaled;mvgaussian2-scaled;mvgaussian-diagonal;mvstudent-scaled;mvpowerexp-scaled"
+    model/test_residuals_vector.cpp)
   # the laws of a vector: a test is named with the units that it fits and is left out without them
   foreach(test "common_scale:mvgaussian-scaled" "shared_curve:mvgaussian-scaledidentity" "identity:mvgaussian-scaledidentity,mvstudent-scaledidentity,mvgaussian-scaled"
       "precision:mvgaussian2-unstructured,mvgaussian2-scaled,mvstudent2-scaled,mvstudent-scaled,mvgaussian-unstructured"
@@ -1359,7 +1362,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
       list(APPEND laplace_tests_fit_sources ${written})
     endif()
   endforeach()
-  list(APPEND laplace_tests_fit_sources model/test_fit_copula_count.cpp model/test_after_fit_copula.cpp)
+  list(APPEND laplace_tests_fit_sources model/test_fit_copula_count.cpp model/test_after_fit_copula.cpp model/test_residuals_copula.cpp)
   if("poisson-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "bernoulli-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_copula_margins.cpp)
   endif()

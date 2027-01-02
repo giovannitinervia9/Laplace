@@ -58,7 +58,14 @@ TEST_CASE("kinds of response: a vector with missing components") {
       check_close("response residual", e, (*seen)[i] - mu, bound);
       check_close("Pearson residual", p, e / std::sqrt(v), bound);
     }
-  CHECK(error_of([&] { (void)f.residual_table(lm::residual_kind::quantile); }).code() == code::not_applicable);
+  const lm::result_table quantile = f.residual_table();  // the margins are Gaussian, so a component has its Pearson residual
+  for (const char* name : {"residual(y1)", "residual(y2)"})
+    for (std::size_t i = 0; i < n; ++i) {
+      const double p = pearson.numbers(name)[i];
+      if (std::isnan(p)) CHECK(std::isnan(quantile.numbers(name)[i]));
+      else check_close("quantile residual", quantile.numbers(name)[i], p, bound);
+      CHECK(std::isfinite(quantile.numbers("joint")[i]));
+    }
   // the first row has a missing component, and nothing that reads new rows may depend on it
   const lm::result_table again = f.predict(t, {.quantities = {lm::predicted_mean()}});
   for (const char* name : {"mean(y1)", "mean(y2)"})

@@ -315,7 +315,9 @@ TEST_CASE("kinds of response: a vector") {
   }
   check_refusal([&] { (void)f.fitted_value_table({lm::predicted_quantile(0.5)}); }, "several numbers");
   check_refusal([&] { (void)f.fitted_value_table({lm::predicted_probability_at_most(0.0)}); }, "several numbers");
-  check_refusal([&] { (void)f.residual_table(quantile); }, "several numbers");
+  const lm::result_table r_quantile = f.residual_table(quantile);  // that of a component is its Pearson residual
+  for (const char* name : {"residual(y1)", "residual(y2)"})
+    for (std::size_t i = 0; i < N; ++i) check_close(name, r_quantile.numbers(name)[i], r_pear.numbers(name)[i], bound);
 
   const lm::result_table s = f.simulate(table, draws_count, 29, {.effects = lm::simulated_effects::fitted});
   REQUIRE(s.columns().size() == 2 * draws_count);

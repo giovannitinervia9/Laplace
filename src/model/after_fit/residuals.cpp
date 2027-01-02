@@ -1,5 +1,8 @@
 // The residuals of the rows of a fit.
+#include "vector_residuals.hpp"
+
 #include "row_laws.hpp"
+#include "../name_list.hpp"
 
 #include <laplace/distrib/generic_rng.hpp>
 #include <laplace/math/normal.hpp>
@@ -23,16 +26,6 @@ double log_between(double a, double b, double v) {
   const double m = std::max(a, b);
   if (!(m > -std::numeric_limits<double>::infinity())) return m;
   return m + std::log((1.0 - v) * std::exp(a - m) + v * std::exp(b - m));
-}
-
-// The standard Gaussian quantile of (1 - v) a + v b, from the logarithms of a and b and of their complements: the smaller of
-// the two tails keeps its digits.
-double gaussian_quantile_between(double a, double b, double a_above, double b_above, double v) {
-  constexpr double log_half = -0.69314718055994530942;
-  const bool same = a == b && a_above == b_above;
-  const double below = same ? b : log_between(a, b, v);
-  if (below <= log_half) return math::Phi_inv_logp(below);
-  return -math::Phi_inv_logp(same ? b_above : log_between(a_above, b_above, v));
 }
 
 // Parameters of the rows as residual_table() reads them: for latent classes, the weights of each row are the
@@ -62,15 +55,21 @@ std::vector<numbers> residual_parameters(const fitted_model_data& f) {
 
 }  // namespace
 
+double detail_fit::gaussian_quantile_between(double a, double b, double a_above, double b_above, double v) {
+  constexpr double log_half = -0.69314718055994530942;
+  const bool same = a == b && a_above == b_above;
+  const double below = same ? b : log_between(a, b, v);
+  if (below <= log_half) return math::Phi_inv_logp(below);
+  return -math::Phi_inv_logp(same ? b_above : log_between(a_above, b_above, v));
+}
+
 result_table fitted_model::residual_table(residual_kind kind, std::uint64_t seed) const {
   const fitted_model_data& f = *data_;
   const lowered_model& low = f.lowered;
-  if (!low.law.margins.empty())
-    throw model_error(model_error_code::not_applicable, {}, "a model with a copula has no residuals in this version",
-                      "Compare the responses with simulated ones");
+  if (kind == residual_kind::quantile && detail_fit::has_vector_residuals(low))
+    return result_table(detail_fit::vector_quantile_residuals(f, detail_fit::parameters_of_fit(f), seed));
   const observed_rows& seen = f.observed;
   const std::vector<std::int64_t>& rows = f.plan.rows;
-  const detail_fit::unit_laws laws = detail_fit::laws_of_rows(f, residual_parameters(f), seen.data, seen.window);
   std::vector<result_column> columns;
   const auto add = [&](std::string name, const auto& value) {
     numbers all(static_cast<std::size_t>(f.data_rows), detail_fit::nan);
@@ -78,10 +77,26 @@ result_table fitted_model::residual_table(residual_kind kind, std::uint64_t seed
     columns.push_back({std::move(name), std::move(all)});
   };
 
+  if (!low.law.margins.empty()) {  // each component has the mean and the variance of its margin
+    const std::vector<detail_fit::margin_laws> margins = detail_fit::margins_of_rows(f, detail_fit::parameters_of_fit(f));
+    for (std::size_t k = 0; k < margins.size(); ++k) {
+      const detail_fit::margin_laws& one = margins[k];
+      const numbers moments = detail_fit::means_and_variances(
+          f, one.laws, "`copula`: the margin of " + detail_names::quoted(one.column) + ", " + detail_names::quoted(one.name) + ",");
+      add("residual(" + one.column + ")", [&](std::size_t i) {
+        const double r = seen.response[margins.size() * i + k] - moments[2 * i];
+        return kind == residual_kind::response ? r : r / std::sqrt(moments[2 * i + 1]);
+      });
+    }
+    return result_table(std::move(columns));
+  }
+
+  const detail_fit::unit_laws laws = detail_fit::laws_of_rows(f, residual_parameters(f), seen.data, seen.window);
   if (kind == residual_kind::quantile) {
     if (!laws.operations->abilities().log_probabilities)
       throw model_error(model_error_code::not_applicable, {},
-                        "a response of several numbers has no quantile residuals", "Ask for the response or the Pearson residuals");
+                        detail_names::quoted(low.law.name) + " is a law of several numbers and has no quantile residuals",
+                        "Ask for the response or the Pearson residuals");
     numbers response = seen.response;  // a row without a response has no residual, and the kernels are given a number there
     const auto first = std::ranges::find_if(response, [](double v) { return !std::isnan(v); });
     if (first != response.end())
@@ -95,8 +110,8 @@ result_table fitted_model::residual_table(residual_kind kind, std::uint64_t seed
     add("residual", [&](std::size_t i) {
       if (std::isnan(seen.response[i])) return detail_fit::nan;
       distrib::counter_uniform_source source{seed, static_cast<std::uint64_t>(rows[i])};
-      return gaussian_quantile_between(lower[4 * i], upper[4 * i + 1], lower[4 * i + 2], upper[4 * i + 3],
-                                       distrib::open_unit_uniform(source));
+      return detail_fit::gaussian_quantile_between(lower[4 * i], upper[4 * i + 1], lower[4 * i + 2], upper[4 * i + 3],
+                                                  distrib::open_unit_uniform(source));
     });
     add("probability_below", [&](std::size_t i) {
       return std::isnan(seen.response[i]) ? detail_fit::nan : std::exp(lower[4 * i]);

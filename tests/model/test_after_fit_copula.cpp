@@ -1,8 +1,11 @@
 // After-fit quantities, standard errors, predictions, averaged effects, simulations and refusals for copula models.
 #include "copula_reference.hpp"
 
+#include <laplace/distrib/generic_rng.hpp>
+
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <numbers>
 #include <string>
@@ -287,16 +290,64 @@ TEST_CASE("copula after the fit: simulated responses have these probabilities") 
   }
 }
 
+TEST_CASE("copula after the fit: residuals of discrete margins") {
+  const three_fit fitted = fitted_three();
+  const count_data& d = fitted.data;
+  const lm::result_table q = fitted.fit.fitted_value_table({lm::predicted_parameters()});
+  constexpr std::uint64_t seed = 9;
+  const lm::result_table r = fitted.fit.residual_table(lm::residual_kind::quantile, seed);
+  const lm::result_table response = fitted.fit.residual_table(lm::residual_kind::response);
+  const lm::result_table pearson = fitted.fit.residual_table(lm::residual_kind::pearson);
+  for (std::size_t i = 0; i < d.g.size(); ++i) {
+    const double mu = q.numbers("g.mu")[i], s = q.numbers("g.sigma")[i], mp = q.numbers("p.mu")[i], mb = q.numbers("b.mu")[i];
+    check_close("residual(g)", r.numbers("residual(g)")[i], (d.g[i] - mu) / s, value_bound);
+    // the second and the third uniform number of the row
+    laplace::distrib::counter_uniform_source source{seed, static_cast<std::uint64_t>(i)};
+    (void)laplace::distrib::open_unit_uniform(source);
+    const double up = laplace::distrib::open_unit_uniform(source), ub = laplace::distrib::open_unit_uniform(source);
+    const ends p = poisson_ends(d.p[i], mp), b = bernoulli_ends(d.b[i], mb);
+    check_close("residual(p)", Phi(r.numbers("residual(p)")[i]), (1.0 - up) * Phi(p.lower) + up * Phi(p.upper), value_bound);
+    check_close("residual(b)", Phi(r.numbers("residual(b)")[i]), (1.0 - ub) * Phi(b.lower) + ub * Phi(b.upper), value_bound);
+    CHECK(std::isnan(r.numbers("joint")[i]));
+    CHECK(r.text("no_joint_because")[i] == "the response `p` of the row is discrete");
+    check_close("response(p)", response.numbers("residual(p)")[i], d.p[i] - mp, value_bound);
+    check_close("response(b)", response.numbers("residual(b)")[i], d.b[i] - mb, value_bound);
+    check_close("pearson(g)", pearson.numbers("residual(g)")[i], (d.g[i] - mu) / s, value_bound);
+    check_close("pearson(p)", pearson.numbers("residual(p)")[i], (d.p[i] - mp) / std::sqrt(mp), value_bound);
+    check_close("pearson(b)", pearson.numbers("residual(b)")[i], (d.b[i] - mb) / std::sqrt(mb * (1.0 - mb)), value_bound);
+  }
+}
+
+TEST_CASE("copula after the fit: the row has a residual where its discrete components are missing") {
+  const count_data d(150, 17);
+  constexpr double none = std::numeric_limits<double>::quiet_NaN();
+  numbers g = d.g, p = d.p, b = d.b;
+  for (std::size_t i = 0; i < 150; i += 5) p[i] = none, b[i] = none;
+  for (std::size_t i = 1; i < 150; i += 5) p[i] = none, g[i] = none;
+  lm::data_table t;
+  t.add_column("g", numbers(g));
+  t.add_column("p", numbers(p));
+  t.add_column("b", numbers(b));
+  lm::model_description m;
+  m.response({"g", "p", "b"}, lm::copula_distrib({lm::named_distrib("gaussian1"), lm::named_distrib("poisson"),
+                                                  lm::named_distrib("bernoulli")}, lm::unstructured_correlation()));
+  const lm::result_table r = fitted_columns(m, t, lm::missing_rule::keep_observed).residual_table();
+  for (std::size_t i = 0; i < 150; ++i) {
+    const double z = r.numbers("residual(g)")[i], joint = r.numbers("joint")[i];
+    CHECK(std::isnan(z) == std::isnan(g[i]));
+    CHECK(std::isnan(r.numbers("residual(p)")[i]) == std::isnan(p[i]));
+    if (i % 5 == 0) {  // g alone: the chi-squared law with one degree of freedom
+      check_close("joint of one", Phi(-joint), 2.0 * Phi(-std::fabs(z)), value_bound);
+      CHECK(r.text("no_joint_because")[i].empty());
+    } else {
+      CHECK(std::isnan(joint));
+      CHECK(r.text("no_joint_because")[i] == (i % 5 == 1 ? "the response `b` of the row is discrete" : "the response `p` of the row is discrete"));
+    }
+  }
+}
+
 TEST_CASE("copula after the fit: what is refused") {
   const three_fit fitted = fitted_three();
-  const std::string residual_text =
-      "a model with a copula has no residuals in this version. Compare the responses with simulated ones";
-  for (const lm::residual_kind kind :
-       {lm::residual_kind::quantile, lm::residual_kind::response, lm::residual_kind::pearson}) {
-    const lm::model_error e = error_of([&] { (void)fitted.fit.residual_table(kind); });
-    CHECK(e.code() == code::not_applicable);
-    CHECK(std::string(e.what()) == residual_text);
-  }
   const lm::model_error e = error_of(
       [&] { (void)fitted.fit.predict(fitted.data.table, {.quantities = {lm::predicted_predictive_quantile(0.5)}}); });
   CHECK(e.code() == code::not_applicable);
