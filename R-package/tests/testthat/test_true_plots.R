@@ -196,3 +196,25 @@ test_that("the responses of a copula are compared with simulated ones, each in t
     expect_error(residuals(f, type = type), "a model with a copula has no residuals in this version", fixed = TRUE)
   }
 })
+
+test_that("the panels of plot() share the residuals of a model of counts", {
+  set.seed(3)
+  e <- data.frame(x = stats::runif(100))
+  e$y <- stats::rpois(100, exp(1 + e$x))
+  f <- laplace(model = laplace_model(response = y, distrib = poisson_distrib(), formula = list(mu ~ 1 + x)), data = e)
+  asked <- character()
+  ask <- laplace:::ask_fits
+  local_mocked_bindings(ask_fits = function(fits, question, ...) {
+    asked <<- c(asked, question)
+    ask(fits, question, ...)
+  }, .package = "laplace")
+  p <- plot(f)
+  expect_s3_class(p, "patchwork")
+  expect_identical(sum(asked == "residuals"), 1L)
+  # without a seed the residuals use the generator of R, as they did
+  set.seed(4)
+  one <- residuals(f)
+  set.seed(4)
+  expect_identical(residuals(f), one)
+  expect_false(identical(residuals(f), one))
+})

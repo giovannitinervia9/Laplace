@@ -227,9 +227,10 @@ S7::method(residuals, fit_class) <- function(object, ..., type = quantile_residu
     if (law %in% c("multinomial", "dirichlet")) return(category_residuals(object, law == "multinomial", type@values$seed))
   }
   ask <- function(seed = NULL) ask_fit(object, "residuals", kind = kind, seed = seed, where = where)$residuals
-  table <- ask(type@values$seed)
+  steps <- kind == "quantile" && isTRUE(univariate_laws[[base_law(object@data$model@distrib)@name]]$discrete)
+  table <- ask(type@values$seed %||% if (steps) new_seed())
   # only a step of the distribution function reads the seed, and only then the generator of R is used
-  if (kind == "quantile" && is.null(type@values$seed) && !identical(table$probability_below, table$probability_at_most)) {
+  if (kind == "quantile" && !steps && is.null(type@values$seed) && !identical(table$probability_below, table$probability_at_most)) {
     table <- ask(new_seed())
   }
   as.data.frame(table[startsWith(names(table), "residual")], optional = TRUE)

@@ -51,9 +51,15 @@ draw_diagnostics <- function(f, level) {
     p <- tryCatch(draw_simulations(f, NULL, FALSE), laplace_error = none)
     return(if (!is.null(p)) p + patchwork::plot_annotation(caption = "not available for this model: residual_plot()"))
   }
+  # the panels share the residuals, which take most of the time in a large model of counts
+  known <- NULL
+  r <- function() {
+    if (is.null(known)) known <<- residuals(f)$residual
+    known
+  }
   drawn <- list(
     `simulation_plot()` = function() draw_simulations(f, NULL, FALSE), `response_plot()` = function() draw_response(f, FALSE),
-    `residual_plot()` = function() draw_residuals(f, NULL, TRUE, level), `residual_fitted_plot()` = function() draw_residuals_fitted(f, level)
+    `residual_plot()` = function() draw_residuals(f, NULL, TRUE, level, r()), `residual_fitted_plot()` = function() draw_residuals_fitted(f, level, r())
   )
   # the residuals of a response of 0 and 1 are mostly random numbers
   law <- base_law(f@data$model@distrib)@name
@@ -61,7 +67,7 @@ draw_diagnostics <- function(f, level) {
   # response_plot() has as many panels as categories without one: only when it is asked for
   # and the median of a mixture lies between its components, where there can be no response
   if (law == "ordinal" || f@data$model@distrib@name == "mixture") drawn <- drawn[-2L]
-  if (!is.null(own_series(f))) drawn <- c(drawn, `autocorrelation_plot()` = function() draw_autocorrelation(f, FALSE, FALSE, level))
+  if (!is.null(own_series(f))) drawn <- c(drawn, `autocorrelation_plot()` = function() draw_autocorrelation(f, FALSE, FALSE, level, r()))
   drawn <- lapply(drawn, function(draw) tryCatch(draw(), laplace_error = identity))
   refused <- vapply(drawn, inherits, TRUE, what = "laplace_error")
   if (all(refused)) return(NULL)
@@ -560,10 +566,9 @@ fitted_value <- function(f, discrete) {
   if (discrete) fitted(f, what = moment_values())$mean else fitted(f, what = quantile_values(probabilities = 0.5))[[1L]]
 }
 
-draw_residuals_fitted <- function(f, level) {
+draw_residuals_fitted <- function(f, level, r = residuals(f)$residual) {
   one_response_only(f, "residual_fitted_plot()")
   law <- base_law(f@data$model@distrib)@name
-  r <- residuals(f)$residual
   ordinal <- law == "ordinal"
   discrete <- !ordinal && univariate_laws[[law]]$discrete
   # the categories are numbered from 1
@@ -626,10 +631,9 @@ square_root_breaks <- function(range) {
   if (sum(kept >= min(range)) < 3L) pretty(range, n = 4L) else rev(kept)
 }
 
-draw_residuals <- function(f, against, difference, level) {
+draw_residuals <- function(f, against, difference, level, r = residuals(f)$residual) {
   if (is.null(against) && has_several_responses(f@data$model@distrib)) return(draw_joint_residuals(residuals(f), difference, level))
   one_response_only(f, "residual_plot(against = ...)")
-  r <- residuals(f)$residual
   if (is.null(against)) {
     numbers <- data.frame(residual = sort(r))
     i <- seq_len(nrow(numbers))
@@ -747,9 +751,8 @@ variable_of_rows <- function(f, name) {
   if (is.logical(x)) factor(x, levels = c(FALSE, TRUE)) else x
 }
 
-draw_autocorrelation <- function(f, partial, squared, level) {
+draw_autocorrelation <- function(f, partial, squared, level, r = residuals(f)$residual) {
   one_response_only(f, "autocorrelation_plot()")
-  r <- residuals(f)$residual
   if (squared) r <- r^2
   at <- series_of_rows(f)
   values <- lapply(split(seq_along(r), at$series), function(i) (r - mean(r))[i[order(at$time[i])]])
