@@ -1,6 +1,6 @@
 Package: laplace
 Title: Distributional Regression with Exact Derivatives
-Version: 0.1.0
+Version: 0.1.1
 Authors@R: person("Giovanni", "Tinervia", role = c("aut", "cre"), email = "giovannitinervia9@gmail.com")
 Description: Fits models in which every parameter of the response distribution
     has an equation of its own, with smooth terms, random effects, penalized
