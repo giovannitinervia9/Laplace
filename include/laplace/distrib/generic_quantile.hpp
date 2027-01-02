@@ -29,7 +29,8 @@
 //
 // Discrete (search): the predicate F(k) >= p, read as log F(k) >= t or
 // log(1 - F(k)) <= log q, is monotone in k; a bracket is found from floor(center())
-// by steps of ceil(scale()) that double, then the integers are bisected.
+// by steps of ceil(scale()) that double, then the integers are bisected, until no
+// double lies between two of them.
 #pragma once
 
 #include <laplace/core/config.hpp>
@@ -209,6 +210,7 @@ LAPLACE_HD double quantile_search(const D& d, double t, bool upper) {
   }
   while (hi - lo > 1.0) {
     const double m = Kokkos::floor(0.5 * (lo + hi));
+    if (!(m > lo && m < hi)) break;  // above 2^53 neighbouring doubles are more than 1 apart
     if (ok(m)) hi = m; else lo = m;
   }
   return met_nan ? math::detail::quiet_nan() : hi;

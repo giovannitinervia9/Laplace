@@ -27273,3 +27273,28 @@ Every repaired fit is at the boundary, with a criterion that is not higher. No f
 The 24 fits of `lognormal1` have another cause, which the certificate names in each of them: with the observed second derivative in the determinant the mode of an effect disappears, and the criterion falls without end towards such points. With `determinant_information = expected` the 30 fits all converge, 12 inside and 18 at the boundary, and 10 of 10 samples do with 25 points and maximum likelihood, where 9 of 10 do not with the Laplace approximation. What the new steps add to them is within the spread of the times (8 samples, one thread: 9.6 and 10.3 s before, 9.1 and 10.3 s after).
 
 **What still depends on the threads.** One of the 300 slope fits (60 samples, 5 starts) ends in one of two minima, at 82.505 and 80.276.
+## The inverse incomplete beta function at large shapes, and quantiles of counts above 2^53 (2027-01-01)
+
+**What was wrong.** `ibeta_inv()` and its three companions gave wrong values at large shapes without a sign of it. The iteration on the logarithm of the forward function stops far from the root, or the seed is not improved. References: two limits of the law, at 400 bits (`tools/reference/ibeta_inv_large.py`), since mpmath's own incomplete beta function does not converge there.
+
+| a, b, p | before | right |
+|---|---|---|
+| 1e14, 1e8, 2^-54 | 163 units of 2^-53 from the reference | |
+| 1e16, 1e10 | 331 units | |
+| 1e18, 50, 1e-5 | 5e-324 | 1 - 8.6e-17 |
+| 1e25, 1e25, 0.1 | 0.49951 | 0.49999999999985672 |
+| 1e30, 1e24, 0.1 | 5e-77 | 1 - 1e-6 |
+
+The quantile of `poisson` and of every other count did not end where neighbouring doubles are more than 1 apart: the middle of the bracket was one of its ends. A mean of 1e18 is such a case.
+
+**Repair of the inverse.** Two expansions, each where its error is below the rounding:
+1. Both shapes at least 1e10, and z^2 at most 1e-8 times the smaller one, z the standard normal quantile of p. log X / (1 - X) is the difference of the logarithms of two gamma variates, with cumulants known in 1/a and 1/b, and its quantile comes from the expansion of Cornish and Fisher, as a correction that multiplies a / b.
+2. One shape d at least 1e16 and at least 1e8 times the other, c. Minus the logarithm of the variable near 1 is a gamma variate of shape c over d + (c - 1)/2, with a relative error of order (c / d)^2.
+
+Elsewhere nothing changes.
+
+**Repair of the count quantile.** The bisection ends when no double lies between the ends of its bracket, and gives the upper one.
+
+**Checks.** `tests/math/test_inverse_large.cpp`: 588 rows, shapes from 1e10 to 1e307 and as small as 0.01 beside them, six probabilities from 2^-54 to 0.999, x and 1 - x. Largest relative error in units of 2^-53: 6.3 where both shapes are at least 3, 12.9 beside a shape of 0.5 and 181 beside one of 0.01, where one ulp of p already moves x by 100 ulp; the same from log p with both shapes at least 3. `tests/distrib/test_quantile_large_counts.cpp`: `poisson` at means from 1e14 to 1e300 and `binomial` at 1e16 to 1e22 trials, within one count or two spacings of the doubles of the normal limit with its skewness.
+
+**What is left.** Between the old route and the two expansions the old errors remain: 163 units at a = 1e14, b = 1e8 and p = 2^-54. The forward function at a shape of 50 or less beside one above 1e25 loses digits (4e-14 at 1e25, 7e-9 at 1e30, all of them at 1e40), and at two shapes of 1e300 it gives no finite value; it was not touched.

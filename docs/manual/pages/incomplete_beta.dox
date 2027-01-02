@@ -114,6 +114,16 @@
  * within \f$0.5\,\mathrm{ulp}(x)\f$ or \f$4\varepsilon_{\mathrm{mach}}\f$ on \f$1 - x\f$, and
  * the residual is below \f$10^{-6}\f$ within at most \f$64\f$ steps.
  *
+ * At large shapes the solver stops far from the root, and the quantile comes from an expansion instead:
+ *
+ * - When \f$\min(a, b) \ge 10^{10}\f$ and the standard normal quantile \f$z\f$ of the probability satisfies
+ *   \f$z^2 \le 10^{-8} \min(a, b)\f$, the variable \f$\log(X / (1 - X))\f$ is the difference of the logarithms of two gamma
+ *   variates. Its cumulants are known in \f$1/a\f$ and \f$1/b\f$, and the Cornish-Fisher expansion gives its quantile as a
+ *   correction to \f$\log(a / b)\f$.
+ * - When one shape \f$d\f$ is at least \f$10^{16}\f$ and at least \f$10^8\f$ times the other shape \f$c\f$, minus the logarithm
+ *   of the variable near \f$1\f$ is a gamma variate of shape \f$c\f$ divided by \f$d + (c - 1)/2\f$, with a relative error of
+ *   order \f$(c / d)^2\f$, and the quantile is that of the gamma law.
+ *
  * ## Accuracy
  *
  * Error metrics follow \ref accuracy "How accuracy is measured" (\ref accuracy_ulp1 "ulp1",
@@ -157,6 +167,13 @@
  * | `ibetac_inv()` | tail | 1.83 / 2.75 | 4.40 / 4.39 | 2050.0 / 1400.0 |
  * | `ibeta_inv_logp()` | combined | 4.90 / 4.40 | 18.6 / 6.49 | 2000.0 / 1000.0 |
  * | `ibetac_inv_logq()` | combined | 3.28 / 5.34 | 5.82 / 16.3 | 1800.0 / 2450.0 |
+ *
+ * At shapes from \f$10^{10}\f$ to \f$10^{307}\f$, equal or as far apart as \f$0.01\f$ and \f$10^{307}\f$,
+ * `tests/math/test_inverse_large.cpp` compares \f$x\f$ and \f$1 - x\f$ with the \f$588\f$ rows that
+ * `tools/reference/ibeta_inv_large.py` computes with mpmath (The mpmath development team, 2023). The largest relative
+ * error, in units of \f$2^{-53}\f$, is \f$6.3\f$ where both shapes are at least \f$3\f$, from \f$p\f$ and from
+ * \f$\log p\f$ alike (bound \f$10\f$). From \f$p\f$ it is \f$12.9\f$ beside a shape of \f$0.5\f$ (bound \f$20\f$) and \f$181\f$
+ * beside one of \f$0.01\f$ (bound \f$280\f$), where one ulp of \f$p\f$ already moves \f$x\f$ by \f$100\f$ ulp.
  *
  * See \c docs/numerics.md for the test-suite sizes, parameter grids, and full error distributions.
  *
@@ -220,6 +237,7 @@
  * - W. Gander (1985), On Halley's Iteration Method, The American Mathematical Monthly, 92(2), 131–134. https://doi.org/10.1080/00029890.1985.11971554
  * - G. H. Golub and J. H. Welsch (1969), Calculation of Gauss quadrature rules, Mathematics of Computation, 23(106), 221–230. https://doi.org/10.1090/s0025-5718-69-99647-1
  * - W. P. Johnson (2002), The Curious History of Faa di Bruno's Formula, The American Mathematical Monthly, 109(3), 217. https://doi.org/10.2307/2695352
+ * - The mpmath development team (2023), mpmath: a Python library for arbitrary-precision floating-point arithmetic, version 1.3.0, https://mpmath.org
  * - NIST Digital Library of Mathematical Functions, §8.17 Incomplete Beta Functions, https://dlmf.nist.gov/8.17
  * - H. Takahasi and M. Mori (1974), Double Exponential Formulas for Numerical Integration, Publications of the Research Institute for Mathematical Sciences, 9(3), 721–741. https://doi.org/10.2977/prims/1195192451
  * - E. B. Wilson and M. M. Hilferty (1931), The Distribution of Chi-Square, Proceedings of the National Academy of Sciences, 17(12), 684–688. https://doi.org/10.1073/pnas.17.12.684

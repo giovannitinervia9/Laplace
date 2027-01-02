@@ -75,12 +75,17 @@
 // tail of a tiny shape, e.g. gamma_q_inv(1e-10, 0.3), whose root is about
 // e^-3e9) the iteration returns 0, or 1 - x = 0 for the beta, when it reaches
 // the smallest subnormal with the root still beyond it.
+//
+// Large shapes of the beta (one of at least 1e16, or both of at least 1e10)
+// do not iterate on beta_inc, where the iteration can stop far from the root: the
+// quantile comes from its expansion (beta_solve_large).
 #pragma once
 
 #include <laplace/core/config.hpp>
 #include <laplace/math/elementary.hpp>
 #include <laplace/math/incomplete_beta.hpp>
 #include <laplace/math/incomplete_gamma.hpp>
+#include <laplace/math/normal.hpp>
 #include <laplace/math/special.hpp>
 
 #include <boost/math/special_functions/beta.hpp>
@@ -442,10 +447,52 @@ LAPLACE_HD bool left_of(const beta_inv_result& s1, const beta_inv_result& s2) {
   return s1.x <= 0.5;
 }
 
+// The smaller shape from which the expansion of logit X is used, and the larger one from which the gamma limit is.
+constexpr double large_both_shapes = 1e10;
+constexpr double large_one_shape = 1e16;
+
+// Large shapes, where the iteration on beta_inc can stop far from the root: true when s holds the root.
+//
+// Both shapes at least 1e10: logit X = log Ga - log Gb, Ga and Gb gamma variates, has the cumulants
+//     log a - log b - 1/(2a) + 1/(2b),   1/a + 1/b + (1/a^2 + 1/b^2)/2,   1/b^2 - 1/a^2,   2/a^3 + 2/b^3
+// to the order that counts, and its quantile is their Cornish-Fisher expansion at the normal quantile z. With
+// m = min(a, b) what is left out is of order (z^2 / m)^2, hence the bound on z^2 / m. The ratio a/b multiplies
+// the exponential of the rest, so that its logarithm is not formed.
+//
+// One shape c below 1e8 times the other, d, which is at least 1e16: -log of the part near 1 is G / (d + (c - 1)/2), G a
+// gamma variate of shape c, up to a relative (c / d)^2 / 12 and to (G / d)^2 / 24.
+LAPLACE_HD bool beta_solve_large(double a, double b, bool lower, double lp, double lq, double target_lo, beta_inv_result& s) {
+  const double m = Kokkos::fmin(a, b), d = Kokkos::fmax(a, b);
+  if (m >= large_both_shapes) {
+    const double z = lower ? math::Phi_inv_logp(lp) : -math::Phi_inv_logp(lq), z2 = z * z;
+    if (!(z2 <= 1e-8 * m)) return false;
+    const double e = 1.0 / m, ra = m / a, rb = m / b, S = ra + rb, rS = Kokkos::sqrt(S);
+    const double u3 = e * Kokkos::sqrt(e) * z / (S * rS);
+    const double skew = (rb - ra) * (rb + ra);
+    const double delta = z * Kokkos::sqrt(e * (S + 0.5 * e * (ra * ra + rb * rb))) + e * (rb - ra) * (0.5 + (z2 - 1.0) / 6.0) +
+                         u3 * ((ra * ra * ra + rb * rb * rb) * (z2 - 3.0) / 12.0 - skew * skew * (2.0 * z2 - 5.0) / (36.0 * S));
+    const double w = rb * math::exp(delta), t = w + ra;
+    s = {w / t, ra / t};
+    return true;
+  }
+  if (!(d >= large_one_shape && d >= 1e8 * m)) return false;
+  const bool a_large = a > b;
+  const double G = a_large ? gamma_solve(b, !lower, lq, lp, target_lo) : gamma_solve(a, lower, lp, lq, target_lo);
+  const double t = G / (d + 0.5 * (m - 1.0));
+  if (!(t <= 1e-8)) return false;
+  const double far = -Kokkos::expm1(-t), near = math::exp(-t);
+  s = a_large ? beta_inv_result{near, far} : beta_inv_result{far, near};
+  return true;
+}
+
 // (x, 1 - x) with log I_x(a, b) = lp (lower) or log(1 - I_x(a, b)) = lq;
 // target_lo as in gamma_solve
 LAPLACE_HD beta_inv_result beta_solve(double a, double b, bool lower, double lp, double lq, double target_lo = 0.0) {
   const double inf = math::detail::pos_inf();
+  {
+    beta_inv_result s;
+    if (beta_solve_large(a, b, lower, lp, lq, target_lo, s)) return s;
+  }
   const beta_shape sh(a, b);
   if (lower && (lp + math::log(a) + sh.lbeta) / a < log_half_min) return {0.0, 1.0};
   if (!lower && (lq + math::log(b) + sh.lbeta) / b < log_half_min) return {1.0, 0.0};
