@@ -162,8 +162,8 @@ The standard error is computed by the delta method from `criterion_covariance()`
 | `predicted_category_probabilities()` | `probability[none]`, `probability[mild]`, ... | the probabilities of the categories of the response, for the ordinal law and the multinomial |
 | `predicted_mean()` | `mean`, or `mean(y1)`, ... | the mean of the response, for each column of a vector response |
 | `predicted_variance()` | `variance`, or `variance(y1)`, ... | the variance of the response, for each column of a vector response |
-| `predicted_quantile(0.9)` | `quantile(0.9)` | the quantile at that probability |
-| `predicted_probability_at_most(3)` | `probability(<=3)` | the probability that the response is at most that bound |
+| `predicted_quantile(0.9)` | `quantile(0.9)`, or `quantile(0.9)(y1)`, ... | the quantile at that probability, for each column of a copula |
+| `predicted_probability_at_most(3)` | `probability(<=3)`, or `probability(<=3)(y1)`, ... | the probability that the response is at most that bound, for each column of a copula |
 | `predicted_predictive_quantile(0.975)` | `predictive_quantile(0.975)` | the quantile that contains the uncertainty of the estimates, for `predict()` only: \ref model_after_fit_predictive_quantile "Predictive quantiles" |
 
 These four quantities belong to the law with its bounds, points of mass and components, before censoring.
@@ -171,7 +171,7 @@ These four quantities belong to the law with its bounds, points of mass and comp
 - They do not include the limits of a row (`entry` and `exit`), and when the law has bounds, components or points of mass, the mean is not the parameter `mu`.
 - An infinite moment is infinite, and a moment that does not exist is NaN.
 - For new rows of a multinomial law, the mean needs the number of trials in the column of its field `size`; a response that is a factor has one trial.
-- A vector response has no quantiles and no probability of a bound, and a response with a Box-Cox or Yeo-Johnson transform has none of the four. An angle, a transformed law and a Gaussian copula may lack the mean and the variance. Each refusal has the code `not_applicable`.
+- Each column of a copula has the four quantities, those of the law of its margin; another vector response has no quantiles and no probability of a bound, and a response with a Box-Cox or Yeo-Johnson transform has none of the four. An angle and a transformed law may lack the mean and the variance. If the margin of one column of a copula lacks them, the whole call is refused, and the other columns are not given either. Each refusal has the code `not_applicable`.
 
 With separate coefficients, the thresholds of a cumulative ordinal law are in order in the rows of the fit, and can cross in new rows. The \f$K\f$ probabilities of such a row do not exist and are NaN, while `mu[k]` and `link(mu[k])` are given as computed; the other rows are not touched. The plan has a remark when a model can do this. A fit that ends without converging where two thresholds almost meet, with a difference below \f$10^{-6}\f$, has the event `thresholds_meet` in its certificate, with the row and the category; the state of the certificate does not depend on it.
 
@@ -259,7 +259,7 @@ const lm::result_table pearson = f.residual_table(lm::residual_kind::pearson);
   It gives the columns `residual`, `probability_below` and `probability_at_most`. For a continuous law the two probabilities are equal and \f$v\f$ has no part. A row censored to the interval \f$[a, b]\f$ takes \f$F(a^-)\f$ and \f$F(b)\f$ in their place. If the model is right the residuals are independent standard Gaussian numbers, apart from the estimation of the coefficients. The quantile is computed from the logarithms of the two tails, so that a row far in a tail keeps a finite residual. The number \f$v\f$ depends on `seed` and on the place of the row in the data only.
 - The kind `response` is \f$y\f$ minus the mean, and `pearson` is the same divided by the standard deviation, both within the limits of the row. They give `residual`, or `residual(y1)`, ... for a vector response, and NaN for a censored row.
 
-Quantile residuals of a vector response are refused. The kinds `response` and `pearson` are refused after a Box-Cox or Yeo-Johnson transform, where the quantile residuals are available.
+Quantile residuals of a vector response are refused, and all three kinds of residuals of a model with a copula are refused. The kinds `response` and `pearson` are refused after a Box-Cox or Yeo-Johnson transform, where the quantile residuals are available.
 
 With latent classes, the rows of a level share a class that is not observed, so each row is read given the earlier rows of its level, in the order of the data. For the rows \f$j\f$ of a level in that order, let \f$y_j\f$ be the response of row \f$j\f$, and let \f$\pi_k\f$ be the probability of class \f$k\f$ for the level. Let \f$f_k\f$ and \f$F_k\f$ be the density and the distribution function of class \f$k\f$ at the parameters of row \f$j\f$. With class weights \f$w_{jk}\f$ starting at \f$w_{1k} = \pi_k\f$ and updating as \f$w_{j+1,k} \propto w_{jk} f_k(y_j)\f$, the law of row \f$j\f$ is the mixture with distribution function \f$\sum_k w_{jk} F_k\f$, and the three kinds of residuals are those of this mixture. A row without a response has no residual and leaves the weights as they are. If the model is right the quantile residuals are independent, also within a level, apart from the estimation. With more than one row in a level they depend on the order of the rows. With one row in each level they are those of a mixture.
 

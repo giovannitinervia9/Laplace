@@ -96,12 +96,16 @@ struct distrib_compiled_form {
   /// The instance that `unit_operations` reads, from a description and the dimension of the response. The constant bounds
   /// that go in the window of a windowed form are not in it. Empty when `unit_operations` is null.
   std::function<engine::row_distrib_instance(const distrib_description&, int)> unit_instance{};
+  /// A copula: `unit_operations` of each law of `form.margins`, in their order, for a response that has that law. Empty
+  /// for another law.
+  std::vector<const engine::unit_law_operations*> margin_operations{};
   /// The law inside the wrappers, for check_law(); null unless the unit was compiled with `LAPLACE_CHECK_LAWS`.
   std::shared_ptr<const checkable_law> check{};
   /// \brief Whether two are the same, the functions left out.
   bool operator==(const distrib_compiled_form& o) const {
     return form == o.form && capabilities == o.capabilities && operations == o.operations && devices == o.devices &&
-           law_parameters == o.law_parameters && unit_operations == o.unit_operations;
+           law_parameters == o.law_parameters && unit_operations == o.unit_operations &&
+           margin_operations == o.margin_operations;
   }
 };
 

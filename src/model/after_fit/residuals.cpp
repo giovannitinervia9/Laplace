@@ -65,6 +65,9 @@ std::vector<numbers> residual_parameters(const fitted_model_data& f) {
 result_table fitted_model::residual_table(residual_kind kind, std::uint64_t seed) const {
   const fitted_model_data& f = *data_;
   const lowered_model& low = f.lowered;
+  if (!low.law.margins.empty())
+    throw model_error(model_error_code::not_applicable, {}, "a model with a copula has no residuals in this version",
+                      "Compare the responses with simulated ones");
   const observed_rows& seen = f.observed;
   const std::vector<std::int64_t>& rows = f.plan.rows;
   const detail_fit::unit_laws laws = detail_fit::laws_of_rows(f, residual_parameters(f), seen.data, seen.window);

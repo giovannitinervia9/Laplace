@@ -1351,7 +1351,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
       list(APPEND laplace_tests_fit_sources ${written})
     endif()
   endforeach()
-  list(APPEND laplace_tests_fit_sources model/test_fit_copula_count.cpp)
+  list(APPEND laplace_tests_fit_sources model/test_fit_copula_count.cpp model/test_after_fit_copula.cpp)
   if("poisson-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "bernoulli-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_copula_margins.cpp)
   endif()

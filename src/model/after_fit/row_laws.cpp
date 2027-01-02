@@ -6,6 +6,7 @@
 #include "../shared_rules.hpp"
 
 #include <laplace/model/compiled_forms.hpp>
+#include <laplace/model/distrib_catalogue.hpp>
 #include <laplace/model/link_value.hpp>
 
 #include <algorithm>
@@ -34,6 +35,13 @@ numbers linear_predictor(const engine::row_model_spec& s, int predictor, const n
 
 // a share of the components, and not a parameter of one of them
 bool of_components(const lowered_parameter& p) { return p.name == "component_weight" || p.name == "state_probability"; }
+
+[[noreturn]] void refuse_unit_operations(const std::string& law) {
+  throw model_error(model_error_code::not_applicable, {},
+                    "the kernels compiled for " + detail_names::quoted(law) +
+                        " do not give the moments, the quantiles and the probabilities of the response",
+                    "Ask for the parameters");
+}
 
 }  // namespace
 
@@ -204,11 +212,7 @@ unit_laws laws_of_rows(const fitted_model_data& f, const std::vector<numbers>& r
   const lowered_model& low = f.lowered;
   const compiled_form_choice choice =
       find_compiled_form(low.law, {.capabilities = f.form_request.capabilities, .windowed = low.windowed});
-  if (!choice.form.unit_operations)
-    throw model_error(model_error_code::not_applicable, {},
-                      "the kernels compiled for " + detail_names::quoted(low.law.name) +
-                          " do not give the moments, the quantiles and the probabilities of the response",
-                      "Ask for the parameters");
+  if (!choice.form.unit_operations) refuse_unit_operations(low.law.name);
   unit_laws out{.operations = choice.form.unit_operations,
                 .law = choice.form.unit_instance(low.law, f.response_dimension),
                 .units = {}};
@@ -231,14 +235,43 @@ unit_laws laws_of_rows(const fitted_model_data& f, const std::vector<numbers>& r
   return out;
 }
 
-numbers means_and_variances(const fitted_model_data& f, const unit_laws& laws) {
+std::vector<margin_laws> margins_of_rows(const fitted_model_data& f, const std::vector<numbers>& read) {
+  const lowered_model& low = f.lowered;
+  if (low.law.margins.empty()) return {};
+  const compiled_form_choice choice =
+      find_compiled_form(low.law, {.capabilities = f.form_request.capabilities, .windowed = low.windowed});
+  const std::vector<std::string>& compiled = choice.form.form.margins;
+  if (choice.form.margin_operations.size() != compiled.size()) refuse_unit_operations(low.law.name);
+  const std::size_t n = read.empty() ? 0 : read.front().size();
+  std::vector<margin_laws> out;
+  out.reserve(low.law.margins.size());
+  std::size_t first = 0;
+  for (std::size_t k = 0; k < low.law.margins.size(); ++k) {
+    const std::string& name = low.law.margins[k].name;
+    const auto j = static_cast<std::size_t>(std::ranges::find(compiled, name) - compiled.begin());
+    if (j == compiled.size() || !choice.form.margin_operations[j]) refuse_unit_operations(low.law.name);
+    const std::size_t own = distrib_catalogue().entry(name).parameters.size();
+    margin_laws one{.column = low.response_coordinates[k], .name = name, .first = first, .laws = {}};
+    one.laws.operations = choice.form.margin_operations[j];
+    one.laws.units.n_units = static_cast<int>(n);
+    one.laws.units.parameters.reserve(n * own);
+    for (std::size_t i = 0; i < n; ++i)
+      for (std::size_t p = 0; p < own; ++p) one.laws.units.parameters.push_back(read[first + p].at(i));
+    out.push_back(std::move(one));
+    first += own;
+  }
+  return out;
+}
+
+numbers means_and_variances(const fitted_model_data& f, const unit_laws& laws, const std::string& law) {
   if (const char* const name = detail_shared::transform_name(f.description.content().response->kind))
     throw model_error(model_error_code::not_applicable, {},
                       std::string("a response with a ") + name + " transform has no mean and no variance in this version",
                       "Ask for the parameters, which are those of the transformed response");
   if (!laws.operations->abilities().means_and_variances)
     throw model_error(model_error_code::not_applicable, {},
-                      detail_names::quoted(f.lowered.law.name) + " has no mean and no variance here",
+                      (law.empty() ? detail_names::quoted(f.lowered.law.name) : law) +
+                          " has no mean and no variance in this version",
                       "Ask for the parameters");
   return laws.operations->unit_means_and_variances(laws.law, laws.units);
 }
@@ -266,6 +299,7 @@ law_of_new_rows write_law_of_new_rows(const fitted_model_data& f, lowered_model&
   if (low.spec.reduction.kind != engine::row_reduction_kind::recursion) low.spec.reduction = {}, low.spec.latent_classes = 0;
   if (low.spec.group_width == 0) low.spec.group.clear(), low.spec.n_groups = 0;  // levels without effects
   const int parameters = form.form.write_instance(low.law, low.spec.response_dimension, low.spec);
+  low.spec.distrib_instance.check_records = nullptr;  // these rows have no response: what stands in its place is not read
   return {form, parameters};
 }
 

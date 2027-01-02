@@ -29,6 +29,9 @@ struct copula_type<distrib::elliptical_copula_distrib<E, D...>> {
     return law::student ? student_coupling(correlation) : gaussian_coupling(correlation);
   }
   static std::vector<std::vector<std::string>> parameters() { return {parameter_names<D>()...}; }
+  static std::vector<const engine::unit_law_operations*> margin_operations() {
+    return {&engine::unit_law_operations_on<D>()...};
+  }
   static law instance(const structure_description& correlation, const std::vector<int>& codes) {
     const int dimension = static_cast<int>(codes.size());
     return law(structure_at<structure>::make(correlation, dimension), codes.data(), dimension, inner_law<D>()...);
@@ -94,6 +97,7 @@ bool enter_copula_form(std::vector<std::string> margins) {
   f.unit_instance = [instance_of](const distrib_description& law, int dimension) {
     return engine::make_row_distrib_instance(instance_of(law, dimension));
   };
+  f.margin_operations = read::margin_operations();
   distrib_catalogue().add_form("copula", std::move(f));
   return true;
 }

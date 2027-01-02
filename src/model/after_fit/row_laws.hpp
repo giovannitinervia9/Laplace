@@ -57,8 +57,18 @@ struct unit_laws {
 unit_laws laws_of_rows(const fitted_model_data& f, const std::vector<numbers>& read, const std::vector<numbers>& data,
                        const std::optional<numbers>& window = {});
 
+// The law of one response of a copula in each row, which is that of its margin.
+struct margin_laws {
+  std::string column;     // of the response
+  std::string name;       // of the law
+  std::size_t first = 0;  // the place of its first parameter among those that the copula reads
+  unit_laws laws;
+};
+// `read` as parameters_of_fit(); by column of the response, and none for another law.
+std::vector<margin_laws> margins_of_rows(const fitted_model_data& f, const std::vector<numbers>& read);
+
 // The means and then the variances of the numbers of the response, by rows; refused for a law without them.
-numbers means_and_variances(const fitted_model_data& f, const unit_laws& laws);
+numbers means_and_variances(const fitted_model_data& f, const unit_laws& laws, const std::string& law = {});
 
 // A law of the counts of the categories, multinomial or ordinal, whose draws and moments read the trials of each row.
 bool counts_categories(const distrib_description& law);

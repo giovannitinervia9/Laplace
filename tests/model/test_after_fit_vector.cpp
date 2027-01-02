@@ -4,10 +4,13 @@
 
 #include "../../src/model/after_fit/correlations.hpp"
 
+#include <laplace/distrib/cauchy.hpp>
 #include <laplace/distrib/gaussian1.hpp>
 #include <laplace/distrib/mvgaussian1.hpp>
+#include <laplace/distrib/vonmises.hpp>
 #include <laplace/model/register_copula.hpp>
 
+#include <numbers>
 #include <numeric>
 
 using namespace after_fit_test;
@@ -16,8 +19,9 @@ namespace {
 
 // the copula of the test of a held correlation, which has no unit of its own: fit() refuses a held parameter of `mvgaussian`
 using copula = laplace::distrib::elliptical_copula_distrib<
-    laplace::distrib::mvgaussian1_distrib<laplace::pdmat::ar1_pdmat>, laplace::distrib::gaussian1_distrib>;
-[[maybe_unused]] const bool entered = lm::enter_copula_form<copula, le::distrib_list>({"gaussian1"});
+    laplace::distrib::mvgaussian1_distrib<laplace::pdmat::ar1_pdmat>, laplace::distrib::gaussian1_distrib,
+    laplace::distrib::vonmises_distrib, laplace::distrib::cauchy_distrib>;
+[[maybe_unused]] const bool entered = lm::enter_copula_form<copula, le::distrib_list>({"gaussian1", "vonmises", "cauchy"});
 
 constexpr double sample_bound = 1e-6;
 constexpr double fitted_bound = 1e-12;
@@ -183,18 +187,27 @@ TEST_CASE("vector response: what a copula answers") {
     CHECK(e.code() == code::not_applicable);
     CHECK(std::string(e.what()).find(word) != std::string::npos);
   };
-  check_refusal([&] { (void)f.fitted_value_table({lm::predicted_mean()}); }, "copula");
-  check_refusal([&] { (void)f.fitted_value_table({lm::predicted_variance()}); }, "copula");
-  check_refusal([&] { (void)f.fitted_value_table({lm::predicted_quantile(0.5)}); }, "several numbers");
-  check_refusal([&] { (void)f.fitted_value_table({lm::predicted_probability_at_most(0.0)}); }, "several numbers");
-  check_refusal([&] { (void)f.residual_table(lm::residual_kind::response); }, "copula");
-  check_refusal([&] { (void)f.residual_table(lm::residual_kind::pearson); }, "copula");
-  check_refusal([&] { (void)f.residual_table(lm::residual_kind::quantile); }, "several numbers");
+  check_refusal([&] { (void)f.residual_table(lm::residual_kind::response); }, "no residuals in this version");
+  check_refusal([&] { (void)f.residual_table(lm::residual_kind::pearson); }, "no residuals in this version");
+  check_refusal([&] { (void)f.residual_table(lm::residual_kind::quantile); }, "no residuals in this version");
+  check_refusal([&] { (void)f.predict(t, {.quantities = {lm::predicted_predictive_quantile(0.5)}}); },
+                "predictive quantiles");
 
   const lm::result_table p = f.fitted_value_table({lm::predicted_parameters(), lm::predicted_correlations()});
   const double mu1 = p.numbers("y1.mu")[0], s1 = p.numbers("y1.sigma")[0];
   const double mu2 = p.numbers("y2.mu")[0], s2 = p.numbers("y2.sigma")[0];
   const double rho = p.numbers("correlation(y1, y2)")[0];
+
+  const lm::result_table q = f.fitted_value_table(
+      {lm::predicted_mean(), lm::predicted_variance(), lm::predicted_quantile(0.9), lm::predicted_probability_at_most(0.0)});
+  constexpr double z90 = 1.2815515655446004;
+  const double phi0 = 0.5 * std::erfc(mu2 / (s2 * std::numbers::sqrt2));
+  for (std::size_t i = 0; i < n; ++i) {
+    check_close("copula mean", q.numbers("mean(y1)")[i], mu1, predict_bound);
+    check_close("copula variance", q.numbers("variance(y1)")[i], s1 * s1, predict_bound);
+    check_close("copula quantile", q.numbers("quantile(0.9)(y2)")[i], mu2 + s2 * z90, predict_bound);
+    check_close("copula probability", q.numbers("probability(<=0)(y2)")[i], phi0, predict_bound);
+  }
 
   const lm::result_table sim = f.simulate(t, draws, 53, {.effects = lm::simulated_effects::fitted});
   REQUIRE(sim.columns().size() == 2 * draws);
@@ -217,5 +230,73 @@ TEST_CASE("vector response: what a copula answers") {
     CHECK(std::fabs(variance_of(d1) / (s1 * s1) - 1.0) <= 5.0 * std::sqrt(2.0 / draws));
     CHECK(std::fabs(variance_of(d2) / (s2 * s2) - 1.0) <= 5.0 * std::sqrt(2.0 / draws));
     CHECK(std::fabs(sample_correlation(d1, d2) - rho) <= 5.0 / std::sqrt(draws));
+  }
+}
+
+TEST_CASE("vector response: a margin without a mean") {
+  et::rng r(98);
+  constexpr int n = 60;
+  numbers y1, y2;
+  y1.reserve(n), y2.reserve(n);
+  for (int i = 0; i < n; ++i) {
+    y1.push_back(1.0 + 0.8 * r.norm());
+    const double a = 0.4 + 0.6 * r.norm();
+    y2.push_back(std::atan2(std::sin(a), std::cos(a)));
+  }
+  lm::data_table t;
+  t.add_column("y1", y1);
+  t.add_column("y2", y2);
+  lm::model_description m;
+  m.response(lm::column_response({"y1", "y2"}),
+             lm::copula_distrib({lm::named_distrib("gaussian1"), lm::named_distrib("vonmises")}, lm::ar1_correlation()));
+  const lm::fitted_model f = lm::fit(m, t, tight);
+  REQUIRE(f.certificate().state == lm::certificate_state::converged);
+
+  const lm::model_error e = error_of([&] { (void)f.fitted_value_table({lm::predicted_mean()}); });
+  CHECK(e.code() == code::not_applicable);
+  CHECK(std::string(e.what()) ==
+        "`copula`: the margin of `y2`, `vonmises`, has no mean and no variance in this version. Ask for the parameters");
+
+  const lm::result_table p = f.fitted_value_table({lm::predicted_probability_at_most(0.0)});
+  const numbers& p1 = p.numbers("probability(<=0)(y1)");
+  const numbers& p2 = p.numbers("probability(<=0)(y2)");
+  REQUIRE(p1.size() == n);
+  REQUIRE(p2.size() == n);
+  for (std::size_t i = 0; i < n; ++i) {
+    CHECK(p1[i] > 0.0);
+    CHECK(p1[i] < 1.0);
+    CHECK(p2[i] > 0.0);
+    CHECK(p2[i] < 1.0);
+  }
+}
+
+// a mean that does not exist is NaN, as for one response, and the other columns are given
+TEST_CASE("vector response: a margin whose mean does not exist") {
+  et::rng r(99);
+  constexpr int n = 80;
+  numbers y1, y2;
+  for (int i = 0; i < n; ++i) {
+    y1.push_back(1.0 + 0.8 * r.norm());
+    y2.push_back(0.5 + 0.7 * std::tan(std::numbers::pi * (r.unif() - 0.5)));
+  }
+  lm::data_table t;
+  t.add_column("y1", y1);
+  t.add_column("y2", y2);
+  lm::model_description m;
+  m.response(lm::column_response({"y1", "y2"}),
+             lm::copula_distrib({lm::named_distrib("gaussian1"), lm::named_distrib("cauchy")}, lm::ar1_correlation()));
+  const lm::fitted_model f = lm::fit(m, t, tight);
+  REQUIRE(f.certificate().state == lm::certificate_state::converged);
+  const std::vector<lm::predicted_quantity> asked{lm::predicted_parameters(), lm::predicted_mean(), lm::predicted_variance(),
+                                                  lm::predicted_quantile(0.9)};
+  const lm::result_table p = f.predict(t, {.quantities = asked, .standard_errors = true});
+  const double quantile = p.numbers("y2.mu")[0] + p.numbers("y2.sigma")[0] * std::tan(0.4 * std::numbers::pi);
+  for (std::size_t i = 0; i < n; ++i) {
+    check_close("mean(y1)", p.numbers("mean(y1)")[i], p.numbers("y1.mu")[i], predict_bound);
+    CHECK(std::isfinite(p.numbers("mean(y1).standard_error")[i]));
+    CHECK(std::isnan(p.numbers("mean(y2)")[i]));
+    CHECK(std::isnan(p.numbers("mean(y2).standard_error")[i]));
+    CHECK(std::isnan(p.numbers("variance(y2)")[i]));
+    check_close("quantile(0.9)(y2)", p.numbers("quantile(0.9)(y2)")[i], quantile, predict_bound);
   }
 }

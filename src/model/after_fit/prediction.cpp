@@ -60,7 +60,8 @@ bool asks_predictive_quantile(const std::vector<predicted_quantity>& quantities)
 }
 
 // The refusals of a quantile or a predictive one.
-void check_quantile(const fitted_model_data& f, const predicted_quantity& q, const engine::unit_law_abilities& can) {
+void check_quantile(const fitted_model_data& f, const predicted_quantity& q, const engine::unit_law_abilities& can,
+                    const std::string& law = {}) {
   if (const char* const name = detail_shared::transform_name(f.description.content().response->kind))
     refuse_quantity(std::string("a response with a ") + name + " transform has no quantiles and no probabilities in this version",
                     "Ask for the parameters, which are those of the transformed response");
@@ -68,7 +69,8 @@ void check_quantile(const fitted_model_data& f, const predicted_quantity& q, con
     throw model_error(model_error_code::invalid_number, {},
                       "a quantile needs a probability from 0 to 1, and this is " + detail_names::number_text(q.argument));
   if (!can.quantiles)
-    refuse_quantity(detail_names::quoted(f.lowered.law.name) + " is a law of several numbers, and has no quantiles");
+    refuse_quantity((law.empty() ? detail_names::quoted(f.lowered.law.name) : law) +
+                    " is a law of several numbers, and has no quantiles");
 }
 
 // The laws of the rows for predictive_quantiles_of(), without the covariances of the parameters. `read` and `link` as in
@@ -99,19 +101,27 @@ detail_fit::uncertain_laws uncertain_laws_of(const fitted_model_data& f, const d
 // true) the derivatives of the column in the parameters as the law reads them, n x P by rows.
 template <class Add>
 void add_quantity_of_law(const fitted_model_data& f, const predicted_quantity& q, const detail_fit::unit_laws& laws,
-                         const Add& add, bool slopes) {
+                         const detail_fit::margin_laws* margin, const Add& add, bool slopes) {
   using enum predicted_quantity_kind;
   const auto n = static_cast<std::size_t>(laws.units.n_units);
   const std::size_t P = n > 0 ? laws.units.parameters.size() / n : 0;
   const engine::unit_law_abilities can = laws.operations->abilities();
+  const std::string law =
+      margin ? "`copula`: the margin of " + detail_names::quoted(margin->column) + ", " +
+                   detail_names::quoted(margin->name) + ","
+             : detail_names::quoted(f.lowered.law.name);
   if (q.kind == mean || q.kind == variance) {
-    const numbers m = detail_fit::means_and_variances(f, laws);
-    const numbers dm =
-        slopes && can.moment_derivatives ? laws.operations->unit_mean_and_variance_derivatives(laws.law, laws.units) : numbers{};
-    const std::vector<std::string> engine = detail_fit::engine_coordinates(f.lowered);
+    const numbers m = detail_fit::means_and_variances(f, laws, law);
+    const numbers dm = slopes && can.moment_derivatives
+                           ? laws.operations->unit_mean_and_variance_derivatives(laws.law, laws.units)
+                           : numbers{};
+    const std::vector<std::string> engine =
+        margin ? std::vector<std::string>{margin->column} : detail_fit::engine_coordinates(f.lowered);
+    const std::vector<std::string>& names =
+        margin || f.lowered.response_coordinates.empty() ? engine : f.lowered.response_coordinates;
     const std::size_t d = engine.size();
     const std::string what = q.kind == mean ? "mean" : "variance";
-    for (const std::string& name : f.lowered.response_coordinates.empty() ? engine : f.lowered.response_coordinates) {
+    for (const std::string& name : names) {
       const auto k = static_cast<std::size_t>(std::ranges::find(engine, name) - engine.begin()) + (q.kind == mean ? 0 : d);
       numbers one(n), slope;
       for (std::size_t i = 0; i < n; ++i) one[i] = m[2 * d * i + k];
@@ -128,13 +138,14 @@ void add_quantity_of_law(const fitted_model_data& f, const predicted_quantity& q
     }
     return;
   }
-  const std::string value = detail_names::number_text(q.argument), law = detail_names::quoted(f.lowered.law.name);
+  const std::string value = detail_names::number_text(q.argument);
+  const std::string suffix = margin ? "(" + margin->column + ")" : std::string{};
   if (q.kind == quantile) {
-    check_quantile(f, q, can);
+    check_quantile(f, q, can, law);
     const numbers values = laws.operations->unit_quantiles(laws.law, laws.units, numbers(n, q.argument));
     const numbers slope =
         slopes ? laws.operations->unit_quantile_derivatives(laws.law, laws.units, numbers(n, q.argument)) : numbers{};
-    add("quantile(" + value + ")", values, slope);
+    add("quantile(" + value + ")" + suffix, values, slope);
     return;
   }
   if (const char* const name = detail_shared::transform_name(f.description.content().response->kind))
@@ -148,7 +159,7 @@ void add_quantity_of_law(const fitted_model_data& f, const predicted_quantity& q
   for (std::size_t i = 0; i < n; ++i) one[i] = std::exp(p[4 * i + 1]);
   const numbers slope =
       slopes ? laws.operations->unit_probability_derivatives(laws.law, laws.units, numbers(n, q.argument)) : numbers{};
-  add("probability(<=" + value + ")", one, slope);
+  add("probability(<=" + value + ")" + suffix, one, slope);
 }
 
 // `read` and `link` by parameter of `f.lowered`. `data`: as laws_of_rows() takes it; not set: the trials of a multinomial are
@@ -177,8 +188,53 @@ quantity_columns quantities_of(const fitted_model_data& f, std::vector<predicted
     if (of) std::ranges::move(detail_fit::chain_of_rows(of->read, functions, jacobian), std::back_inserter(out.gradient));
   };
   std::optional<detail_fit::unit_laws> laws;
+  std::optional<std::vector<detail_fit::margin_laws>> margins;
   for (const predicted_quantity& q : quantities) {
     if (q.kind >= predicted_quantity_kind::mean) {
+      const auto run = [&](const detail_fit::unit_laws& source, const detail_fit::margin_laws* margin) {
+        const auto n = static_cast<std::size_t>(source.units.n_units);
+        const std::size_t first = margin ? margin->first : 0;
+        const std::size_t own = margin ? (n > 0 ? source.units.parameters.size() / n : 0) : read.size();
+        std::vector<char> reads(read.size(), 0);
+        std::fill_n(reads.begin() + static_cast<std::ptrdiff_t>(first), own, 1);
+        add_quantity_of_law(
+            f, q, source, margin,
+            [&](std::string name, const numbers& v, const numbers& slope) {
+              add(std::move(name), v, reads, q.kind == predicted_quantity_kind::probability_at_most);
+              if (!of) return;
+              const std::size_t P = read.size();
+              differentiate(1, [&](std::size_t i) {
+                numbers row(P, 0.0);
+                for (std::size_t j = 0; j < own; ++j) row[first + j] = slope[i * own + j];
+                return row;
+              });
+              weights_of_rows& col = out.gradient.back();
+              const char* reason =
+                  q.kind == predicted_quantity_kind::quantile
+                      ? "the quantile does not change smoothly with the parameters: a law of counts, a point of mass "
+                        "there, or an end of the range"
+                      : q.kind == predicted_quantity_kind::probability_at_most
+                            ? "the derivative of the probability has not converged"
+                            : "the mean or the variance is infinite, does not exist, or its derivative has not converged";
+              for (std::size_t i = 0; i < v.size(); ++i) {
+                bool has_nan = false;
+                for (std::size_t j = 0; j < own; ++j)
+                  if (std::isnan(slope[i * own + j])) has_nan = true;
+                if (!has_nan) continue;
+                col[i] = {{0, detail_fit::nan}};
+                if (out.no_error_because[i].empty()) out.no_error_because[i] = reason;
+              }
+            },
+            of.has_value());
+      };
+      if (!fitted.law.margins.empty()) {
+        if (q.kind == predicted_quantity_kind::predictive_quantile)
+          refuse_quantity("`copula` is a law of several numbers, and has no predictive quantiles in this version",
+                          "Ask for the quantiles at the estimates");
+        if (!margins) margins = detail_fit::margins_of_rows(f, read);
+        for (const detail_fit::margin_laws& m : *margins) run(m.laws, &m);
+        continue;
+      }
       if (!data)
         throw model_error(model_error_code::missing_statement, {},
                           "the mean of the counts needs the number of trials of each row, the data field `size` of the law",
@@ -193,33 +249,7 @@ quantity_columns quantities_of(const fitted_model_data& f, std::vector<predicted
         if (!out.uncertain) out.uncertain = uncertain_laws_of(f, *laws, parameters, read, link);
         continue;
       }
-      add_quantity_of_law(
-          f, q, *laws,
-          [&](std::string name, const numbers& v, const numbers& slope) {
-            add(std::move(name), v, all, q.kind == predicted_quantity_kind::probability_at_most);
-            if (!of) return;
-            const std::size_t P = read.size();
-            differentiate(1, [&](std::size_t i) {
-              return numbers(slope.begin() + static_cast<std::ptrdiff_t>(i * P),
-                             slope.begin() + static_cast<std::ptrdiff_t>((i + 1) * P));
-            });
-            weights_of_rows& col = out.gradient.back();
-            const char* reason =
-                q.kind == predicted_quantity_kind::quantile
-                    ? "the quantile does not change smoothly with the parameters: a law of counts, a point of mass there, or an end of the range"
-                    : q.kind == predicted_quantity_kind::probability_at_most
-                          ? "the derivative of the probability has not converged"
-                          : "the mean or the variance is infinite, does not exist, or its derivative has not converged";
-            for (std::size_t i = 0; i < v.size(); ++i) {
-              bool has_nan = false;
-              for (std::size_t j = 0; j < P; ++j)
-                if (std::isnan(slope[i * P + j])) has_nan = true;
-              if (!has_nan) continue;
-              col[i] = {{0, detail_fit::nan}};
-              if (out.no_error_because[i].empty()) out.no_error_because[i] = reason;
-            }
-          },
-          of.has_value());
+      run(*laws, nullptr);
       continue;
     }
     if (q.kind == predicted_quantity_kind::category_probabilities) {

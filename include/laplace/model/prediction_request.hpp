@@ -57,7 +57,8 @@ inline predicted_quantity predicted_category_probabilities() { return {predicted
 /// \brief The mean of the response: a column `mean`, or `mean(<column>)` for each column of a vector response.
 ///
 /// It is the mean of the law with its bounds, points of mass and components, before censoring and without the window of the
-/// row, and not the parameter `mu`. An infinite mean is infinite, and one that does not exist is NaN.
+/// row, and not the parameter `mu`. An infinite mean is infinite, and one that does not exist is NaN. For a copula, that of
+/// each margin.
 inline predicted_quantity predicted_mean() { return {predicted_quantity_kind::mean}; }
 
 /// \ingroup model_after_fit
@@ -66,12 +67,14 @@ inline predicted_quantity predicted_mean() { return {predicted_quantity_kind::me
 inline predicted_quantity predicted_variance() { return {predicted_quantity_kind::variance}; }
 
 /// \ingroup model_after_fit
-/// \brief A quantile of the response: a column `quantile(<probability>)`, of the law of predicted_mean().
+/// \brief A quantile of the response: a column `quantile(<probability>)`, or `quantile(<probability>)(<column>)` for each
+/// column of a copula, of the law of predicted_mean().
 /// \param probability From 0 to 1, where the quantiles are the ends of the support.
 inline predicted_quantity predicted_quantile(double probability) { return {predicted_quantity_kind::quantile, probability}; }
 
 /// \ingroup model_after_fit
-/// \brief The probability that the response is at most `bound`: a column `probability(<=<bound>)`, of the law of predicted_mean().
+/// \brief The probability that the response is at most `bound`: a column `probability(<=<bound>)`, or
+/// `probability(<=<bound>)(<column>)` for each column of a copula, of the law of predicted_mean().
 /// \param bound The number; not NaN.
 inline predicted_quantity predicted_probability_at_most(double bound) {
   return {predicted_quantity_kind::probability_at_most, bound};
