@@ -100,6 +100,98 @@ static void same_numbers(laplace_column a, const double* b, int64_t rows) {
   CHECK(a.numbers && b && memcmp(a.numbers, b, (size_t)rows * sizeof(double)) == 0);
 }
 
+#define BAND_ROWS 90
+#define BAND_MODEL(columns)                                                                                      \
+  RESPONSE("y", "gaussian1")                                                                                     \
+  MU(LINEAR(columns) ", {\"kind\": \"break_point\", \"column\": \"t\", \"change\": \"slope\", \"count\": 1, " \
+     "\"positions\": {\"all\": [{\"kind\": \"intercept\"}]}, \"changes\": {\"all\": [{\"kind\": \"intercept\"}]}}")
+#define BAND(term, columns, kind)                                                                     \
+  ASK_WITH("term_band", "\"equation\": \"mu\", \"terms\": [\"" term "\", \"break_point(t)\"], "       \
+                        "\"grid\": {\"t\": [3, 9.5, 17], " columns "}, \"kind\": \"" kind "\"")
+
+static void same_band(const laplace_fitted* a, const char* request_a, const laplace_fitted* b, const char* request_b,
+                      const laplace_data* d) {
+  static const char* const columns[] = {"estimate", "lower", "upper"};
+  laplace_tables *t = ask(a, request_a, d), *u = ask(b, request_b, d);
+  int k, i;
+  CHECK(rows_of(t, "term_band") == 3 && rows_of(u, "term_band") == 3);
+  if (rows_of(t, "term_band") == 3 && rows_of(u, "term_band") == 3)
+    for (k = 0; k < 3; ++k)
+      for (i = 0; i < 3; ++i) {
+        const double x = column_of(t, "term_band", columns[k]).numbers[i], y = column_of(u, "term_band", columns[k]).numbers[i];
+        CHECK(fabs(x - y) <= 1e-12 * (1 + fabs(y)));
+      }
+  laplace_tables_free(t);
+  laplace_tables_free(u);
+}
+
+/* A factor with three levels beside a break-point: as a factor, as the matrix `g` of its two columns of zeros and ones, and
+   as the two numeric columns `b` and `c`. The three models are one, and so are their bands. */
+static void band_with_a_matrix(void) {
+  static const char* const labels[] = {"a", "b", "c"};
+  double y[BAND_ROWS], x[BAND_ROWS], g[BAND_ROWS][2];
+  int32_t f[BAND_ROWS];
+  laplace_data* d = NULL;
+  laplace_array v = {NULL, LAPLACE_FLOAT64, BAND_ROWS, 8};
+  laplace_matrix m = {NULL, LAPLACE_FLOAT64, BAND_ROWS, 2, 2 * sizeof(double), sizeof(double)};
+  laplace_fitted *matrix, *numeric, *factor;
+  const laplace_fitted* one[1];
+  int i;
+  for (i = 0; i < BAND_ROWS; ++i) {
+    x[i] = 20.0 * (i + 0.5) / BAND_ROWS;
+    f[i] = (i * 7) % 10 < 4 ? 0 : (i * 7) % 10 < 7 ? 1 : 2;
+    g[i][0] = f[i] == 1, g[i][1] = f[i] == 2;
+    y[i] = 1.0 + 0.5 * x[i] - 1.2 * (x[i] > 10.0 ? x[i] - 10.0 : 0.0) + 0.8 * g[i][0] - 0.5 * g[i][1] +
+           0.25 * (((i * 37 + 13) % 19) - 9.0) / 9.0;
+  }
+  CHECK_CODE(laplace_data_create(&d), LAPLACE_OK);
+  v.data = y;
+  CHECK_CODE(laplace_data_add_column(d, "y", &v), LAPLACE_OK);
+  v.data = x;
+  CHECK_CODE(laplace_data_add_column(d, "t", &v), LAPLACE_OK);
+  v.stride = 2 * sizeof(double), v.data = &g[0][0];
+  CHECK_CODE(laplace_data_add_column(d, "b", &v), LAPLACE_OK);
+  v.data = &g[0][1];
+  CHECK_CODE(laplace_data_add_column(d, "c", &v), LAPLACE_OK);
+  m.data = g;
+  CHECK_CODE(laplace_data_add_matrix(d, "g", &m, NULL, 0), LAPLACE_OK);
+  v.data = f, v.element = LAPLACE_INT32, v.stride = 4;
+  CHECK_CODE(laplace_data_add_factor(d, "f", &v, 0, labels, 3), LAPLACE_OK);
+  matrix = fit_of(BAND_MODEL("\"t\", \"g\""), d);
+  numeric = fit_of(BAND_MODEL("\"t\", \"b\", \"c\""), d);
+  factor = fit_of(BAND_MODEL("\"t\", \"f\""), d);
+  if (matrix && numeric && factor) {
+    /* at the means of the columns, where R asks for the curve, and at other values in each row */
+    same_band(matrix, BAND("linear(t, g)", "\"g\": [[0.3, 0.3], [0.3, 0.3], [0.3, 0.3]]", "likelihood_ratio"), numeric,
+              BAND("linear(t, b, c)", "\"b\": [0.3, 0.3, 0.3], \"c\": [0.3, 0.3, 0.3]", "likelihood_ratio"), d);
+    same_band(matrix, BAND("linear(t, g)", "\"g\": [[0.5, -1], [0, 2.5], [1e-1, 3]]", "standard_errors"), numeric,
+              BAND("linear(t, b, c)", "\"b\": [0.5, 0, 0.1], \"c\": [-1, 2.5, 3]", "standard_errors"), d);
+    same_band(matrix, BAND("linear(t, g)", "\"g\": [[0, 0], [0, 1], [1, 0]]", "standard_errors"), factor,
+              BAND("linear(t, f)", "\"f\": [\"a\", \"c\", \"b\"]", "standard_errors"), d);
+    one[0] = matrix;
+    refused(one, 1, BAND("linear(t, g)", "\"g\": [[0, 0], [0], [1, 0]]", "standard_errors"), d, LAPLACE_INVALID_TEXT,
+            "`grid.g[1]`: the row has length 1, and the first has length 2");
+    refused(one, 1, BAND("linear(t, g)", "\"g\": [[], [], []]", "standard_errors"), d, LAPLACE_INVALID_TEXT,
+            "`grid.g[0]`: the row is empty");
+    refused(one, 1, BAND("linear(t, g)", "\"g\": [[0, 0], [0, \"b\"], [1, 0]]", "standard_errors"), d, LAPLACE_INVALID_TEXT,
+            "`grid.g[1][1]`: expected a number, found a text");
+    refused(one, 1, BAND("linear(t, g)", "\"g\": [[0, 0], [null, 0], [1, 0]]", "standard_errors"), d, LAPLACE_INVALID_TEXT,
+            "`grid.g[1][0]`: expected a number, found null");
+    refused(one, 1, BAND("linear(t, g)", "\"g\": [[0, 0], 1, [1, 0]]", "standard_errors"), d, LAPLACE_INVALID_TEXT,
+            "`grid.g[1]`: expected an array, found a number");
+    refused(one, 1, BAND("linear(t, g)", "\"g\": [0, [0, 1], [1, 0]]", "standard_errors"), d, LAPLACE_INVALID_TEXT,
+            "`grid.g[1]`: expected a number, found an array");
+    refused(one, 1, BAND("linear(t, g)", "\"g\": [[0, 0], [0, 1]]", "standard_errors"), d, LAPLACE_LENGTH_MISMATCH,
+            "`g` has 2 rows and `t` has 3");
+    refused(one, 1, BAND("linear(t, g)", "\"g\": [[0], [1], [1]]", "standard_errors"), d, LAPLACE_LENGTH_MISMATCH,
+            "matrix `g` has 1 columns, and in the data of the fit it had 2");
+  }
+  laplace_fitted_free(matrix);
+  laplace_fitted_free(numeric);
+  laplace_fitted_free(factor);
+  laplace_data_free(d);
+}
+
 int main(void) {
   test_data values;
   laplace_data* d;
@@ -345,6 +437,8 @@ int main(void) {
     }
     laplace_data_free(bp_d);
   }
+
+  band_with_a_matrix();
 
   /* refusals */
   refused(one, 1, ASK_WITH("fitted_values", "\"quantities\": [\"category_probabilities\"]"), NULL,

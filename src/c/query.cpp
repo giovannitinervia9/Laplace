@@ -344,11 +344,33 @@ tables working_residuals(json_object& request, const question_context& c) {
   return one_table("working_residuals", lm::working_residuals(c.fit(), *c.new_data, equation));
 }
 
-// a table from an object with an array for each column: of numbers, or of texts, which are the levels of a factor
+// a column that is a matrix, from an array of rows of the same length
+void add_matrix_to(lm::data_table& table, const std::string& name, const std::vector<json_node>& rows) {
+  std::vector<double> v;
+  std::size_t width = 0;
+  for (const json_node& row : rows) {
+    const std::vector<json_node> numbers = read_elements(row);
+    if (numbers.empty()) refuse(row, "the row is empty");
+    if (width == 0) width = numbers.size();
+    if (numbers.size() != width)
+      refuse(row, "the row has length " + std::to_string(numbers.size()) + ", and the first has length " + std::to_string(width),
+             "Give rows of the same length");
+    for (const json_node& one : numbers) v.push_back(read_number(one));
+  }
+  table.add_matrix(name, lm::numeric_array(std::move(v)), std::ssize(rows), static_cast<std::int64_t>(width),
+                   lm::matrix_order::row_major);
+}
+
+// a table from an object with an array for each column: of numbers; of texts, which are the levels of a factor; or of
+// arrays of numbers, which are the rows of a matrix
 lm::data_table table_from(const json_node& at) {
   lm::data_table table;
   for (const auto& [name, node] : read_members(at)) {
     const std::vector<json_node> elements = read_elements(node);
+    if (!elements.empty() && elements.front().value->is_array()) {
+      add_matrix_to(table, name, elements);
+      continue;
+    }
     if (elements.empty() || !elements.front().value->is_string()) {
       std::vector<double> v;
       for (const json_node& one : elements) v.push_back(read_number(one));
