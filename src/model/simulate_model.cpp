@@ -195,6 +195,7 @@ result_table simulate(const model_description& model, const data_table& data, co
   if (!m.response || !m.distrib) validate(model);  // refuses it
   response_description& r = *m.response;
   refuse_unobserved_series(m);
+  if (r.kind == response_kind::joint) r.kind = response_kind::columns, r.responses.clear();
   if (!detail_shared::transform_name(r.kind) && r.kind != response_kind::columns && !r.columns.empty()) r.kind = response_kind::columns, r.columns.resize(1);
   for (std::string* limit : {&r.entry_column, &r.exit_column})
     if (!limit->empty() && !data.has_column(*limit)) limit->clear();

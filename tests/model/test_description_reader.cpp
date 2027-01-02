@@ -349,6 +349,7 @@ TEST_CASE("description reader: every enumerator of every enumeration") {
     lm::model_description m;
     lm::response_description r("y");
     r.kind = entry.first;
+    if (r.kind == lm::response_kind::joint) r = lm::joint_response({"x", lm::right_censored_response("y", "event")});
     m.response(r, lm::named_distrib("gaussian1"));
     check_round_trip(m);
   }

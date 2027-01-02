@@ -160,7 +160,9 @@ numbers natural_derivatives(const std::vector<lowered_parameter>& parameters, co
 std::vector<numbers> law_data(const lowered_model& model) {
   const engine::row_model_spec& s = model.spec;
   std::vector<numbers> out;
-  for (std::size_t q = 0; q + (model.windowed ? 3 : 0) < s.distrib_data.size(); ++q)  // the window is the last three
+  // the window is the last three, and of a vector the upper end of each number
+  const std::size_t last = !model.windowed ? 0 : s.response_dimension == 1 ? 3 : static_cast<std::size_t>(s.response_dimension);
+  for (std::size_t q = 0; q + last < s.distrib_data.size(); ++q)
     out.push_back(s.data_column[static_cast<std::size_t>(s.distrib_data[q])]);
   return out;
 }
@@ -170,7 +172,11 @@ observed_rows observed_of(const lowered_model& model, const numbers& transformed
   observed_rows out;
   out.response = transformed.empty() ? s.y : transformed;
   out.data = law_data(model);
-  if (model.windowed) {
+  if (model.windowed && s.response_dimension != 1) {
+    const std::size_t d = static_cast<std::size_t>(s.response_dimension), first = s.distrib_data.size() - d;
+    for (std::size_t j = 0; j < s.y.size(); ++j)
+      out.upper.push_back(s.data_column[static_cast<std::size_t>(s.distrib_data[first + j % d])][j / d]);
+  } else if (model.windowed) {
     const auto last = [&](std::size_t k) -> const numbers& {
       return s.data_column[static_cast<std::size_t>(s.distrib_data[s.distrib_data.size() - k])];
     };

@@ -100,7 +100,7 @@ m.parameter("mu") = lm::intercept_term() + lm::score_driven_term({.order = "day"
 m.parameter("sigma") = lm::intercept_term();
 \endcode
 
-`missing_rule::keep_observed` is for the response of `mvgaussian`, `mvstudent` and `copula` with two columns or more. A row with some of its responses is used, with the law of those that are there (\ref distrib_mv_unit "Unit derivatives" describes it). A row with none is left out, and the plan of \ref laplace::model::check "check()" has a remark with the number of such rows. A missing explanatory variable is an error, as with `refuse`. Any other law, a response of one column, and a column of the response without a value in the rows used are errors. Under the other two rules, a row of a `copula` needs every response.
+`missing_rule::keep_observed` is for the response of `mvgaussian`, `mvstudent` and `copula` with two columns or more. A row with some of its responses is used, with the law of those that are there (\ref distrib_mv_unit "Unit derivatives" describes it). A row with none is left out, and the plan of \ref laplace::model::check "check()" has a remark with the number of such rows. A missing explanatory variable is an error, as with `refuse`. Any other law, a response of one column, and a column of the response without a value in the rows used are errors. Under the other two rules, a row of a `copula` needs every response. With \ref laplace::model::joint_response "joint_response()" a censored response is missing when both of its columns are; a row with one of the two is refused.
 
 ## Limits
 
@@ -114,7 +114,7 @@ These parts of a model are refused together: a score-driven recursion with hidde
 | groupings with effects or latent classes | 4 |
 | parameters of a formula or of a curve, one that is itself a formula counting as one | 8 |
 | columns of a vector response; of a copula; with a graph correlation | 32; 16; 16 |
-| discrete responses of a copula in one row; a missing value does not count | 3 |
+| discrete and censored responses of a copula in one row, together; a missing value does not count, nor a censored one that excludes no value of its law | 3 |
 | points of mass; components; hidden states | 6; 6; 4 |
 | degree of a spline; order of the operator that the penalty of a smooth squares | 10; 6 |
 | lags of a score-driven term; lags and levels of a declared recursion | 4; 8 and 4 |

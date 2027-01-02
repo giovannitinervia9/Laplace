@@ -59,7 +59,7 @@ constexpr auto names_of(response_kind) {
   return std::array{LAPLACE_ENUM_NAME(response_kind, columns), LAPLACE_ENUM_NAME(response_kind, interval),
                     LAPLACE_ENUM_NAME(response_kind, right_censored),
                     LAPLACE_ENUM_NAME(response_kind, left_censored), LAPLACE_ENUM_NAME(response_kind, box_cox),
-                    LAPLACE_ENUM_NAME(response_kind, yeo_johnson)};
+                    LAPLACE_ENUM_NAME(response_kind, yeo_johnson), LAPLACE_ENUM_NAME(response_kind, joint)};
 }
 constexpr auto names_of(fit_method) {
   return std::array{LAPLACE_ENUM_NAME(fit_method, marginal_laplace),

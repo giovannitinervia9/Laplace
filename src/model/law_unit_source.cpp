@@ -80,7 +80,9 @@ std::vector<std::string_view> split_at_hyphens(std::string_view text) {
   }
 }
 
-std::string copula_source(const std::string& unit, const std::vector<std::string_view>& parts) {
+std::string copula_source(const std::string& unit, std::vector<std::string_view> parts) {
+  const bool censored = parts[0] == "censored_gaussian_copula";
+  if (censored) parts[0] = "gaussian_copula";
   const bool inverse = parts[1] == "inversegraph";  // the matrix of the scores is then a precision
   const std::string scores = std::string(parts[0] == "gaussian_copula" ? "mvgaussian" : "mvstudent_t") + (inverse ? "2" : "1");
   const std::string correlation(value_of(correlations, parts[1]));
@@ -99,8 +101,9 @@ std::string copula_source(const std::string& unit, const std::vector<std::string
     names += (i > 2 ? ", \"" : "\"") + std::string(parts[i]) + "\"";
   }
   return includes + "\nLAPLACE_LAW_FORM_RECORD(\"" + unit + "\")\nnamespace {\n" +
-         "[[maybe_unused]] const bool entered = laplace::model::enter_copula_form<laplace::distrib::elliptical_copula_distrib<" +
-         type + ">, laplace::engine::distrib_list>({" + names + "});\n}\n";
+         "[[maybe_unused]] const bool entered = laplace::model::enter_copula_form<" +
+         (censored ? "laplace::distrib::mv_censored_distrib<" : "") + "laplace::distrib::elliptical_copula_distrib<" + type +
+         (censored ? ">" : "") + ">, laplace::engine::distrib_list>({" + names + "});\n}\n";
 }
 
 struct unit_type {
@@ -145,7 +148,7 @@ std::string law_unit_source(const std::string& unit) {
   const std::string first_line = "// The unit " + unit + " of Laplace, for a library of compiled laws.\n";
   const std::vector<std::string_view> parts = split_at_hyphens(unit);
   if (parts.size() < 2) no_such_unit(unit);
-  if (parts[0] == "gaussian_copula" || parts[0] == "student_copula") return first_line + copula_source(unit, parts);
+  if (parts[0] == "gaussian_copula" || parts[0] == "student_copula" || parts[0] == "censored_gaussian_copula") return first_line + copula_source(unit, parts);
   if (parts.size() != 2 || parts[1].empty()) no_such_unit(unit);
 
   const std::string_view law = parts[0], kind = parts[1];

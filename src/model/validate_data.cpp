@@ -152,6 +152,20 @@ void model_check::find_kept_rows() {
       if (!data_->has_column(name) || data_->kind(name) != column_kind::numeric) return;
       if (!attempt({"response"}, [&] { values.push_back(&numbers(name)); })) return;
     }
+    for (const response_description& one : m_.response->responses) {
+      if (one.columns.size() != 2) continue;
+      faulty_rows half;
+      if (!attempt({"response"}, [&] {
+            const std::vector<double>&a = numbers(one.columns[0]), &b = numbers(one.columns[1]);
+            for (const std::int64_t row : kept_)
+              if (const auto i = static_cast<std::size_t>(row); std::isnan(a[i]) != std::isnan(b[i])) half.add(row);
+          }))
+        return;
+      if (half.count > 0)
+        refuse(model_error_code::missing_value, {"response"},
+               "one of the two columns of " + quoted(one.columns[0]) + " is missing" + half.text(),
+               "Give both, or neither where it was not observed", {.column = one.columns[0], .row = half.first + 1});
+    }
     faulty_rows empty;
     std::erase_if(kept_, [&](std::int64_t row) {
       const bool none = std::ranges::all_of(values, [&](const auto* v) { return std::isnan((*v)[static_cast<std::size_t>(row)]); });
@@ -238,6 +252,7 @@ void model_check::check_finite() {
   std::set<std::string> apart;  // the columns of the response, which have checks of their own
   if (m_.response) {
     apart.insert(m_.response->columns.begin(), m_.response->columns.end());
+    for (const response_description& one : m_.response->responses) apart.insert(one.columns.begin(), one.columns.end());
     apart.insert(m_.response->entry_column);
     apart.insert(m_.response->exit_column);
     for (const auto& [name, column] : m_.response->fields) apart.insert(column);
@@ -289,24 +304,24 @@ void model_check::check_response_values() {
            {}, {.column = column, .row = bad.first + 1});
     return;
   }
-  entry_->vector ? check_vector_response() : check_scalar_response();
+  if (entry_->vector) check_vector_response();
+  else check_observed_values(r, entry_->name, values_[0], m_.distrib->atoms, {"response"});
 }
 
-void model_check::check_scalar_response() {
-  const response_description& r = *m_.response;
-  const check_place at{"response"};
+void model_check::check_observed_values(const response_description& r, const std::string& law, const value_interval& values,
+                                        const std::vector<atom_description>& atoms, const check_place& at) {
   const std::vector<double>& y = numbers(r.columns[0]);
   const std::vector<double>* second = r.columns.size() > 1 ? &numbers(r.columns[1]) : nullptr;
   const std::vector<double>* entry = r.entry_column.empty() ? nullptr : &numbers(r.entry_column);
   const std::vector<double>* exit = r.exit_column.empty() ? nullptr : &numbers(r.exit_column);
-  const auto size_column = r.fields.find(entry_->support_upper_field);
+  const auto size_column = r.fields.find(distrib_catalogue().entry(law).support_upper_field);
   const std::vector<double>* size = size_column == r.fields.end() ? nullptr : &numbers(size_column->second);
   const bool censored = r.kind == response_kind::right_censored || r.kind == response_kind::left_censored;
 
   faulty_rows event, order, both, window, outside, unseen, at_time, none;
   for (const std::int64_t row : kept_) {
     const auto i = static_cast<std::size_t>(row);
-    if (std::isnan(y[i])) continue;  // a row without a response, in a series that goes on
+    if (std::isnan(y[i]) || (second && std::isnan((*second)[i]))) continue;  // a row without this response
     double low = y[i], high = y[i];
     bool exact = true;
     if (censored) {
@@ -333,11 +348,10 @@ void model_check::check_scalar_response() {
       window.add(row);
       continue;
     }
-    value_interval s = values_[0];
+    value_interval s = values;
     if (r.kind == response_kind::box_cox) s = {0.0, infinity};  // the law holds on the scale of the transform
     else if (r.kind == response_kind::yeo_johnson) s = {-infinity, infinity};
     if (size) s.upper = std::min(s.upper, (*size)[i]), s.with_upper = s.with_upper || s.upper == (*size)[i];
-    const std::vector<atom_description>& atoms = m_.distrib->atoms;
     if (exact) {
       if (!s.contains(low) && std::ranges::find(atoms, low, &atom_description::point) == atoms.end())
         outside.add(row);
@@ -392,7 +406,7 @@ void model_check::check_scalar_response() {
     if (r.kind == response_kind::box_cox) {
       why = "a Box-Cox transform takes numbers above 0";
     } else {
-      why = "the values of " + quoted(entry_->name) + " are " + values_[0].text();
+      why = "the values of " + quoted(law) + " are " + values.text();
       if (size) why += ", up to `size`, here " + value(*size, outside);
     }
     refuse(model_error_code::outside_support, at, column + " is " + number + outside.text() + ", and " + why, {},
@@ -409,14 +423,79 @@ void model_check::check_scalar_response() {
   if (at_time.count > 0)
     refuse(model_error_code::outside_support, at,
            column + " is " + value(y, at_time) + at_time.text() + ", where the event is 0, and no value of " +
-               quoted(entry_->name) + " is " + (r.kind == response_kind::right_censored ? "larger" : "smaller") +
+               quoted(law) + " is " + (r.kind == response_kind::right_censored ? "larger" : "smaller") +
                ": the point of mass is at the time itself",
            "Set the event to 1 where the value is the time itself", place(r.columns[0], at_time));
   if (none.count > 0)
     refuse(model_error_code::outside_support, at,
-           "no value of " + quoted(entry_->name) + " agrees with what is observed" + none.text() + "; its values are " +
-               values_[0].text(),
+           "no value of " + quoted(law) + " agrees with what is observed" + none.text() + "; its values are " +
+               values.text(),
            {}, place(r.columns[0], none));
+}
+
+// At most interval_response_limit discrete or censored responses of a copula in a row. A response counts as the engine reads
+// it: not where what is observed leaves out no value of its law.
+void model_check::check_event_count() {
+  const response_description& r = *m_.response;
+  enum class state { unknown, exact, count, censored };
+  struct column_ends {
+    const std::vector<double>*first, *second;
+    response_kind kind;
+  };
+  std::vector<column_ends> ends;
+  for (std::size_t k = 0; k < r.columns.size(); ++k) {
+    const response_kind kind = r.responses.empty() ? response_kind::columns : r.responses[k].kind;
+    ends.push_back({&numbers(r.columns[k]), r.responses.empty() ? nullptr : &numbers(r.responses[k].columns.back()), kind});
+  }
+  const auto state_of = [&](std::size_t k, std::int64_t row) {
+    const auto i = static_cast<std::size_t>(row);
+    const value_interval& s = values_[k];
+    double low = (*ends[k].first)[i], high = low;
+    if (std::isnan(low) || (ends[k].second && std::isnan((*ends[k].second)[i]))) return state::unknown;
+    const bool above = ends[k].kind == response_kind::right_censored, below = ends[k].kind == response_kind::left_censored;
+    bool exact = !above && !below;
+    if (ends[k].kind == response_kind::interval) high = (*ends[k].second)[i], exact = low == high;
+    if ((above || below) && !(exact = (*ends[k].second)[i] == 1.0)) (above ? high : low) = above ? infinity : -infinity;
+    if (exact) return s.integers ? state::count : state::exact;
+    const double first = !s.integers ? low : above ? std::floor(low) + 1.0 : std::ceil(low);
+    const double last = !s.integers ? high : below ? std::ceil(high) - 1.0 : std::floor(high);
+    const bool whole_line = first <= (s.integers ? first_integer(s) : s.lower) && last >= (s.integers ? last_integer(s) : s.upper);
+    return whole_line ? state::unknown : state::censored;
+  };
+  faulty_rows many;
+  std::vector<char> seen(r.columns.size(), 0);
+  for (const std::int64_t row : kept_) {
+    int events = 0;
+    for (std::size_t k = 0; k < r.columns.size(); ++k) {
+      const state now = state_of(k, row);
+      if (now != state::unknown) seen[k] = 1;
+      events += now == state::count || now == state::censored;
+    }
+    if (events > interval_response_limit) many.add(row);
+  }
+  for (std::size_t k = 0; k < r.columns.size(); ++k)
+    if (!seen[k])
+      refuse(model_error_code::not_identified, {"response"}, "no row has a value of the column " + quoted(r.columns[k]),
+             "Leave the column out", {.column = r.columns[k]});
+  if (many.count == 0) return;
+  std::vector<std::string> names;
+  bool censored = false;
+  for (std::size_t k = 0; k < r.columns.size(); ++k) {
+    const state now = state_of(k, many.first);
+    if (now == state::count || now == state::censored) names.push_back(r.columns[k]);
+    censored = censored || now == state::censored;
+  }
+  std::string listed;
+  for (std::size_t j = 0; j < names.size(); ++j)
+    listed += std::string(j == 0 ? "" : j + 1 == names.size() ? " and " : ", ") + quoted(names[j]);
+  const int c = static_cast<int>(names.size());
+  refuse(model_error_code::capacity_exceeded, {"response"},
+         std::to_string(c) + (censored ? " responses are discrete or censored, " : " discrete responses have a value, ") + listed +
+             "," + many.text() + ", and " + quoted(entry_->name) + " takes at most " +
+             std::to_string(interval_response_limit) + " in a row",
+         censored ? "Leave out one of these columns"
+                  : "Leave out one of these columns, or take a continuous law for one of them",
+         {.row = many.first + 1, .capacity = exceeded_capacity("interval_responses", c, interval_response_limit)});
 }
 
 void model_check::check_vector_response() {
@@ -432,6 +511,13 @@ void model_check::check_vector_response() {
   if (choices_) {
     const std::vector<double>& code = numbers(r.columns[0]);
     return check_categories([&](std::size_t i, std::size_t k) { return code[i] == static_cast<double>(k); });
+  }
+  if (!r.responses.empty()) {
+    const std::size_t found = found_.size();
+    for (std::size_t k = 0; k < r.responses.size(); ++k)
+      check_observed_values(r.responses[k], m_.distrib->margins[k].name, values_[k], {}, {"response " + quoted(r.columns[k])});
+    if (found_.size() == found) check_event_count();
+    return;
   }
   bool inside = true;
   std::vector<const std::vector<double>*> y;
@@ -458,30 +544,7 @@ void model_check::check_vector_response() {
                outside.text() + ", and the values of " + quoted(law) + " are " + values_[k].text(),
            {}, {.column = column, .row = outside.first + 1});
   }
-  if (entry_->takes_margins) {
-    faulty_rows many;
-    for (const std::int64_t i : kept_) {
-      int observed = 0;
-      for (std::size_t k = 0; k < r.columns.size(); ++k)
-        if (values_[k].integers && !std::isnan((*y[k])[static_cast<std::size_t>(i)])) ++observed;
-      if (observed > interval_response_limit) many.add(i);
-    }
-    if (many.count > 0) {
-      std::vector<std::string> names;
-      for (std::size_t k = 0; k < r.columns.size(); ++k)
-        if (values_[k].integers && !std::isnan((*y[k])[static_cast<std::size_t>(many.first)]))
-          names.push_back(r.columns[k]);
-      std::string listed;
-      for (std::size_t j = 0; j < names.size(); ++j)
-        listed += std::string(j == 0 ? "" : j + 1 == names.size() ? " and " : ", ") + quoted(names[j]);
-      const int c = static_cast<int>(names.size());
-      refuse(model_error_code::capacity_exceeded, at,
-             std::to_string(c) + " discrete responses have a value, " + listed + "," + many.text() + ", and " +
-                 quoted(entry_->name) + " takes at most " + std::to_string(interval_response_limit) + " in a row",
-             "Leave out one of these columns, or take a continuous law for one of them",
-             {.row = many.first + 1, .capacity = exceeded_capacity("interval_responses", c, interval_response_limit)});
-    }
-  }
+  if (entry_->takes_margins && inside) check_event_count();
   const bool counts = entry_->name == "multinomial";
   if (!inside || (!counts && entry_->name != "dirichlet")) return;
   const std::vector<double>* size = counts ? &numbers(r.fields.at("size")) : nullptr;

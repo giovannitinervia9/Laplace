@@ -41,7 +41,9 @@ struct distrib_form {
   bool truncated = false;           ///< constant bounds, kept in the law
   std::vector<atom_kind> atoms{};   ///< the points of mass, in their order
   int components = 1;               ///< the number of components
-  bool windowed = false;            ///< an interval and a window per row, in the data fields `entry`, `exit` and `upper`
+  /// An interval and a window per row, in the data fields `entry`, `exit` and `upper`. A copula: an interval for each
+  /// response of a row, whose upper ends are the data of the law.
+  bool windowed = false;
   bool operator==(const distrib_form&) const = default;
 };
 
@@ -154,7 +156,7 @@ struct compiled_form_choice {
 /// \brief The compiled form that serves a described law.
 ///
 /// The form described is taken when it is compiled. Otherwise a law without other properties than constant bounds may be
-/// served by its windowed form. A parameter that is held is fed by an offset.
+/// served by its windowed form, and a copula by the one for censored responses. A parameter that is held is fed by an offset.
 /// \param law The law.
 /// \param request What the model asks.
 /// \return The choice.

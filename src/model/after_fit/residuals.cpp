@@ -84,7 +84,9 @@ result_table fitted_model::residual_table(residual_kind kind, std::uint64_t seed
       const numbers moments = detail_fit::means_and_variances(
           f, one.laws, "`copula`: the margin of " + detail_names::quoted(one.column) + ", " + detail_names::quoted(one.name) + ",");
       add("residual(" + one.column + ")", [&](std::size_t i) {
-        const double r = seen.response[margins.size() * i + k] - moments[2 * i];
+        const std::size_t at = margins.size() * i + k;
+        if (!seen.upper.empty() && seen.upper[at] != seen.response[at]) return detail_fit::nan;
+        const double r = seen.response[at] - moments[2 * i];
         return kind == residual_kind::response ? r : r / std::sqrt(moments[2 * i + 1]);
       });
     }

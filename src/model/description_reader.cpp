@@ -38,6 +38,7 @@ using detail_json::refuse;
 
 void read(const json_node& at, bool& out) { out = read_bool(at); }
 void read(const json_node& at, std::string& out) { out = read_text(at); }
+void read(const json_node& at, response_description& out);  // before the lists that read it
 void read(const json_node& at, double& out) { out = read_number(at); }
 void read(const json_node& at, int& out) {
   out = static_cast<int>(read_integer(at, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
@@ -584,21 +585,8 @@ void read(const json_node& at, score_driven_recursion& out) {
   object.finish();
 }
 
-void read_response(const json_node& at, model_content& out) {
-  json_object object(at);
-  bool has_other = false;
-  for (const auto& entry : at.value->as_object()) {
-    if (entry.key() != "distrib") {
-      has_other = true;
-      break;
-    }
-  }
-  if (!has_other) {
-    take(object, "distrib", out.distrib);
-    object.finish();
-    return;
-  }
-  response_description resp{};
+// the members of a response, without its law
+void take_response(json_object& object, response_description& resp) {
   take(object, "kind", resp.kind);
   switch (resp.kind) {
     case response_kind::columns:
@@ -635,10 +623,41 @@ void read_response(const json_node& at, model_content& out) {
         resp.columns = {std::move(column)};
       }
       break;
+    case response_kind::joint: {
+      std::vector<response_description> responses;
+      require(object, "responses", responses);
+      resp = joint_response(std::move(responses));
+      break;
+    }
   }
   take(object, "entry", resp.entry_column);
   take(object, "exit", resp.exit_column);
   take(object, "fields", resp.fields);
+}
+
+void read(const json_node& at, response_description& out) {
+  json_object object(at);
+  out = {};
+  take_response(object, out);
+  object.finish();
+}
+
+void read_response(const json_node& at, model_content& out) {
+  json_object object(at);
+  bool has_other = false;
+  for (const auto& entry : at.value->as_object()) {
+    if (entry.key() != "distrib") {
+      has_other = true;
+      break;
+    }
+  }
+  if (!has_other) {
+    take(object, "distrib", out.distrib);
+    object.finish();
+    return;
+  }
+  response_description resp{};
+  take_response(object, resp);
   take(object, "distrib", out.distrib);
   object.finish();
   out.response = std::move(resp);

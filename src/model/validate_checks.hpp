@@ -33,7 +33,7 @@ inline constexpr int grouping_limit = 4;
 inline constexpr int formula_input_limit = 8;
 inline constexpr int vector_response_limit = 32;
 inline constexpr int copula_limit = 16;
-inline constexpr int interval_response_limit = 3;  // of a copula in one row: the discrete ones
+inline constexpr int interval_response_limit = 3;  // of a copula in one row: the discrete and the censored ones
 inline constexpr int graph_limit = 16;
 inline constexpr int atom_limit = 6;
 inline constexpr int component_limit = 6;
@@ -78,6 +78,7 @@ class model_check {
 
   // ---- validate_law.cpp
   void check_response();
+  bool check_joined_responses(const response_description& r);
   void check_law();
   bool check_law_properties(const distrib_description& law, const check_place& at, value_interval& values);
   void check_components(const component_description& c);
@@ -189,8 +190,11 @@ class model_check {
   void check_gaps();
   void check_finite();
   void check_response_values();
-  void check_scalar_response();
+  // one response against the values of its law, whose points of mass are `atoms`
+  void check_observed_values(const response_description& r, const std::string& law, const value_interval& values,
+                             const std::vector<atom_description>& atoms, const check_place& at);
   void check_vector_response();
+  void check_event_count();
   void check_weights_column();
   void check_order_values(const std::string& order, const std::string& series, const check_place& at);
   void check_constant_within(const std::string& column, const std::string& grouping, const check_place& at);

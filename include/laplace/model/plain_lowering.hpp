@@ -273,7 +273,9 @@ struct lowered_model {
   engine::row_model_spec spec;                  ///< the model of the engine
   std::vector<std::int64_t> rows;               ///< the rows of the table that its rows are, from zero
   distrib_description law;                      ///< the law to compile: as described, without the constant bounds if the rows have them
-  bool windowed = false;                        ///< the last three data of the law are `entry`, `exit` and `upper`, for each row
+  /// The last three data of the law are `entry`, `exit` and `upper`, for each row; of a copula, the last data are the upper
+  /// ends of its responses, and `spec.y` has the lower ones.
+  bool windowed = false;
   std::vector<std::string> response_coordinates;  ///< the names of the coordinates of a vector response, in the order of the user; empty for one number
   std::vector<lowered_parameter> parameters;    ///< the parameters of the law, in the law's order, then `exponent` if any
   std::vector<lowered_coordinate> coordinates;  ///< one per coordinate, in the engine's order
@@ -340,8 +342,9 @@ lowered_model lower_new_rows(const model_description& model, const lowered_model
 /// \brief Writes a response observed exactly in the form of a censored one, for a law that is compiled only in that form.
 ///
 /// The likelihood does not change. Each row gets an infinite window, narrowed to the constant bounds of the law, which
-/// leave `law` unless it has points of mass.
-/// \param model A lowered model whose response is one number, without a window and without a Box-Cox or Yeo-Johnson transform.
+/// leave `law` unless it has points of mass. With a copula each value is an interval with equal ends.
+/// \param model A lowered model whose response is one number, or that of a copula, without a window and without a Box-Cox or
+///   Yeo-Johnson transform.
 /// \throw std::invalid_argument For another response.
 void window_exact_response(lowered_model& model);
 

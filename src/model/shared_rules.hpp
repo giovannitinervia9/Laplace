@@ -94,6 +94,11 @@ inline const char* transform_name(response_kind kind) {
                                               : nullptr;
 }
 
+// Whether a response is an interval or censored, which takes two columns.
+inline bool has_two_columns(response_kind kind) {
+  return kind == response_kind::interval || kind == response_kind::right_censored || kind == response_kind::left_censored;
+}
+
 // Refuses what the law of a transformed response cannot have.
 void check_transform(const response_description& r, const distrib_description& law);
 

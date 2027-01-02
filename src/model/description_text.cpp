@@ -556,6 +556,14 @@ void write(json_writer& w, const score_driven_recursion& v) {
   w.end('}');
 }
 
+void response_members(json_writer& w, const response_description& v);
+
+void write(json_writer& w, const response_description& v) {
+  w.begin('{');
+  response_members(w, v);
+  w.end('}');
+}
+
 // the keys of the columns of a response, by kind
 void response_members(json_writer& w, const response_description& v) {
   static constexpr const char* interval_keys[] = {"lower", "upper"};
@@ -564,7 +572,8 @@ void response_members(json_writer& w, const response_description& v) {
   const char* const* keys = nullptr;
   std::size_t n = 0;
   switch (v.kind) {
-    case response_kind::columns: break;
+    case response_kind::columns:
+    case response_kind::joint: break;
     case response_kind::interval: keys = interval_keys, n = 2; break;
     case response_kind::right_censored:
     case response_kind::left_censored: keys = censored_keys, n = 2; break;
@@ -572,7 +581,9 @@ void response_members(json_writer& w, const response_description& v) {
     case response_kind::yeo_johnson: keys = transform_keys, n = 1; break;
   }
   if (v.kind != response_kind::columns) member(w, "kind", v.kind);
-  if (keys != nullptr && v.columns.size() == n) {
+  if (v.kind == response_kind::joint) {
+    member(w, "responses", v.responses);
+  } else if (keys != nullptr && v.columns.size() == n) {
     for (std::size_t i = 0; i < n; ++i) member(w, keys[i], v.columns[i]);
   } else {
     member(w, "columns", v.columns);

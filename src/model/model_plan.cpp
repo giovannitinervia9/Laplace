@@ -141,8 +141,8 @@ void plan_check::find_parts() {
   weights_ = !m_.weights.empty();
   const response_description& r = *m_.response;
   transform_ = detail_shared::transform_name(r.kind);
-  windowed_ = r.kind == response_kind::interval || r.kind == response_kind::right_censored ||
-              r.kind == response_kind::left_censored || !r.entry_column.empty() || !r.exit_column.empty();
+  windowed_ = detail_shared::has_two_columns(r.kind) || r.kind == response_kind::joint || !r.entry_column.empty() ||
+              !r.exit_column.empty();
 }
 
 // ---------------------------------------------------------------- the law

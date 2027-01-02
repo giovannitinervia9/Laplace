@@ -29,17 +29,20 @@ enum class response_kind {
   right_censored,  ///< a time, and whether the event happened or the value is larger
   left_censored,   ///< a time, and whether the event happened or the value is smaller
   box_cox,         ///< a column transformed by a Box-Cox map whose exponent is the parameter `exponent`
-  yeo_johnson      ///< a column transformed by a Yeo-Johnson map whose exponent is the parameter `exponent`
+  yeo_johnson,     ///< a column transformed by a Yeo-Johnson map whose exponent is the parameter `exponent`
+  joint            ///< several responses, each observed in its own way
 };
 
 /// \ingroup model_whole
 /// \brief The response of a model. One name, or a list of names in braces, converts to it.
 struct response_description {
   response_kind kind = response_kind::columns;  ///< what is observed
-  std::vector<std::string> columns;  ///< interval: lower and upper end; censored: time and event; else the columns
+  /// interval: lower and upper end; censored: time and event; joint: the first column of each response; else the columns
+  std::vector<std::string> columns;
   std::string entry_column;          ///< the value is observed only above this column; empty: no such limit
   std::string exit_column;           ///< the value is observed only up to this column, included; empty: no such limit
   std::map<std::string, std::string> fields;  ///< the columns of the data that the law asks for, by their name there
+  std::vector<response_description> responses;  ///< joint: the responses, as joint_response() takes them; else empty
 
   response_description() = default;
   response_description(const char* column) : columns{std::string(column)} {}
@@ -102,6 +105,30 @@ inline response_description box_cox_response(std::string column) {
 /// \brief The Yeo-Johnson transform of a column, for values of any sign, whose exponent is the parameter `exponent` of the model.
 inline response_description yeo_johnson_response(std::string column) {
   return detail_description::make_response(response_kind::yeo_johnson, {std::move(column)});
+}
+/// \ingroup model_whole
+/// \brief Several responses, each observed in its own way, for a Gaussian copula.
+///
+/// Each is one column, as column_response(), or the two of interval_response(), right_censored_response() or
+/// left_censored_response(). A response is named after its first column: `interval_response("low", "high")` is the response
+/// `low`, and the parameters of its law are `low.mu` and so on. Without a censored response this is the same as
+/// column_response() with the list of names, and a single response is that response.
+/// \code
+/// m.response(lm::joint_response({lm::column_response("cost"), lm::right_censored_response("time", "died")}),
+///            lm::copula_distrib({lm::named_distrib("gamma1"), lm::named_distrib("weibull")}, lm::unstructured_correlation()));
+/// \endcode
+inline response_description joint_response(std::vector<response_description> responses) {
+  if (responses.size() == 1) return std::move(responses.front());
+  response_description r;
+  bool plain = true;
+  for (const response_description& one : responses) {
+    r.columns.push_back(one.columns.empty() ? std::string() : one.columns.front());
+    plain = plain && one == response_description(r.columns.back());
+  }
+  if (plain) return r;
+  r.kind = response_kind::joint;
+  r.responses = std::move(responses);
+  return r;
 }
 
 // ---------------------------------------------------------------- what a model holds

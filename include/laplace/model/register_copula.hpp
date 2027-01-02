@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <laplace/distrib/elliptical_copula.hpp>
+#include <laplace/distrib/mv_censored.hpp>
 #include <laplace/model/register_law.hpp>
 #include <laplace/model/register_structures.hpp>
 
@@ -18,6 +19,8 @@ namespace detail_register {
 
 template <class T>
 struct copula_type;
+template <class T>
+struct copula_type<distrib::mv_censored_distrib<T>> : copula_type<T> {};
 template <class E, class... D>
 struct copula_type<distrib::elliptical_copula_distrib<E, D...>> {
   using law = distrib::elliptical_copula_distrib<E, D...>;
@@ -48,7 +51,8 @@ struct copula_type<distrib::elliptical_copula_distrib<E, D...>> {
 /// \tparam T The type: `elliptical_copula_distrib<E, D...>`, with `E` `mvgaussian1_distrib<S>` or
 /// `mvstudent_t1_distrib<S>` over the structure `S` of a correlation, or
 /// `mvgaussian2_distrib<S>` or `mvstudent_t2_distrib<S>` over `unit_diagonal_inverse_pdmat<graph_pdmat>` for
-/// `correlation_inverse_structure(graph_correlation(pairs))`.
+/// `correlation_inverse_structure(graph_correlation(pairs))`. Or `mv_censored_distrib` of one with a Gaussian copula, which
+/// makes the form for censored responses.
 /// \tparam Lists The kinds of list to compile it for: `laplace::engine::distrib_list`.
 /// \param margins The names of the laws `D...`, in their order.
 /// \return `true`, so that a constant with static storage can call it.
@@ -64,7 +68,7 @@ bool enter_copula_form(std::vector<std::string> margins) {
                           std::to_string(read::n_margins) + " laws of margins");
   const coupling_description coupling = read::coupling();
   distrib_compiled_form f = detail_register::compiled_form<T, Lists...>(
-      {.structure = coupling.name + "(" + structure_text(coupling.correlation) + ")", .margins = margins});
+      {.structure = coupling.name + "(" + structure_text(coupling.correlation) + ")", .margins = margins, .windowed = distrib::distrib_is_censored<T>()});
   const auto instance_of = [margins](const distrib_description& law, int dimension) {
     std::vector<int> codes;
     for (const distrib_description& margin : law.margins) {
@@ -87,13 +91,13 @@ bool enter_copula_form(std::vector<std::string> margins) {
     return read::instance(law.coupling->correlation, codes);
   };
   f.write_instance = [instance_of](const distrib_description& law, int dimension, engine::row_model_spec& spec) {
-    const T instance = instance_of(law, dimension);
+    const T instance(instance_of(law, dimension));
     spec.response_dimension = dimension;
     spec.distrib = 0;
     spec.distrib_instance = engine::make_row_distrib_instance(instance);
     return instance.param_size(0);
   };
-  f.unit_operations = &engine::unit_law_operations_on<T>();
+  f.unit_operations = &engine::unit_law_operations_on<typename read::law>();  // the law before censoring
   f.unit_instance = [instance_of](const distrib_description& law, int dimension) {
     return engine::make_row_distrib_instance(instance_of(law, dimension));
   };

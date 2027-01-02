@@ -195,12 +195,13 @@ std::string law_unit_name(const std::string& law, const distrib_form& form, cons
         {"correlation_inverse(graph_correlation)", "inversegraph"}};
     const std::size_t open = form.structure.find('(');
     if (open == std::string::npos || special(c) ||
-        form != distrib_form{.structure = form.structure, .margins = form.margins})
+        form != distrib_form{.structure = form.structure, .margins = form.margins, .windowed = form.windowed})
       return "";
     const std::string correlation = form.structure.substr(open + 1, form.structure.size() - open - 2);
     const auto* const found = std::ranges::find(correlations, correlation, &std::pair<std::string_view, std::string_view>::first);
     if (found == std::end(correlations)) return "";
-    std::string unit = form.structure.substr(0, open) + "_" + law + "-" + std::string(found->second);
+    if (form.windowed && form.structure.substr(0, open) != "gaussian") return "";
+    std::string unit = (form.windowed ? "censored_" : "") + form.structure.substr(0, open) + "_" + law + "-" + std::string(found->second);
     for (const std::string& margin : form.margins) {
       if (margin.find(' ') != std::string::npos) return "";  // a margin with a property has no unit
       unit += "-" + margin;
@@ -274,6 +275,12 @@ compiled_form_choice find_compiled_form(const distrib_description& law, const co
     if (found)
       choice.cost = "the form `windowed` in place of " + quoted(form_text(form)) +
                     " has no expected information and is slower";
+  }
+  if (!found && entry.takes_margins && !form.windowed) {
+    distrib_form censored = form;
+    censored.windowed = true;
+    found = compiled(entry, censored, needed);
+    if (found) choice.cost = "the form " + quoted(form_text(censored)) + " in place of " + quoted(form_text(form)) + " is slower";
   }
   if (!found) refuse(entry, form, needed);
   choice.form = *found;

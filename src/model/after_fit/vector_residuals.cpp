@@ -130,12 +130,23 @@ std::vector<result_column> vector_quantile_residuals(const fitted_model_data& f,
   const auto column = [&](const std::string& name) -> const numbers& { return natural[parameter_index(low, name)]; };
   const numbers* const shape = law == radial_law::gaussian ? nullptr : &column(law == radial_law::student ? "nu" : "beta");
   const std::vector<margin_laws> margins = margins_of_rows(f, read);
-  std::vector<numbers> probabilities;
+  const numbers& upper = f.observed.upper;  // empty, or the upper end of each component
+  const auto is_event = [&](std::size_t at) { return !upper.empty() && upper[at] != f.observed.response[at]; };
+  const auto is_missing = [&](std::size_t at) {
+    return std::isnan(f.observed.response[at]) ||
+           (is_event(at) && (std::isnan(upper[at]) || (std::isinf(f.observed.response[at]) && std::isinf(upper[at]))));
+  };
+  std::vector<numbers> probabilities, at_upper;
   std::vector<char> discrete;
   for (std::size_t k = 0; k < margins.size(); ++k) {
     numbers y(n);
     for (std::size_t i = 0; i < n; ++i) y[i] = f.observed.response[d * i + k];
     probabilities.push_back(log_probabilities(margins[k].laws, std::move(y)));
+    if (!upper.empty()) {
+      numbers above(n);
+      for (std::size_t i = 0; i < n; ++i) above[i] = upper[d * i + k];
+      at_upper.push_back(log_probabilities(margins[k].laws, std::move(above)));
+    }
     discrete.push_back(distrib_catalogue().entry(margins[k].name).kind == distrib_value_kind::discrete);
   }
 
@@ -157,7 +168,7 @@ std::vector<result_column> vector_quantile_residuals(const fitted_model_data& f,
     for (std::size_t k = 0; k < d; ++k) {
       const double y = f.observed.response[d * i + k];
       const double v = margins.empty() ? 0.0 : distrib::open_unit_uniform(source);  // also where it is not read
-      if (std::isnan(y)) continue;
+      if (is_missing(d * i + k)) continue;
       seen.push_back(k);
       if (margins.empty()) {
         z[k] = (y - column(names[k] + ".mu")[i]) / scale.sd[k];
@@ -165,8 +176,11 @@ std::vector<result_column> vector_quantile_residuals(const fitted_model_data& f,
         continue;
       }
       const double* const p = &probabilities[k][4 * i];
-      residual[k][row] = gaussian_quantile_between(p[0], p[1], p[2], p[3], v);
-      if (!discrete[k]) z[k] = score_of(law, p[1], p[3], s);
+      const double* const q = upper.empty() ? p : &at_upper[k][4 * i];
+      residual[k][row] = gaussian_quantile_between(p[0], q[1], p[2], q[3], v);
+      if (is_event(d * i + k)) {
+        if (why.empty()) why = "the response " + detail_names::quoted(names[k]) + " of the row is censored";
+      } else if (!discrete[k]) z[k] = score_of(law, p[1], p[3], s);
       else if (why.empty()) why = "the response " + detail_names::quoted(names[k]) + " of the row is discrete";
     }
     if (seen.empty()) why = "the row has no response";

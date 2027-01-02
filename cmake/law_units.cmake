@@ -24,7 +24,8 @@
 # A copula is named <gaussian|student>_copula-<correlation>-<law>-<law>..., with the laws that its margins may have: the
 # continuous ones and, in the Gaussian copula, bernoulli, geometric, negbin1, negbin2, pig and poisson, and the correlation
 # unstructured, ar1, compound_symmetry, toeplitz, graph or inversegraph, whose zeros are in the inverse:
-# student_copula-unstructured-gaussian1-gamma1. A unit with a graph serves every graph.
+# student_copula-unstructured-gaussian1-gamma1. A unit with a graph serves every graph. With `censored_` before its name a
+# Gaussian copula takes censored responses too: censored_gaussian_copula-unstructured-gamma1-weibull.
 #
 # On gcc a unit of the default set takes 0.3 to 4 CPU minutes and 0.9 to 2.1 GB of memory.
 set(LAPLACE_LAW_UNITS default CACHE STRING
@@ -108,24 +109,29 @@ function(laplace_law_unit_source unit variable)
   set(templates ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../src/model/catalogue)
   set(source ${CMAKE_CURRENT_BINARY_DIR}/law_units/${unit}.cpp)
   set(${variable} ${source} PARENT_SCOPE)
-  if(unit MATCHES "^(gaussian|student)_copula-(unstructured|ar1|compound_symmetry|toeplitz|graph|inversegraph)-([a-z0-9_-]+)$")
-    set(copula ${CMAKE_MATCH_1})
+  if(unit MATCHES "^(censored_)?(gaussian|student)_copula-(unstructured|ar1|compound_symmetry|toeplitz|graph|inversegraph)-([a-z0-9_-]+)$")
+    set(censored "${CMAKE_MATCH_1}")
+    set(copula ${CMAKE_MATCH_2})
+    set(matrix ${CMAKE_MATCH_3})
+    string(REPLACE "-" ";" margins ${CMAKE_MATCH_4})
+    if(censored AND copula STREQUAL "student")
+      message(FATAL_ERROR "LAPLACE_LAW_UNITS: '${unit}': a Student t copula has no censored form")
+    endif()
     set(scores mvgaussian1)
     set(scores_of_inverse mvgaussian2)
-    if(CMAKE_MATCH_1 STREQUAL "student")
+    if(copula STREQUAL "student")
       set(scores mvstudent_t1)
       set(scores_of_inverse mvstudent_t2)
     endif()
-    set(matrix_includes "#include <laplace/pdmat/${CMAKE_MATCH_2}.hpp>\n")
-    set(correlation ${CMAKE_MATCH_2}_pdmat)
-    if(CMAKE_MATCH_2 STREQUAL "unstructured")
+    set(matrix_includes "#include <laplace/pdmat/${matrix}.hpp>\n")
+    set(correlation ${matrix}_pdmat)
+    if(matrix STREQUAL "unstructured")
       set(correlation unstructured_corr_pdmat)
-    elseif(CMAKE_MATCH_2 STREQUAL "inversegraph")
+    elseif(matrix STREQUAL "inversegraph")
       set(correlation "unit_diagonal_inverse_pdmat<laplace::pdmat::graph_pdmat>")
       set(matrix_includes "#include <laplace/pdmat/graph.hpp>\n#include <laplace/pdmat/unit_diagonal_inverse.hpp>\n")
       set(scores ${scores_of_inverse})  # the matrix of the scores is a precision
     endif()
-    string(REPLACE "-" ";" margins ${CMAKE_MATCH_3})
     set(LAW_TYPE "laplace::distrib::${scores}_distrib<laplace::pdmat::${correlation}>")
     set(LAW_INCLUDES "#include <laplace/distrib/${scores}.hpp>\n${matrix_includes}")
     set(LAW_NAMES "")
@@ -141,6 +147,9 @@ function(laplace_law_unit_source unit variable)
     endforeach()
     list(JOIN LAW_NAMES ", " LAW_NAMES)
     set(LAW_TYPE "laplace::distrib::elliptical_copula_distrib<${LAW_TYPE}>")
+    if(censored)
+      set(LAW_TYPE "laplace::distrib::mv_censored_distrib<${LAW_TYPE}>")
+    endif()
     configure_file(${templates}/copula_unit.cpp.in ${source} @ONLY)
     return()
   endif()

@@ -31,6 +31,20 @@ distrib_description without_settings(distrib_description law) {
   return law;
 }
 
+bool is_one_response(const response_description& r) {
+  return (r.kind != response_kind::columns && r.kind != response_kind::joint) || r.columns.size() == 1;
+}
+
+// a Gaussian law with a matrix whose correlation a Gaussian copula takes
+bool is_gaussian_copula(const distrib_description& law) {
+  if (law.name != "mvgaussian") return false;
+  if (!law.structure || law.structure->name == "unstructured") return true;
+  if (law.structure->name != "scaled" || law.structure->correlation.size() != 1) return false;
+  const std::string& inner = law.structure->correlation.front().name;
+  return inner == "unstructured_correlation" || inner == "ar1_correlation" || inner == "compound_symmetry_correlation" ||
+         inner == "toeplitz_correlation" || inner == "graph_correlation";
+}
+
 bool is_circular(const distrib_catalogue_entry& e) {
   return std::ranges::any_of(e.parameters, [](const distrib_parameter& p) { return p.circular; });
 }
@@ -332,6 +346,10 @@ void model_check::check_law() {
       return refuse(model_error_code::wrong_kind, at, needs + quoted(columns[0]) + " is not one", {}, {.column = columns[0]});
   }
 
+  if (entry_->takes_margins && is_one_response(*m_.response))
+    return refuse(model_error_code::length_mismatch, at,
+                  quoted(law.name) + " is the law of several responses, and only one is given");
+
   if (law.components) check_components(*law.components);
   if (entry_->vector) {
     if (law.components)
@@ -388,6 +406,63 @@ bool model_check::goes_on_without_response() const {
   return found;
 }
 
+// The responses of a joint one. Whether each has the columns that it needs.
+bool model_check::check_joined_responses(const response_description& r) {
+  const check_place at{"response"};
+  if (r.columns.size() != r.responses.size()) {
+    refuse(model_error_code::length_mismatch, at,
+           "a response joined with others has one name: there are " + std::to_string(r.responses.size()) + " responses and " +
+               std::to_string(r.columns.size()) + " names");
+    return false;
+  }
+  bool complete = true;
+  for (std::size_t k = 0; k < r.columns.size(); ++k) {
+    if (r.responses[k].columns.empty() || r.columns[k] == r.responses[k].columns.front()) continue;
+    refuse(model_error_code::contradictory_statement, at,
+           "a response joined with others has the name of its first column: response " + std::to_string(k + 1) + " is " +
+               quoted(r.responses[k].columns.front()) + ", and the description calls it " + quoted(r.columns[k]));
+    complete = false;
+  }
+  if (!complete) return false;
+  const std::vector<distrib_description>& margins = m_.distrib ? m_.distrib->margins : std::vector<distrib_description>{};
+  const bool student = m_.distrib && m_.distrib->coupling && m_.distrib->coupling->name == "student";
+  for (std::size_t k = 0; k < r.responses.size(); ++k) {
+    const response_description& one = r.responses[k];
+    const bool two = detail_shared::has_two_columns(one.kind);
+    const std::size_t given = one.columns.size();
+    if (one.kind == response_kind::joint || given != (two ? 2 : 1)) {
+      refuse(model_error_code::length_mismatch, at,
+             "a response joined with others is one column, or the two columns of a censored one, and response " +
+                 std::to_string(k + 1) + " has " + std::to_string(given) + (given == 1 ? " column" : " columns"));
+      complete = false;
+      continue;
+    }
+    const std::string& name = r.columns[k];
+    const model_error_place place{.column = name};
+    const auto untaken = [&](const std::string& what) {
+      refuse(model_error_code::not_applicable, at,
+             quoted(name) + what + ", which a response joined with others does not take in this version", {}, place);
+      complete = false;
+    };
+    for (const std::string& limit : {one.entry_column, one.exit_column})
+      if (!limit.empty()) untaken(" is limited to a window by the column " + quoted(limit));
+    if (const char* const transform = detail_shared::transform_name(one.kind))
+      untaken(std::string(" has a ") + transform + " transform");
+    for (const auto& [field, column] : one.fields) untaken(" has the field " + quoted(field));
+    if (two && student)
+      refuse(model_error_code::not_applicable, at,
+             quoted(m_.distrib->name) + ": the response " + quoted(name) +
+                 " is censored, and a Student t copula joins only values observed exactly in this version",
+             "Take the Gaussian copula", place);
+    if (two && k < margins.size() && distrib_catalogue().contains(margins[k].name) &&
+        is_circular(distrib_catalogue().entry(margins[k].name)))
+      refuse(model_error_code::not_applicable, at,
+             quoted(margins[k].name) + " is the law of an angle: it is neither censored nor limited to a window", {}, place);
+    for (const std::string& column : one.columns) complete = use_numeric(column, at) && complete;
+  }
+  return complete;
+}
+
 void model_check::check_response() {
   const check_place at{"response"};
   if (!m_.response) {
@@ -396,16 +471,16 @@ void model_check::check_response() {
     return;
   }
   const response_description& r = *m_.response;
-  const bool two = r.kind == response_kind::interval || r.kind == response_kind::right_censored ||
-                   r.kind == response_kind::left_censored;
+  const bool two = detail_shared::has_two_columns(r.kind), joint = r.kind == response_kind::joint;
   const std::size_t needed = two ? 2 : 1, given = r.columns.size();
-  bool complete = r.kind == response_kind::columns ? given >= 1 : given == needed;
+  bool complete = r.kind == response_kind::columns || joint ? given >= 1 : given == needed;
   if (!complete)
     refuse(model_error_code::length_mismatch, at,
            "it needs " + std::string(two ? "two columns" : "one column") + ", and " + std::to_string(given) +
                " are given");
   const bool one_of_counts = entry_ && entry_->vector && entry_->kind == distrib_value_kind::discrete && given == 1;
-  for (const std::string& name : r.columns)
+  if (joint && complete) complete = check_joined_responses(r);
+  else for (const std::string& name : r.columns)
     complete = (choices_                    ? use_factor(name, at)
                 : (!data_ && one_of_counts) ? use_column(name, {column_kind::numeric, column_kind::factor}, at)
                                             : use_numeric(name, at)) &&
@@ -433,13 +508,17 @@ void model_check::check_response() {
 
   const bool window = !r.entry_column.empty() || !r.exit_column.empty();
   const std::string law = quoted(entry_->name);
-  if (entry_->vector && (r.kind != response_kind::columns || window)) {
+  if (entry_->takes_margins && is_one_response(r)) return;  // refused with the law
+  if (entry_->vector && ((r.kind != response_kind::columns && !(joint && entry_->takes_margins)) || window)) {
     refuse(model_error_code::unsupported_combination, at,
            law + " is the law of a vector, whose values cannot be censored, limited to a window or transformed in this "
-                 "version");
+                 "version",
+           joint && !window && is_gaussian_copula(*m_.distrib)
+               ? "Take a Gaussian copula with `gaussian1` margins, which is the same law"
+               : "");
     complete = false;
   }
-  if (!entry_->vector && r.kind == response_kind::columns && given > 1) {
+  if (!entry_->vector && (r.kind == response_kind::columns || joint) && given > 1) {
     refuse(model_error_code::length_mismatch, at,
            law + " is the law of one number, and the response has " + std::to_string(given) + " columns",
            "Use the law of a vector, such as `copula`");

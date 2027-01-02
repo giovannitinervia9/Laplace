@@ -320,6 +320,10 @@ class plain_lowering {
                       : choices ? (choice[i] == static_cast<int>(order[k]) ? 1.0 : 0.0)
                                 : column_of_response(r.columns[order[k]])[i]);
     if (!m_.weights.empty() && !fitted_) s.weight = column_of_response(m_.weights);
+    if (entry.vector && fitted_ && fitted_->windowed) return detail_lowering::lower_unobserved_rows(rows_.size(), out_);
+    if (entry.vector && !fitted_ && r.kind == response_kind::joint)
+      return detail_lowering::lower_joint_intervals(
+          r, [this](const std::string& name) -> const numbers& { return column_of_response(name); }, out_);
     if (entry.vector) return;  // a multinomial law of size 0 reads the trials of a row from its counts, checked by validate()
     for (const distrib_data_field& field : entry.data_fields) {
       s.distrib_data.push_back(static_cast<int>(s.data_column.size()));

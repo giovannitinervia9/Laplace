@@ -30,8 +30,22 @@ A \ref laplace::model::model_description "model_description" is a value. A copy 
 | `right_censored_response(time, event)`, `left_censored_response(time, event)` | a time, exact where the event happened and otherwise a lower or an upper bound of the value |
 | `box_cox_response(column)` | a column transformed by a Box-Cox map, whose exponent is the parameter `exponent` |
 | `yeo_johnson_response(column)` | a column transformed by a Yeo-Johnson map, for values of any sign, whose exponent is the parameter `exponent` |
+| `joint_response({...})` | several responses, each observed in its own way |
 
-Each of them accepts `entry(column)` and `exit(column)`, the limits between which a row can be observed at all, and `field(name, column)`, a datum that the law asks for. For one column or a vector these methods are called on `column_response("y")`.
+Each of them but the last accepts `entry(column)` and `exit(column)`, the limits between which a row can be observed at all, and `field(name, column)`, a datum that the law asks for. For one column or a vector these methods are called on `column_response("y")`.
+
+\ref laplace::model::joint_response "joint_response()" is for a Gaussian copula with censored responses. Each of its responses is one column or one of the censored forms of the table, without limits and without a transform:
+
+\code{.cpp}
+m.response(lm::joint_response({lm::column_response("cost"), lm::right_censored_response("time", "died"),
+                               lm::interval_response("low", "high")}),
+           lm::copula_distrib({lm::named_distrib("gamma1"), lm::named_distrib("weibull"), lm::named_distrib("gaussian1")},
+                              lm::unstructured_correlation()));
+m.parameter("time.mu") = lm::intercept_term() + lm::linear_term("age");
+m.parameter("low.mu") = lm::intercept_term() + lm::linear_term("age");
+\endcode
+
+A response is named after its first column. The interval from `low` to `high` is the response `low`, and the parameters of its law are `low.mu` and `low.sigma`. In the text of a description the responses are the list `responses` of a response of the kind `joint`.
 
 A law is given by name, with \ref laplace::model::named_distrib "named_distrib()", and its properties are stated on it:
 
