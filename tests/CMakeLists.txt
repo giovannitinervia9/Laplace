@@ -5,7 +5,8 @@ target_include_directories(laplace_doctest SYSTEM INTERFACE ${PROJECT_SOURCE_DIR
 # Three test executables built from one list: laplace_tests (every module but the engine),
 # laplace_tests_engine (the engine but its recursion) and laplace_tests_recursion (the recursion,
 # regime and chart tests). Windows refuses an executable image of about 2 GB, which the CUDA build
-# of a single executable reached on 2026-12-21. Sources that launch Kokkos kernels are compiled by
+# of a single executable reached on 2026-12-21; for the same reason laplace_tests is two programs in a
+# CUDA build since 2027-01-02, the second being laplace_tests_distrib. Sources that launch Kokkos kernels are compiled by
 # nvcc in the CUDA build. CTest runs the three executables; single cases are chosen with doctest's
 # own options (laplace_tests_engine -tc="<name>").
 set(LAPLACE_TEST_SOURCES
@@ -995,12 +996,25 @@ if("poisson-regime2" IN_LIST LAPLACE_LAW_UNIT_NAMES)
 endif()
 set(laplace_tests_sources ${LAPLACE_TEST_SOURCES})
 list(FILTER laplace_tests_sources EXCLUDE REGEX "^engine/")
+set(laplace_kernel_tests laplace_tests laplace_tests_engine laplace_tests_recursion)
+# In a CUDA build the files of distrib/ from test_mv on, in alphabetical order, are a program of their own: with them
+# laplace_tests has an image of about 2 GB. LAPLACE_SPLIT_TESTS=ON does the same with gcc, to check that both link.
+option(LAPLACE_SPLIT_TESTS "Build the second half of the tests of distrib as laplace_tests_distrib" ${Kokkos_ENABLE_CUDA})
+if(LAPLACE_SPLIT_TESTS)
+  foreach(f IN LISTS laplace_tests_sources)
+    if(f MATCHES "^distrib/" AND NOT f STRLESS "distrib/test_mv")
+      list(APPEND laplace_tests_distrib_sources ${f})
+    endif()
+  endforeach()
+  list(REMOVE_ITEM laplace_tests_sources ${laplace_tests_distrib_sources})
+  list(APPEND laplace_kernel_tests laplace_tests_distrib)
+endif()
 # The per-thread stack the CUDA build asks the driver for before the first kernel
 # (tests/main.cpp says why; -DLAPLACE_TEST_CUDA_STACK=n to measure another value)
 if(NOT DEFINED LAPLACE_TEST_CUDA_STACK)
   set(LAPLACE_TEST_CUDA_STACK 8192)
 endif()
-foreach(t IN ITEMS laplace_tests laplace_tests_engine laplace_tests_recursion)
+foreach(t IN LISTS laplace_kernel_tests)
   add_executable(${t} main.cpp ${${t}_sources})
   target_link_libraries(${t} PRIVATE Laplace::laplace Laplace::dense Laplace::sparse Laplace::optimizers laplace_doctest)
   # reference values (tests/data/reference) and the shared measurement helpers (benchmarks/)
@@ -1008,14 +1022,21 @@ foreach(t IN ITEMS laplace_tests laplace_tests_engine laplace_tests_recursion)
     LAPLACE_TEST_CUDA_STACK=${LAPLACE_TEST_CUDA_STACK})
   target_include_directories(${t} PRIVATE ${PROJECT_SOURCE_DIR}/benchmarks)
   add_test(NAME ${t} COMMAND ${t})
+  if(Kokkos_ENABLE_CUDA)
+    add_custom_command(TARGET ${t} POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:${t}> -P ${CMAKE_CURRENT_SOURCE_DIR}/report_size.cmake VERBATIM)
+  endif()
 endforeach()
+if(LAPLACE_SPLIT_TESTS)
+  add_dependencies(laplace_tests laplace_tests_distrib)  # a script that builds laplace_tests builds both halves
+endif()
 # the rounding of the sums depends on the number of threads
 foreach(threads IN ITEMS 4 8)
   add_test(NAME laplace_tests_engine_free_directions_${threads} COMMAND laplace_tests_engine --kokkos-num-threads=${threads} "-sf=*test_free_directions.cpp")
 endforeach()
 
 if(TARGET laplace_formula)
-  foreach(t IN ITEMS laplace_tests laplace_tests_engine laplace_tests_recursion)
+  foreach(t IN LISTS laplace_kernel_tests)
     target_link_libraries(${t} PRIVATE Laplace::formula)
     target_compile_definitions(${t} PRIVATE LAPLACE_TEST_HAS_FORMULA)
   endforeach()
