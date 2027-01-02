@@ -1117,7 +1117,12 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
       const tail_of_search tail = tail_after_search<optimizers::dense_curvature_matrix>(
           optimizer_point(host_copy(c.centred(o.u))),
           [&](const optimizer_point& u, const optimizer_vector& g, optimizers::dense_curvature_matrix& H) {
-            return c.value_gradient_curvature(u, g, H);
+            const double value = c.value_gradient_curvature(u, g, H);
+            for (const engine::exponential_end& e : r.exponential_ends) {  // known, and held: their second derivative is rounding
+              for (int b = 0; b < static_cast<int>(u.extent(0)); ++b) H(e.index, b) = H(b, e.index) = 0.0;
+              H(e.index, e.index) = 1.0, g(e.index) = 0.0;
+            }
+            return value;
           });
       c.on_centred = false;
       for (const infinite_estimate& e : tail.infinite)

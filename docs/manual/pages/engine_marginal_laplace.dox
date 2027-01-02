@@ -105,6 +105,14 @@ summing \f$C\f$ over its terms and replicates. Written in the symbols above, the
 
 The outer vector can be empty: every hyperparameter is held and no coordinate is on the criterion, as in a Poisson lasso of given strength. `value()`, called with a vector of length \f$0\f$, then returns \f$V\f$, and `inner_point()` is the mode; `value_gradient()` and `value_gradient_curvature()` return the same value and write nothing. The normalizing constants of the penalties are in \f$V\f$, so its values at different held strengths can be compared. `fit_marginal()` refuses such a criterion with `std::invalid_argument`, since there is nothing to estimate.
 
+### Hyperparameters that go to infinity
+
+The logarithm of the strength of a smooth without effect, or of a standard deviation whose estimate is \f$0\f$, has no finite estimate. Towards infinity \f$V = a + b\,e^{-r|u|}\f$ along such a hyperparameter \f$u\f$, with \f$r = 1\f$ for the strength and \f$r = 2\f$ for the standard deviation, so that \f$V'' = r\,|V'|\f$ and the Newton step is \f$1/r\f$ at every point. The Hessian cannot follow it to the end: its rounding grows about as \f$e^{2r|u|}\f$, and that of the gradient much later. In a Poisson model with a strength whose \f$V''\f$ is \f$6.1 \times 10^{-6}\f$ at \f$u = 14\f$, the Hessian reads \f$3.2 \times 10^{-4}\f$ there.
+
+With Newton's method, `fit_marginal()` therefore reads the criterion through \ref laplace::engine::exponential_end_reader "exponential_end_reader", which recognises these coordinates and takes their second derivative from the gradient. The step becomes \f$2/r\f$, and the decrement \f$|V'|/r\f$, which is all that \f$V\f$ still has to fall along the coordinate. `exponential_ends` of the report lists them with \f$r\f$ and \f$V'\f$, and the final Hessian has \f$r\,|V'|\f$ on their diagonal and \f$0\f$ beside it. In a Poisson model with \f$20\f$ smooths, six of them without effect, the search takes \f$11\f$ Hessians; without the reader it stalls after \f$21\f$. Where no hyperparameter goes to infinity the search is the same, bit for bit.
+
+A minimum that is far but finite is not such an end: \f$V'\f$ goes to \f$0\f$ there and \f$V''\f$ does not. The other optimizers read the criterion as it is.
+
 ### Stopping a marginal fit
 
 Two callbacks can end `fit_marginal()` (\ref optimizers "Stopping a run"). The `trace` of its `newton` argument is called at each accepted outer point. The `trace` of the constructor's `inner_newton` is called at each accepted point of every inner fit, those with kinked penalties included, so a request there is answered inside an evaluation of \f$V\f$ that may be long. In both cases the status is `stopped_by_request`, and the report holds the last accepted outer point with its value; when the request arrives before the first value is complete, it holds `u0` and a value that is not finite.

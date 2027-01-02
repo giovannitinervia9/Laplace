@@ -219,7 +219,8 @@ TEST_CASE("fit: a search that no nearer point can end stays not converged") {
 }
 
 // The curve of one group and a curve times a number, of the differences of its coefficients. In these samples the derivatives are
-// rounding before the tolerance is reached, and the last search from a nearer point ends with ten times the tolerance.
+// rounding before the tolerance is reached, and the last search of a trust region from a nearer point ends with ten times the
+// tolerance. Newton's method reads these ends from the gradient and reaches the tolerance.
 TEST_CASE("fit: a plateau whose derivatives are rounding above the tolerance ends with ten times the tolerance") {
   lm::model_description m;
   m.response("y", lm::named_distrib("gaussian1"));
@@ -237,13 +238,13 @@ TEST_CASE("fit: a plateau whose derivatives are rounding above the tolerance end
     }
     lm::data_table t;
     t.add_column("age", age), t.add_column("bmi", bmi), t.add_column("y", y), t.add_factor("sex", sex, {"F", "M"});
-    const auto f = lm::fit(m, t);
+    const auto f = lm::fit(m, t, {.outer_optimizer = laplace::optimizers::trust_region_settings{}, .outer_tolerance = 3e-7});
     const auto& c = f.certificate();
     CHECK(c.state == lm::certificate_state::boundary);
     CHECK(c.boundary.size() == 2);
     CHECK(std::ranges::all_of(f.coefficient_table().numbers("standard_error"), [](double e) { return std::isfinite(e); }));
     CHECK(c.criterion_search->decrement <= c.criterion_search->tolerance);
-    if (c.criterion_search->tolerance > 5e-6) {
+    if (c.criterion_search->tolerance > 1.5e-6) {
       ++wider;
       CHECK(moved_back(f) == 1);
     }

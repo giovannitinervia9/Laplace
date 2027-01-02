@@ -659,6 +659,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_vector_rows.cpp
   engine/test_vector_outer.cpp
   engine/test_marginal_criterion.cpp
+  engine/test_exponential_end.cpp
   engine/test_first_inner_search.cpp
   engine/test_kinked_criterion.cpp
   engine/test_kinked_ep.cpp
@@ -1236,7 +1237,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
     model/test_term_tests.cpp
     model/test_save_tables.cpp model/test_save_structures.cpp model/test_save_damaged.cpp model/test_save_files.cpp
     model/test_save_effect_laws.cpp
-    model/test_fit_optimizers_plateau.cpp
+    model/test_fit_optimizers_plateau.cpp model/test_fit_exponential_ends.cpp
     model/test_fit_plateau.cpp model/test_fit_vanishing_mode.cpp model/test_fit_units.cpp model/test_fit_shared_coefficients.cpp
     model/test_fit_student_effects.cpp model/test_fit_quadrature.cpp model/test_fit_quadrature_two.cpp model/test_fit_quadrature_modes.cpp model/test_fit_coupled_effects.cpp model/test_fit_student_coupling.cpp model/test_fit_coupled_kinds.cpp model/test_after_fit_coupled_effects.cpp
     model/test_gamma_effects_fit.cpp model/test_gamma_effects_equation.cpp model/test_gamma_effects_draws.cpp

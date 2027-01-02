@@ -27504,3 +27504,53 @@ An error of 1e-3 is as large as the gradient where the outer BFGS ends (3e-3 in 
 **Proximal gradient ends where rounding holds it.** Of 300 starts on five problems, 7 reached the limit of iterations: no step from `x` lowered the function beyond rounding, and the run came back to the same state for ever. It now ends as `stalled` when a check from `x` starts in the state of the one before. The other 293 have the same bits; the 7 end at the same point after 257 to 3319 iterations. With 4 threads, on the two problems with these 7 starts, 120 of 120 converge.
 
 **Where the criterion is rounding.** Gaussian model of 150 rows with two smooths, one without effect, data set 24. With the strength $\lambda$ of that smooth far out the log-determinant loses its digits: `V` is 211.88488 at $\log\lambda = 16$, 211.8802 at 24, 211.755 at 28, and has no value at 29. A new criterion gives the same numbers, with the coefficients at their exact minimum. BFGS takes steps of five units there, because a false value is lower: with 4 threads it ended at 28.6 with 211.691, 0.194 below the minimum, and all the searches from nearer points stalled. The state was `not_converged` and the value was the false one. Now a fit that stays stalled has the lowest value among the ends of the six searches from nearer points whose rounding, as measured there, is within the tolerance: 211.884884, 2.2e-6 above the minimum that Newton's method finds. Of 55 data sets with one thread, BFGS has no error above 1e-4 and L-BFGS has one, 7.6e-3 below and `not_converged`. Newton's method from the default start has no such end in the 58 data sets tried.
+
+## Hyperparameters that go to infinity, in the outer Newton (2027-01-02)
+
+**What.** `exponential_end_reader` (`include/laplace/engine/exponential_end.hpp`) stands between Newton's method and the marginal criterion `V` in `fit_marginal()`. Along a hyperparameter `u` that goes to infinity, `V = a + b exp(-r |u|)`, with `r = 1` for the logarithm of the strength of a smooth and `r = 2` for that of a standard deviation. The reader recognises such a coordinate and takes its second derivative from the gradient, `r |V'|`, in place of the one computed.
+
+**Why.** The second derivative is rounding there. Poisson, 2000 rows, 20 smooths of which six without effect, along one of these six with the other numbers at their end:
+
+| u | `V'` | `V''` computed | `V''` of the exponential | rounding of `V` |
+|---|---|---|---|---|
+| 8 | -2.46e-3 | 2.45e-3 | 2.46e-3 | 7e-11 |
+| 12 | -4.53e-5 | 5.56e-5 | 4.53e-5 | 1e-10 |
+| 14 | -6.1e-6 | 3.2e-4 | 6.1e-6 | 4e-10 |
+| 17 | -2.6e-7 | 4.8e-2 | 3.1e-7 | 3e-8 |
+| 20 | +5.8e-7 | 99 | 2e-8 | 2e-7 |
+
+With a tolerance of 1e-6 the search has to reach about `u = 15`. It stalled before, the fit moved back and searched again, and its last point was at 22, where `V` itself is wrong by 6e-6.
+
+**What it costs and what it gives.** The same model, whole fit, tolerance 1e-6:
+
+| | iterations | values | Hessians | `V` |
+|---|---|---|---|---|
+| without the reader | 73 | 281 | 78 | 3464.10022746 |
+| with the reader | 10 | 21 | 11 | 3464.10023365 |
+| BFGS, the search alone | 69 | | | 3464.10023358 |
+
+Sums over several data sets of each model; "bounds" is the number of hyperparameters with the state `boundary`. Without and with the reader:
+
+| Models | fits | iterations | Hessians | bounds |
+|---|---|---|---|---|
+| Poisson, 20 smooths, 6 without effect | 3 | 98, 32 | 105, 35 | 2, 13 |
+| Bernoulli, 10 smooths, 5 without effect | 8 | 224, 79 | 236, 87 | 4, 30 |
+| Poisson, 10 smooths, 5 without effect | 8 | 172, 80 | 180, 88 | 3, 29 |
+| Gaussian, 6 smooths, 3 without effect, 40 groups | 8 | 143, 113 | 153, 123 | 19, 19 |
+| Gaussian noise, 1 effect of each group | 12 | 115, 91 | 127, 103 | 8, 8 |
+| Gaussian noise, 2 effects of each group, 1 smooth | 12 | 212, 174 | 224, 186 | 24, 24 |
+| Poisson, 3 effects of each group, 2 smooths | 6 | 46, 42 | 52, 48 | 1, 1 |
+
+None of these fits needs more iterations, loses a boundary or ends with a worse certificate. Among the models of the tests two need more, 77 and 78 in place of 61 and 64, at the same `V`: a logistic response with two joined effects whose standard deviations go to 0. The fits without a boundary have the same bits. `V` is up to 1.7e-5 lower, since the decrement now counts all that `V` has left along such a coordinate and not half of it. In one fit it is 1.7e-5 higher: the old search had followed the rounding of `V` to `u = 22.8`.
+
+**The bounds.** A coordinate is recognised when `0 < V'' < 0.01`, `V'' / |V'|` is between 0.4 and 8 and the same within 20 per cent at two points, `V'` has kept its sign, and its coupling with the others is below 0.05. With 2e-4 in place of 0.01 the gain halves in most models and one fit moves back; with 0.1 the models with two effects of each group get worse (193 Hessians against 186).
+
+**A minimum far out.** Gaussian, 4000 rows, one curve that is almost a line. Minima at `u` = 9.84, 10.94 and 11.21, where `V` at infinity is 5.9e-3, 9.4e-4 and 5.3e-4 higher, keep the same bits; at 11.64 (2.1e-4 higher) the estimate is 11.68. All are estimates and no boundary. Where `V` at infinity is only about 1.6e-5 higher, some ten tolerances, the state changes between the two from one data set to the next; it did at 1.1e-5 before.
+
+**Units.** The response and the columns of a Gaussian model times 1e3 and 1e-3: the same coordinates are recognised.
+
+**What moves after the fit.** The 20 smooths, largest relative change: coefficients 4.8e-6, standard errors 9.3e-6, predictions 1.9e-8, degrees of freedom 1.3e-5, tests of terms 2.4e-6 (p-values 1.6e-5), information criteria 1.5e-8. The strengths at the end change from `estimated`, between exp(16) and exp(22) with standard errors between 0.03 and 13.6, to `boundary` with none. Their smooths keep one degree of freedom, the straight line.
+
+**The check of coefficients that go to infinity.** After the search, `fit()` takes two Newton steps to find them. These steps read the same second derivatives, so the recognised hyperparameters are held there. Without this, in one data set of 12 with a random slope and a smooth whose curve is a straight line, a finite intercept of -0.38 with a standard error of 0.13 was said to go to minus infinity.
+
+**What it does not repair.** A strength that goes beyond `u = 12` in two steps of the bound, 5, while the Hessian is still indefinite, is not recognised in time: one fit of the 57 still moves back. Parameters of the law that go to infinity, such as the size of a negative binomial, have no bound on their step and are not read this way. BFGS, L-BFGS and the trust region read the criterion as it is.

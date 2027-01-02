@@ -121,6 +121,7 @@
 #include <laplace/core/config.hpp>
 #include <laplace/dense/dense.hpp>
 #include <laplace/engine/chosen_inner_fit.hpp>
+#include <laplace/engine/exponential_end.hpp>
 #include <laplace/engine/inner_curvature.hpp>
 #include <laplace/engine/inner_fit.hpp>
 #include <laplace/engine/outer_rows.hpp>
@@ -5353,7 +5354,8 @@ struct marginal_fit_report {
   double value_before_restart = std::numeric_limits<double>::quiet_NaN();  ///< V at the end of the first outer fit, when it restarted
   long outer_iterations_before_restart = 0;  ///< iterations of the first outer fit, when it restarted
   bool outer_hessian_available = false;  ///< the fields below up to `determinant_pivots` are filled: the outer optimizer computed the Hessian at `optimizer.point`
-  std::vector<double> outer_hessian;     ///< \f$\nabla^2 V\f$ at `optimizer.point`, \f$A \times A\f$ by columns
+  std::vector<double> outer_hessian;     ///< \f$\nabla^2 V\f$ at `optimizer.point`, \f$A \times A\f$ by columns; an exponential end has \f$r\,|V'|\f$ on the diagonal and 0 beside it
+  std::vector<exponential_end> exponential_ends;  ///< the hyperparameters that go to infinity there, as Newton's method recognised them (exponential_end_reader); empty for the other optimizers
   std::vector<double> inner_point_at_optimum;  ///< the mode at `optimizer.point`; `inner_point` is the mode at the last point evaluated, a refused trial point after a failed line search
   double inner_value_at_optimum = std::numeric_limits<double>::quiet_NaN();  ///< the inner objective at that mode, kinked penalties included
   long inner_iterations_at_optimum = 0;  ///< iterations of the inner fits that the evaluation at `optimizer.point` ran
@@ -5392,9 +5394,11 @@ inline bool same_point(const std::vector<double>& u, const optimizers::optimizer
   return same;
 }
 // the record of the last Hessian into the report, when the minimization that began after `before` Hessians computed
-// one and it is at the point it returned; no evaluation
+// one and it is at the point it returned; no evaluation. `ends`: what its search read from the gradient there, which takes
+// the place of the second derivatives; the search gave the optimizer 0 for the slope of those that it held.
 template <class C>
-void take_hessian_record(marginal_fit_report& r, const C& c, long before) {
+void take_hessian_record(marginal_fit_report& r, const C& c, long before, std::vector<exponential_end> ends = {}) {
+  r.exponential_ends.clear();
   r.outer_hessian_available = false;
   r.outer_hessian.clear(), r.inner_point_at_optimum.clear();
   r.inner_value_at_optimum = std::numeric_limits<double>::quiet_NaN(), r.inner_iterations_at_optimum = 0;
@@ -5408,6 +5412,14 @@ void take_hessian_record(marginal_fit_report& r, const C& c, long before) {
     r.outer_hessian = h.hessian, r.inner_point_at_optimum = h.inner_point;
     r.inner_value_at_optimum = h.inner_value, r.inner_iterations_at_optimum = h.inner_iterations;
     r.inner_pivots = h.inner_pivots, r.determinant_pivots = h.determinant_pivots;
+    const std::size_t A = r.optimizer.point.extent(0);
+    for (const exponential_end& e : ends) {
+      const auto a = static_cast<std::size_t>(e.index);
+      for (std::size_t b = 0; b < A; ++b) r.outer_hessian[a * A + b] = r.outer_hessian[b * A + a] = 0.0;
+      r.outer_hessian[a * (A + 1)] = e.curvature();
+      r.optimizer.gradient(a) = e.slope;
+    }
+    r.exponential_ends = std::move(ends);
   }
 }
 template <class C>
@@ -5439,10 +5451,23 @@ struct trial_refusal_scope {
     if constexpr (has_trial_refusal<C>) { c.set_trial_refusal(on); }
   }
 };
-template <class Newton, class C>
-optimizers::optimizer_report search(const Newton& newton, C& c, const optimizers::optimizer_point& u0) {
+template <class Optimizer>
+inline constexpr bool is_newton = false;
+template <class StopRule>
+inline constexpr bool is_newton<optimizers::newton_optimizer<StopRule>> = requires(const StopRule& rule) { rule.tolerance; };
+// Newton's method reads the hyperparameters that go to infinity from the gradient, and leaves them in `ends`.
+template <class Optimizer, class C>
+optimizers::optimizer_report search(const Optimizer& optimizer, C& c, const optimizers::optimizer_point& u0, std::vector<exponential_end>& ends) {
   const trial_refusal_scope<C> scope(c);
-  return optimizers::minimize(newton, c, u0);
+  ends.clear();
+  if constexpr (is_newton<Optimizer> && optimizers::component_step_objective<C>) {
+    exponential_end_reader<C> reader(c, optimizer.stop_rule.tolerance);
+    optimizers::optimizer_report r = optimizers::minimize(optimizer, reader, u0);
+    ends = reader.ends();
+    return r;
+  } else {
+    return optimizers::minimize(optimizer, c, u0);
+  }
 }
 // The gain that one exact Newton step expects at the point of the report, (1/2) g' H^-1 g, which takes the place of the
 // optimizer's own measure. False where the criterion has no value there, or H no factor: `decrement` is then NaN.
@@ -5471,11 +5496,17 @@ bool read_exact_decrement(C& c, optimizers::optimizer_report& r) {
 // `stalled`, as for a Newton search that ends there.
 inline constexpr int exact_end_repeats = 3;
 template <class C>
-optimizers::optimizer_report search(const optimizers::chosen_optimizer& chosen, C& c, const optimizers::optimizer_point& u0) {
+optimizers::optimizer_report search(const optimizers::chosen_optimizer& chosen, C& c, const optimizers::optimizer_point& u0,
+                                    std::vector<exponential_end>& ends) {
   using namespace optimizers;
   using enum optimizer_status;
+  if (const auto* settings = std::get_if<newton_settings>(&chosen.choice)) {
+    newton_optimizer<> newton = make_optimizer(*settings, chosen.limits);
+    newton.trace = chosen.trace;
+    return search(newton, c, u0, ends);
+  }
   const trial_refusal_scope<C> scope(c);
-  if (std::holds_alternative<newton_settings>(chosen.choice)) return chosen.run(c, u0);
+  ends.clear();
   const bool by_length = std::holds_alternative<nelder_mead_settings>(chosen.choice) ||
                          std::holds_alternative<compass_settings>(chosen.choice) || std::holds_alternative<brent_settings>(chosen.choice);
   const auto [own_tolerance, own_limit] = std::visit(
@@ -5569,6 +5600,9 @@ void check_outer_start(const C& c, const optimizers::optimizer_point& u0) {
  * the criterion refuses the points whose inner fit would start too far (set_trial_refusal()); the refusal is off
  * when the function returns or throws.
  *
+ * Newton's method reads the criterion through an exponential_end_reader, which finds the hyperparameters that go to the end
+ * of their domain and takes their second derivative from the gradient. The report lists them in `exponential_ends`.
+ *
  * With an `optimizers::chosen_optimizer` in place of Newton, any optimizer of `optimizers::smooth_optimizer_choice` searches.
  * The measure by which one without second derivatives stops is an estimate, so the exact Hessian is computed once where it
  * ends, and \f$\tfrac12 g^\top H^{-1} g\f$ is compared with the tolerance of the search (`limits.tolerance` for the three
@@ -5581,7 +5615,7 @@ void check_outer_start(const C& c, const optimizers::optimizer_point& u0) {
  * \param u0 Start of the outer vector.
  * \param newton Options of the outer Newton optimizer.
  * \return marginal_fit_report.
- * \see laplace_marginal_criterion, \ref engine
+ * \see laplace_marginal_criterion, exponential_end_reader, \ref engine
  */
 template <class Criterion, class Newton = optimizers::newton_optimizer<>>
 marginal_fit_report fit_marginal(Criterion& criterion, const optimizers::optimizer_point& u0, const Newton& newton = {}) {
@@ -5589,14 +5623,15 @@ marginal_fit_report fit_marginal(Criterion& criterion, const optimizers::optimiz
   detail_marginal_fit::clear_stop(criterion);
   constexpr auto stopped = optimizers::optimizer_status::stopped_by_request;
   marginal_fit_report r;
+  std::vector<exponential_end> ends;
   long hessians = detail_marginal_fit::hessian_evaluations(criterion);
   if constexpr (detail_marginal_fit::criterion_with_recursion_starts<Criterion>) {
     r.recursion_start_refusal = criterion.recursion_start_refusal();
     if (criterion.n_recursion_starts() > 0 && criterion.recursion_starts()) {
       criterion.set_recursion_starts(false);
-      r.optimizer = detail_marginal_fit::search(newton, criterion, u0);
+      r.optimizer = detail_marginal_fit::search(newton, criterion, u0, ends);
       r.inner_point = criterion.inner_point();
-      detail_marginal_fit::take_hessian_record(r, criterion, hessians);
+      detail_marginal_fit::take_hessian_record(r, criterion, hessians, ends);
       if (r.optimizer.status != stopped) {  // also after a failed first fit, from its last point
         criterion.set_recursion_starts(true);
         (void)criterion.value(r.optimizer.point);
@@ -5612,13 +5647,13 @@ marginal_fit_report fit_marginal(Criterion& criterion, const optimizers::optimiz
           r.outer_iterations_before_restart = r.optimizer.iterations;
           criterion.set_recursion_starts(false);
           hessians = detail_marginal_fit::hessian_evaluations(criterion);
-          auto again = detail_marginal_fit::search(newton, criterion, r.optimizer.point);
+          auto again = detail_marginal_fit::search(newton, criterion, r.optimizer.point, ends);
           if (again.status == stopped && !std::isfinite(again.value)) {
             r.optimizer.status = stopped;
           } else {
             r.optimizer = std::move(again);
             r.inner_point = criterion.inner_point();
-            detail_marginal_fit::take_hessian_record(r, criterion, hessians);
+            detail_marginal_fit::take_hessian_record(r, criterion, hessians, ends);
           }
         }
       }
@@ -5628,10 +5663,10 @@ marginal_fit_report fit_marginal(Criterion& criterion, const optimizers::optimiz
       return r;
     }
   }
-  r.optimizer = detail_marginal_fit::search(newton, criterion, u0);
+  r.optimizer = detail_marginal_fit::search(newton, criterion, u0, ends);
   r.counts = criterion.counts();
   r.inner_point = criterion.inner_point();
-  detail_marginal_fit::take_hessian_record(r, criterion, hessians);
+  detail_marginal_fit::take_hessian_record(r, criterion, hessians, ends);
   r.criterion_at_optimum = detail_marginal_fit::criterion_is_at(criterion, r.optimizer);
   detail_marginal_fit::clear_stop(criterion);
   return r;
@@ -5692,7 +5727,8 @@ bool search_stalled_recursion(marginal_fit_report& r, Criterion& c, const Newton
     c.set_recursion_starts(false);
     c.set_recursion_mode_kept(true);
     const long before = detail_marginal_fit::hessian_evaluations(c);
-    last.optimizer = detail_marginal_fit::search(region, c, r.optimizer.point);
+    std::vector<exponential_end> ends;  // none: the trust region reads the Hessian as it is
+    last.optimizer = detail_marginal_fit::search(region, c, r.optimizer.point, ends);
     last.inner_point = c.inner_point();
     detail_marginal_fit::take_hessian_record(last, c, before);
     c.set_recursion_mode_kept(false);

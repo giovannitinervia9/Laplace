@@ -129,7 +129,13 @@ TEST_CASE("fit report: a recursion, the starting values kept and replaced at the
     REQUIRE(std::isfinite(at.value_gradient_curvature(r.optimizer.point, g, H)));
     const double eh = std::abs(H(0, 0) - r.outer_hessian[0]) / std::abs(H(0, 0));
     MESSAGE("recursion, restarted ", r.recursion_start_restarted, ": Hessian ", r.outer_hessian[0], ", evaluated again ", eh);
-    CHECK(eh <= 1e-10);
+    // without the weak series the standard deviation of the group effects goes to 0: an exponential end, whose second
+    // derivative is read from the gradient. The one evaluated again is about 1e-10 and carries the rounding of its terms
+    CHECK(r.exponential_ends.size() == (weak ? 0 : 1));
+    if (weak)
+      CHECK(eh <= 1e-10);
+    else
+      CHECK(std::abs(H(0, 0) - r.outer_hessian[0]) <= 1e-12);
   }
 }
 
