@@ -122,6 +122,22 @@ constexpr std::string build_text() {
 
 // Places the build record in the bytes of the library. The literal must stay inside this macro: the program that
 // contains the reader includes this header and must not hold the text itself.
+#if defined(_MSC_VER)
+// cl has no [[gnu::used]] and drops an object that nobody reads, so its address is written to a volatile pointer at the load.
+namespace laplace::model::detail_plugin {
+inline const char* volatile library_record = nullptr;
+}
+#define LAPLACE_LAW_LIBRARY_RECORD(text)                                                                       \
+  namespace {                                                                                                  \
+  constexpr std::string laplace_law_record_text() {                                                            \
+    return std::string("laplace-law-library/1\n") + (text) + "end\n";                                          \
+  }                                                                                                            \
+  constexpr auto laplace_law_record =                                                                          \
+      ::laplace::model::detail_plugin::characters<laplace_law_record_text().size()>(laplace_law_record_text());\
+  [[maybe_unused]] const bool laplace_law_record_kept =                                                        \
+      (::laplace::model::detail_plugin::library_record = laplace_law_record.data(), true);                     \
+  }
+#else
 #define LAPLACE_LAW_LIBRARY_RECORD(text)                                                                        \
   namespace {                                                                                                   \
   constexpr std::string laplace_law_record_text() {                                                             \
@@ -130,3 +146,4 @@ constexpr std::string build_text() {
   [[gnu::used]] constexpr auto laplace_law_record =                                                             \
       ::laplace::model::detail_plugin::characters<laplace_law_record_text().size()>(laplace_law_record_text()); \
   }
+#endif

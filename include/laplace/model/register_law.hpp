@@ -321,11 +321,23 @@ bool enter_law(const std::string& name, const T& law = detail_register::inner_la
 #define LAPLACE_REGISTER_JOIN(a, b) LAPLACE_REGISTER_JOIN_(a, b)
 
 // The line by which read_law_library() finds a form in the file of a library; `text` is a string literal.
+#if defined(_MSC_VER)
+// cl has no [[gnu::used]] and drops an object that nobody reads, so the address is written to a volatile pointer at the load
+namespace laplace::model::detail_register {
+inline const char* volatile last_form_record = nullptr;
+}
+#define LAPLACE_LAW_FORM_RECORD(text)                                                                \
+  namespace {                                                                                        \
+  [[maybe_unused]] const bool LAPLACE_REGISTER_JOIN(laplace_law_form_, __COUNTER__) =                \
+      (::laplace::model::detail_register::last_form_record = "laplace-law-form/1 " text "\n", true); \
+  }
+#else
 #define LAPLACE_LAW_FORM_RECORD(text)                                                                \
   namespace {                                                                                        \
   [[gnu::used]] constexpr char LAPLACE_REGISTER_JOIN(laplace_law_form_, __COUNTER__)[] =             \
       "laplace-law-form/1 " text "\n";                                                               \
   }
+#endif
 
 // `enter` is enter_law or enter_law_form. The units of cmake/law_units.cmake use it with their own name as `text`.
 #define LAPLACE_REGISTER_LAW_AS(text, enter, name, ...)                                              \
