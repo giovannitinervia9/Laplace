@@ -78,6 +78,8 @@ std::vector<certificate_event> events_of(const fit_outcome& o) {
        "Runs of Expectation Propagation that converged only with damping."},
       {inexact_integral, "indefinite_curvature_at_kink", c.kink_indefinite_points,
        "Points where the curvature is positive definite only without a coefficient at its kink."},
+      {inexact_integral, "singular_curvature", c.kink_shifted_points,
+       "Points where the data do not determine all the coefficients, so the curvature is singular: the integral is finite through the penalty and was computed by Expectation Propagation."},
       {inexact_integral, "kinks_far_away", c.kink_coordinates_pruned,
        "Coefficients so far from their kink that the integral took their penalty as a straight line."},
       {failed_evaluation, "coefficient_search_failed", c.inner_failures,

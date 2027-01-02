@@ -281,7 +281,8 @@ struct marginal_criterion_counts {
   long kink_ep_damped = 0;              ///< those calls that converged only with damping below 1
   long kink_ep_not_converged = 0;       ///< those calls that did not converge: \f$+\infty\f$
   long kink_indefinite_points = 0;      ///< evaluations of the value at a mode where \f$H\f$ is indefinite only through the Schur complement \f$S < 0\f$ of one index at its kink: the continued integral (route (ii))
-  long kink_indefinite_refused = 0;     ///< points where \f$H\f$ is not positive definite and route (ii) does not apply: two or more indices at their kink, one through a linear map, a near index off its kink that is not far, a slack not positive, \f$S \ge 0\f$, or the route of Expectation Propagation: \f$+\infty\f$
+  long kink_indefinite_refused = 0;     ///< points where \f$H\f$ is not positive definite and route (ii) does not apply: two or more indices at their kink, one through a linear map, a near index off its kink that is not far, a slack not positive, or (where \f$H\f$ is not taken as singular) \f$S \ge 0\f$ or the route of Expectation Propagation: \f$+\infty\f$
+  long kink_shifted_points = 0;         ///< evaluations at a mode where \f$H\f$ is singular, with its curvature increased at the coefficients at their kink and the increase taken back in the integral
   double seconds_kink_integration = 0.0;  ///< the Gaussian-lasso integral and the \f$k\f$-dimensional algebra around it (also part of `seconds_algebra`)
   long branch_switches = 0;  ///< evaluations on a recursive model whose kept inner optimum came from one of the four cold starts, lower than the warm start's by more than 1e-6: V is not smooth in u there
   // what the inner fits' optimizers reported, summed over every inner fit
@@ -686,6 +687,7 @@ class laplace_marginal_criterion {
    * \brief Pivots of the factor of \f$H\f$ at the mode.
    *
    * At a point where \f$H\f$ is indefinite through one index at its kink they are those of the block without that index.
+   * Where \f$H\f$ is singular they are those of the matrix with the increase.
    * \return The pivots. Throws `std::logic_error` when has_point() is `false`, as every accessor below.
    */
   curvature_pivots inner_curvature_pivots() const {
@@ -695,7 +697,7 @@ class laplace_marginal_criterion {
   /**
    * \ingroup engine_marginal_laplace
    * \brief Pivots of the matrix whose determinant the criterion reads: \f$H\f$, or \f$I_E\f$ under marginal_determinant_information::expected, with the rows of the counted coordinates
-   *        (count_held_coordinates()).
+   *        (count_held_coordinates()). Where \f$H\f$ is singular they are those of the matrix with the increase.
    * \return The pivots.
    */
   curvature_pivots determinant_pivots() const {
@@ -1162,6 +1164,7 @@ class laplace_marginal_criterion {
     if (limit < 0 || limit > 4)
       throw std::invalid_argument("laplace_marginal_criterion: the kink orthant limit is admitted from 0 to 4");
     kink_limit_ = limit;
+    singular_route_ = evaluated_ = false;
     level_ = -1;
     u_last_.clear();
   }
@@ -1199,6 +1202,7 @@ class laplace_marginal_criterion {
    */
   void set_kink_integral(marginal_kink_integral integral) {
     integral_ = integral;
+    singular_route_ = evaluated_ = false;
     level_ = -1;
     u_last_.clear();
   }
@@ -1209,11 +1213,14 @@ class laplace_marginal_criterion {
    *
    * An explicit choice of set_kink_integral() is returned as it is. Under marginal_kink_integral::automatic the
    * route is `orthant_sum` when the number \f$K\f$ of kink indices is at most the orthant limit and
-   * `expectation_propagation` above. Without a kinked penalty (\f$K = 0\f$) it is `orthant_sum`.
+   * `expectation_propagation` above; a curvature that is singular at the first evaluation takes
+   * `expectation_propagation` for every evaluation after it. Without a kinked penalty (\f$K = 0\f$) it is
+   * `orthant_sum`.
    * \see set_kink_integral(), set_kink_orthant_limit(), \ref engine
    */
   marginal_kink_integral kink_integral_in_use() const {
     if (integral_ != marginal_kink_integral::automatic) return integral_;
+    if (singular_route_) return marginal_kink_integral::expectation_propagation;
     return static_cast<int>(kinks_.size()) <= kink_limit_ ? marginal_kink_integral::orthant_sum
                                                            : marginal_kink_integral::expectation_propagation;
   }
@@ -1384,6 +1391,10 @@ class laplace_marginal_criterion {
   bool near_active_ = false;
   // route (ii) at the current point (observe_indefinite): ldlt_ holds H_FF, H^-1 = P + ind_sigma_ ind_v_ ind_v_'
   bool indefinite_ = false, ind_near_refused_ = false;
+  bool shifted_ = false;
+  std::vector<double> kink_shift_;  // one for each kink, 0 when not shifted
+  bool singular_route_ = false;     // kept for the life of the object
+  bool evaluated_ = false;
   int ind_z_ = -1;
   double ind_sigma_ = 0.0, ind_log_s_ = 0.0;
   std::vector<double> ind_v_;
@@ -1464,6 +1475,10 @@ class laplace_marginal_criterion {
       throw std::invalid_argument(std::string("laplace_marginal_criterion::") + who +
                                   ": the curvature at the mode is indefinite through coordinate " + std::to_string(ind_z_) +
                                   ", which sits at its kink, so its inverse is no covariance; ask for "
+                                  "inner_curvature_directions::off_kinks");
+    if (shifted_ && d == inner_curvature_directions::all_free)
+      throw std::invalid_argument(std::string("laplace_marginal_criterion::") + who +
+                                  ": the curvature at the mode is singular, so it has no inverse; ask for "
                                   "inner_curvature_directions::off_kinks");
   }
   int near_position(int j) const { return static_cast<int>(std::find(near_.begin(), near_.end(), j) - near_.begin()); }
@@ -2000,6 +2015,29 @@ class laplace_marginal_criterion {
     return true;
   }
 
+  static constexpr double singular_pivot_ratio = 1e-10;
+
+  // adds w * a_j a_j' to a copy of Hs_.values on the lower triangle, skipping held coordinates
+  void add_kink_rank1(std::vector<double>& vals, int j, double w) const {
+    const auto& k = kinks_[j];
+    const std::size_t m = k.col.size();
+    for (std::size_t p = 0; p < m; ++p) {
+      const int cp = k.col[p];
+      if (held_[cp]) continue;
+      for (std::size_t q = p; q < m; ++q) {
+        const int cq = k.col[q];
+        if (held_[cq]) continue;
+        const int r = std::max(cp, cq), c = std::min(cp, cq);
+        const int* first = Hs_.row_idx.data() + Hs_.col_ptr[c];
+        const int* last = Hs_.row_idx.data() + Hs_.col_ptr[c + 1];
+        const int* it = std::lower_bound(first, last, r);
+        if (it == last || *it != r)
+          throw std::logic_error("laplace_marginal_criterion: a kink pair is missing from the pattern of H");
+        vals[it - Hs_.row_idx.data()] += w * k.val[p] * k.val[q];
+      }
+    }
+  }
+
   // f and H_f at x^ (f the smooth part: the likelihood, the smooth penalties and the kinked ones' smooth
   // remainders), then the factor; false when H_f is not positive definite
   bool observe_kinked(optimizers::optimizer_vector& g, double& F) {
@@ -2013,13 +2051,65 @@ class laplace_marginal_criterion {
     counts_.seconds_algebra += tf, counts_.seconds_factorization += tf;
     counts_.factor_nonzeros = ldlt_.factor_nonzeros();
     indefinite_ = false;
-    if (out != sparse::sparse_ldlt_outcome::positive_definite) {
+    shifted_ = false;
+    const bool has_factor = out == sparse::sparse_ldlt_outcome::positive_definite;
+    if ((!has_factor || ldlt_.min_pivot_ratio() < singular_pivot_ratio) && observe_singular(has_factor)) return true;
+    if (!has_factor) {
       const int r = observe_indefinite();
       if (r > 0) return true;
       if (r == 0) ++counts_.not_positive_definite;
       else ++counts_.kink_indefinite_refused;
       return false;
     }
+    return true;
+  }
+
+  // Singular H with kinks at zero: adds e_j a_j a_j' at those kinks so H has a factor, and takes e_j back in EP.
+  bool observe_singular(bool has_factor) {
+    const auto zeta = kink_offsets();
+    std::vector<int> z;
+    for (std::size_t j = 0; j < kinks_.size(); ++j)
+      if (at_kink(j, zeta[j])) z.push_back(static_cast<int>(j));
+    if (z.empty()) return false;
+    const bool may_switch = integral_ == marginal_kink_integral::automatic && !evaluated_;
+    if (!ep_on() && !may_switch) return false;
+    std::vector<double> s(z.size()), e(z.size());
+    for (std::size_t idx = 0; idx < z.size(); ++idx) {
+      const auto& kf = kinks_[z[idx]];
+      double sj = std::numeric_limits<double>::infinity();
+      for (std::size_t q = 0; q < kf.col.size(); ++q) {
+        const double h = Hs_.values[Hs_.col_ptr[kf.col[q]]];
+        sj = std::min(sj, h / (kf.val[q] * kf.val[q]));
+      }
+      s[idx] = sj;
+      e[idx] = std::max(0.5 * kf.rate * kf.rate, 1e-4 * sj);
+    }
+    auto factor_vals = [&](const std::vector<double>& vals) {
+      const auto t0 = clock::now();
+      const auto out = ldlt_.factorize(n_, Hs_.col_ptr.data(), Hs_.row_idx.data(), vals.data());
+      const double tf = std::chrono::duration<double>(clock::now() - t0).count();
+      counts_.seconds_algebra += tf, counts_.seconds_factorization += tf;
+      return out == sparse::sparse_ldlt_outcome::positive_definite;
+    };
+    auto fail = [&]() {
+      if (has_factor) (void)factor_vals(Hs_.values);
+      return false;
+    };
+    std::vector<double> vals = Hs_.values;
+    for (std::size_t idx = 0; idx < z.size(); ++idx) add_kink_rank1(vals, z[idx], 1e-10 * std::max(s[idx], e[idx]));
+    if (!factor_vals(vals)) return fail();
+    vals = Hs_.values;
+    for (std::size_t idx = 0; idx < z.size(); ++idx) add_kink_rank1(vals, z[idx], e[idx]);
+    if (!factor_vals(vals)) return fail();
+    const bool prev_singular = singular_route_;
+    if (!ep_on()) singular_route_ = true;
+    if (cubic_on()) {
+      singular_route_ = prev_singular;
+      return fail();
+    }
+    kink_shift_.assign(kinks_.size(), 0.0);
+    for (std::size_t idx = 0; idx < z.size(); ++idx) kink_shift_[z[idx]] = e[idx];
+    shifted_ = true;
     return true;
   }
 
@@ -2111,7 +2201,7 @@ class laplace_marginal_criterion {
     switched_ = false;
     last_warm_inner_value_ = last_start_inner_value_ = std::numeric_limits<double>::quiet_NaN();
     const double inf = std::numeric_limits<double>::infinity();
-    near_active_ = false, cubic_active_ = false, C3_ = 0.0, indefinite_ = false;
+    near_active_ = false, cubic_active_ = false, C3_ = 0.0, indefinite_ = false, shifted_ = false;
     near_.clear(), at_kink_.clear(), zcol_.clear();
     inner_.set_hyperparameters(theta);
     composite_->set_hyperparameters(theta);
@@ -2208,6 +2298,7 @@ class laplace_marginal_criterion {
       ++(ind_near_refused_ ? counts_.kink_indefinite_refused : counts_.kink_limit_exceeded);
       return;
     }
+    evaluated_ = true;
     const int k = static_cast<int>(near_.size());
     counts_.kink_coordinates_near += k;
     counts_.kink_coordinates_pruned += static_cast<long>(kinks_.size()) - k;
@@ -2261,7 +2352,13 @@ class laplace_marginal_criterion {
         ep_w_.assign(math::gaussian_laplace_ep_scratch(k), 0.0);
         ep_lam_ = lam;
         math::gaussian_laplace_ep_status st;
-        logL = math::gaussian_laplace_ep_cumulants(k, m.data(), Sp.data(), lam.data(), kap.data(), ep_w_.data(), &st);
+        std::vector<double> eps_near;
+        if (shifted_) {
+          eps_near.resize(k);
+          for (int i = 0; i < k; ++i) eps_near[i] = kink_shift_[near_[i]];
+        }
+        logL = math::gaussian_laplace_ep_cumulants(k, m.data(), Sp.data(), lam.data(), kap.data(), ep_w_.data(), &st,
+                                                   shifted_ ? eps_near.data() : nullptr);
         ++counts_.kink_ep_calls;
         counts_.kink_ep_sweeps += st.sweeps;
         if (st.converged && st.damping < 1.0) ++counts_.kink_ep_damped;
@@ -2322,6 +2419,7 @@ class laplace_marginal_criterion {
       return;
     }
     if (indefinite_ && std::isfinite(V_)) ++counts_.kink_indefinite_points;
+    if (shifted_ && std::isfinite(V_)) ++counts_.kink_shifted_points;
   }
 
   // the second moment of delta under the tilted law, entry (i, j): Hi_ij on the default path and with N

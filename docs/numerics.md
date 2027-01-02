@@ -27554,3 +27554,26 @@ None of these fits needs more iterations, loses a boundary or ends with a worse 
 **The check of coefficients that go to infinity.** After the search, `fit()` takes two Newton steps to find them. These steps read the same second derivatives, so the recognised hyperparameters are held there. Without this, in one data set of 12 with a random slope and a smooth whose curve is a straight line, a finite intercept of -0.38 with a standard error of 0.13 was said to go to minus infinity.
 
 **What it does not repair.** A strength that goes beyond `u = 12` in two steps of the bound, 5, while the Hessian is still indefinite, is not recognised in time: one fit of the 57 still moves back. Parameters of the law that go to infinity, such as the size of a negative binomial, have no bound on their step and are not read this way. BFGS, L-BFGS and the trust region read the criterion as it is.
+
+## A lasso whose curvature is singular: the shift in Expectation Propagation (2027-01-02)
+
+**Need.** H without a factor gave +infinity, so a lasso with more columns than rows had no criterion.
+
+**What.** H is the curvature of the smooth part at the mode. With a lasso and more columns than rows, or with two equal columns, H is singular, while the integral of exp(-penalized objective) is finite through the penalty. The criterion adds eps_j a_j a_j' to H for every index j at its kink (a_j the coefficients of the kink functional s_j = a_j' x, lambda_j its rate), with eps_j = max(lambda_j^2 / 2, 1e-4 h_j), where h_j is the diagonal of H in the units of the functional (the least of H_cc / a_jc^2 over its columns c). The integrand of Expectation Propagation (`gaussian_laplace_ep_cumulants()`, optional last argument `eps`, each site starting at tau_j = eps_j) is multiplied by exp(eps_j s_j^2 / 2), which takes the increase back. So the value, gradient and Hessian do not depend on eps. H is taken as singular when it has no factor, or when `sparse_ldlt::min_pivot_ratio()` (the least D_j / H_jj, independent of the units of the columns) is below 1e-10; the matrix with 1e-10 max(h_j, eps_j) in place of eps_j must have a factor, otherwise H is indefinite and the point is refused as before (+infinity, `kink_indefinite_refused`). Under `automatic`, a curvature singular at the first evaluation selects `expectation_propagation` for every evaluation after it, whatever K; in a selection, all candidates and folds take the integral of the first candidate.
+
+**Choice of eps.** The value does not depend on eps. Multiples 1e-8 to 1e8 of lambda^2 / 2 were compared, and only rounding changes. The second term of the maximum keeps digits when the penalty is weak against the rows.
+
+**Checks.** In `gaussian_laplace_ep_shift.csv`, 14 rows (k = 2 to 6, precision singular in 13 and with a negative eigenvalue in one; eps at 0.01, 1 and 100 times lambda^2 / 2), the worst errors on gcc are 3.66e-14 on log Z, 4.16e-14 on the mean and 2.24e-14 on the covariance. In `tests/engine/test_kinked_singular.cpp` (gcc, 1 and 4 threads) on `gaussian1` and `poisson` with 12 rows and 20 columns, `student_t1` with 15 rows and 20 columns, and a fused penalty with 5 rows and 8 columns: gradient and Hessian against central differences (h = 1e-5) worst 3.12e-9 relative (bound 5e-9); columns multiplied by 1e-3 and 1e3 with the rate in the same units: value 1.31e-15 and gradient 2.21e-15 relative (bound 2e-14); the elastic net with ridge part 1e-4 and 1e-5 is 3.01e-5 and 3.01e-6 from the lasso (ratio of the two distances within 9.9 and 10.1). The 25 older cases of the kinked criterion print the same bytes as before at one thread, so nothing changes where H has full rank. Accuracy of Expectation Propagation where it is weakest, log of the integral against quadrature on Gaussian rows: one row and two columns 2.1e-2; two rows and three columns 1.1e-3; two equal columns with 30 rows 2.5e-2.
+
+**Measured.** One thread, `gaussian1`, lasso of rate 20, 200 columns, about 200 of them near their kink, one evaluation in ms, rough:
+
+| evaluation | 100 rows (singular) | 400 rows (full rank) |
+|---|---|---|
+| value | 555 | 554 |
+| with gradient | 1156 | 1170 |
+| with Hessian | 7401 | 7424 |
+| of which the integral | 517 | 484 |
+
+A whole selection of the lasso by `marginal_criterion_rule()`, 200 columns of normal draws, 5 with an effect, 4 rates, two runs each: 52.0 and 49.3 s with 100 rows, 50.5 and 45.7 s with 400. Every fit converged, all by Expectation Propagation.
+
+**What is not done.** The cubic correction at such a point; which coefficients the data do not determine is not reported. CUDA was not run.

@@ -664,6 +664,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_first_inner_search.cpp
   engine/test_kinked_criterion.cpp
   engine/test_kinked_ep.cpp
+  engine/test_kinked_singular.cpp
   engine/test_kinked_collinear.cpp
   engine/test_kinked_unresolved_mode.cpp
   engine/test_prox_of_coordinate.cpp
@@ -1269,7 +1270,7 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
   laplace_tests_with_units(laplace_tests_fit_sources "gaussian1-breakpoint" model/test_fit_optimizers_break_points.cpp)
   laplace_tests_with_units(laplace_tests_fit_sources "poisson-plain" model/test_selection_closed_form.cpp model/test_selection_marginal.cpp
       model/test_selection_parts.cpp model/test_selection_grid.cpp model/test_selection_refusals.cpp model/test_selection_after.cpp
-      model/test_selection_information.cpp model/test_selection_left_out.cpp model/test_selection_units.cpp
+      model/test_selection_information.cpp model/test_selection_left_out.cpp model/test_selection_singular.cpp model/test_selection_units.cpp
       model/test_centered_columns.cpp model/test_centered_columns_cases.cpp
       model/test_centered_columns_after.cpp model/test_selection_centered.cpp)
   laplace_tests_with_units(laplace_tests_fit_sources "poisson-plain;poisson-recursion;poisson-regime2"

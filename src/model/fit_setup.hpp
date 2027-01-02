@@ -84,6 +84,7 @@ struct fit_setup {
   std::vector<engine::design_entries> change_equations;  // common places: the design before write_change_columns()
   std::vector<char> user_places;                         // by break-point term: the user gives the start of its places
   std::optional<common_place_search> common_places;
+  std::optional<kink_integral_kind> kink_integral;    // the integral of the first candidate of a path, which the others take too
 };
 
 // From a model that check() accepts to the arguments of the engine.

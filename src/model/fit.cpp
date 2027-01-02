@@ -707,6 +707,11 @@ laplace_end laplace_estimates(const fit_setup& s, const std::vector<int>& fixed,
   return end;
 }
 
+engine::marginal_kink_integral engine_integral(kink_integral_kind k) {
+  return k == kink_integral_kind::orthant_sum ? engine::marginal_kink_integral::orthant_sum
+                                              : engine::marginal_kink_integral::expectation_propagation;
+}
+
 fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, const model_plan& plan, const fit_options& options,
                             planned_options& used, progress_caller& progress) {
   fit_outcome o;
@@ -731,6 +736,7 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
     criterion.emplace(s.model, terms, hyper, s.on_criterion, fixed, start, inner);
     set_inner_search(*criterion, plan.options, options, o.inner_tolerance);
     set_criterion_options(*criterion, plan.options);
+    if (!plan.options.kink_integral && s.kink_integral) criterion->set_kink_integral(engine_integral(*s.kink_integral));
     if (!s.counted.empty()) criterion->count_held_coordinates(s.counted);
     if (by_points) criterion->integrate_by_points(by_points->effects, points);
     criterion->beside = constants_beside_means(s);
@@ -741,13 +747,6 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
   const bool kinked = std::ranges::any_of(terms, [](const engine::penalty_term& t) {
     return t.penalty->kinks() != penalty::penalty_kink_geometry::none;
   });
-  if (kinked) {
-    used.kink_integral = c.kink_integral_in_use() == engine::marginal_kink_integral::orthant_sum
-                             ? kink_integral_kind::orthant_sum
-                             : kink_integral_kind::expectation_propagation;
-    used.kink_correction =
-        c.kink_correction_in_use() == engine::marginal_kink_correction::none ? kink_correction_kind::none : kink_correction_kind::cubic;
-  }
 
   // the start: of several, the one where the criterion is lowest
   const auto outer_start = [&](const numbers& hyper_start, const numbers& x) {
@@ -854,6 +853,13 @@ fit_outcome search_marginal(const fit_setup& s, const std::vector<int>& fixed, c
   }
   o.u = to_numbers(r.optimizer.point);
   const bool at_best = c.has_point() && c.last_outer_point() == o.u;
+  if (kinked) {
+    used.kink_integral = c.kink_integral_in_use() == engine::marginal_kink_integral::orthant_sum
+                             ? kink_integral_kind::orthant_sum
+                             : kink_integral_kind::expectation_propagation;
+    used.kink_correction =
+        c.kink_correction_in_use() == engine::marginal_kink_correction::none ? kink_correction_kind::none : kink_correction_kind::cubic;
+  }
   if (at_best) r.optimizer.value = c.value(r.optimizer.point);
   // The effects and the standard errors given u are those of their own mode, not of the mode of their normal scores.
   std::optional<engine::law_criterion> of_effects;
@@ -1437,10 +1443,7 @@ void set_criterion_options(engine::laplace_marginal_criterion<engine::law_table>
   if (options.determinant_information == information_kind::expected)
     c.set_determinant_information(engine::marginal_determinant_information::expected);
   c.set_kink_orthant_limit(options.kink_orthant_limit);
-  if (options.kink_integral)
-    c.set_kink_integral(*options.kink_integral == kink_integral_kind::orthant_sum
-                            ? engine::marginal_kink_integral::orthant_sum
-                            : engine::marginal_kink_integral::expectation_propagation);
+  if (options.kink_integral) c.set_kink_integral(engine_integral(*options.kink_integral));
   if (options.kink_correction)
     c.set_kink_correction(*options.kink_correction == kink_correction_kind::none ? engine::marginal_kink_correction::none
                                                                                  : engine::marginal_kink_correction::cubic);

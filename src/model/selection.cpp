@@ -154,6 +154,7 @@ class candidate_search {
                         "the fit was stopped after " + std::to_string(out_.summary.fits) +
                             (out_.summary.fits == 1 ? " fit" : " fits") + " and before the choice among the candidate values",
                         "Let it end, or give fewer candidates");
+    if (used.kink_integral && !s_.kink_integral) s_.kink_integral = used.kink_integral;
     ++out_.summary.fits;
     return o;
   }
