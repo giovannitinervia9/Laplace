@@ -166,6 +166,10 @@ template <class P>
 concept has_prox_beta_steps = requires(const P p, const typename P::state_type& s, const double* v, double* q) {
   p.prox_beta(s, v, v, q, q);
 };
+template <class P>
+concept has_prox_beta_at = requires(const P p, const typename P::state_type& s, double* q) {
+  p.prox_beta_at(s, 0, 0.0, 0.0, q);
+};
 
 // Condat's direct algorithm for 1-D total-variation denoising (L. Condat, "A
 // direct algorithm for 1-D total variation denoising", IEEE Signal Processing
@@ -508,6 +512,23 @@ struct linear_map_penalty {
       detail_linear_map::tv1d_denoise(a, p, t * st.tv_rate, c);
       for (int j = 0; j < p; ++j) out[j] = c[j] + b[j];
     }
+  }
+
+  /**
+   * \brief Proximal operator of coordinate `j` alone through `diagonal_map`:
+   *        \f$\operatorname{prox}_{t w_j^2 f_j}(w_j v) / w_j\f$.
+   * \param st State from `theta_state()`.
+   * \param j Coordinate index, \f$0 \le j <\f$ `dim()`.
+   * \param v Coordinate value.
+   * \param t Step \f$t > 0\f$.
+   * \param w Scratch of `scratch_size()` doubles.
+   * \return Minimizer for coordinate `j`.
+   */
+  LAPLACE_PENALTY_FORWARD_HD double prox_beta_at(const state_type& st, int j, double v, double t, double* w) const
+    requires(Map::is_diagonal && detail_linear_map::has_prox_beta_steps<P> && detail_linear_map::has_prox_beta_at<P>)
+  {
+    const double wj = linear_map.weights[j];
+    return inner_penalty.prox_beta_at(st.inner, j, wj * v, t * wj * wj, w) / wj;
   }
 
  private:

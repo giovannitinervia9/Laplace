@@ -32,6 +32,9 @@
 
 namespace laplace::distrib {
 
+template <class D>
+struct univariate_as_multivariate;
+
 /**
  * \ingroup distrib_independent_product
  * \brief One component of `independent_product_distrib`: a law, its number of copies and the map from copies to parameter sets.
@@ -181,6 +184,13 @@ template <class M>
 concept has_mv_prox_y_steps = requires(const M m, const typename M::state_type& s, const double* p, double* q) {
   m.prox_y(s, p, p, p, q, q);
 };
+template <class M>
+struct is_univariate_as_multivariate : std::false_type {};
+template <class D>
+struct is_univariate_as_multivariate<univariate_as_multivariate<D>> : std::true_type {};
+// whether M is univariate_as_multivariate with prox_y: each copy is one coordinate
+template <class M>
+concept has_scalar_prox_y = is_univariate_as_multivariate<M>::value && has_mv_prox_y<M>;
 
 }  // namespace detail_product
 
@@ -458,6 +468,37 @@ struct independent_product_distrib {
         c.distribution.prox_y(set_state(c, r, c.set(g)), v + off, x + off, t + off, out + off, w);
       r += c.n_sets * region_size(c);
     });
+  }
+
+  /**
+   * \brief Proximal operator in \f$y\f$ of coordinate `i` alone; present when every component is univariate with `prox_y`.
+   *
+   * Evaluates the owning copy's `prox_y` at `(v, mu)` with the state of its parameter set.
+   * \param st State from `theta_state()`.
+   * \param i Coordinate index, \f$0 \le i <\f$ `dim()`.
+   * \param v Coordinate value.
+   * \param mu Coordinate location \f$\mu_i\f$.
+   * \param t Step \f$t > 0\f$.
+   * \param w Scratch of `scratch_size()` doubles.
+   * \return Minimizer for coordinate `i`.
+   */
+  LAPLACE_HD double prox_y_at(const state_type& st, int i, double v, double mu, double t, double* w) const
+    requires(detail_product::has_scalar_prox_y<M> && ...)
+  {
+    double out = 0.0;
+    bool done = false;
+    const double* r = st.regions;
+    each([&](const auto& c, auto) {
+      if (done) return;
+      if (i < c.copies) {
+        c.distribution.prox_y(set_state(c, r, c.set(i)), &v, &mu, t, &out, w);
+        done = true;
+      } else {
+        i -= c.copies;
+        r += c.n_sets * region_size(c);
+      }
+    });
+    return out;
   }
 
   /**

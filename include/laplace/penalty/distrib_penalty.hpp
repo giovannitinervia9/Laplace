@@ -78,6 +78,10 @@ template <class M>
 concept has_prox_y_steps = requires(const M m, const typename M::state_type& s, const double* p, double* q) {
   m.prox_y(s, p, p, p, q, q);
 };
+template <class M>
+concept has_prox_y_at = requires(const M m, const typename M::state_type& s, double* q) {
+  m.prox_y_at(s, 0, 0.0, 0.0, 0.0, q);
+};
 }  // namespace detail_penalty
 
 /**
@@ -398,6 +402,21 @@ struct distrib_penalty {
     requires detail_penalty::has_prox_y_steps<M>
   {
     distribution.prox_y(st, v, location(w), t, out, w);
+  }
+
+  /**
+   * \brief Proximal operator of coordinate `j` alone, at prior location \f$\mu_{0j}\f$; present when `M` has `prox_y_at`.
+   * \param st State from `theta_state()`.
+   * \param j Coordinate index, \f$0 \le j <\f$ `dim()`.
+   * \param v Coordinate value.
+   * \param t Step \f$t > 0\f$.
+   * \param w Scratch of `scratch_size()` doubles.
+   * \return Minimizer for coordinate `j`.
+   */
+  LAPLACE_PENALTY_FORWARD_HD double prox_beta_at(const state_type& st, int j, double v, double t, double* w) const
+    requires detail_penalty::has_prox_y_at<M>
+  {
+    return distribution.prox_y_at(st, j, v, mu0 != nullptr ? mu0[j] : 0.0, t, w);
   }
 
  private:

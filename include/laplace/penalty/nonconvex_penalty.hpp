@@ -261,6 +261,19 @@ struct separable_nonconvex_penalty {
     for (int j = 0; j < size; ++j) out[j] = prox1(st, v[j], t[j]);
   }
 
+  /**
+   * \brief Proximal operator of coordinate `j` alone, \f$t\rho \le 1\f$, NaN otherwise.
+   * \param st State from `theta_state()`.
+   * \param j Coordinate index (unused: all coordinates share the penalty).
+   * \param v Coordinate value.
+   * \param t Step \f$t > 0\f$.
+   * \return Minimizer for coordinate `j`.
+   */
+  LAPLACE_HD double prox_beta_at(const state_type& st, int j, double v, double t, double*) const {
+    (void)j;
+    return prox1(st, v, t);
+  }
+
  private:
   LAPLACE_HD static double prox1(const state_type& st, double v, double t) {
     if (t * Shape::rho(st.shape) > 1.0 + 4.0 * Kokkos::Experimental::epsilon_v<double>)

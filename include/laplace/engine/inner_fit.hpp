@@ -1286,17 +1286,10 @@ class row_model_composite_objective {
    * \param t Proximal step size.
    * \return Minimizer for that coordinate.
    */
-  // ponytail: the prox of the whole replicate for one coordinate, O(d) per coordinate; a per-coordinate
-  // prox in penalty_evaluator if a separable penalty with many coordinates per replicate is slow.
   double nonsmooth_coordinate_prox(int b, int j, double v, double t) {
     (void)j;
     const auto& bl = blocks_[b];
-    auto& e = kinked_.evaluator(bl.term);
-    const int d = e.dim();
-    std::vector<double> in(d, 0.0), out(d);
-    in[bl.position] = v;
-    e.prox(in.data(), t, out.data());
-    return out[bl.position];
+    return kinked_.evaluator(bl.term).prox_at(bl.position, v, t);
   }
 
  private:

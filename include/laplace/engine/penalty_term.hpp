@@ -46,6 +46,10 @@ concept has_prox_beta = requires(const P q, const typename P::state_type& s, con
   q.prox_beta(s, v, 1.0, o, o);
 };
 template <class P>
+concept has_prox_beta_at = requires(const P q, const typename P::state_type& s, double* o) {
+  { q.prox_beta_at(s, 0, 0.0, 1.0, o) } -> std::same_as<double>;
+};
+template <class P>
 concept has_weak_convexity_at = requires(const P q, const double* t, int j) {
   { q.weak_convexity_at(t, j) } -> std::same_as<double>;
 };
@@ -373,8 +377,25 @@ class penalty_evaluator {
    * \param j Coordinate index within a replicate.
    * \return Weak-convexity constant along coordinate `j`; default: `weak_convexity()`, which bounds it.
    */
-  // last virtual function of the class so that the vtable positions of the earlier ones do not change
   virtual double weak_convexity_at(int j) const { (void)j; return weak_convexity(); }
+  /**
+   * \ingroup engine_inner_objective
+   * \brief Proximal operator of coordinate `j` alone at the current \f$\theta\f$.
+   *
+   * Default: evaluates `prox()` on a vector of `dim()` zeros with `v` at coordinate `j` and returns coordinate `j`.
+   * \param j Coordinate index within a replicate.
+   * \param v Coordinate value.
+   * \param t Step.
+   * \return Minimizer for coordinate `j`.
+   */
+  // last virtual function of the class so that the vtable positions of the earlier ones do not change
+  virtual double prox_at(int j, double v, double t) {
+    const int d = dim();
+    std::vector<double> in(d, 0.0), out(d);
+    in[j] = v;
+    prox(in.data(), t, out.data());
+    return out[j];
+  }
 
   /**
    * \ingroup engine_inner_objective
@@ -524,6 +545,12 @@ class penalty_evaluator_of final : public penalty_evaluator {
       p_.prox_beta(st_, v, t, out, scratch());
     else
       throw std::invalid_argument("penalty_evaluator: the penalty has no proximal operator");
+  }
+  double prox_at(int j, double v, double t) override {
+    if constexpr (detail_penalty_term::has_prox_beta_at<P>)
+      return p_.prox_beta_at(st_, j, v, t, scratch());
+    else
+      return penalty_evaluator::prox_at(j, v, t);
   }
   bool has_criterion_term() const override { return detail_penalty_term::has_criterion_term<P>; }
   double criterion_term(const double* beta) override {

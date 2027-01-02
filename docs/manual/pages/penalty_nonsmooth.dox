@@ -70,7 +70,7 @@ The first table shows that \f$q'\f$ is continuous at each knot, while \f$q''\f$ 
 
 ## Proximal operator
 
-The proximal operator with step \f$t > 0\f$ at a point \f$v\f$ is defined on \ref penalty_prox "Proximal operators". Because the penalty is separable, the minimization splits into one scalar problem per coordinate. The member `prox_beta(st, v, t, out, scratch)` takes one scalar step \f$t\f$ for all coordinates. The overload that takes a pointer to one step \f$t_j\f$ per coordinate solves the problem with the step \f$t_j\f$ for coordinate \f$j\f$. The two overloads agree exactly.
+The proximal operator with step \f$t > 0\f$ at a point \f$v\f$ is defined on \ref penalty_prox "Proximal operators". Because the penalty is separable, the minimization splits into one scalar problem per coordinate. The member `prox_beta(st, v, t, out, scratch)` takes one scalar step \f$t\f$ for all coordinates. The overload that takes a pointer to one step \f$t_j\f$ per coordinate solves the problem with the step \f$t_j\f$ for coordinate \f$j\f$. The two overloads agree exactly. The member `prox_beta_at(st, j, v, t, scratch)` returns coordinate \f$j\f$ of the operator alone at state `st`, value \f$v\f$, step \f$t > 0\f$ and scratch `scratch`; it exists for both SCAD and MCP, and its value equals coordinate \f$j\f$ of `prox_beta()` bit for bit.
 
 Write \f$z = |v|\f$ for the absolute value of the point and \f$\operatorname{sgn}(v)\f$ for its sign. For MCP with \f$t \le \gamma\f$ the minimizer is
 \f[

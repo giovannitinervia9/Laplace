@@ -662,6 +662,7 @@ set(LAPLACE_TEST_SOURCES
   engine/test_kinked_ep.cpp
   engine/test_kinked_collinear.cpp
   engine/test_kinked_unresolved_mode.cpp
+  engine/test_prox_of_coordinate.cpp
   engine/test_penalty_split_criterion.cpp
   engine/test_recursion_step.cpp
   engine/test_recursion_crossed.cpp

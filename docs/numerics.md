@@ -27417,3 +27417,22 @@ The value at 0 changes too, since the means of the columns are not exactly zero.
 **Cost.** A sparse matrix is filled, 12 bytes for each row and column, which the plan compares with the memory limit. A ridge on a factor in the equation of sigma, 3000 rows: 60 levels 3.5 s sparse and 1.9 s filled, 150 levels 8.1 and 6.4 s.
 
 **What is not centered.** A recursion with a given or estimated start: the constant is inside the step, and a shift of the columns is not a shift of the constant. A constant that is held, or that another equation without these columns also reads. The plan has a remark in each case.
+
+## The proximal operator of one coordinate of a separable penalty (2027-01-02)
+
+**Need.** Coordinate descent in the proximal Newton optimizer, and the measure that stops it, ask for the proximal operator of one coordinate at a time. The engine computed the operator of all p coordinates and read one, so that a sweep over p coordinates cost p^2 evaluations.
+
+**What.** `penalty_evaluator::prox_at(j, v, t)` computes the proximal operator of coordinate j alone at value v and step t, for lasso, elastic net, SCAD, MCP, products of univariate laws and the same through a diagonal map. Any other penalty computes the whole operator as before.
+
+**Checks.** The value has the same bits as the whole operator: 4584 comparisons over 14 cases, at the kink, one double on each side of it, at step zero and with weights from 0.001 to 1000 (`tests/engine/test_prox_of_coordinate.cpp`).
+
+**Measured.** 100 rows, 200 columns, 12 points of the path, one thread, in billions of cycles of the thread, with other programs running:
+
+| penalty | whole fit before | whole fit after | inner measure before | inner measure after | sweeps before | sweeps after |
+|---|---|---|---|---|---|---|
+| lasso | 143.2 | 84.1 | 37.1 | 7.6 | 43.4 | 13.9 |
+| elastic net (share 0.5) | 145.3 | 93.0 | 31.8 | 6.1 | 37.4 | 11.4 |
+| SCAD (a = 3.7) | 222.0 | 102.8 | 73.4 | 8.9 | 80.2 | 15.5 |
+| MCP (gamma = 3) | 169.2 | 95.6 | 46.6 | 8.3 | 53.1 | 14.7 |
+
+The counts of sweeps, outer iterations and coordinates moved are the same before and after. After the change, the largest part is the value, gradient and curvature of the rows, at 56.5 to 71.2 billion cycles. CUDA was not run.
