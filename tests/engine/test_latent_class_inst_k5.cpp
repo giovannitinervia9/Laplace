@@ -4,3 +4,4 @@
 
 LAPLACE_TEST_LATENT_PASSES(, latent_class_test::k5_mixture)
 LAPLACE_TEST_LATENT_LIST(, latent_class_test::latent_list<latent_class_test::k5_mixture>)
+LAPLACE_TEST_PLAIN_ROWS_ALL(latent_class_test::k5_mixture, LAPLACE_TEST_NOT_COMPILED)

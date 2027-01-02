@@ -5,6 +5,8 @@
 #include "latent_class_common.hpp"
 #include "recursion_outer4_common.hpp"
 
+#include <stdexcept>
+
 namespace latent_class_test {
 
 using g3_mixture = ld::finite_mixture_distrib<ld::gaussian1_distrib, 3>;
@@ -174,7 +176,43 @@ void check_reference(const le::row_model& m, const std::string& name, const std:
 
 }  // namespace latent_class_test
 
+// The row kernels of the g3 and k5 mixtures on a model without latent classes: the passes of their lists reach them, no
+// test runs them, and nvcc takes long on a law of 8 or 9 parameters. Specializations that throw take their place
+// (test_latent_class_inst_*.cpp).
+#define LAPLACE_TEST_PLAIN_ROWS(D, Q)                                                                         \
+  template <>                                                                                                 \
+  void laplace::engine::assemble_rows<D, laplace::engine::row_quantity::Q, false, false>(                     \
+      const laplace::engine::row_model_view&, const D&,                                                       \
+      const Kokkos::View<const double*, laplace::engine::row_model_view::mem>&,                               \
+      const laplace::engine::row_model_view::dview&)
+#define LAPLACE_TEST_PLAIN_OUTER(D, O, I)                                                                     \
+  template <>                                                                                                 \
+  void laplace::engine::assemble_outer_rows<D, O, laplace::engine::marginal_determinant_information::I,       \
+                                            false, false>(                                                    \
+      const laplace::engine::row_model_view&, const D&,                                                       \
+      const Kokkos::View<const double*, laplace::engine::row_model_view::mem>&,                               \
+      const laplace::engine::outer_information_view&, const laplace::engine::outer_matrix_view&, int,         \
+      const laplace::engine::row_model_view::dview&, int,                                                     \
+      const Kokkos::View<const double*, laplace::engine::row_model_view::mem>&)
+// BODY: a semicolon to declare them, a body to define them
+#define LAPLACE_TEST_PLAIN_ROWS_ALL(D, BODY)              \
+  LAPLACE_TEST_PLAIN_ROWS(D, value) BODY                  \
+  LAPLACE_TEST_PLAIN_ROWS(D, gradient) BODY               \
+  LAPLACE_TEST_PLAIN_ROWS(D, observed_information) BODY   \
+  LAPLACE_TEST_PLAIN_ROWS(D, expected_information) BODY
+#define LAPLACE_TEST_PLAIN_OUTER_ALL(D, BODY)   \
+  LAPLACE_TEST_PLAIN_OUTER(D, 3, observed) BODY \
+  LAPLACE_TEST_PLAIN_OUTER(D, 3, expected) BODY \
+  LAPLACE_TEST_PLAIN_OUTER(D, 4, observed) BODY \
+  LAPLACE_TEST_PLAIN_OUTER(D, 4, expected) BODY
+#define LAPLACE_TEST_NOT_COMPILED \
+  { throw std::logic_error("engine tests: the kernels of this mixture without latent classes are not compiled"); }
+
 #ifndef LAPLACE_TEST_NO_EXTERN_INSTANCES
+LAPLACE_TEST_PLAIN_ROWS_ALL(latent_class_test::g3_mixture, ;)
+LAPLACE_TEST_PLAIN_OUTER_ALL(latent_class_test::g3_mixture, ;)
+LAPLACE_TEST_PLAIN_ROWS_ALL(latent_class_test::k5_mixture, ;)
+LAPLACE_TEST_PLAIN_OUTER_ALL(latent_class_test::k5_mixture, ;)
 LAPLACE_TEST_LATENT_ALL(extern, latent_class_test::g3_mixture)
 LAPLACE_TEST_LATENT_ALL(extern, latent_class_test::k5_mixture)
 #endif

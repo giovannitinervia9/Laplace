@@ -4,3 +4,4 @@
 
 LAPLACE_TEST_LATENT_OUTER(, latent_class_test::g3_mixture)
 LAPLACE_TEST_LATENT_LIST_OUTER(, latent_class_test::latent_list<latent_class_test::g3_mixture>, 4)
+LAPLACE_TEST_PLAIN_OUTER_ALL(latent_class_test::g3_mixture, LAPLACE_TEST_NOT_COMPILED)
