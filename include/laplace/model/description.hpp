@@ -704,7 +704,7 @@ enum class kink_integral_kind { orthant_sum, expectation_propagation };
 /// with `zero_score_if_missing`; see \ref model_validation "Validation".
 enum class missing_rule {
   refuse,        ///< an error
-  drop_rows,     ///< every row with a missing value is dropped
+  drop_rows,     ///< a row with a missing value is dropped; with unstructured_structure(), one with a response stays
   keep_observed  ///< a vector response: a row with some components is kept, one with none is dropped; the rest as refuse
 };
 /// \ingroup model_whole

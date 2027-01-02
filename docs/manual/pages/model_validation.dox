@@ -84,7 +84,7 @@ With data, the values are read too:
 
 ## Missing values
 
-A row counts as incomplete when a column that the model reads is missing there; columns that the model does not name have no effect. With an `mvgaussian`, `mvgaussian2`, `mvstudent` or `mvstudent2` response and `unstructured_structure()`, a row is complete when at least one of the responses is there. Neither `mvpowerexp` nor `mvpowerexp2` takes missing components.
+A row counts as incomplete when a column that the model reads is missing there; columns that the model does not name have no effect. With an `mvgaussian`, `mvgaussian2`, `mvstudent` or `mvstudent2` response and `unstructured_structure()`, a row is complete when at least one of the responses is there. With any other structure, `scaled_structure(unstructured_correlation())` included, which is the default, a row needs every response. Neither `mvpowerexp` nor `mvpowerexp2` takes missing components.
 
 With \ref laplace::model::missing_rule "missing_rule::refuse", the default, each column with a missing value is an error, with the first row and the number of rows. With `missing_rule::drop_rows` the incomplete rows are left out of the result, and the other checks read the rows that remain. A row that lies between two others of a series cannot be dropped, because the rows around it would become neighbours; it is an error.
 
@@ -100,7 +100,7 @@ m.parameter("mu") = lm::intercept_term() + lm::score_driven_term({.order = "day"
 m.parameter("sigma") = lm::intercept_term();
 \endcode
 
-`missing_rule::keep_observed` is for the response of `mvgaussian`, `mvstudent` and `copula` with two columns or more. A row with some of its responses is used, with the law of those that are there (\ref distrib_mv_unit "Unit derivatives" describes it). A row with none is left out, and the plan of \ref laplace::model::check "check()" has a remark with the number of such rows. A missing explanatory variable is an error, as with `refuse`. Any other law, a response of one column, and a column of the response without a value in the rows used are errors. Under the other two rules, a row of a `copula` needs every response. With \ref laplace::model::joint_response "joint_response()" a censored response is missing when both of its columns are; a row with one of the two is refused.
+`missing_rule::keep_observed` is for a response with two columns or more, of `mvgaussian`, `mvgaussian2`, `mvstudent` or `mvstudent2` with `unstructured_structure()`, or of `copula`. A row with some of its responses is used, with the law of those that are there (\ref distrib_mv_unit "Unit derivatives" describes it). A row with none is left out, and the plan of \ref laplace::model::check "check()" has a remark with the number of such rows. A missing explanatory variable is an error, as with `refuse`. Any other law or structure, a response of one column, and a column of the response without a value in the rows used are errors. Under the other two rules, a row of a `copula` needs every response. With \ref laplace::model::joint_response "joint_response()" a censored response is missing when both of its columns are; a row with one of the two is refused.
 
 ## Limits
 

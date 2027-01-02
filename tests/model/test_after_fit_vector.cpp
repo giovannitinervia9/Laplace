@@ -1,6 +1,7 @@
 // correlation_table() and predicted_correlations() on a vector response, and detail_fit::response_matrix() on a copula,
 // a diagonal structure and a univariate law.
 #include "after_fit_common.hpp"
+#include "save_common.hpp"
 
 #include "../../src/model/after_fit/correlations.hpp"
 
@@ -10,6 +11,7 @@
 #include <laplace/distrib/vonmises.hpp>
 #include <laplace/model/register_copula.hpp>
 
+#include <limits>
 #include <numbers>
 #include <numeric>
 
@@ -45,6 +47,48 @@ double sample_correlation(const numbers& a, const numbers& b) {
 }
 
 }  // namespace
+
+// The default structure takes no missing component: with `drop_rows` the fit is that of the complete rows.
+TEST_CASE("vector with missing components: drop_rows with the default structure") {
+  et::rng r(93);
+  constexpr std::size_t n = 60;
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  numbers x, y1, y2, x_complete, y1_complete, y2_complete;
+  for (std::size_t i = 0; i < n; ++i) {
+    const double z = r.norm();
+    x.push_back(r.norm());
+    y1.push_back(i % 11 == 3 ? nan : 1.0 + 0.6 * x[i] + 0.8 * z);
+    y2.push_back(i % 7 == 3 ? nan : -0.5 - 0.4 * x[i] + 0.5 * z + 0.9 * r.norm());
+    if (std::isnan(y1[i]) || std::isnan(y2[i])) continue;
+    x_complete.push_back(x[i]), y1_complete.push_back(y1[i]), y2_complete.push_back(y2[i]);
+  }
+  lm::data_table t, complete;
+  t.add_column("x", numbers(x));
+  t.add_column("y1", numbers(y1));
+  t.add_column("y2", numbers(y2));
+  complete.add_column("x", std::move(x_complete));
+  complete.add_column("y1", std::move(y1_complete));
+  complete.add_column("y2", std::move(y2_complete));
+  lm::model_description m;
+  m.response(lm::column_response({"y1", "y2"}), lm::mvgaussian_distrib());
+  m.parameter("y1.mu") = lm::intercept_term() + lm::linear_term("x");
+  m.parameter("y2.mu") = lm::intercept_term() + lm::linear_term("x");
+  lm::fit_options dropping = tight;
+  dropping.missing = lm::missing_rule::drop_rows;
+  const lm::fitted_model f = lm::fit(m, t, dropping), g = lm::fit(m, complete, tight);
+  REQUIRE(f.certificate().state == lm::certificate_state::converged);
+  check_close("log-likelihood", f.conditional_log_likelihood(), g.conditional_log_likelihood(), fitted_bound);
+  for (const char* column : {"estimate", "standard_error"}) {
+    const lm::result_table a = f.coefficient_table(), b = g.coefficient_table();
+    REQUIRE(a.row_count() == b.row_count());
+    for (std::size_t k = 0; k < a.row_count(); ++k) check_close(column, a.numbers(column)[k], b.numbers(column)[k], 1e-10);
+  }
+  const lm::result_table rows = f.residual_table(lm::residual_kind::response);
+  REQUIRE(rows.row_count() == n);
+  for (std::size_t i = 0; i < n; ++i)
+    CHECK(std::isnan(rows.numbers("residual(y1)")[i]) == (std::isnan(y1[i]) || std::isnan(y2[i])));
+  save_test::check_saved(f, &complete);
+}
 
 TEST_CASE("vector correlations: three constant columns match sample correlations and exact SE") {
   et::rng r(91);

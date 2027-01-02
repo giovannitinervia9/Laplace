@@ -1,5 +1,6 @@
 // What a fit answers when some components of a vector response are missing: a free covariance, entered by this unit.
 #include "fit_common.hpp"
+#include "save_common.hpp"
 
 #include <laplace/distrib/mvgaussian1.hpp>
 #include <laplace/model/register_law.hpp>
@@ -74,4 +75,9 @@ TEST_CASE("kinds of response: a vector with missing components") {
   const lm::result_table draws = f.simulate(t, 3, 5);
   for (const auto& c : draws.columns())  // a draw has every component
     for (const double v : std::get<numbers>(c.values)) CHECK(std::isfinite(v));
+  save_test::check_saved(f);
+
+  // with this structure `drop_rows` keeps the rows with one response too
+  const lm::fitted_model dropping = lm::fit(m, t, {.missing = lm::missing_rule::drop_rows});
+  check_close("log-likelihood with drop_rows", dropping.conditional_log_likelihood(), f.conditional_log_likelihood(), bound);
 }

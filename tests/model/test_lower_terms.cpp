@@ -222,7 +222,7 @@ TEST_CASE("lowering: every map of a link") {
 
 TEST_CASE("lowering: the response of a vector law, its matrix and its missing components") {
   const double nan = std::numeric_limits<double>::quiet_NaN();
-  const auto t = validate_test::with_column("y3", {1, nan, 3, 4, 5, 6});
+  auto t = validate_test::with_column("y3", {1, 2, 3, 4, 5, 6});
   lm::model_description d;
   d.response({"y", "y3"}, lm::mvstudent_distrib().hold("sd[y3]", 2.0));
   d.parameter("mu") = lm::intercept_term() + lm::linear_term("x");
@@ -231,7 +231,15 @@ TEST_CASE("lowering: the response of a vector law, its matrix and its missing co
   REQUIRE(m.spec.y.size() == 12);
   CHECK(m.spec.y[0] == 1.5);
   CHECK(m.spec.y[1] == 1.0);
-  CHECK(std::isnan(m.spec.y[3]));
+  CHECK(m.spec.y[3] == 2.0);
+  // a missing component stays in its place, with the structure that takes it
+  t.add_column("hole", numbers{1, nan, 3, 4, 5, 6});
+  lm::model_description free;
+  free.response({"y", "hole"}, lm::mvstudent_distrib(lm::unstructured_structure()));
+  const auto with_hole = lowered(free, t);
+  REQUIRE(with_hole.spec.y.size() == 12);
+  CHECK(std::isnan(with_hole.spec.y[3]));
+  CHECK(with_hole.spec.y[2] == 2.0);
   labels names;
   for (const auto& p : m.parameters) names.push_back(p.name);
   CHECK(names == labels{"y.mu", "y3.mu", "sd[y]", "sd[y3]", "correlation", "nu"});

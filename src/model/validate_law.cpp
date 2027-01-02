@@ -390,9 +390,13 @@ void model_check::check_law() {
   }
 }
 
+// unstructured_structure(), the one structure with which a law of a vector takes missing components
+static bool has_free_matrix(const distrib_description& law) { return law.structure && law.structure->name == "unstructured"; }
+
 bool model_check::rows_may_have_gaps() const {
-  return entry_ && (entry_->takes_missing_components ||
-                    (entry_->name == "copula" && missing_ == missing_rule::keep_observed));
+  if (!entry_ || !m_.distrib) return false;
+  const bool keeps = missing_ == missing_rule::keep_observed;  // check_response() refuses it with another structure
+  return (entry_->takes_missing_components && (keeps || has_free_matrix(*m_.distrib))) || (entry_->name == "copula" && keeps);
 }
 
 bool model_check::goes_on_without_response() const {
@@ -504,6 +508,11 @@ void model_check::check_response() {
     else if (given < 2)
       refuse(model_error_code::not_applicable, option,
              "`keep_observed` keeps the rows with some components of a vector, and the response has one column", remedy);
+    else if (entry_->takes_missing_components && !has_free_matrix(*m_.distrib))
+      refuse(model_error_code::not_applicable, option,
+             "`keep_observed` keeps the rows with some components of a vector, and " + quoted(entry_->name) +
+                 " takes a missing one only with the structure `unstructured`",
+             "Use that structure, or drop the rows with missing values");
   }
 
   const bool window = !r.entry_column.empty() || !r.exit_column.empty();

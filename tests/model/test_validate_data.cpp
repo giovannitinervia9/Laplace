@@ -177,7 +177,7 @@ TEST_CASE("validate data: missing values") {
 TEST_CASE("validate data: a vector response with missing components") {
   lm::data_table t = with_column("a", {1, missing, 3, 4, missing, 6});
   t.add_column("b", numbers{1, 2, missing, 1, missing, 2});
-  const lm::model_description m = with_law({"a", "b"}, lm::mvgaussian_distrib());
+  const lm::model_description m = with_law({"a", "b"}, lm::mvgaussian_distrib(lm::unstructured_structure()));
   check_error(m, t, code::missing_value,
               "response: every value is missing at row 5. Remove the rows without a response, or fit with `missing = "
               "drop_rows`");
@@ -194,15 +194,17 @@ TEST_CASE("validate data: keep_observed") {
   const lm::distrib_description copula =
       lm::copula_distrib({named_distrib("gaussian1"), named_distrib("gaussian1")}, lm::unstructured_correlation());
   const std::vector<std::int64_t> some{0, 1, 2, 3, 5};
-  CHECK(lm::validate(with_law({"a", "b"}, lm::mvgaussian_distrib()), t, lm::missing_rule::keep_observed) == some);
-  CHECK(lm::validate(with_law({"a", "b"}, lm::mvstudent_distrib()), t, lm::missing_rule::keep_observed) == some);
+  const auto gaussian_vector = lm::mvgaussian_distrib(lm::unstructured_structure());
+  const auto student_vector = lm::mvstudent_distrib(lm::unstructured_structure());
+  CHECK(lm::validate(with_law({"a", "b"}, gaussian_vector), t, lm::missing_rule::keep_observed) == some);
+  CHECK(lm::validate(with_law({"a", "b"}, student_vector), t, lm::missing_rule::keep_observed) == some);
   const lm::model_description copula_model = with_law({"a", "b"}, copula);
   CHECK(lm::validate(copula_model, t, lm::missing_rule::keep_observed) == some);
   CHECK_THROWS_AS(lm::validate(copula_model, t), lm::model_validation_error);
   CHECK(lm::validate(copula_model, t, lm::missing_rule::drop_rows) == std::vector<std::int64_t>{0, 3, 5});
 
   t.add_column("w", numbers{1, 2, missing, 4, 5, 6});
-  for (const lm::distrib_description& law : {lm::mvgaussian_distrib(), lm::mvstudent_distrib(), copula}) {
+  for (const lm::distrib_description& law : {gaussian_vector, student_vector, copula}) {
     lm::model_description m = with_law({"a", "b"}, law);
     m.parameter("a.mu") = lm::intercept_term() + lm::linear_term("w");
     check_error(m, t, code::missing_value,
@@ -229,6 +231,51 @@ TEST_CASE("validate data: keep_observed") {
   t.add_column("none", numbers(6, missing));
   check_error(with_law({"none", "b"}, copula), t, code::not_identified,
               "response: no row has a value of the column `none`. Leave the column out", lm::missing_rule::keep_observed);
+}
+
+// Only unstructured_structure() takes a row with some of its components: with another one the row is incomplete.
+TEST_CASE("validate data: missing components and the structure of a vector") {
+  lm::data_table t = with_column("a", {1, missing, 3, 4, missing, 6});
+  t.add_column("b", numbers{1, 2, missing, 1, missing, 2});
+  const std::vector<std::int64_t> some{0, 1, 2, 3, 5}, complete{0, 3, 5};
+  const lm::structure_description correlation = lm::unstructured_correlation();
+  std::vector<std::optional<lm::structure_description>> others{
+      std::nullopt,  // the default, scaled_structure(unstructured_correlation())
+      lm::scaled_structure(correlation), lm::scaled_structure(lm::ar1_correlation()),
+      lm::scaled_structure(lm::compound_symmetry_correlation()), lm::scaled_structure(lm::toeplitz_correlation()),
+      lm::common_scale_structure(correlation), lm::diagonal_structure(), lm::scaled_identity_structure(),
+      lm::factor_structure(1)};
+  for (const char* name : {"mvgaussian", "mvgaussian2", "mvstudent", "mvstudent2"}) {
+    CAPTURE(name);
+    lm::distrib_description law = named_distrib(name);
+    law.structure = lm::unstructured_structure();
+    const lm::model_description free = with_law({"a", "b"}, law);
+    CHECK(lm::validate(free, t, lm::missing_rule::drop_rows) == some);
+    CHECK(lm::validate(free, t, lm::missing_rule::keep_observed) == some);
+    check_error(free, t, code::missing_value,
+                "response: every value is missing at row 5. Remove the rows without a response, or fit with `missing = "
+                "drop_rows`");
+    for (const auto& s : others) {
+      CAPTURE((s ? s->name : std::string("default")));
+      law.structure = s;
+      const lm::model_description m = with_law({"a", "b"}, law);
+      CHECK(lm::validate(m, t, lm::missing_rule::drop_rows) == complete);
+      try {
+        (void)lm::validate(m, t);
+        FAIL_CHECK("a missing component was accepted");
+      } catch (const lm::model_validation_error& e) {
+        CHECK(e.errors().size() == 2);
+        for (const auto& one : e.errors()) CHECK(one.code() == code::missing_value);
+        CHECK(e.errors().front().place().column == "a");
+        CHECK(e.errors().front().place().row == 2);
+      }
+      check_error(m, t, code::not_applicable,
+                  "option `missing`: `keep_observed` keeps the rows with some components of a vector, and `" +
+                      std::string(name) + "` takes a missing one only with the structure `unstructured`. Use that "
+                                          "structure, or drop the rows with missing values",
+                  lm::missing_rule::keep_observed);
+    }
+  }
 }
 
 TEST_CASE("validate data: columns of terms") {

@@ -282,14 +282,6 @@ void plan_check::refuse_combinations() {
     refuse(code::unsupported_combination, {},
            "the law of a vector takes one smooth of a value in this version, and the model has " +
                std::to_string(value_smooths_));
-  if (!entry_->takes_missing_components || (m_.distrib->structure && m_.distrib->structure->name == "unstructured")) return;
-  for (const std::int64_t row : kept_)
-    for (const std::string& column : m_.response->columns)
-      if (std::isnan(numbers(column)[static_cast<std::size_t>(row)]))
-        return refuse(code::unsupported_combination, {"response"},
-                      "row " + std::to_string(row + 1) + " has a missing value in " + quoted(column) + ", and " +
-                          quoted(m_.distrib->name) + " takes one only with the structure `unstructured`",
-                      "Use that structure, or drop the incomplete rows from the data", {.column = column, .row = row + 1});
 }
 
 // A recursion or a chain takes the rows of a series as neighbours. Rows left out before the call cannot be seen, but they
