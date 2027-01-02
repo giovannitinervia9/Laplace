@@ -109,7 +109,9 @@ The columns `lower_state` and `upper_state` say what each end is:
 | `below_the_fit` | NaN, both ends: a restricted fit is lower than the fit at the estimate |
 | `from_inflection` | an end of a score interval, on a function that loses convexity before the bound of the likelihood ratio |
 | `stopped` | NaN, both ends: `progress` stopped the search of the place of a common break-point, or the search with break-points of each subject |
-| `no_estimate` | NaN: a Wald interval of a number without a standard error |
+| `no_estimate` | NaN: a Wald interval of a number without a standard error, or a Wald or gradient interval of a number at a boundary |
+
+A number that the fit leaves at the end of its domain, such as a standard deviation at 0 or the strength of a smooth that became a straight line, is at no finite distance from the other values on its free scale. `wald_statistic` and `gradient_statistic` read that distance, so its row has the state `no_estimate`. `lrt_statistic` and `score_statistic` do not: one end is the end of the domain and the other is searched. The other quantities of the same request have their intervals, and in the restricted fits the number at the end of its domain can come back inside.
 
 \f$F\f$ counts as flat when over a step of at least two standard errors, or of 4 on the free scale of a hyperparameter if that is shorter, it rises by no more than its rounding, or by less than \f$10^{-4}\f$ of what is missing to the bound with a slope that would not add more in another such step. `profile()` gives \f$F\f$ itself at several places, for a number on the criterion.
 

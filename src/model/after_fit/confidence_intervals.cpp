@@ -88,20 +88,26 @@ bool at_criterion_boundary(const fitted_model_data& d, std::size_t a) {
          reaches_end(d.equation_ends, a);
 }
 
+// The gradient statistic reads the distance from the estimate, and at a boundary there is none.
+bool lacks_distance(const fitted_model_data& d, const moved_number& r, const interval_request& request) {
+  return r.coordinate < 0 && std::holds_alternative<gradient_statistic>(request.statistic) && at_criterion_boundary(d, r.index);
+}
+
+void push_no_estimate(interval_rows& out, const fitted_model_data& d, const fitted_quantity& q, const moved_number& r) {
+  out.push(q.equation, q.term, q.name, r.natural(d.u[r.index]), nan, nan, "no_estimate", "no_estimate");
+}
+
 bool log_of_effect(const fitted_model_data& d, std::size_t j) {
   return detail_lowering::is_log_of_effect(d.description.content(), d.lowered, static_cast<int>(j));
 }
 
 // On the scale of the free number, then mapped; an integrated coefficient as coefficient_table() shows it.
 void push_wald(interval_rows& out, const fitted_model_data& d, const fitted_quantity& q, const moved_number& number,
-               const numbers& errors, double z, bool refuse_boundary) {
+               const numbers& errors, double z) {
   const bool constant = q.term.empty() && q.name.empty();
   double free = nan, error = nan;
   std::function<double(double)> natural = number.natural;
   if (number.coordinate < 0) {
-    if (refuse_boundary && at_criterion_boundary(d, number.index))
-      throw model_error(code::not_applicable, {.parameter = q.equation, .term = q.term},
-                        "a Wald interval is not defined at a boundary estimate");
     free = d.u[number.index];
     if (!d.criterion_covariance.empty() && !at_criterion_boundary(d, number.index))
       error = std::sqrt(d.criterion_covariance[number.index * (d.u.size() + 1)]);
@@ -350,14 +356,14 @@ result_table confidence_intervals(const fitted_model& fit, const interval_reques
           if (col.label.empty()) continue;
           const fitted_quantity q{b.equation, b.term, equation_label(b, k, col)};
           if (col.coordinate < 0) none(q.equation, q.term, q.name, d.hyperparameters.numbers("estimate")[row]);
-          else push_wald(out, d, q, find_number(d, q), errors, z, false);
+          else push_wald(out, d, q, find_number(d, q), errors, z);
           ++row;
         }
         continue;
       }
       const fitted_quantity q{b.equation, b.term, hyperparameter_label(b, k)};
       if (src.coordinate < 0) none(q.equation, q.term, q.name, d.hyperparameters.numbers("estimate")[row]);
-      else push_wald(out, d, q, find_number(d, q), errors, z, false);
+      else push_wald(out, d, q, find_number(d, q), errors, z);
       ++row;
     }
   const texts& parameter = constants.text("parameter");
@@ -365,7 +371,7 @@ result_table confidence_intervals(const fitted_model& fit, const interval_reques
     const double estimate = constants.numbers("estimate")[i], error = constants.numbers("standard_error")[i];
     if (!(error > 0.0)) none(parameter[i], "", "", estimate);
     else if (const auto share = row_of_share(d, parameter[i])) push_share(out, constants, *share, z);
-    else push_wald(out, d, {parameter[i]}, find_number(d, {parameter[i]}, true), errors, z, false);
+    else push_wald(out, d, {parameter[i]}, find_number(d, {parameter[i]}, true), errors, z);
   }
   out.covariance.assign(out.name.size(), covariance_name(kind));
   return out.table();
@@ -390,6 +396,7 @@ void push_break_point_intervals(interval_rows& out, const fitted_model& fit, con
     if (restricted && r.coordinate < 0)
       throw model_error(code::not_applicable, at, "the restricted likelihood is maximized on this number, and only a Wald interval is computed from it",
                         "Use a Wald interval, or fit by maximum likelihood");
+    if (lacks_distance(d, r, request)) continue;
     entries.push_back(r.coordinate >= 0 ? H + static_cast<std::size_t>(r.coordinate)
                       : r.index < H     ? r.index
                                         : H + static_cast<std::size_t>(d.on_criterion[r.index - H]));
@@ -406,17 +413,23 @@ void push_break_point_intervals(interval_rows& out, const fitted_model& fit, con
     }
     return "stopped";
   };
+  std::size_t next = 0;
   for (std::size_t i = 0; i < quantities.size(); ++i) {
     const fitted_quantity& q = quantities[i];
     const moved_number& r = resolved[i];
+    if (lacks_distance(d, r, request)) {
+      push_no_estimate(out, d, q, r);
+      continue;
+    }
+    const std::size_t k = next++;
     const double estimate = r.natural(r.coordinate >= 0 ? d.x[static_cast<std::size_t>(r.coordinate)] : d.u[r.index]);
-    if (i >= intervals.size() || intervals[i].stopped) {
+    if (k >= intervals.size() || intervals[k].stopped) {
       out.push(q.equation, q.term, q.name, estimate, nan, nan, "stopped", "stopped");
-    } else if (!intervals[i].higher.empty()) {
+    } else if (!intervals[k].higher.empty()) {
       out.push(q.equation, q.term, q.name, estimate, nan, nan, "below_the_fit", "below_the_fit");
     } else {
-      const engine::break_point_limit *lower = &intervals[i].lower, *upper = &intervals[i].upper;
-      if (r.natural(intervals[i].estimate - 1e-3) > r.natural(intervals[i].estimate + 1e-3)) std::swap(lower, upper);
+      const engine::break_point_limit *lower = &intervals[k].lower, *upper = &intervals[k].upper;
+      if (r.natural(intervals[k].estimate - 1e-3) > r.natural(intervals[k].estimate + 1e-3)) std::swap(lower, upper);
       const auto end = [&](const engine::break_point_limit& l) { return std::isnan(l.value) ? nan : r.natural(l.value); };
       out.push(q.equation, q.term, q.name, estimate, end(*lower), end(*upper), state_of(*lower), state_of(*upper),
                lower->likelihood_ratio, upper->likelihood_ratio);
@@ -518,7 +531,7 @@ interval_rows intervals_of_numbers(const fitted_model& fit, const data_table& da
         continue;
       }
       if (!summed[i]) {
-        push_wald(out, d, q, resolved[i], errors, z, true);
+        push_wald(out, d, q, resolved[i], errors, z);
         continue;
       }
       const double estimate = d.coefficients.numbers("estimate")[*summed[i]], error = errors[*summed[i]];
@@ -531,12 +544,6 @@ interval_rows intervals_of_numbers(const fitted_model& fit, const data_table& da
 
   // Restricted-fit statistics: likelihood ratio, score, gradient
   if (quantities.empty()) return out;
-  for (std::size_t i = 0; i < quantities.size(); ++i) {
-    if (resolved[i].coordinate < 0 && std::holds_alternative<gradient_statistic>(request.statistic) &&
-        at_criterion_boundary(d, resolved[i].index))
-      throw model_error(code::not_applicable, {.parameter = quantities[i].equation, .term = quantities[i].term},
-                        "a gradient interval is not defined at a boundary estimate");
-  }
   if (d.plan.route == fit_route::break_points) {
     push_break_point_intervals(out, fit, data, quantities, resolved, request, progress);
     return out;
@@ -546,6 +553,10 @@ interval_rows intervals_of_numbers(const fitted_model& fit, const data_table& da
     const std::unique_ptr<opened_places> opened = open_common_places(fit, data);
     try {
       for (std::size_t i = 0; i < quantities.size(); ++i) {
+        if (lacks_distance(d, resolved[i], request)) {
+          push_no_estimate(out, d, quantities[i], resolved[i]);
+          continue;
+        }
         common_place_walk search(d, *opened, resolved[i], request.level, request.iteration_budget, progress);
         const auto place = [&](double t) -> restricted_place {
           const profile_place& p = search.at(t);
@@ -566,7 +577,9 @@ interval_rows intervals_of_numbers(const fitted_model& fit, const data_table& da
     for (std::size_t i = 0; i < quantities.size(); ++i) {
       const fitted_quantity& q = quantities[i];
       const moved_number& r = resolved[i];
-      if (r.coordinate < 0) {
+      if (lacks_distance(d, r, request)) {
+        push_no_estimate(out, d, q, r);
+      } else if (r.coordinate < 0) {
         engine::law_criterion& c = *opened->criterion;
         if (c.n_recursion_starts() > 0) c.set_recursion_starts(false);
         profile_search search(c, d, r.index, {.level = request.level, .points = 0, .iteration_budget = request.iteration_budget},

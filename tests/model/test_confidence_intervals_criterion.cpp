@@ -109,10 +109,11 @@ TEST_CASE("confidence_intervals: boundary estimate of a grouping") {
   CHECK(lrt.text("lower_state")[0] == "domain_end");
   CHECK(lrt.numbers("lower")[0] == 0.0);
   CHECK(lrt.text("upper_state")[0] == "found");
-  CHECK(error_of([&] {
-          (void)lm::confidence_intervals(f, d.table, {standard_deviation}, {.statistic = lm::wald_statistic{}});
-        }).code() == code::not_applicable);
-  CHECK(error_of([&] {
-          (void)lm::confidence_intervals(f, d.table, {standard_deviation}, {.statistic = lm::gradient_statistic{}});
-        }).code() == code::not_applicable);
+  for (const lm::interval_statistic& s : {lm::interval_statistic{lm::wald_statistic{}}, lm::interval_statistic{lm::gradient_statistic{}}}) {
+    const lm::result_table none = lm::confidence_intervals(f, d.table, {standard_deviation}, {.statistic = s});
+    for (const char* side : {"lower", "upper"}) {
+      CHECK(std::isnan(none.numbers(side)[0]));
+      CHECK(none.text(std::string(side) + "_state")[0] == "no_estimate");
+    }
+  }
 }

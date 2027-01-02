@@ -44,14 +44,22 @@ moved_number find_number(const fitted_model_data& d, const fitted_quantity& p, b
 // the coordinate behind a constant parameter: the one on the criterion, or the only one it has; -1 with several
 int constant_coordinate(const fitted_model_data& d, const std::string& parameter);
 
+// the numbers that move along a profile of the number `moved`: all the others, without those of `held`
+inline std::vector<std::size_t> numbers_beside(std::size_t n, std::size_t moved, const std::vector<char>& held = {}) {
+  std::vector<std::size_t> out;
+  for (std::size_t a = 0; a < n; ++a)
+    if (a != moved && (held.empty() || !held[a])) out.push_back(a);
+  return out;
+}
+
 // the criterion as a function of the other numbers
 struct other_numbers {
   using curvature_type = optimizers::dense_curvature_matrix;
   engine::law_criterion& criterion;
-  std::size_t moved;
+  const std::vector<std::size_t>& others;
   numbers u;
 
-  std::size_t full(std::size_t i) const { return i < moved ? i : i + 1; }
+  std::size_t full(std::size_t i) const { return others[i]; }
   optimizers::optimizer_vector at(const optimizers::optimizer_point& v) {
     for (std::size_t i = 0; i < v.extent(0); ++i) u[full(i)] = v(i);
     return host_copy(u);
@@ -82,37 +90,37 @@ static_assert(optimizers::component_step_objective<other_numbers>);
 struct profile_place {
   numbers u;
   double value = nan, slope = nan, curvature = nan;
-  numbers tangent;  // the derivative of the other numbers at the minimum
+  std::vector<std::size_t> beside;  // the numbers that were minimized over
+  numbers tangent;  // their derivatives at the minimum
   std::string state = "not_converged";
 };
 
-inline numbers tangent_of(const optimizers::dense_curvature_matrix& h, std::size_t moved) {
-  const std::size_t m = h.extent(0) - 1;
+inline numbers tangent_of(const optimizers::dense_curvature_matrix& h, std::size_t moved, const std::vector<std::size_t>& others) {
+  const std::size_t m = others.size();
   numbers out(m, 0.0);
   if (m == 0) return out;
-  const auto full = [&](std::size_t i) { return i < moved ? i : i + 1; };
   optimizers::dense_curvature_matrix a("laplace::model::profile_block", m, m), l("laplace::model::profile_factor", m, m),
       b("laplace::model::profile_tangent", m, 1);
   for (std::size_t i = 0; i < m; ++i) {
-    b(i, 0) = -h(full(i), moved);
-    for (std::size_t j = 0; j < m; ++j) a(i, j) = h(full(i), full(j));
+    b(i, 0) = -h(others[i], moved);
+    for (std::size_t j = 0; j < m; ++j) a(i, j) = h(others[i], others[j]);
   }
   if (!dense::cholesky_decomposition(a, l).success || !dense::cholesky_solve(l, b).success) return out;
   for (std::size_t i = 0; i < m; ++i) out[i] = b(i, 0);
   return out;
 }
 
-inline void add_criterion_derivatives(engine::law_criterion& c, std::size_t moved, profile_place& p) {
+inline void add_criterion_derivatives(engine::law_criterion& c, std::size_t moved, const std::vector<std::size_t>& others, profile_place& p) {
   const std::size_t n = p.u.size();
   const optimizers::optimizer_vector g("laplace::model::profile_gradient", n);
   optimizers::dense_curvature_matrix h("laplace::model::profile_curvature", n, n);
   p.value = c.value_gradient_curvature(host_copy(p.u), g, h);
   if (!std::isfinite(p.value)) return;
-  p.tangent = tangent_of(h, moved);
+  p.beside = others, p.tangent = tangent_of(h, moved, others);
   p.slope = g(moved);  // along the path of the minima: the rest of the gradient enters only at the second order
   p.curvature = h(moved, moved);
   for (std::size_t i = 0; i < p.tangent.size(); ++i) {
-    const std::size_t k = i < moved ? i : i + 1;
+    const std::size_t k = others[i];
     p.slope += p.tangent[i] * g(k);
     p.curvature += p.tangent[i] * h(k, moved);
   }
@@ -229,13 +237,33 @@ class profile_walk {
   std::map<double, profile_place> places_;
 };
 
+// The side to which a number at a boundary goes, as the fit found it: the slope there can be rounding. The sign of the slope
+// where the certificate does not tell it.
+inline int side_of_boundary(const fitted_model_data& d, std::size_t a, double slope) {
+  const std::size_t hypers = d.penalties.coordinates.size();
+  std::string owner, name;
+  bool negated = false;
+  if (a < hypers) {
+    const penalty_coordinate& h = d.penalties.coordinates[a];
+    const penalized_block& b = d.penalties.blocks[static_cast<std::size_t>(h.block)];
+    owner = owner_text(b.equation, b.term), name = outer_label(d.penalties, a);
+  } else {
+    const lowered_coordinate& c = d.lowered.coordinates[static_cast<std::size_t>(d.on_criterion[a - hypers])];
+    owner = owner_text(c.equation, c.term), name = c.label, negated = c.negated;
+  }
+  for (const boundary_coordinate& b : d.certificate.boundary)
+    if (b.direction != 0 && b.owner == owner && b.name == name) return negated ? -b.direction : b.direction;
+  return slope > 0.0 ? -1 : 1;
+}
+
 // a number on the marginal criterion
 class profile_search final : public profile_walk {
  public:
   profile_search(engine::law_criterion& c, const fitted_model_data& d, std::size_t moved, const profile_request& request,
                  const fit_progress_callback& progress)
       : profile_walk(d.certificate.criterion_search->tolerance, request.level, step_limit(d, moved)),
-        c_(c), moved_(moved), progress_(progress) {
+        c_(c), moved_(moved), all_others_(numbers_beside(d.u.size(), moved)),
+        others_inside_(numbers_beside(d.u.size(), moved, at_boundary(d))), progress_(progress) {
     newton_.stop_rule.tolerance = tolerance_;
     newton_.max_iterations = request.iteration_budget;
     const bool is_hyper = moved < d.u.size() - d.on_criterion.size();
@@ -249,7 +277,7 @@ class profile_search final : public profile_walk {
                         "the criterion has no value at the estimate when it is computed again");
     estimate_ = d.u[moved], lowest_ = at.value, places_[estimate_] = at;
     if (variance > 0.0) scale_ = std::sqrt(variance);
-    else scale_ = unit, flat_side_ = at.slope > 0.0 ? -1 : 1;
+    else scale_ = unit, flat_side_ = side_of_boundary(d, moved, at.slope);
   }
 
   // of a recursion: whether another start reaches a lower value at an end
@@ -262,6 +290,14 @@ class profile_search final : public profile_walk {
   }
 
  private:
+  // Far out at a boundary the derivatives along a number are rounding, and a search over it can fail: then it stays there.
+  static std::vector<char> at_boundary(const fitted_model_data& d) {
+    const std::size_t n = d.u.size();
+    std::vector<char> out(n, 0);
+    if (!d.criterion_covariance.empty())
+      for (std::size_t a = 0; a < n; ++a) out[a] = d.criterion_covariance[a * (n + 1)] == 0.0;
+    return out;
+  }
   static double step_limit(const fitted_model_data& d, std::size_t moved) {
     if (moved >= d.u.size() - d.on_criterion.size()) return infinite;
     return longest_hyper_step * units_of_hyperparameters(d.penalties)[moved];
@@ -285,7 +321,7 @@ class profile_search final : public profile_walk {
     double largest = 0.0;
     for (const double v : from->tangent) largest = std::max(largest, std::abs(v * dt));
     if (largest <= 4.0)
-      for (std::size_t i = 0; i < from->tangent.size(); ++i) u[i < moved_ ? i : i + 1] += from->tangent[i] * dt;
+      for (std::size_t i = 0; i < from->tangent.size(); ++i) u[from->beside[i]] += from->tangent[i] * dt;
     u[moved_] = t;
     profile_place& p = places_[t] = place_at(u, true);
     if (p.state == "estimated" && p.value < lowest_ - 10.0 * tolerance_) p.state = "below_the_fit";
@@ -295,17 +331,8 @@ class profile_search final : public profile_walk {
   // with `search`, the other numbers of `start` are where their search begins
   profile_place place_at(const numbers& start, bool search) {
     profile_place p{.u = start};
-    const std::size_t n = start.size();
-    if (search && n > 1) {
-      other_numbers f{c_, moved_, start};
-      numbers rest;
-      for (std::size_t a = 0; a < n; ++a)
-        if (a != moved_) rest.push_back(start[a]);
-      const optimizers::optimizer_report r = optimizers::minimize(newton_, f, optimizers::optimizer_point(host_copy(rest)));
-      if (!optimizers::optimizer_succeeded(r.status)) return p;
-      for (std::size_t i = 0; i + 1 < n; ++i) p.u[f.full(i)] = r.point(i);
-    }
-    add_criterion_derivatives(c_, moved_, p);
+    if (!search) add_criterion_derivatives(c_, moved_, all_others_, p);
+    else if (!minimize_over(all_others_, p) && others_inside_.size() < all_others_.size()) minimize_over(others_inside_, p);
     if (p.state != "estimated") return p;
     if (progress_ && progress_({.phase = fit_phase::criterion_search, .iteration = ++computed_, .value = p.value,
                                 .elapsed_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began_).count()}) ==
@@ -315,8 +342,22 @@ class profile_search final : public profile_walk {
     return p;
   }
 
+  bool minimize_over(const std::vector<std::size_t>& others, profile_place& p) {
+    if (!others.empty()) {
+      other_numbers f{c_, others, p.u};
+      numbers rest;
+      for (const std::size_t a : others) rest.push_back(p.u[a]);
+      const optimizers::optimizer_report r = optimizers::minimize(newton_, f, optimizers::optimizer_point(host_copy(rest)));
+      if (!optimizers::optimizer_succeeded(r.status)) return false;
+      for (std::size_t i = 0; i < others.size(); ++i) p.u[others[i]] = r.point(i);
+    }
+    add_criterion_derivatives(c_, moved_, others, p);
+    return p.state == "estimated";
+  }
+
   engine::law_criterion& c_;
   std::size_t moved_;
+  std::vector<std::size_t> all_others_, others_inside_;  // the second without those at a boundary
   const fit_progress_callback& progress_;
   optimizers::newton_optimizer<> newton_;
   int computed_ = 0;

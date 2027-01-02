@@ -83,7 +83,8 @@ result_table confidence_intervals(const fitted_model& fit, const interval_reques
 /// the estimate (both ends NaN); `from_inflection`, for a score interval whose end lies on a profile that loses convexity
 /// below the likelihood-ratio bound; `stopped`, when `progress` asked to stop while searching a place of a common
 /// break-point or an interval with break-points of each subject (both ends NaN); and `no_estimate`, when a Wald interval has
-/// no standard error or the fit at the places found cannot be repeated (both ends NaN).
+/// no standard error, for a Wald or gradient interval of a number at a boundary, or when the fit at the places found cannot
+/// be repeated (both ends NaN).
 ///
 /// Each found end is a crossing of the statistic, not surely the only one. `from_inflection` does not say that the
 /// likelihood ratio has no end on that side; its absence means that no inflection was seen; the likelihood ratio at the end
@@ -97,7 +98,7 @@ result_table confidence_intervals(const fitted_model& fit, const interval_reques
 ///   other quantity.
 /// \throw laplace::model::model_error With code `invalid_number` for a level outside (0, 1) or a budget below 1;
 ///   `unknown_name` for a quantity the fit does not have; `not_applicable` when the fit did not reach an estimate, when
-///   `data` are not those of the fit, for a held quantity, for a Wald or gradient interval at a boundary, for a Wald, score
+///   `data` are not those of the fit, for a held quantity, for a Wald, score
 ///   or gradient interval of the place of a common break-point with a jump, for `wald_reference::satterthwaite` outside
 ///   integrated coefficients of a marginal fit with conditional covariance, or for a restricted fit of an integrated
 ///   coefficient that is centred, at a kink, or under a kinked penalty.

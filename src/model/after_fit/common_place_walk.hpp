@@ -36,7 +36,7 @@ class common_place_walk final : public profile_walk {
     if (by_criterion_) {
       const double variance = d.criterion_covariance.empty() ? 0.0 : d.criterion_covariance[number.index * (d.u.size() + 1)];
       if (variance > 0.0) scale_ = std::sqrt(variance);
-      else flat_side_ = at.slope > 0.0 ? -1 : 1;
+      else flat_side_ = side_of_boundary(d, number.index, at.slope);
     } else if (at.curvature > 0.0 && std::isfinite(at.curvature)) {
       scale_ = 1.0 / std::sqrt(at.curvature);
     }
@@ -126,7 +126,7 @@ class common_place_walk final : public profile_walk {
       for (const int j : on) out.u.push_back(at.x[static_cast<std::size_t>(j)]);
       const std::size_t moved = hyper_ >= 0 ? static_cast<std::size_t>(hyper_)
                                             : at.hyperparameter.size() + static_cast<std::size_t>(std::ranges::find(on, coordinate_) - on.begin());
-      add_criterion_derivatives(c, moved, out);
+      add_criterion_derivatives(c, moved, numbers_beside(out.u.size(), moved), out);
       return out;
     }
     numbers natural(all.hyperparameters.size());
