@@ -5,6 +5,7 @@
 
 #include "copula_unit_common.hpp"
 
+#include <laplace/distrib/atom_mixture.hpp>
 #include <laplace/distrib/bernoulli.hpp>
 #include <laplace/distrib/gamma1.hpp>
 #include <laplace/distrib/gaussian1.hpp>
@@ -39,6 +40,12 @@ using bin_two = by_correlation<ld::bernoulli_distrib, ld::gamma1_distrib>;
 using count_one = by_correlation<ld::gaussian1_distrib, ld::poisson_distrib>;
 using count_two = by_correlation<ld::poisson_distrib, ld::gamma1_distrib, ld::negbin2_distrib>;
 using count_three = by_correlation<ld::poisson_distrib>;
+// continuous components with points of mass
+using gamma_point = ld::atom_mixture_distrib<ld::gamma1_distrib, ld::adjusted>;
+using gamma_two_points = ld::atom_mixture_distrib<ld::gamma1_distrib, ld::adjusted, ld::adjusted>;
+using gaussian_point = ld::atom_mixture_distrib<ld::gaussian1_distrib, ld::adjusted>;
+using mixed_two = by_correlation<ld::gaussian1_distrib, gamma_point>;
+using mixed_points = by_correlation<gamma_two_points, gaussian_point, ld::poisson_distrib>;
 
 }  // namespace copula_unit_test
 
@@ -55,6 +62,8 @@ LAPLACE_TEST_COPULA_UNIT(extern, copula_unit_test::bin_one)
 LAPLACE_TEST_COPULA_UNIT(extern, copula_unit_test::bin_two)
 LAPLACE_TEST_COPULA_UNIT(extern, copula_unit_test::count_one)
 LAPLACE_TEST_COPULA_UNIT(extern, copula_unit_test::count_three)
+LAPLACE_TEST_COPULA_UNIT(extern, copula_unit_test::mixed_two)
+LAPLACE_TEST_COPULA_UNIT(extern, copula_unit_test::mixed_points)
 LAPLACE_TEST_COPULA_UNIT_CENSORED(extern, copula_unit_test::cov_two)
 LAPLACE_TEST_COPULA_UNIT_CENSORED(extern, copula_unit_test::cov_three)
 LAPLACE_TEST_COPULA_UNIT_CENSORED(extern, copula_unit_test::cov_same)
@@ -62,3 +71,4 @@ LAPLACE_TEST_COPULA_UNIT_CENSORED(extern, copula_unit_test::prec_three)
 LAPLACE_TEST_COPULA_UNIT_CENSORED(extern, copula_unit_test::bin_one)
 LAPLACE_TEST_COPULA_UNIT_CENSORED(extern, copula_unit_test::bin_two)
 LAPLACE_TEST_COPULA_UNIT_CENSORED(extern, copula_unit_test::count_two)
+LAPLACE_TEST_COPULA_UNIT_CENSORED(extern, copula_unit_test::mixed_two)

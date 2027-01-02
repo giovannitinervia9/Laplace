@@ -458,6 +458,18 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
   LAPLACE_HD double atom_point(int i) const { return point[i]; }
 
   /**
+   * \brief Whether atom \f$i\f$ counts in a tail at \f$y\f$.
+   * \param i Atom index. \param y Observation point.
+   * \param upper \c true for \f$1 - F\f$, \c false for \f$F\f$.
+   * \param before \c true for the limit from the left, which puts an atom at \p y in the upper tail.
+   * \return The answer.
+   */
+  LAPLACE_HD bool atom_on_side(int i, double y, bool upper, bool before) const {
+    const bool above = before ? point[i] >= y : point[i] > y;
+    return above == upper;
+  }
+
+  /**
    * \brief Log mass the law puts on atom \f$i\f$.
    * \param i Atom index.
    * \return \f$\log \pi_i\f$, the parent having no mass at the point.
@@ -868,14 +880,15 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
    * parent's own side, summed on the log scale.
    * \param y Observation point.
    * \param upper \c true for \f$\log(1 - F)\f$, \c false for \f$\log F\f$.
+   * \param before \c true for the limit from the left, \f$F(y^-)\f$, which leaves out the mass of an atom at \p y.
    * \return The value.
    */
-  LAPLACE_HD double log_cdf_tail(double y, bool upper) const requires(closed_routes) {
+  LAPLACE_HD double log_cdf_tail(double y, bool upper, bool before = false) const requires(closed_routes) {
     double lpi[7], term[8];
     log_cells(lpi);
     int n = 0;
     for (int i = 0; i < n_atom_points; ++i)
-      if (upper ? point[i] > y : point[i] <= y) term[n++] = lpi[i];
+      if (atom_on_side(i, y, upper, before)) term[n++] = lpi[i];
     term[n++] = lpi[n_atom_points] + (upper ? distrib_log_ccdf(parent, y) : distrib_log_cdf(parent, y));
     return detail_atom_mixture::log_sum_exp(term, n);
   }
@@ -899,16 +912,18 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
    * \tparam K Derivative order, \f$1 \le K \le 6\f$.
    * \param y Observation point.
    * \param upper \c true for \f$\log(1 - F)\f$, \c false for \f$\log F\f$.
+   * \param before \c true for the limit from the left, \f$F(y^-)\f$.
    * \return The packed symmetric tensor of order \f$K\f$.
    */
   template <int K>
-  LAPLACE_HD sym_tensor<n_params, K> log_cdf_tail_dk(double y, bool upper) const requires(closed_routes) {
+  LAPLACE_HD sym_tensor<n_params, K> log_cdf_tail_dk(double y, bool upper, bool before = false) const
+      requires(closed_routes) {
     static_assert(K >= 1 && K <= 6, "orders one to six");
     static_assert(unit_renormalization && !any_inflated,
                   "the closed cumulative route is for a parent that keeps its whole mass; otherwise the "
                   "generic routes of generic_cdf.hpp read the derivatives this file supplies");
-    bool on_side[6];
-    for (int i = 0; i < n_atom_points; ++i) on_side[i] = upper ? point[i] > y : point[i] <= y;
+    bool in_sum[6];
+    for (int i = 0; i < n_atom_points; ++i) in_sum[i] = atom_on_side(i, y, upper, before);
     detail_atom_mixture::flat_tensors<D::n_params, K> pct;
     const double lg = upper ? distrib_log_ccdf(parent, y) : distrib_log_cdf(parent, y);
     if (lg == -distrib_infinity || lg == 0.0) {
@@ -917,7 +932,7 @@ struct atom_mixture_distrib : detail_atom_mixture::observation_regularity<D, D::
     } else {
       pct.fill(parent, y, upper);
     }
-    return log_two_part_dk<K>(on_side, lg, pct);
+    return log_two_part_dk<K>(in_sum, lg, pct);
   }
 
   /**

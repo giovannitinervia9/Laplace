@@ -101,6 +101,8 @@ struct distrib_compiled_form {
   /// A copula: `unit_operations` of each law of `form.margins`, in their order, for a response that has that law. Empty
   /// for another law.
   std::vector<const engine::unit_law_operations*> margin_operations{};
+  /// A copula: the law of one of its margins with its points of mass, for the functions of `margin_operations`.
+  std::function<engine::row_distrib_instance(const distrib_description&)> margin_instance{};
   /// The law inside the wrappers, for check_law(); null unless the unit was compiled with `LAPLACE_CHECK_LAWS`.
   std::shared_ptr<const checkable_law> check{};
   /// \brief Whether two are the same, the functions left out.
@@ -110,6 +112,12 @@ struct distrib_compiled_form {
            margin_operations == o.margin_operations;
   }
 };
+
+/// \ingroup model_compiled_forms
+/// \brief A margin of a copula in distrib_form::margins: the name of its law and, in brackets, its form, for example
+/// `gamma1` or `gamma1 (adjusted)`.
+/// \param margin The law of the margin.
+std::string margin_text(const distrib_description& margin);
 
 /// \ingroup model_compiled_forms
 /// \brief The name of the unit of the CMake option `LAPLACE_LAW_UNITS` that compiles a form, for example

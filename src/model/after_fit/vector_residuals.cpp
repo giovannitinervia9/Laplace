@@ -138,6 +138,9 @@ std::vector<result_column> vector_quantile_residuals(const fitted_model_data& f,
   };
   std::vector<numbers> probabilities, at_upper;
   std::vector<char> discrete;
+  const auto at_point = [&](std::size_t k, double y) {
+    return std::ranges::find(low.law.margins[k].atoms, y, &atom_description::point) != low.law.margins[k].atoms.end();
+  };
   for (std::size_t k = 0; k < margins.size(); ++k) {
     numbers y(n);
     for (std::size_t i = 0; i < n; ++i) y[i] = f.observed.response[d * i + k];
@@ -180,8 +183,10 @@ std::vector<result_column> vector_quantile_residuals(const fitted_model_data& f,
       residual[k][row] = gaussian_quantile_between(p[0], q[1], p[2], q[3], v);
       if (is_event(d * i + k)) {
         if (why.empty()) why = "the response " + detail_names::quoted(names[k]) + " of the row is censored";
-      } else if (!discrete[k]) z[k] = score_of(law, p[1], p[3], s);
-      else if (why.empty()) why = "the response " + detail_names::quoted(names[k]) + " of the row is discrete";
+      } else if (!discrete[k] && !at_point(k, y)) z[k] = score_of(law, p[1], p[3], s);
+      else if (why.empty())
+        why = "the response " + detail_names::quoted(names[k]) + " of the row is " +
+              (discrete[k] ? "discrete" : "at a point of mass");
     }
     if (seen.empty()) why = "the row has no response";
     if (why.empty()) {

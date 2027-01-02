@@ -345,6 +345,10 @@ set(LAPLACE_TEST_SOURCES
   distrib/test_copula_unit_binary.cpp
   distrib/test_copula_unit_interval.cpp
   distrib/test_copula_unit_count.cpp
+  distrib/test_copula_unit_mixed.cpp
+  distrib/test_copula_unit_inst_mixed_two.cpp
+  distrib/test_copula_unit_inst_mixed_points.cpp
+  distrib/test_copula_unit_inst_censored_mixed.cpp
   distrib/test_copula_unit_inst_continuous.cpp
   distrib/test_copula_unit_inst_binary_three.cpp
   distrib/test_copula_unit_inst_binary_two.cpp
@@ -1151,7 +1155,8 @@ foreach(correlation IN ITEMS unstructured ar1 compound_symmetry toeplitz graph i
 endforeach()
 list(APPEND laplace_compared_units gaussian_copula-unstructured-gaussian1-poisson-bernoulli gaussian_copula-ar1-geometric-negbin1-negbin2-pig
   censored_gaussian_copula-unstructured-gamma1-weibull censored_gaussian_copula-ar1-gaussian1-poisson
-  censored_gaussian_copula-inversegraph-gaussian1-bernoulli)
+  censored_gaussian_copula-inversegraph-gaussian1-bernoulli gaussian_copula-ar1-gamma1_adjusted-poisson_inflated2-student_t1_adjusted
+  censored_gaussian_copula-unstructured-beta_adjusted6-gaussian1)
 list(REMOVE_DUPLICATES laplace_compared_units)
 foreach(unit IN LISTS laplace_compared_units)
   laplace_law_unit_source(${unit} written)
@@ -1379,13 +1384,16 @@ if("gaussian1-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "gamma1-plain" IN_LIST L
       gaussian_copula-graph-gaussian1-gamma1 gaussian_copula-inversegraph-gaussian1-gamma1
       student_copula-graph-gaussian1-gamma1 student_copula-inversegraph-gaussian1-gamma1
       gaussian_copula-unstructured-gaussian1-poisson-bernoulli
-      censored_gaussian_copula-unstructured-gaussian1-geometric-poisson)  # those not in the set
+      censored_gaussian_copula-unstructured-gaussian1-geometric-poisson
+      gaussian_copula-unstructured-gaussian1-gamma1_adjusted-gaussian1_adjusted2
+      censored_gaussian_copula-unstructured-gaussian1-gamma1_adjusted)  # those not in the set
     if(NOT unit IN_LIST LAPLACE_LAW_UNIT_NAMES)
       laplace_law_unit_source(${unit} written)
       list(APPEND laplace_tests_fit_sources ${written})
     endif()
   endforeach()
-  list(APPEND laplace_tests_fit_sources model/test_fit_copula_count.cpp model/test_after_fit_copula.cpp model/test_residuals_copula.cpp)
+  list(APPEND laplace_tests_fit_sources model/test_fit_copula_count.cpp model/test_after_fit_copula.cpp model/test_residuals_copula.cpp
+    model/test_fit_copula_points.cpp)
   if("poisson-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES AND "bernoulli-plain" IN_LIST LAPLACE_LAW_UNIT_NAMES)
     list(APPEND laplace_tests_fit_sources model/test_fit_copula_margins.cpp)
   endif()

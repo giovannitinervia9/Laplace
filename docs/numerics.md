@@ -27698,3 +27698,20 @@ Now the criterion V is read first at one standard error on each side, s = 1 / sq
 A difference is a coefficient that two values call finite and the check of before calls infinite.
 
 In the cases of laplace_tests_fit 605 coefficients are examined, 573 settled by two values, and one answer changes: a fit with an outer tolerance of 1e8, where the check of before called a finite intercept infinite, since every value is within that tolerance.
+## Margins with points of mass in the Gaussian copula (2027-01-02)
+
+**What.** A margin of `elliptical_copula_distrib` with a Gaussian copula can be a continuous law with points of mass (`atom_mixture_distrib`), such as a gamma law with a mass at 0 for a cost that is zero for some. Each value decides how its component enters the unit. Away from the points it is observed, with the density q f0(y), where q is one minus the masses. At a point c it is the event Phi^-1(F(c^-)) < X <= Phi^-1(F(c)), where F jumps at c and F(c^-) is its limit from the left. It counts among the three components of a unit that may be known by an event.
+
+**How.** The kernel is the one of the counts and intervals (entry of 2026-12-26), with F(c^-) in the place of F(c - 1). `log_cdf_tail()` and `log_cdf_tail_dk()` of `atom_mixture_distrib` take a third argument for the limit from the left, which moves the mass at y from the lower tail to the upper one; neither tail is formed as a difference. The side of the event is open where the law has nothing below or above the point. In `mv_censored_distrib` an interval of such a component contains both its ends, a <= Y <= b.
+
+**Accuracy of the unit**, gcc, against mpmath from the definition (`tools/reference/distrib_copula_mixed.py`), in units of 2^-52 of the largest entry of the output, the same at 1, 2 and 4 threads:
+
+| Components; free correlation | units | value | d1 | d2 | c3 | C | n |
+|---|---|---|---|---|---|---|---|
+| Gaussian, gamma with a mass at 0 | 5 | 1.8 | 2.6 | 4.6 | 82.4 | 56.3 | 53.8 |
+| gamma with masses at 0 and 3, Gaussian with a mass at 1, Poisson | 5 | 2.1 | 8.5 | 8.4 | 37.5 | 20.0 | 120.5 |
+| gamma with a mass at 0, Gaussian, the same gamma; censored | 3 | 0.8 | 4.0 | 5.7 | 103.2 | 20.5 | 793.9 |
+
+They are of the size of those of the units with counts and intervals. The density summed over the other component gives the mass at the point within 1e-13, and away from it the rest within 1e-5, the error of the midpoint rule of the test. The mass of an interval that contains the point minus that of the interval without it is the mass of the point within 1e-13. A beta law with masses at 0 and 1 gives the same value, within 1e-13, as its mirror image with the sign of the correlation changed.
+
+**Not done.** Points of mass in the Student t copula, and the evaluator along triples of directions, as for the counts.

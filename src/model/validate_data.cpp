@@ -433,11 +433,17 @@ void model_check::check_observed_values(const response_description& r, const std
            {}, place(r.columns[0], none));
 }
 
-// At most interval_response_limit discrete or censored responses of a copula in a row. A response counts as the engine reads
+bool model_check::margin_has_point(std::size_t k, double y) const {
+  return entry_->takes_margins && k < m_.distrib->margins.size() &&
+         std::ranges::find(m_.distrib->margins[k].atoms, y, &atom_description::point) != m_.distrib->margins[k].atoms.end();
+}
+
+// At most interval_response_limit responses of a copula in a row that are discrete, censored or at a point of mass. A
+// response counts as the engine reads
 // it: not where what is observed leaves out no value of its law.
 void model_check::check_event_count() {
   const response_description& r = *m_.response;
-  enum class state { unknown, exact, count, censored };
+  enum class state { unknown, exact, count, point, censored };
   struct column_ends {
     const std::vector<double>*first, *second;
     response_kind kind;
@@ -456,10 +462,13 @@ void model_check::check_event_count() {
     bool exact = !above && !below;
     if (ends[k].kind == response_kind::interval) high = (*ends[k].second)[i], exact = low == high;
     if ((above || below) && !(exact = (*ends[k].second)[i] == 1.0)) (above ? high : low) = above ? infinity : -infinity;
-    if (exact) return s.integers ? state::count : state::exact;
+    if (exact) return s.integers ? state::count : margin_has_point(k, low) ? state::point : state::exact;
     const double first = !s.integers ? low : above ? std::floor(low) + 1.0 : std::ceil(low);
     const double last = !s.integers ? high : below ? std::ceil(high) - 1.0 : std::floor(high);
-    const bool whole_line = first <= (s.integers ? first_integer(s) : s.lower) && last >= (s.integers ? last_integer(s) : s.upper);
+    bool whole_line = first <= (s.integers ? first_integer(s) : s.lower) && last >= (s.integers ? last_integer(s) : s.upper);
+    for (const atom_description& a : m_.distrib->margins[k].atoms)  // a value beyond a time at a point leaves the point out
+      whole_line = whole_line && low <= a.point && a.point <= high && !(above && low == a.point) &&
+                   !(below && high == a.point);
     return whole_line ? state::unknown : state::censored;
   };
   faulty_rows many;
@@ -469,7 +478,7 @@ void model_check::check_event_count() {
     for (std::size_t k = 0; k < r.columns.size(); ++k) {
       const state now = state_of(k, row);
       if (now != state::unknown) seen[k] = 1;
-      events += now == state::count || now == state::censored;
+      events += now != state::unknown && now != state::exact;
     }
     if (events > interval_response_limit) many.add(row);
   }
@@ -479,21 +488,23 @@ void model_check::check_event_count() {
              "Leave the column out", {.column = r.columns[k]});
   if (many.count == 0) return;
   std::vector<std::string> names;
-  bool censored = false;
+  bool censored = false, point = false;
   for (std::size_t k = 0; k < r.columns.size(); ++k) {
     const state now = state_of(k, many.first);
-    if (now == state::count || now == state::censored) names.push_back(r.columns[k]);
-    censored = censored || now == state::censored;
+    if (now != state::unknown && now != state::exact) names.push_back(r.columns[k]);
+    censored = censored || now == state::censored, point = point || now == state::point;
   }
   std::string listed;
   for (std::size_t j = 0; j < names.size(); ++j)
     listed += std::string(j == 0 ? "" : j + 1 == names.size() ? " and " : ", ") + quoted(names[j]);
   const int c = static_cast<int>(names.size());
   refuse(model_error_code::capacity_exceeded, {"response"},
-         std::to_string(c) + (censored ? " responses are discrete or censored, " : " discrete responses have a value, ") + listed +
+         std::to_string(c) + (point      ? " responses are discrete, censored or at a point of mass, "
+                              : censored ? " responses are discrete or censored, "
+                                         : " discrete responses have a value, ") + listed +
              "," + many.text() + ", and " + quoted(entry_->name) + " takes at most " +
              std::to_string(interval_response_limit) + " in a row",
-         censored ? "Leave out one of these columns"
+         censored || point ? "Leave out one of these columns"
                   : "Leave out one of these columns, or take a continuous law for one of them",
          {.row = many.first + 1, .capacity = exceeded_capacity("interval_responses", c, interval_response_limit)});
 }
@@ -515,7 +526,8 @@ void model_check::check_vector_response() {
   if (!r.responses.empty()) {
     const std::size_t found = found_.size();
     for (std::size_t k = 0; k < r.responses.size(); ++k)
-      check_observed_values(r.responses[k], m_.distrib->margins[k].name, values_[k], {}, {"response " + quoted(r.columns[k])});
+      check_observed_values(r.responses[k], m_.distrib->margins[k].name, values_[k], m_.distrib->margins[k].atoms,
+                            {"response " + quoted(r.columns[k])});
     if (found_.size() == found) check_event_count();
     return;
   }
@@ -534,7 +546,8 @@ void model_check::check_vector_response() {
     faulty_rows outside;
     for (const std::int64_t i : kept_) {
       const double x = v[static_cast<std::size_t>(i)];
-      if (!std::isnan(x) && !values_[k].contains(x)) outside.add(i);  // missing only where the law allows it
+      if (!std::isnan(x) && !values_[k].contains(x) && !margin_has_point(k, x))
+        outside.add(i);  // missing only where the law allows it
     }
     if (outside.count == 0) continue;
     inside = false;

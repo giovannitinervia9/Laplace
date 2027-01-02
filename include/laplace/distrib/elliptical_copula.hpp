@@ -1,6 +1,6 @@
 // elliptical_copula_distrib<E, D...>: Gaussian or Student t copula with heterogeneous
-// continuous univariate margins, and discrete ones for the Gaussian copula, chosen at
-// runtime from the compiled list D...
+// continuous univariate margins, and for the Gaussian copula also discrete ones and
+// continuous ones with points of mass, chosen at runtime from the compiled list D...
 //
 // With normal scores z_k = Phi^-1(F_k(y_k; theta_k)), z = (z_1, ..., z_d),
 // and correlation matrix R (from E = mvgaussian1_distrib<S> with S::unit_diagonal,
@@ -136,13 +136,38 @@ template <class D>
 concept margin_declares_start = requires(const D& d, const std::vector<double>& y) { d.start_value(y); } ||
                                 requires(const D& d, const distrib_sample_summary& s) { d.start_value(s); };
 
+// whether the distribution function of a law with points of mass can be read just before a point
+template <class D>
+concept has_left_limit = requires(const D& d) { d.log_cdf_tail(0.0, false, true); };
+
+// a continuous law with points of mass
+template <class D>
+inline constexpr bool has_points = D::kind == distrib_kind::continuous && distrib_n_atoms<D>() > 0;
+
+// The law whose distribution function is F(y^-): the score of the lower end of an event, which contains its end.
+template <class D>
+struct left_limit_law {
+  static constexpr distrib_kind kind = D::kind;
+  static constexpr int n_params = D::n_params;
+  static constexpr int n_atoms = distrib_n_atoms<D>();
+  D law;
+  LAPLACE_HD double support_lower() const { return law.support_lower(); }
+  LAPLACE_HD double support_upper() const { return law.support_upper(); }
+  LAPLACE_HD double score_log_tail(double y, bool upper) const { return law.log_cdf_tail(y, upper, true); }
+  template <int K>
+  LAPLACE_HD sym_tensor<n_params, K> score_log_tail_dk(double y, bool upper) const {
+    return law.template log_cdf_tail_dk<K>(y, upper, true);
+  }
+};
+
 template <class D, bool Student>
 constexpr void check_margin() {
   static_assert(D::kind == distrib_kind::continuous || !Student,
                 "elliptical_copula_distrib: every margin of a Student t copula must be a continuous distribution");
-  static_assert(D::kind != distrib_kind::continuous || distrib_n_atoms<D>() == 0,
-                "elliptical_copula_distrib: a continuous margin must have no point of mass, whose value is known by an "
-                "interval of its score and not by a density");
+  static_assert(!has_points<D> || !Student,
+                "elliptical_copula_distrib: a margin of a Student t copula must have no point of mass");
+  static_assert(!has_points<D> || has_left_limit<D>,
+                "elliptical_copula_distrib: a continuous margin with points of mass must be an atom_mixture_distrib");
   static_assert(std::is_trivially_copyable_v<D>,
                 "elliptical_copula_distrib: every margin must be trivially copyable");
   static_assert(sizeof(D) >= static_cast<std::size_t>(D::n_params) * sizeof(double),
@@ -150,7 +175,8 @@ constexpr void check_margin() {
 }
 
 // What a unit says of one component: a point of a continuous law, or the event a < Y <= b, of which `end` is the finite
-// side when the other is open for the law, or `end = a` and `upper_end = b` when both ends are inside the support.
+// side when the other is open for the law, or `end = a` and `upper_end = b` when both ends are inside the support. For a
+// law with points of mass the event is a <= Y <= b.
 enum class component_event : int { observed, left, right, two_ends, missing, impossible, invalid };
 
 struct component_reading {
@@ -166,6 +192,21 @@ LAPLACE_HD component_reading read_component(const Dk& dk, double lower, double u
   const int s = detail_mv_unit::censored_gaussian<false>::component_state(lower, upper);
   if (s < 0) return {component_event::invalid, 0.0};
   if (s == 2) return {component_event::missing, 0.0};
+  if constexpr (has_points<Dk>) {
+    const auto at_point = [&](double y) {
+      for (int i = 0; i < distrib_n_atoms<Dk>(); ++i)
+        if (distrib_atom_point(dk, i) == y) return true;
+      return false;
+    };
+    if (s == 0 && !at_point(lower)) return {component_event::observed, lower};
+    const double first = dk.support_lower(), last = dk.support_upper();
+    if (upper < first || lower > last || (upper == first && !at_point(first)) || (lower == last && !at_point(last)))
+      return {component_event::impossible, 0.0};
+    if (lower <= first && upper >= last) return {component_event::missing, 0.0};
+    if (lower <= first) return {component_event::left, upper};
+    if (upper >= last) return {component_event::right, lower};
+    return {component_event::two_ends, lower, upper};
+  }
   if (s == 0 && !discrete) return {component_event::observed, lower};
   const double a = discrete ? Kokkos::ceil(lower) - 1.0 : lower;
   const double b = discrete ? Kokkos::floor(upper) : upper;
@@ -199,8 +240,8 @@ inline constexpr const char* known_by_event_text =
 
 /**
  * \ingroup distrib_elliptical_copula
- * \brief Gaussian or Student t copula distribution with continuous univariate margins, and discrete ones for the
- * Gaussian copula, selected from `D...`.
+ * \brief Gaussian or Student t copula distribution with continuous univariate margins, and for the Gaussian copula
+ * also discrete ones and continuous ones with points of mass, selected from `D...`.
  *
  * Models \f$Y = (Y_1, \dots, Y_d)\f$ whose normal scores \f$z_k = \Phi^{-1}(F_k(Y_k; \theta_k))\f$
  * follow a zero-mean multivariate Gaussian with correlation matrix \f$R(\eta)\f$ (covariance form
@@ -209,13 +250,19 @@ inline constexpr const char* known_by_event_text =
  * parameters are stored in one dense vector \f$(\theta_1, \dots, \theta_d, \eta)\f$. At most three components of a
  * unit may be known by an interval or on one side (counts, intervals, one-sided and binary ones together).
  *
+ * A margin may be an `atom_mixture_distrib` over a continuous law. Away from its points the component is observed, with
+ * the density of the law and the score \f$\Phi^{-1}(F_k(y))\f$. At a point \f$c\f$ it is known by the interval
+ * \f$\Phi^{-1}(F_k(c^-)) < Z_k \le \Phi^{-1}(F_k(c))\f$, and counts among the three; on one side only when the law has
+ * nothing below, or above, the point.
+ *
  * With `mvstudent_t1_distrib<S>` or `mvstudent_t2_distrib<S>` the scores are
  * \f$z_k = T_\nu^{-1}(F_k(Y_k; \theta_k))\f$ and follow a multivariate Student t with \f$\nu\f$ degrees of
  * freedom; the parameters are \f$(\theta_1, \dots, \theta_d, \eta, \nu)\f$.
  *
  * \tparam E Elliptical coupling (`mvgaussian1_distrib<S>`, `mvgaussian2_distrib<S>`, `mvstudent_t1_distrib<S>` or
  * `mvstudent_t2_distrib<S>`).
- * \tparam D Compiled list of continuous univariate margins, and discrete ones for the Gaussian copula.
+ * \tparam D Compiled list of univariate margins: continuous ones, and for the Gaussian copula also discrete ones and
+ * `atom_mixture_distrib` over a continuous law.
  */
 template <class E, class... D>
 struct elliptical_copula_distrib {
@@ -226,6 +273,8 @@ struct elliptical_copula_distrib {
   static constexpr bool student = detail_copula::student_part<E>;
   /// Whether a law of `D...` is discrete.
   static constexpr bool has_discrete = ((D::kind == distrib_kind::discrete) || ...);
+  /// Whether a value of some law of `D...` is known by an interval of its score: a discrete law, or points of mass.
+  static constexpr bool has_events = has_discrete || (detail_copula::has_points<D> || ...);
 
   static_assert(sizeof...(D) >= 1, "elliptical_copula_distrib: at least one margin type is required");
   static_assert((true && ... && (detail_copula::check_margin<D, student>(), true)));
@@ -325,8 +374,8 @@ struct elliptical_copula_distrib {
    * \brief Refuse the records of a sample that the law does not admit (host).
    *
    * Throws `std::invalid_argument`, with the unit and the component, for a record whose size is not `dim()`, a value
-   * that is not one of the component's law, a unit with more than `max_censored` (three) discrete components observed,
-   * or a component missing in every unit.
+   * that is not one of the component's law, a unit with more than `max_censored` (three) components at a discrete value
+   * or at a point of mass, or a component missing in every unit.
    *
    * \param n Number of units.
    * \param size Doubles of a record.
@@ -334,7 +383,7 @@ struct elliptical_copula_distrib {
    * \param unit Number of each record's unit, for the messages, or `nullptr` for the row itself.
    */
   void check_records(int n, int size, const double* record, const int* unit) const
-    requires(has_discrete)
+    requires(has_events)
   {
     detail_mv_unit::check_unit_records("elliptical_copula_distrib", false, dim(), n, size, record, unit,
                                        detail_copula::known_by_event_text,
@@ -394,8 +443,8 @@ struct elliptical_copula_distrib {
   /**
    * \brief Evaluate the copula log-density at observation `y` and parameters `par`.
    *
-   * With a discrete component it is the logarithm of the density of the continuous components times the probability of
-   * the discrete ones given them.
+   * With a discrete component, or one at a point of mass, it is the logarithm of the density of the other components
+   * times the probability of these given them.
    */
   LAPLACE_HD double logpdf(const state_type& st, const double* y, const double* par) const {
     const mv_unit_kernel<elliptical_copula_distrib> kern(*this);
@@ -451,7 +500,7 @@ struct elliptical_copula_distrib {
   /**
    * \brief Evaluate derivatives of the log-density with respect to \f$y\f$ (`J = 0` or `J = 1, A = 0`).
    *
-   * Returns `false` for `K >= 1`, and `false` also for `J = 1` when a law of `D...` is discrete. For `J = 1, K = 0, A = 0`, computes
+   * Returns `false` for `K >= 1`, and `false` also for `J = 1` when `has_events` holds. For `J = 1, K = 0, A = 0`, computes
    * \f$\partial_{y_k} \ell = \partial_{y_k} \log f_k + (z_k - (R^{-1} z)_k) \frac{\partial z_k}{\partial y_k}\f$
    * for the Gaussian copula; for the Student t one the factor of \f$\partial z_k / \partial y_k\f$ is the derivative in
    * \f$z_k\f$ of \f$\log t_d(z; R, \nu) - \log t_\nu(z_k)\f$.
@@ -473,7 +522,7 @@ struct elliptical_copula_distrib {
     } else {
       static_assert(J == 1 && ord == 0,
                     "elliptical_copula_distrib::logpdf_dy_dk supports J = 0 or (J = 1, A = 0)");
-      if constexpr (has_discrete) {
+      if constexpr (has_events) {
         (void)st;
         (void)y;
         (void)par;
@@ -620,8 +669,12 @@ struct elliptical_copula_distrib {
       prototypes.visit(margin[k], [&](const auto& proto) {
         using Dk = std::remove_cvref_t<decltype(proto)>;
         const Dk dk = detail_copula::make_law(proto, par + off);
-        y[k] = (zk <= 0.0) ? distrib_quantile_from_log(dk, log_cdf(zk))
-                           : distrib_quantile_from_log_upper(dk, log_cdf(-zk));
+        if constexpr (detail_copula::has_points<Dk>) {  // the member that gives a point exactly
+          y[k] = distrib_quantile(dk, zk <= 0.0 ? math::exp(log_cdf(zk)) : -Kokkos::expm1(log_cdf(-zk)));
+        } else {
+          y[k] = (zk <= 0.0) ? distrib_quantile_from_log(dk, log_cdf(zk))
+                             : distrib_quantile_from_log_upper(dk, log_cdf(-zk));
+        }
         off += Dk::n_params;
       });
     }

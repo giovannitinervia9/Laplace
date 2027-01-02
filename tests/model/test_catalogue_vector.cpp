@@ -246,12 +246,17 @@ TEST_CASE("vector law: refusals of margins, properties and names") {
           "categories, take `bernoulli`",
           lm::copula_distrib({g, lm::named_distrib("ordinal")}, lm::ar1_correlation()));
   refused(code::not_applicable, "b",
-          "`copula`: the margin of `b`, `gamma1`, has points of mass or components, which a margin does not take. Leave "
-          "them out",
-          lm::copula_distrib({g, lm::named_distrib("gamma1").adjusted_at(0)}, lm::ar1_correlation()));
+          "`copula`: the margin of `b`, `gamma1`, has a point of mass, and a Student t copula joins laws without one. Take "
+          "the Gaussian copula",
+          lm::copula_distrib({g, lm::named_distrib("gamma1").adjusted_at(0)}, lm::student_coupling(lm::ar1_correlation())));
+  refused(code::unsupported_combination, "b",
+          "`copula`: the margin of `b`, `gamma1`, has other points of mass than that of `a`, and two margins with the same "
+          "law have the same points, in the same order, in this version. Give both margins the same points, or take "
+          "another law for one of them",
+          lm::copula_distrib({lm::named_distrib("gamma1").adjusted_at(0), lm::named_distrib("gamma1").adjusted_at(3)},
+                             lm::ar1_correlation()));
   refused(code::not_applicable, "b",
-          "`copula`: the margin of `b`, `gamma1`, has points of mass or components, which a margin does not take. Leave "
-          "them out",
+          "`copula`: the margin of `b`, `gamma1`, has components, which a margin does not take. Leave them out",
           lm::copula_distrib({g, lm::named_distrib("gamma1").mixture(2)}, lm::ar1_correlation()));
   refused(code::not_applicable, "b",
           "`copula`: the margin of `b`, `binomial`, needs `size`, a number for each row, which a margin does not take in "

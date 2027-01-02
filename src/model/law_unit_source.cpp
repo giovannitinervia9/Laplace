@@ -80,6 +80,27 @@ std::vector<std::string_view> split_at_hyphens(std::string_view text) {
   }
 }
 
+std::string points_of_mass_type(const std::string& law, std::string_view kind, int count) {
+  std::string type = "laplace::distrib::atom_mixture_distrib<" + law;
+  for (int k = 0; k < count; ++k) type += ", laplace::distrib::atom_mode::" + std::string(kind);
+  return type + ">";
+}
+
+// The margin of a copula in the name of a unit: `gamma1`, `gamma1_adjusted` or `gamma1_adjusted2`.
+struct margin_points {
+  std::string_view law, kind;
+  int count = 0;
+};
+margin_points points_of_margin(std::string_view part) {
+  const char last = part.empty() ? ' ' : part.back();
+  const bool numbered = last >= '2' && last <= '6';
+  const std::string_view name = numbered ? part.substr(0, part.size() - 1) : part;
+  for (const std::string_view kind : {"adjusted", "inflated"})
+    if (name.size() > kind.size() && name.ends_with(kind) && name[name.size() - kind.size() - 1] == '_')
+      return {name.substr(0, name.size() - kind.size() - 1), kind, numbered ? last - '0' : 1};
+  return {part, {}, 0};
+}
+
 std::string copula_source(const std::string& unit, std::vector<std::string_view> parts) {
   const bool censored = parts[0] == "censored_gaussian_copula";
   if (censored) parts[0] = "gaussian_copula";
@@ -92,13 +113,18 @@ std::string copula_source(const std::string& unit, std::vector<std::string_view>
                          (inverse ? include_line("pdmat/unit_diagonal_inverse") : "");
   std::string type = law_type(scores) + "<laplace::pdmat::" + correlation + ">", names;
   for (std::size_t i = 2; i < parts.size(); ++i) {
-    const bool ok = contains(continuous_laws, parts[i]) ||
-                    (parts[0] == "gaussian_copula" && contains(discrete_laws, parts[i]) && parts[i] != "binomial" &&
-                     parts[i] != "betabinom");
-    if (!ok) no_such_unit(unit);
-    includes += include_line("distrib/" + std::string(parts[i]));
-    type += ", " + law_type(parts[i]);
-    names += (i > 2 ? ", \"" : "\"") + std::string(parts[i]) + "\"";
+    const margin_points points = points_of_margin(parts[i]);
+    const bool gaussian = parts[0] == "gaussian_copula", continuous = contains(continuous_laws, points.law);
+    const bool discrete = contains(discrete_laws, points.law) && points.law != "binomial" && points.law != "betabinom";
+    if (!(continuous || (gaussian && discrete)) || (points.count > 0 && !gaussian) ||
+        (continuous && points.kind == "inflated"))
+      no_such_unit(unit);
+    includes += include_line("distrib/" + std::string(points.law));
+    type += ", " + (points.count > 0 ? points_of_mass_type(law_type(points.law), points.kind, points.count)
+                                     : law_type(points.law));
+    names += (i > 2 ? ", \"" : "\"") + std::string(points.law);
+    for (int k = 0; k < points.count; ++k) names += (k > 0 ? ", " : " (") + std::string(points.kind);
+    names += points.count > 0 ? ")\"" : "\"";
   }
   return includes + "\nLAPLACE_LAW_FORM_RECORD(\"" + unit + "\")\nnamespace {\n" +
          "[[maybe_unused]] const bool entered = laplace::model::enter_copula_form<" +
@@ -110,12 +136,6 @@ struct unit_type {
   std::string type;  // empty: there is no such kind for the law
   std::string list = "distrib_list";
 };
-
-std::string points_of_mass_type(const std::string& law, std::string_view kind, int count) {
-  std::string type = "laplace::distrib::atom_mixture_distrib<" + law;
-  for (int k = 0; k < count; ++k) type += ", laplace::distrib::atom_mode::" + std::string(kind);
-  return type + ">";
-}
 
 // the type of a law of one number; `count` is the number at the end of the kind, or 0
 unit_type univariate_type(std::string_view law, std::string_view kind, int count) {

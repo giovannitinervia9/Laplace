@@ -47,6 +47,9 @@
 // inner record (0, 1), location mu_k = -z_a and log-width e_k = log(delta). When any component of
 // a unit is an interval, every margin block takes two inner rows (mu_k, e_k) and the inner kernel
 // switches to the scaled censored Gaussian rule.
+//
+// Continuous laws with points of mass: away from the points a component is observed; at a point c, or between two ends
+// [a, b], it is the event a <= Y_k <= b, so that the score of the lower end is z_a = Phi^-1(F_k(a^-)).
 #pragma once
 
 #include <laplace/core/config.hpp>
@@ -395,7 +398,7 @@ struct gaussian_unit_types {
   using structure_type = typename Law::structure_type;
   using inner_law_type = typename part::inner_law;
   static constexpr bool ends = distrib_is_censored<Law>();      // the record holds 2 d numbers
-  static constexpr bool intervals = ends || Law::has_discrete;  // some component may be known by an interval or on one side
+  static constexpr bool intervals = ends || Law::has_events;  // some component may be known by an interval or on one side
   using inner_unit_law = std::conditional_t<intervals, mv_censored_distrib<inner_law_type>, inner_law_type>;
   using inner_kernel_type = std::conditional_t<intervals, copula_inner_kernel<inner_unit_law>,
                                                mv_unit_incomplete_kernel<inner_unit_law>>;
@@ -547,7 +550,7 @@ struct gaussian_unit_kernel : gaussian_unit_types<Law>::chain_type {
           event = missing ? component_event::missing : component_event::impossible;
         }
         if (event == component_event::two_ends) {
-          const double za = distrib_normal_score(dk, end);
+          const double za = lower_score(dk, end);
           const double zb = distrib_normal_score(dk, upper_end);
           if (za == -distrib_infinity && zb == distrib_infinity) {
             event = component_event::missing;
@@ -566,7 +569,7 @@ struct gaussian_unit_kernel : gaussian_unit_types<Law>::chain_type {
               u.z[k] = za;
               u.s[rk] = -za;
               u.s[rk + 1] = math::log(delta);
-              fill_score(dk, end, za, order, u.G1[k]);
+              fill_lower_score(dk, end, za, order, u.G1[k]);
               fill_score(dk, upper_end, zb, order, u.Gb);
               delta_k = delta;
               is_interval = true;
@@ -591,7 +594,7 @@ struct gaussian_unit_kernel : gaussian_unit_types<Law>::chain_type {
             fill_score(dk, yk, zk, order, u.G1[k]);
           }
         } else if (event == component_event::left || event == component_event::right) {
-          const double zk = distrib_normal_score(dk, end);
+          const double zk = event == component_event::right ? lower_score(dk, end) : distrib_normal_score(dk, end);
           if ((event == component_event::left && zk == distrib_infinity) ||
               (event == component_event::right && zk == -distrib_infinity)) {
             set_response(u, k, math::detail::quiet_nan(), math::detail::quiet_nan());
@@ -607,7 +610,11 @@ struct gaussian_unit_kernel : gaussian_unit_types<Law>::chain_type {
             }
             u.z[k] = zk;
             u.s[rk] = -zk;
-            fill_score(dk, end, zk, order, u.G1[k]);
+            if (event == component_event::right) {
+              fill_lower_score(dk, end, zk, order, u.G1[k]);
+            } else {
+              fill_score(dk, end, zk, order, u.G1[k]);
+            }
             ++one_sided;
           }
         } else if (event == component_event::missing) {
@@ -772,6 +779,24 @@ struct gaussian_unit_kernel : gaussian_unit_types<Law>::chain_type {
       return u.zeros[k] == 0.0 && u.zeros[u.d + k] == 0.0;
     } else {
       return u.zeros[k] == 0.0;
+    }
+  }
+
+  // The score of the lower end of an event and its derivatives: F(end^-) for a law with points of mass.
+  template <class Dk>
+  LAPLACE_HD static double lower_score(const Dk& dk, double end) {
+    if constexpr (detail_copula::has_points<Dk>) {
+      return distrib_normal_score(detail_copula::left_limit_law<Dk>{dk}, end);
+    } else {
+      return distrib_normal_score(dk, end);
+    }
+  }
+  template <class Dk>
+  LAPLACE_HD static void fill_lower_score(const Dk& dk, double end, double zk, int order, double* gk) {
+    if constexpr (detail_copula::has_points<Dk>) {
+      fill_score(detail_copula::left_limit_law<Dk>{dk}, end, zk, order, gk);
+    } else {
+      fill_score(dk, end, zk, order, gk);
     }
   }
 

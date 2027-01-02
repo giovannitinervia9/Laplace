@@ -114,8 +114,10 @@ LAPLACE_HD sym_tensor<D::n_params, K> eval_logpdf_dy_dk(const D& d, double y) {
 template <class D>
 LAPLACE_HD double distrib_normal_score(const D& d, double y) {
   if (y != y) return y;
-  if (D::kind == distrib_kind::discrete ? y < d.support_lower() : y <= d.support_lower()) return -distrib_infinity;
-  if (y >= d.support_upper()) return distrib_infinity;
+  constexpr bool points = distrib_n_atoms<D>() > 0;  // an end of the support may then have mass: the tails below tell
+  if (D::kind == distrib_kind::discrete || points ? y < d.support_lower() : y <= d.support_lower())
+    return -distrib_infinity;
+  if (points ? y > d.support_upper() : y >= d.support_upper()) return distrib_infinity;
   const double lc = detail_normal_score::score_log_tail(d, y, false);
   if (lc <= detail_normal_score::log_half) {
     if (lc == -distrib_infinity) return -distrib_infinity;

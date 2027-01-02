@@ -121,10 +121,9 @@ void add_margins(std::vector<described_parameter>& table, const distrib_descript
                                          ? ", is a law of categories, which a margin does not take"
                                          : ", is a law of several numbers, and a margin takes a law of one"),
                         margin.name == "ordinal" ? "With two categories, take `bernoulli`" : "");
-    if (!margin.atoms.empty() || margin.components)
+    if (margin.components)
       throw model_error(model_error_code::not_applicable, {.column = coordinates[k]},
-                        margin_of + ", has points of mass or components, which a margin does not take",
-                        "Leave them out");
+                        margin_of + ", has components, which a margin does not take", "Leave them out");
     if (!entry.data_fields.empty())
       throw model_error(model_error_code::not_applicable, {.column = coordinates[k]},
                         margin_of + ", needs " + quoted(entry.data_fields.front().name) +
@@ -134,6 +133,16 @@ void add_margins(std::vector<described_parameter>& table, const distrib_descript
       throw model_error(model_error_code::not_applicable, {.column = coordinates[k]},
                         margin_of + ", is discrete, and a Student t copula joins continuous laws only",
                         "Take the Gaussian copula");
+    if (!margin.atoms.empty() && law.coupling->name == "student")
+      throw model_error(model_error_code::not_applicable, {.column = coordinates[k]},
+                        margin_of + ", has a point of mass, and a Student t copula joins laws without one",
+                        "Take the Gaussian copula");
+    for (std::size_t j = 0; j < k && !margin.atoms.empty(); ++j)
+      if (margin_text(law.margins[j]) == margin_text(margin) && !std::ranges::equal(law.margins[j].atoms, margin.atoms))
+        throw model_error(model_error_code::unsupported_combination, {.column = coordinates[k]},
+                          margin_of + ", has other points of mass than that of " + quoted(coordinates[j]) +
+                              ", and two margins with the same law have the same points, in the same order, in this version",
+                          "Give both margins the same points, or take another law for one of them");
     for (described_parameter& p : described_parameters(margin)) {
       p.name = coordinates[k] + "." + p.name;
       p.meaning = coordinates[k] + ": " + p.meaning;

@@ -33,7 +33,7 @@ inline constexpr int grouping_limit = 4;
 inline constexpr int formula_input_limit = 8;
 inline constexpr int vector_response_limit = 32;
 inline constexpr int copula_limit = 16;
-inline constexpr int interval_response_limit = 3;  // of a copula in one row: the discrete and the censored ones
+inline constexpr int interval_response_limit = 3;  // of a copula in one row: discrete, censored or at a point of mass
 inline constexpr int graph_limit = 16;
 inline constexpr int atom_limit = 6;
 inline constexpr int component_limit = 6;
@@ -195,6 +195,7 @@ class model_check {
                              const std::vector<atom_description>& atoms, const check_place& at);
   void check_vector_response();
   void check_event_count();
+  bool margin_has_point(std::size_t k, double y) const;  // `y` is a point of mass of the margin k of a copula
   void check_weights_column();
   void check_order_values(const std::string& order, const std::string& series, const check_place& at);
   void check_constant_within(const std::string& column, const std::string& grouping, const check_place& at);

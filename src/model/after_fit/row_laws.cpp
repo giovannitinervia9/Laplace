@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <map>
 #include <string>
+#include <tuple>
 #include <utility>
 
 namespace laplace::model::detail_fit {
@@ -115,14 +116,17 @@ std::vector<result_column> recursion_coefficients_of_rows(const lowered_model& m
 
 std::vector<numbers> natural_values(const std::vector<lowered_parameter>& parameters, std::vector<numbers> read) {
   // the shares that sum to one with their reference: the weights or the states, and the points of mass of each component
-  std::map<std::pair<bool, int>, std::vector<std::size_t>> sets;
+  // or of each margin of a copula
+  std::map<std::tuple<bool, int, std::string>, std::vector<std::size_t>> sets;
   for (std::size_t p = 0; p < read.size(); ++p) {
     const lowered_parameter& parameter = parameters[p];
     const bool log_odds = detail_lowering::reads_log_odds(parameter);
     if (!parameter.free_scale && !log_odds) continue;
     if (parameter.link.name == "alr") {
       const bool whole = of_components(parameter);
-      sets[{whole, whole ? 0 : parameter.component}].push_back(p);
+      sets[{whole, whole ? 0 : parameter.component,
+            detail_lowering::owner_of_mass(parameter.name).value_or("")}]
+          .push_back(p);
       continue;
     }
     for (double& v : read[p]) v = link_value(log_odds ? logit_map() : parameter.link, v).value;
@@ -143,7 +147,9 @@ numbers natural_derivatives(const std::vector<lowered_parameter>& parameters, co
   const std::size_t n = read.size();
   const auto of_one_set = [&](const lowered_parameter& a, const lowered_parameter& b) {
     return a.free_scale && b.free_scale && a.link.name == "alr" && b.link.name == "alr" &&
-           of_components(a) == of_components(b) && (of_components(a) || a.component == b.component);
+           of_components(a) == of_components(b) &&
+           (of_components(a) || (a.component == b.component &&
+                                          detail_lowering::owner_of_mass(a.name) == detail_lowering::owner_of_mass(b.name)));
   };
   numbers d(n * n, 0.0);
   for (std::size_t p = 0; p < n; ++p) {
@@ -254,11 +260,13 @@ std::vector<margin_laws> margins_of_rows(const fitted_model_data& f, const std::
   std::size_t first = 0;
   for (std::size_t k = 0; k < low.law.margins.size(); ++k) {
     const std::string& name = low.law.margins[k].name;
-    const auto j = static_cast<std::size_t>(std::ranges::find(compiled, name) - compiled.begin());
+    const auto j = static_cast<std::size_t>(std::ranges::find(compiled, margin_text(low.law.margins[k])) - compiled.begin());
     if (j == compiled.size() || !choice.form.margin_operations[j]) refuse_unit_operations(low.law.name);
-    const std::size_t own = distrib_catalogue().entry(name).parameters.size();
+    const std::vector<atom_description>& atoms = low.law.margins[k].atoms;
+    const std::size_t own = distrib_catalogue().entry(name).parameters.size() + atoms.size();
     margin_laws one{.column = low.response_coordinates[k], .name = name, .first = first, .laws = {}};
     one.laws.operations = choice.form.margin_operations[j];
+    if (!atoms.empty()) one.laws.law = choice.form.margin_instance(low.law.margins[k]);
     one.laws.units.n_units = static_cast<int>(n);
     one.laws.units.parameters.reserve(n * own);
     for (std::size_t i = 0; i < n; ++i)

@@ -7,8 +7,12 @@
 #include <laplace/model/link_value.hpp>
 #include <laplace/model/plain_lowering.hpp>
 
+#include <charconv>
 #include <map>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <system_error>
 
 namespace laplace::model {
 namespace detail_lowering {
@@ -55,7 +59,19 @@ bijector::scalar_bijector engine_map(const map_description& m) {
   return b;
 }
 
-bool reads_log_odds(const lowered_parameter& p) { return !p.free_scale && p.name.starts_with("mass_at_"); }
+std::optional<std::string> owner_of_mass(const std::string& name) {
+  constexpr std::string_view start = "mass_at_";
+  const std::size_t at = name.rfind(start);  // what follows is a number, also when a response has such a name
+  if (at == std::string::npos || (at > 0 && name[at - 1] != '.')) return std::nullopt;
+  const char* const from = name.data() + at + start.size();
+  const char* const end = name.data() + name.size();
+  double point = 0.0;
+  const auto read = std::from_chars(from, end, point);
+  if (read.ec != std::errc{} || read.ptr != end) return std::nullopt;
+  return name.substr(0, at);
+}
+
+bool reads_log_odds(const lowered_parameter& p) { return !p.free_scale && owner_of_mass(p.name); }
 
 map_description map_from_law(const lowered_parameter& p) {
   return reads_log_odds(p) ? detail_shared::log_odds_map(p.link) : p.link;

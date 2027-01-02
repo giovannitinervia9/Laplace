@@ -4,6 +4,9 @@
 #include <laplace/bijector/scalar.hpp>
 #include <laplace/model/distrib_description.hpp>
 
+#include <optional>
+#include <string>
+
 namespace laplace::model {
 
 struct lowered_parameter;
@@ -16,6 +19,9 @@ bijector::scalar_bijector engine_map(const map_description& m);
 
 // Whether the law reads the log-odds of the probability of a point of mass whose equation has another link than the logit.
 bool reads_log_odds(const lowered_parameter& p);
+
+// The start of the name of a point of mass: empty, or `<response>.` in a copula; not set for another parameter.
+std::optional<std::string> owner_of_mass(const std::string& name);
 // The map from what the law reads of `p` to the value of its equation, for a parameter that is not on a free scale.
 map_description map_from_law(const lowered_parameter& p);
 

@@ -127,6 +127,19 @@ std::vector<std::string> missing_parts(const distrib_compiled_form& compiled, co
                     sentence + ": not verified in this version", std::move(remedy));
 }
 
+// `gamma1`, `gamma1_adjusted` or `gamma1_adjusted2` from the text of a margin; empty for a property that no unit has
+std::string unit_of_margin(const std::string& margin) {
+  const std::size_t open = margin.find(" (");
+  if (open == std::string::npos) return margin;
+  for (const std::string kind : {"adjusted", "inflated"}) {
+    std::string points = kind;
+    for (int count = 1; count <= 6; ++count, points += ", " + kind)
+      if (margin.compare(open, std::string::npos, " (" + points + ")") == 0)
+        return margin.substr(0, open) + "_" + kind + (count > 1 ? std::to_string(count) : "");
+  }
+  return "";
+}
+
 const distrib_compiled_form* compiled(const distrib_catalogue_entry& entry, const distrib_form& form,
                                       const engine::law_capabilities& needed) {
   for (const distrib_compiled_form& f : entry.forms)
@@ -166,10 +179,7 @@ bool form_serves(const distrib_form& compiled, const distrib_form& described) {
 distrib_form described_form(const distrib_description& law, bool windowed) {
   distrib_form form;
   if (law.coupling) form.structure = law.coupling->name + "(" + structure_text(law.coupling->correlation) + ")";
-  for (const distrib_description& margin : law.margins) {
-    const distrib_form own = described_form(margin);
-    add_once(form.margins, own == distrib_form{} ? margin.name : margin.name + " (" + form_text(own) + ")");
-  }
+  for (const distrib_description& margin : law.margins) add_once(form.margins, margin_text(margin));
   if (distrib_catalogue().entry(law.name).takes_structure) {
     structure_description s = law.structure.value_or(scaled_structure(unstructured_correlation()));
     if (s.name == "common_scale") s.name = "scaled";  // one type serves both: a flag of the instance says which
@@ -182,6 +192,11 @@ distrib_form described_form(const distrib_description& law, bool windowed) {
   // the bounds act before the points of mass and the components, the window of a row after them
   form.truncated = law.truncation.has_value() && !(windowed && form.atoms.empty() && form.components == 1);
   return form;
+}
+
+std::string margin_text(const distrib_description& margin) {
+  const distrib_form own = described_form(margin);
+  return own == distrib_form{} ? margin.name : margin.name + " (" + form_text(own) + ")";
 }
 
 std::string law_unit_name(const std::string& law, const distrib_form& form, const engine::law_capabilities& c) {
@@ -203,8 +218,9 @@ std::string law_unit_name(const std::string& law, const distrib_form& form, cons
     if (form.windowed && form.structure.substr(0, open) != "gaussian") return "";
     std::string unit = (form.windowed ? "censored_" : "") + form.structure.substr(0, open) + "_" + law + "-" + std::string(found->second);
     for (const std::string& margin : form.margins) {
-      if (margin.find(' ') != std::string::npos) return "";  // a margin with a property has no unit
-      unit += "-" + margin;
+      const std::string part = unit_of_margin(margin);
+      if (part.empty()) return "";
+      unit += "-" + part;
     }
     return unit;
   }

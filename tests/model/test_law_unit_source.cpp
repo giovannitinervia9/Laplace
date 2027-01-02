@@ -51,6 +51,8 @@ TEST_CASE("law unit source: what is refused") {
         "mvgaussian-plain", "mvgaussian-scaled2", "multinomial-smooth", "enet-plain", "gaussian_copula-ar1",
         "gaussian_copula-inverse-gaussian1", "gaussian_copula-graph", "mvgaussian-scaledinversegraph",
         "student_copula-ar1-poisson", "censored_student_copula-ar1-beta", "censored_gaussian_copula-ar1", "censored_poisson-plain", "gaussian_copula-ar1-binomial", "gaussian_copula-ar1-betabinom",
+        "student_copula-ar1-gamma1_adjusted", "gaussian_copula-ar1-gamma1_inflated", "gaussian_copula-ar1-gamma1_adjusted7",
+        "gaussian_copula-ar1-poisson_inflated1", "gaussian_copula-ar1-_adjusted", "gaussian_copula-ar1-binomial_adjusted",
         "poisson-plain\"); }"})
     check_refused(code::unknown_name, "",
                   "there is no unit `" + unit + "`. A unit is named <law>-<kind>, for example `poisson-latent2`",

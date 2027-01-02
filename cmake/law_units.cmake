@@ -25,7 +25,9 @@
 # continuous ones and, in the Gaussian copula, bernoulli, geometric, negbin1, negbin2, pig and poisson, and the correlation
 # unstructured, ar1, compound_symmetry, toeplitz, graph or inversegraph, whose zeros are in the inverse:
 # student_copula-unstructured-gaussian1-gamma1. A unit with a graph serves every graph. With `censored_` before its name a
-# Gaussian copula takes censored responses too: censored_gaussian_copula-unstructured-gamma1-weibull.
+# Gaussian copula takes censored responses too: censored_gaussian_copula-unstructured-gamma1-weibull. A margin of a
+# Gaussian copula may have points of mass, <law>_adjusted, <law>_adjustedK or, for a discrete law, <law>_inflated,
+# <law>_inflatedK: gaussian_copula-unstructured-gaussian1-gamma1_adjusted.
 #
 # On gcc a unit of the default set takes 0.3 to 4 CPU minutes and 0.9 to 2.1 GB of memory.
 set(LAPLACE_LAW_UNITS default CACHE STRING
@@ -135,15 +137,36 @@ function(laplace_law_unit_source unit variable)
     set(LAW_TYPE "laplace::distrib::${scores}_distrib<laplace::pdmat::${correlation}>")
     set(LAW_INCLUDES "#include <laplace/distrib/${scores}.hpp>\n${matrix_includes}")
     set(LAW_NAMES "")
-    foreach(law IN LISTS margins)
-      if(NOT law IN_LIST LAPLACE_LAWS_CONTINUOUS
-          AND NOT (copula STREQUAL "gaussian" AND law IN_LIST LAPLACE_LAWS_DISCRETE_MARGINS))
-        message(FATAL_ERROR
-          "LAPLACE_LAW_UNITS: '${unit}': '${law}' is not a law that a margin of this copula takes")
+    foreach(margin IN LISTS margins)
+      set(law ${margin})
+      set(points "")
+      set(count 0)
+      if(margin MATCHES "^(.+)_(adjusted|inflated)([2-6]?)$")
+        set(law ${CMAKE_MATCH_1})
+        set(points ${CMAKE_MATCH_2})
+        set(count 1)
+        if(CMAKE_MATCH_3)
+          set(count ${CMAKE_MATCH_3})
+        endif()
       endif()
-      string(APPEND LAW_TYPE ", laplace::distrib::${law}_distrib")
+      if((NOT law IN_LIST LAPLACE_LAWS_CONTINUOUS
+          AND NOT (copula STREQUAL "gaussian" AND law IN_LIST LAPLACE_LAWS_DISCRETE_MARGINS))
+          OR (points AND copula STREQUAL "student") OR (points STREQUAL "inflated" AND law IN_LIST LAPLACE_LAWS_CONTINUOUS))
+        message(FATAL_ERROR
+          "LAPLACE_LAW_UNITS: '${unit}': '${margin}' is not a law that a margin of this copula takes")
+      endif()
+      set(margin_type "laplace::distrib::${law}_distrib")
+      set(margin_name ${law})
+      if(points)
+        string(REPEAT ", laplace::distrib::atom_mode::${points}" ${count} modes)
+        set(margin_type "laplace::distrib::atom_mixture_distrib<${margin_type}${modes}>")
+        string(REPEAT ", ${points}" ${count} modes)
+        string(SUBSTRING "${modes}" 2 -1 modes)
+        set(margin_name "${law} (${modes})")
+      endif()
+      string(APPEND LAW_TYPE ", ${margin_type}")
       string(APPEND LAW_INCLUDES "#include <laplace/distrib/${law}.hpp>\n")
-      list(APPEND LAW_NAMES "\"${law}\"")
+      list(APPEND LAW_NAMES "\"${margin_name}\"")
     endforeach()
     list(JOIN LAW_NAMES ", " LAW_NAMES)
     set(LAW_TYPE "laplace::distrib::elliptical_copula_distrib<${LAW_TYPE}>")
