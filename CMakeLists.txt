@@ -260,7 +260,7 @@ target_link_libraries(laplace_optimizers PUBLIC laplace laplace_dense laplace_sp
 # and the functions that build a row_model from its specification, compiled once for every law. The units instantiate Kokkos
 # kernels of the engine, so a CUDA build compiles them with nvcc. They call the dense and the sparse linear algebra.
 laplace_kokkos_sources(src/engine/law_criterion.cpp src/engine/build_row_model.cpp)
-add_library(laplace_engine STATIC src/engine/law_criterion.cpp src/engine/build_row_model.cpp)
+add_library(laplace_engine STATIC src/engine/law_criterion.cpp src/engine/build_row_model.cpp src/engine/information_of_rows.cpp)
 add_library(Laplace::engine ALIAS laplace_engine)
 target_link_libraries(laplace_engine PUBLIC laplace laplace_dense laplace_sparse laplace_optimizers)
 

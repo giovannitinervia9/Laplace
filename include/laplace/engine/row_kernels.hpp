@@ -680,6 +680,7 @@ struct kernel_sizes {
   static constexpr bool want_h = Q == row_quantity::observed_information || Q == row_quantity::expected_information;
   static constexpr int LC = row_stack_local_capacity;
   static constexpr int NH = want_h ? LC * (LC + 1) / 2 : 1;
+  static constexpr int NT = want_h ? static_cast<int>(information_rows_doubles(LC, 10)) : 1;  // four units of at most 4 predictors
 };
 
 }  // namespace detail_rows
@@ -801,7 +802,7 @@ LAPLACE_HD void add_contribution(double* out, const double* c, int n) {
 // packed; expected: the distrib's information I packed; else unused) carried to eta, then spread into gl and Hl
 template <int E, int P, row_quantity Q, bool Smooth>
 LAPLACE_HD void row_backward_at(const row_model_view& M, int i, const double* xl, const unsigned char* buf,
-                                double wi, const double* l1, const double* h, double* gl, double* Hl) {
+                                double wi, const double* l1, const double* h, double* gl, double* Hl, double* kept) {
   constexpr int R = E, NP = R * (R + 1) / 2;
   constexpr bool want_h = Q == row_quantity::observed_information || Q == row_quantity::expected_information;
   constexpr int K = Q == row_quantity::observed_information ? 2 : 1;
@@ -856,6 +857,10 @@ LAPLACE_HD void row_backward_at(const row_model_view& M, int i, const double* xl
           info[packed_pair(ra, rb, R)] = wi * t;
         }
     }
+    if (kept != nullptr) {
+      for (int q = 0; q < NP; ++q) kept[q] = info[q];
+      return;
+    }
     for (int e1 = 0; e1 < M.width; ++e1) {
       const int s1 = M.design_slot(i, e1);
       if (s1 < 0) continue;
@@ -871,18 +876,20 @@ LAPLACE_HD void row_backward_at(const row_model_view& M, int i, const double* xl
       }
     }
   } else {
-    (void)h, (void)Hl;
+    (void)h, (void)Hl, (void)kept;
   }
 }
 
+// `kept`: when it is given, the unit's information in its predictors is written there and not spread into Hl
 template <int P, row_quantity Q, bool Smooth>
 LAPLACE_HD_NOINLINE void row_backward(const row_model_view& M, int i, const double* xl, const unsigned char* buf,
-                                      double wi, const double* l1, const double* h, double* gl, double* Hl) {
+                                      double wi, const double* l1, const double* h, double* gl, double* Hl,
+                                      double* kept = nullptr) {
   switch (layer_directions(M)) {
-    case 1: if constexpr (!Smooth) row_backward_at<1, P, Q, Smooth>(M, i, xl, buf, wi, l1, h, gl, Hl); break;
-    case 2: row_backward_at<2, P, Q, Smooth>(M, i, xl, buf, wi, l1, h, gl, Hl); break;
-    case 3: row_backward_at<3, P, Q, Smooth>(M, i, xl, buf, wi, l1, h, gl, Hl); break;
-    default: row_backward_at<4, P, Q, Smooth>(M, i, xl, buf, wi, l1, h, gl, Hl); break;
+    case 1: if constexpr (!Smooth) row_backward_at<1, P, Q, Smooth>(M, i, xl, buf, wi, l1, h, gl, Hl, kept); break;
+    case 2: row_backward_at<2, P, Q, Smooth>(M, i, xl, buf, wi, l1, h, gl, Hl, kept); break;
+    case 3: row_backward_at<3, P, Q, Smooth>(M, i, xl, buf, wi, l1, h, gl, Hl, kept); break;
+    default: row_backward_at<4, P, Q, Smooth>(M, i, xl, buf, wi, l1, h, gl, Hl, kept); break;
   }
 }
 
@@ -973,6 +980,9 @@ void assemble_rows(const row_model_view& M, const D& instance,
           double xl[S::LC];
           for (int s = 0; s < L; ++s) xl[s] = x(M.global_index(s, b));
           double f = 0.0, gl[S::want_g ? S::LC : 1], Hl[S::NH];
+#if !defined(KOKKOS_ENABLE_CUDA)
+          double four[S::NT];
+#endif
 #ifndef LAPLACE_DOXYGEN  // the body is not documented
 #include <laplace/engine/detail/row_block_body.inc>
 #endif
@@ -1009,6 +1019,9 @@ void assemble_rows(const row_model_view& M, const D& instance,
           double* const gl = xl + L;
           double* const Hl = gl + (S::want_g ? L : 0);
           double* const ws = Hl + (S::want_h ? L * (L + 1) / 2 : 0);  // the run-time layer's workspace
+#if !defined(KOKKOS_ENABLE_CUDA)
+          double* const four = ws;  // never with that layer
+#endif
 #ifndef LAPLACE_DOXYGEN  // the body is not documented
 #include <laplace/engine/detail/row_block_body.inc>
 #endif

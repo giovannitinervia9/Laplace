@@ -46,6 +46,7 @@
 
 #include <laplace/core/config.hpp>
 #include <laplace/core/device_stack.hpp>
+#include <laplace/engine/detail/information_of_rows.hpp>
 #include <laplace/engine/detail/runtime_layer_sizes.hpp>
 #include <laplace/engine/formula_node.hpp>
 #include <laplace/engine/pointwise_node.hpp>
@@ -462,6 +463,9 @@ struct row_model_view {
   d2view design_value;  ///< \f$n \times W\f$
   i2view design_slot;   ///< \f$n \times W\f$: local slot, \f$-1\f$ for none
   iview entry_predictor;///< \f$W\f$
+  bool rows_together = false;  ///< each local slot is fed by one entry, the same in every unit, and the kernels run on the host: the information of the units of a block is added four at a time
+  iview slot_entry;            ///< with `rows_together`, \f$L\f$: the entry that feeds each slot
+  iview slot_predictor;        ///< with `rows_together`, \f$L\f$: the linear predictor of that entry
   d2view data;          ///< \f$n \times C\f$
   iview block_begin, block_end;
   i2view block_groups;  ///< blocks \f$\times\f$ groupings: the group of the block's units in each grouping
@@ -721,7 +725,8 @@ inline bool row_runtime_layer(const row_model_view& M) {
  *
  * The block's local coordinates \f$x_l\f$ (\f$L\f$ numbers), and for `gradient` and the two informations the local
  * gradient (\f$L\f$), and for the two informations the lower triangle of the local Hessian
- * (\f$L(L+1)/2\f$): \f$8L\f$, \f$16L\f$ or \f$8\,(2L + L(L+1)/2)\f$ bytes, \f$L\f$ = `M.n_local()`.
+ * (\f$L(L+1)/2\f$): \f$8L\f$, \f$16L\f$ or \f$8\,(2L + L(L+1)/2)\f$ bytes, \f$L\f$ = `M.n_local()`. Where the information of four units is
+ * added together (`M.rows_together`), another \f$32\,(2L + R(R+1)/2)\f$ bytes hold them, \f$R\f$ = `M.R`.
  *
  * \param M Built device model view.
  * \param q The quantity of the kernel.
@@ -742,6 +747,7 @@ inline std::size_t row_block_scratch_bytes(const row_model_view& M, row_quantity
     d += static_cast<std::size_t>(
         detail_runtime::rt_row_ws_doubles(M.R + (M.smooth_node >= 0 ? 1 : 0), M.n_nodes,
                                           q == row_quantity::observed_information ? 2 : 1, M.n_inputs(), M.smooth_node >= 0));
+  else if (h && M.rows_together) d += detail_rows::information_rows_doubles(M.n_local(), M.R * (M.R + 1) / 2);
   return sizeof(double) * d;
 }
 

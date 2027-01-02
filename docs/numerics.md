@@ -27605,3 +27605,71 @@ With 20 levels both ways end at the same maximum. With 100 levels, 20 rows each,
 **Checks.** Against a grid in b with a golden section around its best point, where every fit has b held: b agrees within 1.2e-8, the penalized likelihood within 1.2e-15, the coefficients of the curve within 1.7e-8, with sigma held and estimated (`tests/model/test_fit_curve_start.cpp`).
 
 **Open.** Measured with gaussian1 only. A few values do not prove that the maximum is the highest. CUDA was not run.
+## The information of the rows of a block, four rows at a time (2027-01-02)
+
+**What.** In a model of plain rows with L slots in a block, the matrix of second derivatives of a block is the sum over its rows k of x_k(s) w_k(r(s), r(t)) x_k(t), for t <= s < L, where x_k(s) is the number by which row k multiplies the coefficient of slot s, r(s) is the linear predictor that slot s enters, and w_k is the matrix of second derivatives of row k in its predictors. This sum is most of the time of a fit with many columns: 56, 79, 85 and 89 per cent of the CPU time at 10, 50, 100 and 200 columns.
+
+**How.** The loop over the pairs of entries of one row is replaced by `add_information_of_rows()` (`src/engine/information_of_rows.cpp`), which adds four rows at once to each row of the matrix, in the order of the rows, and the last 1 to 3 rows of a block by the same function. The number of slots and of predictors are arguments, so the function is compiled once and not with every law. It serves the blocks with at least 6 slots where every slot is fed by one entry, the same in all rows, without a smooth of a value, on the host. Every other model, and every build for the card, keeps the loop over the pairs.
+
+**Error.** Relative to the sum of the absolute values of the terms:
+
+| compared with | worst error | bound of the test |
+|---|---|---|
+| the function alone against the sum in long double | 2.7e-16 | 1e-15 |
+| the kernel against the loop over the pairs, 5 to 41 slots, blocks of 1 to 25 rows, no grouping, one or two | 1.1e-15 | 1e-14 |
+
+Rows are taken by their place in the block, so the result does not depend on the number of threads beyond what the reduction over the blocks already did.
+
+**Time of the sum alone**, nanoseconds a row, blocks of 25 rows, one thread, gcc 14.2 with -O3 and without -march, on a machine in use:
+
+| slots | 1 predictor: pairs | four rows | 2 predictors: pairs | four rows | 4 predictors: pairs | four rows |
+|---|---|---|---|---|---|---|
+| 4 | 32 | 20 | 32 | 24 | 32 | 52 |
+| 5 | 42 | 21 | 44 | 29 | 41 | 50 |
+| 6 | | | 51 | 28 | 61 | 44 |
+| 8 | 86 | 21 | 83 | 38 | 96 | 58 |
+| 12 | | | 180 | 47 | | |
+| 22 | | | 552 | 84 | | |
+| 52 | | | 2650 | 333 | | |
+| 102 | 9901 | 928 | 9670 | 909 | 9047 | 1101 |
+
+With four predictors the new sum is slower at 4 and at 5 slots, hence the limit of 6 (`fewest_slots_summed_together`). A version with the number of predictors fixed by the compiler takes 2 to 18 per cent less, and would be compiled with every law.
+
+**Memory.** The rows wait in a buffer on the stack of the thread, 2368 bytes at 32 slots and 4 predictors; above the limit of the block on the stack it is part of the scratch memory of the block, counted by `row_block_scratch_bytes()`.
+
+**Time of a whole fit.** 10000 rows, columns without effect, sigma = 2 for gaussian1, default options, one thread, the better of two runs on a machine in use; best time in ms.
+
+| columns | gaussian1: before | after | ratio | poisson: before | after | ratio |
+|---|---|---|---|---|---|---|
+| 3 | 26.8 | 26.0 | 1.0 | 13.1 | 13.2 | 1.0 |
+| 10 | 52.5 | 43.5 | 1.2 | 17.6 | 16.2 | 1.1 |
+| 50 | 625 | 399 | 1.6 | 77.7 | 46.1 | 1.7 |
+| 100 | 2175 | 1379 | 1.6 | 274 | 124 | 2.2 |
+| 200 | 7932 | 5052 | 1.6 | 1113 | 379 | 2.9 |
+
+Both programs take the same steps. With 3 columns the loop is the one of before. The estimate and the standard error of the first column agree within 1e-14 standard errors.
+
+## Coefficients near zero beside an estimate at infinity: two values before the check (2027-01-01)
+
+After the search the fit looks at every coefficient on the criterion that is small beside its standard error, since one that goes to infinity is small too. For each finite one it took 27 values of the criterion, 24 of them to measure its rounding. In a model of 10000 rows with a random intercept and 50 columns this took 63 per cent of a fit by maximum likelihood, for coefficients that were only near zero.
+
+Now the criterion V is read first at one standard error on each side, s = 1 / sqrt(V''). When both values are finite and both are above V(u) by more than 0.25 the estimate is finite, and the check ends there. A quadratic rises by 0.5 on both sides. Towards an end at infinity V falls on one side. In every other case, a value that is not finite included, the check of before runs.
+
+**No answer changes in made-up fits.** Both checks were run at the same points of 5400 made-up fits, nine kinds of data with 600 fits each, a random intercept and six columns whose units go from 1e-3 to 1e3.
+
+| data | coefficients examined | settled by two values | at infinity | differences |
+|---|---|---|---|---|
+| bernoulli, separated | 4195 | 0 | 91 | 0 |
+| bernoulli, nearly separated | 1203 | 810 | 15 | 0 |
+| bernoulli, a level of zeros | 1065 | 465 | 600 | 0 |
+| poisson, levels of zeros | 992 | 392 | 600 | 0 |
+| gaussian1, columns without effect | 603 | 603 | 0 | 0 |
+| bernoulli, 36 rows | 973 | 773 | 1 | 0 |
+| negbin2, no extra spread | 735 | 331 | 400 | 0 |
+| student_t1, Gaussian rows | 1043 | 655 | 375 | 0 |
+| poisson, columns without effect | 467 | 467 | 0 | 0 |
+| all | 11276 | 4496 | 2082 | 0 |
+
+A difference is a coefficient that two values call finite and the check of before calls infinite.
+
+In the cases of laplace_tests_fit 605 coefficients are examined, 573 settled by two values, and one answer changes: a fit with an outer tolerance of 1e8, where the check of before called a finite intercept infinite, since every value is within that tolerance.

@@ -13,6 +13,7 @@ set(LAPLACE_LAW_PLUGIN_NAME "laplace_laws" CACHE STRING "Name of the file that t
 # share with the program that loads it, as the headers do, those of src included.
 set(LAPLACE_LAW_LIBRARY_SOURCES src/model/compiled_forms.cpp src/model/distrib_catalogue.cpp
   src/model/ordinal_response.cpp src/model/link_value.cpp src/engine/build_row_model.cpp
+  src/engine/information_of_rows.cpp
   src/model/law_plugin_entry.cpp src/process_end.cpp)
 list(TRANSFORM LAPLACE_LAW_LIBRARY_SOURCES PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/ OUTPUT_VARIABLE laplace_law_library_files)
 

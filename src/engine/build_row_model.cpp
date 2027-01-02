@@ -16,6 +16,7 @@
 #include <numeric>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -1741,13 +1742,26 @@ row_model build_units(const row_model_spec& s, int P, int rows_per_block, const 
   v.design_slot = Kokkos::create_mirror_view_and_copy(V::mem(), ds);
   v.entry_predictor = Kokkos::create_mirror_view_and_copy(V::mem(), ep);
   v.data = Kokkos::create_mirror_view_and_copy(V::mem(), dc);
-  auto to_dev = [](const std::vector<int>& a, const char* name) {
+  const auto to_dev = [](const std::vector<int>& a, const char* name) {
     Kokkos::View<int*, Kokkos::HostSpace> h(name, a.size());
     for (std::size_t k = 0; k < a.size(); ++k) h(k) = a[k];
     return Kokkos::create_mirror_view_and_copy(V::mem(), h);
   };
   v.block_begin = to_dev(bb, "block_begin");
   v.block_end = to_dev(be, "block_end");
+  // whether every slot is fed by one entry, the same in every unit: the information of four units is then added together
+  if constexpr (std::is_same_v<V::mem, Kokkos::HostSpace>) {
+    const int L = v.n_local();
+    std::vector<int> entry(static_cast<std::size_t>(L), -1), predictor(static_cast<std::size_t>(L), 0);
+    bool once = W == L && n > 0 && n_smooths == 0 && L >= detail_rows::fewest_slots_summed_together;
+    for (int e = 0; once && e < W; ++e) {
+      const int slot = ds(0, e);
+      once = slot >= 0 && entry[static_cast<std::size_t>(slot)] < 0;
+      for (int i = 1; once && i < n; ++i) once = ds(i, e) == slot;
+      if (once) entry[static_cast<std::size_t>(slot)] = e, predictor[static_cast<std::size_t>(slot)] = ep(e);
+    }
+    if (once) v.rows_together = true, v.slot_entry = to_dev(entry, "slot_entry"), v.slot_predictor = to_dev(predictor, "slot_predictor");
+  }
   v.block_groups = Kokkos::create_mirror_view_and_copy(V::mem(), bgr);
   v.block_pairs = Kokkos::create_mirror_view_and_copy(V::mem(), bpr);
 
