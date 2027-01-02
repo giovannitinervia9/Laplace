@@ -1,5 +1,6 @@
 // Refusals and block-form equivalence for random effects with a positive law.
 #include "positive_effects_common.hpp"
+#include "without_formula.hpp"
 
 #include <string>
 
@@ -160,7 +161,7 @@ TEST_CASE("refusals: positive random effects with hidden states, latent classes 
   }
 }
 
-TEST_CASE("fit: a level of a positive effect without rows is at the centre of the law") {
+TEST_CASE("fit: a level of a positive effect without rows is at the centre of the law" * doctest::skip(without_formula)) {
   positive_data d(1, false, false, 20, 5);
   d.groups.push_back("empty");
   lm::data_table t;

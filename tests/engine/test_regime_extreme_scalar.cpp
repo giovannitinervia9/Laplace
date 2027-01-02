@@ -11,7 +11,7 @@ namespace {
 using namespace regime_extreme_test;
 using List = regime_test::regime_distribs;
 
-constexpr double inner_bound = 4e-14, outer_bound = 3e-13;  // gcc: at most 6.8e-15 and 5.4e-14
+constexpr double inner_bound = 4e-14, outer_bound = 6e-13;  // gcc: at most 6.8e-15 and 5.4e-14; RTX 4060: 3.2e-13 for the outer one
 
 void check_scalar_model(const std::string& name) {
   const model_reference ref = read_model(reference_file, name);

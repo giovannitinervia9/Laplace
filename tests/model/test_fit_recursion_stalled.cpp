@@ -2,6 +2,7 @@
 #include "recursion_equation_data.hpp"
 
 #include "../../src/model/fit_setup.hpp"
+#include "without_formula.hpp"
 
 #include <laplace/model/block_penalties.hpp>
 #include <laplace/model/model_plan.hpp>
@@ -205,7 +206,7 @@ TEST_CASE("fit: a fit that stalled reaches the same optimum as from a smaller st
   check_close("criterion from smaller standard deviation", f.criterion().value, from_small.criterion().value, 1e-8);
 }
 
-TEST_CASE("fit: a search that ends above the value already found is not taken" * doctest::test_suite("slow")) {
+TEST_CASE("fit: a search that ends above the value already found is not taken" * doctest::test_suite("slow") * doctest::skip(without_formula)) {
   const count_sample d;
   stalled_fit s(count_model(2), d.table);
   REQUIRE(s.report.optimizer.status == lo::optimizer_status::stalled);

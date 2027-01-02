@@ -1,5 +1,6 @@
 // fit() with gamma effects in equations whose link is not the logarithm, in a shared value and in a curve: against the Laplace criterion by hand.
 #include "coupled_effects_common.hpp"
+#include "without_formula.hpp"
 
 #include <laplace/distrib/log_gamma1.hpp>
 #include <laplace/math/normal.hpp>
@@ -248,7 +249,7 @@ TEST_CASE("fit: a gamma effect in a shared value") {
   check_close("shared value criterion by hand", f.criterion().value, hand, 1e-7);
 }
 
-TEST_CASE("fit: a gamma effect in a parameter of a curve") {
+TEST_CASE("fit: a gamma effect in a parameter of a curve" * doctest::skip(without_formula)) {
   const level_data d = draw(304, 40, 12, 0.1, [](et::rng& r, double b, double x) {
     const double mu = (3.0 + b) / (1.0 + std::exp(-(x - 0.1) / 0.3));
     return mu + 0.1 * r.norm();

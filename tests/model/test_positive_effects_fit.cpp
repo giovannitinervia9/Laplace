@@ -1,5 +1,6 @@
 // Tests of fitting random effects with a positive law against the equivalent formula on the log scale.
 #include "positive_effects_common.hpp"
+#include "without_formula.hpp"
 
 #include <cmath>
 #include <cstddef>
@@ -54,13 +55,13 @@ void compare(const std::string& law) {
 
 }  // namespace
 
-TEST_CASE("fit: positive random effects with gamma1 match the log-scale formula") { compare("gamma1"); }
+TEST_CASE("fit: positive random effects with gamma1 match the log-scale formula" * doctest::skip(without_formula)) { compare("gamma1"); }
 
-TEST_CASE("fit: positive random effects with exponential match the log-scale formula") { compare("exponential"); }
+TEST_CASE("fit: positive random effects with exponential match the log-scale formula" * doctest::skip(without_formula)) { compare("exponential"); }
 
-TEST_CASE("fit: positive random effects with lognormal1 match the log-scale formula") { compare("lognormal1"); }
+TEST_CASE("fit: positive random effects with lognormal1 match the log-scale formula" * doctest::skip(without_formula)) { compare("lognormal1"); }
 
-TEST_CASE("fit: positive random effects with weibull match the log-scale formula") {
+TEST_CASE("fit: positive random effects with weibull match the log-scale formula" * doctest::skip(without_formula)) {
   const auto log_weibull = lm::named_distrib("weibull").transformed(lm::log_map());
   for (const bool slope : {false, true}) {
     for (const bool ml : {true, false}) {

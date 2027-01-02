@@ -1,6 +1,7 @@
 // The curve of a smooth of a value is shown without its level when a constant or multiplier coefficient stands beside it.
 #include "../../src/model/lower_smooth.hpp"
 #include "after_fit_common.hpp"
+#include "without_formula.hpp"
 
 #include <laplace/model/save_fit.hpp>
 #include <laplace/model/simulation.hpp>
@@ -157,7 +158,7 @@ void check_curve(const lm::fitted_model& f, const value_data& d, const std::stri
 
 }  // namespace
 
-TEST_CASE("value smooth: the curve is centred over the rows, with the error of the difference") {
+TEST_CASE("value smooth: the curve is centred over the rows, with the error of the difference" * doctest::skip(without_formula)) {
   const value_data d;
   const auto m = heteroscedastic(
       [](const auto& eta) { return lm::intercept_term().role(lm::integrated) + lm::smooth_of_term(eta, curve_options); });
@@ -195,7 +196,7 @@ TEST_CASE("value smooth: the curve is centred over the rows, with the error of t
   CHECK(loaded_curve.numbers("standard_error") == curve.numbers("standard_error"));
 }
 
-TEST_CASE("value smooth: by maximum likelihood the constant is on the criterion") {
+TEST_CASE("value smooth: by maximum likelihood the constant is on the criterion" * doctest::skip(without_formula)) {
   const value_data d;
   const auto m =
       heteroscedastic([](const auto& eta) { return lm::intercept_term() + lm::smooth_of_term(eta, curve_options); });
@@ -217,7 +218,7 @@ TEST_CASE("value smooth: by maximum likelihood the constant is on the criterion"
   }
 }
 
-TEST_CASE("value smooth: the curve that multiplies a number") {
+TEST_CASE("value smooth: the curve that multiplies a number" * doctest::skip(without_formula)) {
   const value_data d;
   lm::smooth_of_term_options by_z = curve_options;
   by_z.by = "z";
@@ -239,7 +240,7 @@ TEST_CASE("value smooth: the curve that multiplies a number") {
     check_close("sum of three terms", sum.numbers("estimate")[i], link_sigma[i], 1e-10);
 }
 
-TEST_CASE("value smooth: a curve that two equations read") {
+TEST_CASE("value smooth: a curve that two equations read" * doctest::skip(without_formula)) {
   const value_data d;
   const lm::smooth_of_term_options opts{.dimension = 7, .range = lm::value_range{0.0, 1.0}};
   lm::model_description m;
@@ -265,7 +266,7 @@ TEST_CASE("value smooth: a curve that two equations read") {
   }
 }
 
-TEST_CASE("value smooth: a constant that another equation reads takes no mean") {
+TEST_CASE("value smooth: a constant that another equation reads takes no mean" * doctest::skip(without_formula)) {
   const value_data d;
   const auto m = heteroscedastic([](const auto& eta) { return eta + lm::smooth_of_term(eta, curve_options); });
   const lm::fitted_model f = lm::fit(m, d.table);
@@ -273,7 +274,7 @@ TEST_CASE("value smooth: a constant that another equation reads takes no mean") 
   CHECK(f.data().centred.empty());
 }
 
-TEST_CASE("value smooth: the numbers shown go back into a start and a simulation") {
+TEST_CASE("value smooth: the numbers shown go back into a start and a simulation" * doctest::skip(without_formula)) {
   const value_data d;
   const auto m = heteroscedastic(
       [](const auto& eta) { return lm::intercept_term().role(lm::integrated) + lm::smooth_of_term(eta, curve_options); });

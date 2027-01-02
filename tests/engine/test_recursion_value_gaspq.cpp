@@ -8,7 +8,11 @@
 using namespace recursion_value_test;
 
 constexpr double value_reference_bound = 5e-14;
+#ifdef KOKKOS_ENABLE_CUDA
+constexpr double value_twin_bound = 1e-12;  // 3.9e-13 on an RTX 4060
+#else
 constexpr double value_twin_bound = 5e-14;
+#endif
 
 TEST_CASE("engine: gas_pq with coefficients read from values against mpmath") {
   for (const bool crossed : {false, true})

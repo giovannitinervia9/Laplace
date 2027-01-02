@@ -159,7 +159,11 @@ void check_order4_differences(const std::string& model_label, const std::string&
 
   const std::vector<double> tau3 = run_outer_tau<List>(m, x, W_dense);
   REQUIRE(static_cast<int>(tau3.size()) == N);
-  for (int c = 0; c < N; ++c) CHECK(out[static_cast<std::size_t>(c)] == tau3[static_cast<std::size_t>(c)]);
+  // the same sums by two passes: on a graphics card their terms come in another order (4.5e-16 on an RTX 4060)
+  for (int c = 0; c < N; ++c) {
+    const double a = out[static_cast<std::size_t>(c)], b = tau3[static_cast<std::size_t>(c)];
+    CHECK(std::fabs(a - b) <= 2e-15 * std::fabs(b));
+  }
 
   // T[v_a] against central differences of H along v_a
   double worst_T = 0.0, scale_T = 0.0;

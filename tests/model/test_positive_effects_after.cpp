@@ -1,5 +1,6 @@
 // Post-fit tests of random effects with a positive law: prediction, simulation, saving, intervals, combinations and starts.
 #include "positive_effects_common.hpp"
+#include "without_formula.hpp"
 
 #include <laplace/model/confidence_intervals.hpp>
 #include <laplace/model/save_fit.hpp>
@@ -44,7 +45,7 @@ void for_three_laws(F&& body) {
 
 }  // namespace
 
-TEST_CASE("predict: positive random effects at seen and unseen levels") {
+TEST_CASE("predict: positive random effects at seen and unseen levels" * doctest::skip(without_formula)) {
   const new_rows more;
   const lm::prediction_request conditional{.quantities = {lm::predicted_parameters()},
                                            .effects = lm::effect_reading::conditional,
@@ -82,7 +83,7 @@ TEST_CASE("predict: positive random effects at seen and unseen levels") {
   });
 }
 
-TEST_CASE("simulate: positive random effects match the log-scale formula") {
+TEST_CASE("simulate: positive random effects match the log-scale formula" * doctest::skip(without_formula)) {
   for_three_laws([](const std::string& law, const positive_data& d, const lm::fitted_model& f, const lm::fitted_model& g) {
     const lm::result_table sf = f.simulate(d.table, 2, 5);
     const lm::result_table sg = g.simulate(d.table, 2, 5);
@@ -129,7 +130,7 @@ TEST_CASE("save: a fit with positive random effects predicts and simulates ident
   }
 }
 
-TEST_CASE("intervals: positive random effects have positive geometric-mean Wald intervals") {
+TEST_CASE("intervals: positive random effects have positive geometric-mean Wald intervals" * doctest::skip(without_formula)) {
   for_three_laws([](const std::string& law, const positive_data&, const lm::fitted_model& f, const lm::fitted_model&) {
     const lm::result_table ci = lm::confidence_intervals(f, {});
     const auto& ct = f.coefficient_table();
@@ -152,7 +153,7 @@ TEST_CASE("intervals: positive random effects have positive geometric-mean Wald 
   });
 }
 
-TEST_CASE("combination: a linear combination of a positive random effect") {
+TEST_CASE("combination: a linear combination of a positive random effect" * doctest::skip(without_formula)) {
   for_three_laws([](const std::string& law, const positive_data&, const lm::fitted_model& f, const lm::fitted_model&) {
     const auto& ct = f.coefficient_table();
     const std::size_t last = ct.row_count() - 1;

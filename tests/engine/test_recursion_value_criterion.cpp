@@ -87,8 +87,12 @@ TEST_CASE("engine: the inner fit of a gas_pq whose coefficients are values equal
   CHECK(rb.starts == 4);
   const double value_diff = relative_to_one(rb.optimizer.value, ra.optimizer.value);
   double point_diff = 0.0;
-  for (int k = 0; k < ma.n_coordinates(); ++k)
-    point_diff = std::max(point_diff, relative_to_one(rb.optimizer.point(k), ra.optimizer.point(k)));
+  // without a penalty the intercept (coordinate 0) and the effects of the six groups (the last six) have a common constant
+  // that the data do not determine: a search ends at any value of it, and only their sums are compared
+  const int n = ma.n_coordinates(), groups = 6;
+  auto seen = [&](const auto& point, int k) { return k == 0 ? 0.0 : point(k) + (k >= n - groups ? point(0) : 0.0); };
+  for (int k = 0; k < n; ++k)
+    point_diff = std::max(point_diff, relative_to_one(seen(rb.optimizer.point, k), seen(ra.optimizer.point, k)));
   MESSAGE("inner fit of gas_pq with values against gas: value ", value_diff, ", estimates ", point_diff);
   CHECK(value_diff <= 1e-9);
   CHECK(point_diff <= 1e-9);

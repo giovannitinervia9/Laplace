@@ -2,6 +2,7 @@
 // the likelihood written by hand, the link logit, estimates at infinity.
 #include "fit_common.hpp"
 #include "save_common.hpp"
+#include "without_formula.hpp"
 
 #include <cmath>
 #include <cstddef>
@@ -234,7 +235,7 @@ TEST_CASE("fit: a constant probability is the same with every link") {
   }
 }
 
-TEST_CASE("fit: an equation that reads the probability of a point of mass") {
+TEST_CASE("fit: an equation that reads the probability of a point of mass" * doctest::skip(without_formula)) {
   const counts_with_zeros d;
   lm::model_description m;
   m.response("y", lm::named_distrib("poisson").inflated_at(0.0));
